@@ -21,6 +21,7 @@ import { HttpError } from "./errors.js";
 import type { MemoryService } from "./memory/service.js";
 import type { SessionRuntime } from "./runtime.js";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
+import { loc } from "@nexuscore/contracts";
 
 export class SessionPrivacyService {
   constructor(
@@ -34,7 +35,7 @@ export class SessionPrivacyService {
   private requireSession(id: string) {
     const row = this.store.getSession(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在", "检查会话 id");
+      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc("会话不存在", "Session doesn't exist"), loc("检查会话 id", "Check the session id"));
     }
     return row;
   }
@@ -87,7 +88,7 @@ export class SessionPrivacyService {
     if (preview.blockers.length > 0) {
       throw new HttpError(
         ERROR_CODES.SESSION_BUSY,
-        "这个会话现在不能删",
+        loc("这个会话现在不能删", "This session can't be deleted right now"),
         preview.blockers.join("；"),
         { blockers: preview.blockers },
       );
@@ -125,8 +126,8 @@ export class SessionPrivacyService {
     if (!sessionMemoryAccess(settings.mode).write) {
       throw new HttpError(
         ERROR_CODES.MEMORY_ACCESS_DENIED,
-        `本会话记忆模式（${settings.mode}）不允许写入记忆`,
-        "先在会话记忆条里恢复默认或「本次不读取」，再记住这条",
+        loc(`本会话记忆模式（${settings.mode}）不允许写入记忆`, `This session's memory mode (${settings.mode}) doesn't allow writing memory`),
+        loc("先在会话记忆条里恢复默认或「本次不读取」，再记住这条", "Restore the default or “don't read this time” in the session memory strip first, then remember this"),
         { session_memory_mode: settings.mode },
       );
     }
@@ -142,8 +143,8 @@ export class SessionPrivacyService {
       if (binding.kind === "internal" || Number(grant?.can_write ?? 0) !== 1) {
         throw new HttpError(
           ERROR_CODES.MEMORY_ACCESS_DENIED,
-          "这个会话没绑上该记忆作用域",
-          "在会话里只能记到它自己的作用域；跨作用域的条目去记忆管理里建",
+          loc("这个会话没绑上该记忆作用域", "This session isn't bound to that memory scope"),
+          loc("在会话里只能记到它自己的作用域；跨作用域的条目去记忆管理里建", "Inside a session you can only remember into its own scopes; create cross-scope entries in memory management"),
           { scope_id: scopeId },
         );
       }

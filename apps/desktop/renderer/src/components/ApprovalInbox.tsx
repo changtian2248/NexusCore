@@ -1,4 +1,6 @@
+import { inline } from "../i18n/inline.js";
 import { useCallback, useEffect, useState } from "react";
+import { dateLocale, lazy } from "../i18n/locale.js";
 import type { ApprovalItem } from "@nexuscore/contracts";
 import { api, toApiError } from "../lib/api.js";
 
@@ -14,12 +16,10 @@ import { api, toApiError } from "../lib/api.js";
  * 的数据模型在同一张表里，各分册接进来之后这个面板按 kind 显示，
  * 不用再建第二个收件箱。
  */
-const RISK_LABEL: Record<string, string> = {
-  low: "低风险",
-  medium: "中风险",
-  high: "高风险",
-  critical: "毁灭性",
-};
+const RISK_LABEL: Record<string, string> = lazy(() => ({
+  low: inline.approval.low, medium: inline.approval.medium,
+  high: inline.approval.high, critical: inline.approval.critical,
+}));
 
 export function ApprovalInbox({ sessionId, running }: { sessionId: string; running: boolean }) {
   const [items, setItems] = useState<ApprovalItem[]>([]);
@@ -62,7 +62,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
   };
 
   return (
-    <section className="approval-inbox" aria-label="等待你决定的审批" data-testid="approval-inbox">
+    <section className="approval-inbox" aria-label={inline.approval.aria} data-testid="approval-inbox">
       {error !== null && <p className="approval-error">{error}</p>}
       {items.map((item) => (
         <article key={item.id} className={`approval-card risk-${item.risk}`}>
@@ -73,7 +73,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
           <pre className="approval-detail">{JSON.stringify(item.detail, null, 2)}</pre>
           <p className="approval-meta">
             {item.harness ?? ""} · {item.tool_name ?? item.kind} ·{" "}
-            {new Date(item.expires_at).toLocaleTimeString()} 前不决定就按拒绝处理
+            {inline.approval.expires(new Date(item.expires_at).toLocaleTimeString(dateLocale()))}
           </p>
           <div className="approval-actions">
             <button
@@ -82,17 +82,17 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
               disabled={busy === item.id}
               onClick={() => void decide(item, "allow_once")}
             >
-              批准一次
+              {inline.approval.approveOnce}
             </button>
             {item.scope_key !== null && (
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 disabled={busy === item.id}
-                title={`同类动作本会话不再问（${item.scope_key}），授权有有效期`}
+                title={inline.approval.approveSessionTitle(item.scope_key)}
                 onClick={() => void decide(item, "allow_session")}
               >
-                同类本会话批准
+                {inline.approval.approveSession}
               </button>
             )}
             <button
@@ -101,7 +101,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
               disabled={busy === item.id}
               onClick={() => void decide(item, "deny")}
             >
-              拒绝
+              {inline.approval.reject}
             </button>
           </div>
         </article>

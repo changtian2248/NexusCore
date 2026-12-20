@@ -7,7 +7,6 @@ import type {
 } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage } from "../api.js";
 import {
-  INSTALL_NOTICE,
   authStateLabel,
   availabilityLabel,
   buildInstallJobBody,
@@ -17,10 +16,11 @@ import {
   installStateLabel,
   installableLabel,
   selectInstallVersions,
-  verificationLabel,
-} from "../logic.js";
+  verificationLabel, m5Notes } from "../logic.js";
 import type { M5ToastFn } from "../strings.js";
 import { ErrorLine, Notice, type UiNotice } from "../ui.js";
+import { executorsText } from "./ExecutorsPanel.strings.js";
+import { commonText } from "../../../i18n/common.js";
 
 export interface ExecutorsPanelProps {
   readonly refreshNonce?: number | undefined;
@@ -205,17 +205,17 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
     if (state.creating) return;
     const built = buildInstallJobBody(harnessId, state.selected, state.slotId);
     if (!built.ok) {
-      patchVersionState(harnessId, { createError: built.errors.join("；") });
+      patchVersionState(harnessId, { createError: built.errors.join(commonText.semi) });
       return;
     }
-    if (!window.confirm(`将运行安装任务（不静默安装）：${name}`)) return;
+    if (!window.confirm(executorsText.thisWillRunAnInstall(name))) return;
     patchVersionState(harnessId, { creating: true, createError: null });
     try {
       const job = await m5Api.createInstallJob(built.body);
       if (!mountedRef.current) return;
       setJobs((previous) => [job, ...previous.filter((item) => item.id !== job.id)]);
       patchVersionState(harnessId, { creating: false, createError: null });
-      report("success", `已创建安装任务：${job.harness_id}@${job.version}（槽位 ${job.slot_id}）`);
+      report("success", executorsText.installJobCreatedSlot(job.harness_id, job.version, job.slot_id));
     } catch (cause) {
       if (!mountedRef.current) return;
       patchVersionState(harnessId, { creating: false, createError: m5ErrorMessage(cause) });
@@ -229,10 +229,10 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
       const next = await m5Api.cancelInstallJob(job.id);
       if (!mountedRef.current) return;
       setJobs((previous) => previous.map((item) => (item.id === next.id ? next : item)));
-      report("info", `已请求取消安装任务：${next.harness_id}@${next.version}`);
+      report("info", executorsText.cancelRequestedForTheInstall(next.harness_id, next.version));
     } catch (cause) {
       if (!mountedRef.current) return;
-      report("error", `取消失败：${m5ErrorMessage(cause)}`);
+      report("error", executorsText.cancelFailed(m5ErrorMessage(cause)));
     } finally {
       if (mountedRef.current) setCancelBusyId(null);
     }
@@ -262,14 +262,14 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
   };
 
   return (
-    <section className="m5-panel" aria-label="执行器与安装">
+    <section className="m5-panel" aria-label={executorsText.executorsAndInstalls}>
       <div className="m5-panel-head">
         <div>
-          <h3 className="m5-panel-title">执行器与安装</h3>
-          <p className="m5-hint">{INSTALL_NOTICE}</p>
+          <h3 className="m5-panel-title">{executorsText.executorsAndInstalls}</h3>
+          <p className="m5-hint">{m5Notes.installNotice}</p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload} disabled={loading}>
-          刷新
+          {executorsText.refresh}
         </button>
       </div>
 
@@ -277,15 +277,15 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
 
       {error !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载安装总览失败：{error}</p>
+          <p>{executorsText.loadingTheInstallOverviewFailed}{error}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {executorsText.retry}
           </button>
         </div>
       )}
 
       {loading && overview === null && error === null && (
-        <p className="m5-muted">正在扫描本机执行器…</p>
+        <p className="m5-muted">{executorsText.scanningLocalExecutors}</p>
       )}
 
       {overview !== null && (
@@ -302,14 +302,14 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                     <div className="m5-title-row">
                       <h4 className="m5-card-title">{item.name}</h4>
                       <span className="m5-tag m5-mono">{item.harness_id}</span>
-                      {item.recommended && <span className="m5-badge m5-badge-accent">推荐</span>}
-                      {item.kind === "simulated" && <span className="m5-badge m5-badge-warn">模拟·演练用</span>}
+                      {item.recommended && <span className="m5-badge m5-badge-accent">{executorsText.recommended}</span>}
+                      {item.kind === "simulated" && <span className="m5-badge m5-badge-warn">{executorsText.simulatedForPractice}</span>}
                     </div>
                     <div className="m5-badge-row">
                       <span
                         className={`m5-badge ${item.verification?.level === "e2e_verified" ? "m5-badge-ok" : item.installed ? "m5-badge-warn" : "m5-badge-muted"}`}
                       >
-                        {item.kind === "simulated" ? "内置模拟" : item.installed ? "已安装" : "未安装"}
+                        {item.kind === "simulated" ? executorsText.builtInSimulation : item.installed ? executorsText.installed : executorsText.notInstalled}
                       </span>
                       <span className="m5-badge">{installableLabel(item.installable)}</span>
                     </div>
@@ -317,35 +317,35 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
 
                   <dl className="m5-kv">
                     <div>
-                      <dt>安装/配置</dt>
+                      <dt>{executorsText.installConfig}</dt>
                       <dd>{installStateLabel(item.install_state, item.auth_state)}</dd>
                     </div>
                     <div>
-                      <dt>验证</dt>
+                      <dt>{executorsText.verification}</dt>
                       <dd>{verificationLabel(item)}</dd>
                     </div>
                     <div>
-                      <dt>可用性</dt>
+                      <dt>{executorsText.availability}</dt>
                       <dd>{availabilityLabel(item.availability)}</dd>
                     </div>
                     <div>
-                      <dt>登录/配置</dt>
+                      <dt>{executorsText.loginConfig}</dt>
                       <dd>{authStateLabel(item.auth_state)}</dd>
                     </div>
                     <div>
-                      <dt>版本</dt>
+                      <dt>{executorsText.version}</dt>
                       <dd className="m5-mono">{item.version ?? "—"}</dd>
                     </div>
                     <div>
-                      <dt>检测途径</dt>
+                      <dt>{executorsText.detectedVia}</dt>
                       <dd>{detectedViaLabel(item.detected_via)}</dd>
                     </div>
                     <div>
-                      <dt>托管槽位</dt>
-                      <dd>{item.slots.length} 个</dd>
+                      <dt>{executorsText.managedSlots}</dt>
+                      <dd>{item.slots.length}{executorsText.slots}</dd>
                     </div>
                     <div>
-                      <dt>来源</dt>
+                      <dt>{executorsText.source}</dt>
                       <dd className="m5-mono">
                         {item.source === null
                           ? "—"
@@ -361,10 +361,10 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                   )}
                   {item.verification?.historical_note !== null &&
                     item.verification?.historical_note !== undefined && (
-                      <p className="m5-hint">历史记录（不算验证）：{item.verification.historical_note}</p>
+                      <p className="m5-hint">{executorsText.historicalRecordNotVerification}{item.verification.historical_note}</p>
                     )}
                   {item.manual_hint !== null && item.manual_hint.length > 0 && (
-                    <p className="m5-warn-text">手动提示：{item.manual_hint}</p>
+                    <p className="m5-warn-text">{executorsText.manualHint}{item.manual_hint}</p>
                   )}
 
                   <div className="m5-actions">
@@ -373,9 +373,9 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                       className="btn btn-secondary btn-sm"
                       onClick={() => void handleCheckVersions(item.harness_id)}
                       disabled={!canOneClick || vs.loading}
-                      title={canOneClick ? "从 npm registry 查询可用版本" : "仅一键安装执行器可查询版本"}
+                      title={canOneClick ? executorsText.lookUpAvailableVersionsFrom : executorsText.onlyOneClickExecutorsCan}
                     >
-                      {vs.loading ? "查询版本中…" : "检查版本"}
+                      {vs.loading ? executorsText.lookingUpVersions : executorsText.checkVersions}
                     </button>
                     <button
                       type="button"
@@ -383,32 +383,32 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                       onClick={() => void handleModels(item.harness_id)}
                       disabled={ms?.loading === true}
                     >
-                      {ms?.loading === true ? "加载模型中…" : ms !== undefined && ms.models !== null ? "刷新模型" : "模型列表"}
+                      {ms?.loading === true ? executorsText.loadingModels : ms !== undefined && ms.models !== null ? executorsText.refreshModels : executorsText.models}
                     </button>
                   </div>
 
-                  {vs.error !== null && <ErrorLine message={`查询版本失败：${vs.error}`} />}
+                  {vs.error !== null && <ErrorLine message={executorsText.lookingUpVersionsFailed(vs.error)} />}
 
                   {vs.data !== null && (
                     <div className="m5-subcard">
                       <p className="m5-meta-line">
-                        包：<code className="m5-code">{vs.data.package}</code>
+                        {executorsText.package}<code className="m5-code">{vs.data.package}</code>
                       </p>
                       <p className="m5-meta-line m5-mono">
-                        dist_tags：
+                        {`dist_tags${commonText.colon}`}
                         {Object.keys(vs.data.dist_tags).length === 0
-                          ? "（无）"
+                          ? executorsText.none
                           : Object.entries(vs.data.dist_tags)
                               .map(([tag, version]) => `${tag}=${version}`)
-                              .join("，")}
+                              .join(commonText.comma)}
                       </p>
                       {options.length === 0 ? (
-                        <p className="m5-warn-text">未查询到可用版本</p>
+                        <p className="m5-warn-text">{executorsText.noAvailableVersionFound}</p>
                       ) : (
                         <>
                           <div className="m5-form-row">
                             <label className="m5-field">
-                              <span className="m5-field-label">版本</span>
+                              <span className="m5-field-label">{executorsText.version}</span>
                               <select
                                 className="m5-select"
                                 value={vs.selected}
@@ -424,12 +424,12 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                               </select>
                             </label>
                             <label className="m5-field">
-                              <span className="m5-field-label">槽位 ID（可选）</span>
+                              <span className="m5-field-label">{executorsText.slotIdOptional}</span>
                               <input
                                 className="m5-input"
                                 type="text"
                                 value={vs.slotId}
-                                placeholder="留空自动分配"
+                                placeholder={executorsText.emptyAssignsOneAutomatically}
                                 onChange={(event) =>
                                   patchVersionState(item.harness_id, { slotId: event.target.value })
                                 }
@@ -441,7 +441,7 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                               onClick={() => void handleInstall(item.harness_id, item.name)}
                               disabled={vs.creating || vs.selected.length === 0}
                             >
-                              {vs.creating ? "正在创建任务…" : "安装"}
+                              {vs.creating ? executorsText.creatingTheJob : executorsText.install}
                             </button>
                           </div>
                           <ErrorLine message={vs.createError} />
@@ -452,17 +452,17 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
 
                   {ms !== undefined && (
                     <div className="m5-subcard">
-                      <p className="m5-field-label">模型列表（参考）</p>
+                      <p className="m5-field-label">{executorsText.modelsForReference}</p>
                       {ms.error !== null && <ErrorLine message={ms.error} />}
                       {ms.models !== null &&
                         (ms.models.length === 0 ? (
-                          <p className="m5-muted">该执行器没有可选模型或未探测到模型。</p>
+                          <p className="m5-muted">{executorsText.thisExecutorHasNoSelectable}</p>
                         ) : (
                           <div className="m5-tag-row">
                             {ms.models.map((model) => (
                               <span className="m5-tag" key={model.id}>
-                                {model.label}（{model.id}）
-                                {model.is_default === true ? " · 默认" : ""}
+                                {model.label}{commonText.openParen}{model.id}{commonText.closeParen}
+                                {model.is_default === true ? executorsText.default : ""}
                               </span>
                             ))}
                           </div>
@@ -477,14 +477,14 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
       )}
 
       <div className="m5-section-head">
-        <h4 className="m5-section-title">安装任务</h4>
+        <h4 className="m5-section-title">{executorsText.installJobs}</h4>
         <span className="m5-muted">
-          {activeCount > 0 ? `有 ${activeCount} 个进行中的任务（每 1.5 秒刷新）` : "暂无进行中的任务"}
+          {activeCount > 0 ? executorsText.jobsInProgressRefreshingEvery(activeCount) : executorsText.noJobsInProgress}
         </span>
       </div>
-      {jobsError !== null && <ErrorLine message={`加载安装任务失败：${jobsError}`} />}
+      {jobsError !== null && <ErrorLine message={executorsText.loadingInstallJobsFailed(jobsError)} />}
       {jobs.length === 0 ? (
-        <p className="m5-empty">暂无安装任务。</p>
+        <p className="m5-empty">{executorsText.noInstallJobsYet}</p>
       ) : (
         <ul className="m5-list">
           {jobs.map((job) => {
@@ -510,7 +510,7 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                       onClick={() => void handleCancel(job)}
                       disabled={cancelBusyId === job.id}
                     >
-                      {cancelBusyId === job.id ? "取消中…" : "取消"}
+                      {cancelBusyId === job.id ? executorsText.canceling : executorsText.cancel}
                     </button>
                   )}
                 </div>
@@ -520,26 +520,26 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={desc.percent}
-                  aria-label={`${job.harness_id}@${job.version} 安装进度`}
+                  aria-label={executorsText.installProgress(job.harness_id, job.version)}
                 >
                   <span style={{ width: `${desc.percent}%` }} />
                 </div>
                 <p className="m5-text">{desc.summary}</p>
                 <p className="m5-meta-line m5-muted">
-                  槽位：{job.slot_id} · 创建：{formatDateTime(job.created_at)}
-                  {job.started_at !== null ? ` · 开始：${formatDateTime(job.started_at)}` : ""}
-                  {job.ended_at !== null ? ` · 结束：${formatDateTime(job.ended_at)}` : ""}
+                  {executorsText.slot}{job.slot_id}{executorsText.created}{formatDateTime(job.created_at)}
+                  {job.started_at !== null ? executorsText.started(formatDateTime(job.started_at)) : ""}
+                  {job.ended_at !== null ? executorsText.ended(formatDateTime(job.ended_at)) : ""}
                 </p>
                 {job.progress_message !== null && job.progress_message.length > 0 && (
-                  <p className="m5-meta-line">进度消息：{job.progress_message}</p>
+                  <p className="m5-meta-line">{executorsText.progress}{job.progress_message}</p>
                 )}
                 {job.error !== null && (
                   <div className="m5-error-block" role="alert">
                     <p>
-                      <code className="m5-code">{job.error.code}</code>：{job.error.message}
+                      <code className="m5-code">{job.error.code}</code>{commonText.colon}{job.error.message}
                     </p>
                     {job.error.hint !== null && job.error.hint.length > 0 && (
-                      <p className="m5-muted">提示：{job.error.hint}</p>
+                      <p className="m5-muted">{executorsText.hint}{job.error.hint}</p>
                     )}
                   </div>
                 )}
@@ -552,7 +552,7 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                         setOpenLogs((previous) => ({ ...previous, [job.id]: !logOpen }))
                       }
                     >
-                      {logOpen ? "收起日志" : `展开日志（${job.log_tail.length} 行）`}
+                      {logOpen ? executorsText.collapseLog : executorsText.expandLogLines(job.log_tail.length)}
                     </button>
                     {logOpen && <pre className="m5-pre">{job.log_tail.join("\n")}</pre>}
                   </div>

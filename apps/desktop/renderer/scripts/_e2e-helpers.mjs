@@ -73,9 +73,15 @@ export function spawnVite(root, dataDir, port) {
   );
 }
 
-/** Linux CI 容器里 Chromium 的 sandbox 和 /dev/shm 经常不可用，无头要带上这两项。 */
+/**
+ * Linux CI 容器里 Chromium 的 sandbox 和 /dev/shm 经常不可用，无头要带上这两项。
+ * --accept-lang 钉住（--lang 单独用改不了 navigator.languages，实测过）界面语言：i18n 之后界面默认跟浏览器走，CI 的浏览器是 en-US，
+ * 断言中文文案的脚本不钉语言会整片红。验英文的脚本用 NEXUSCORE_BROWSER_LANG=en-US 覆盖。
+ */
 export function headlessBrowserArgs() {
-  return process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [];
+  const lang = process.env["NEXUSCORE_BROWSER_LANG"] || "zh-CN";
+  const base = process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [];
+  return [...base, `--lang=${lang}`, `--accept-lang=${lang}`];
 }
 
 function findOnPath(names) {

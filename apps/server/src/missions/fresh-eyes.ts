@@ -33,6 +33,7 @@ import { buildInjection } from "../memory/injection.js";
 import type { MemoryService } from "../memory/service.js";
 import type { MissionService } from "./service.js";
 import type { SessionRuntime } from "../runtime.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 可注入的时钟 / id 生成器（测试用）。 */
 export type FreshEyesWiringOptions = {
@@ -131,8 +132,8 @@ export class FreshEyesService {
     if (mission.status === "archived" || mission.status === "completed") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命状态 ${mission.status} 不能发起独立审查`,
-        "仅未归档/未完成的使命可发起 Fresh-Eyes 审查",
+        loc(`使命状态 ${mission.status} 不能发起独立审查`, `A mission in status ${mission.status} can't start an independent review`),
+        loc("仅未归档/未完成的使命可发起 Fresh-Eyes 审查", "Only a mission that isn't archived or completed can start a Fresh-Eyes review"),
       );
     }
 
@@ -206,10 +207,10 @@ export class FreshEyesService {
     const parsed = reviewReportBodySchema.parse(body);
     const row = this.store.getReviewRun(reviewRunId);
     if (row === undefined || row.mission_id !== missionId) {
-      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, "审查记录不存在", null);
+      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, loc("审查记录不存在", "That review record doesn't exist"), null);
     }
     if (row.status !== "running" && row.status !== "pending") {
-      throw new HttpError(ERROR_CODES.REVIEW_INVALID_STATE, "审查记录已结束，不能再写报告", null);
+      throw new HttpError(ERROR_CODES.REVIEW_INVALID_STATE, loc("审查记录已结束，不能再写报告", "The review record has ended, so no more report can be written"), null);
     }
     this.missions.requireMissionRow(missionId);
 
@@ -262,7 +263,7 @@ export class FreshEyesService {
   listFindings(missionId: string, reviewRunId: string): ReviewFinding[] {
     const run = this.store.getReviewRun(reviewRunId);
     if (run === undefined || run.mission_id !== missionId) {
-      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, "审查记录不存在", null);
+      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, loc("审查记录不存在", "That review record doesn't exist"), null);
     }
     return this.store.listReviewFindings(reviewRunId).map((row) => this.findingView(row));
   }
@@ -281,7 +282,7 @@ export class FreshEyesService {
     const body = disposeReviewFindingBodySchema.parse(rawBody);
     const run = this.store.getReviewRun(reviewRunId);
     if (run === undefined || run.mission_id !== missionId) {
-      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, "审查记录不存在", null);
+      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, loc("审查记录不存在", "That review record doesn't exist"), null);
     }
     const finding = this.store.getReviewFinding(findingId);
     if (
@@ -289,7 +290,7 @@ export class FreshEyesService {
       finding.review_run_id !== reviewRunId ||
       finding.mission_id !== missionId
     ) {
-      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, "审查发现不存在", null);
+      throw new HttpError(ERROR_CODES.REVIEW_NOT_FOUND, loc("审查发现不存在", "That review finding doesn't exist"), null);
     }
     const mission = this.missions.requireMissionRow(missionId);
 

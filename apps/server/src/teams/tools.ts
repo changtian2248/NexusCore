@@ -12,12 +12,13 @@
  * 语义来源（独立设计，没读 cc-haha 源码）见 docs/TEAM_TOOLS_B45.md：
  * Claude Code 官方 agent teams 文档、S1 §6/§18.3 必须语义、任务书 B5。
  */
-import { ERROR_CODES, type AddTeamMemberBody, type TeamArtifact } from "@nexuscore/contracts";
+import { type LocalizedText, ERROR_CODES, type AddTeamMemberBody, type TeamArtifact } from "@nexuscore/contracts";
 import type { Store, TeamMemberRow, TeamRow } from "../db.js";
 import { isFullAccessChoice } from "../approvals/permissions.js";
 import { HttpError } from "../errors.js";
 import type { ToolCallContext, ToolDefinition } from "../tool-bridge/types.js";
 import { memberView, taskView, type TeamService } from "./service.js";
+import { loc } from "@nexuscore/contracts";
 
 export interface TeamToolsDeps {
   store: Store;
@@ -25,10 +26,10 @@ export interface TeamToolsDeps {
   instances: () => { instanceForSession(sessionId: string): string | null } | null;
 }
 
-function forbidden(message: string, hint: string): HttpError {
+function forbidden(message: string | LocalizedText, hint: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.AUTH_FORBIDDEN, message, hint);
 }
-function invalid(message: string, hint?: string): HttpError {
+function invalid(message: string | LocalizedText, hint?: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, message, hint);
 }
 
@@ -36,7 +37,7 @@ const str = (args: Record<string, unknown>, key: string): string | undefined =>
   typeof args[key] === "string" && (args[key] as string).trim() !== "" ? (args[key] as string) : undefined;
 const reqStr = (args: Record<string, unknown>, key: string): string => {
   const v = str(args, key);
-  if (v === undefined) throw invalid(`${key} 必填`);
+  if (v === undefined) throw invalid(loc(`${key} 必填`, `${key} is required`));
   return v;
 };
 const num = (args: Record<string, unknown>, key: string): number | undefined =>
@@ -56,7 +57,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
   const service = (): TeamService => {
     const teams = deps.teams();
     if (teams === null) {
-      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, "团队服务还没起来", "如实告诉用户团队工具这轮用不了");
+      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, loc("团队服务还没起来", "The team service isn't up yet"), loc("如实告诉用户团队工具这轮用不了", "Tell the user plainly that team tools aren't available this turn"));
     }
     return teams;
   };
@@ -67,8 +68,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     if (member === undefined) {
       throw new HttpError(
         ERROR_CODES.TEAM_NOT_FOUND,
-        "你现在不在任何活动团队里",
-        "你是主会话的话先用 nexus_team_create_team 建队（你就是 lead），再加成员派活",
+        loc("你现在不在任何活动团队里", "You aren't in any active team right now"),
+        loc("你是主会话的话先用 nexus_team_create_team 建队（你就是 lead），再加成员派活", "If you're the main session, create a team with nexus_team_create_team first (you're the lead), then add members and dispatch work"),
       );
     }
     const team = deps.store.getTeam(member.team_id) as TeamRow;
@@ -78,7 +79,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
 
   const leadOnly = (actor: Actor, what: string): void => {
     if (!actor.isLead) {
-      throw forbidden(`只有 lead 能${what}`, "把需求发消息给 lead，让它决定");
+      throw forbidden(loc(`只有 lead 能${what}`, `Only the lead can ${what}`), loc("把需求发消息给 lead，让它决定", "Message the lead with what you need and let it decide"));
     }
   };
 
@@ -91,8 +92,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
       (ref === "lead" ? members.find((m) => m.role === "lead") : undefined);
     if (found === undefined) {
       throw invalid(
-        `团队里没有「${ref}」`,
-        `当前成员：${members.map((m) => `${m.name}(${m.id})`).join("、")}`,
+        loc(`团队里没有「${ref}」`, `There's no “${ref}” on the team`),
+        loc(`当前成员：${members.map((m) => `${m.name}(${m.id})`).join("、")}`, `Current members: ${members.map((m) => `${m.name}(${m.id})`).join("、")}`),
       );
     }
     return found;
@@ -130,14 +131,14 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         if (existing !== undefined) {
           throw new HttpError(
             ERROR_CODES.TEAM_ALREADY_ACTIVE,
-            `你已经在团队「${existing.team_name}」里了`,
-            "直接用现有团队，或者先收尾它",
+            loc(`你已经在团队「${existing.team_name}」里了`, `You're already in team “${existing.team_name}”`),
+            loc("直接用现有团队，或者先收尾它", "Use the existing team directly, or wrap it up first"),
           );
         }
         const session = deps.store.getSession(ctx.credential.session_id);
-        if (session === undefined) throw invalid("会话不存在");
+        if (session === undefined) throw invalid(loc("会话不存在", "The session doesn't exist"));
         if ((session.kind ?? "user_chat") === "team_member" || (session.kind ?? "") === "internal") {
-          throw forbidden("成员/内部会话不能再建队", "建队是主会话的事");
+          throw forbidden(loc("成员/内部会话不能再建队", "Member and internal sessions can't create teams"), loc("建队是主会话的事", "Creating teams is the main session's job"));
         }
         const created = await service().createTeam({
           name: reqStr(args, "name"),
@@ -258,7 +259,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const assigneeRef = str(args, "assignee");
         const assignee = assigneeRef ? resolveMember(actor.team.id, assigneeRef) : null;
         if (!actor.isLead && assignee !== null && assignee.id !== actor.member.id) {
-          throw forbidden("成员只能给自己建任务或建未指派的", "想让别人干就发消息给 lead 派");
+          throw forbidden(loc("成员只能给自己建任务或建未指派的", "Members can only create tasks for themselves or leave them unassigned"), loc("想让别人干就发消息给 lead 派", "To get someone else on it, message the lead to assign it"));
         }
         const task = service().createTask(
           actor.team.id,
@@ -301,7 +302,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const taskId = reqStr(args, "task_id");
         const task = deps.store.getTeamTask(taskId);
         if (task === undefined || task.team_id !== actor.team.id) {
-          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, `找不到任务 ${taskId}`, "先 status 看名单");
+          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), loc("先 status 看名单", "Run status first to see the roster"));
         }
         const mine = task.assignee_member_id === actor.member.id || task.created_by_member_id === actor.member.id;
         const assigneeRaw = typeof args["assignee"] === "string" ? (args["assignee"] as string) : undefined;
@@ -311,9 +312,9 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         }
         if (!actor.isLead) {
           const claiming = task.assignee_member_id === null && assignee === actor.member.id;
-          if (!mine && !claiming) throw forbidden("这不是你的任务", "只能认领未指派的，或改自己的");
+          if (!mine && !claiming) throw forbidden(loc("这不是你的任务", "This isn't your task"), loc("只能认领未指派的，或改自己的", "You can only claim unassigned tasks or edit your own"));
           if (assignee !== undefined && assignee !== actor.member.id) {
-            throw forbidden("成员不能把任务指派给别人", "发消息给 lead");
+            throw forbidden(loc("成员不能把任务指派给别人", "Members can't assign tasks to others"), loc("发消息给 lead", "Message the lead"));
           }
         }
         const patch: Record<string, unknown> = {};
@@ -324,7 +325,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         }
         if (num(args, "priority") !== undefined) patch["priority"] = num(args, "priority");
         if (strList(args, "depends_on")) patch["depends_on"] = strList(args, "depends_on");
-        if (Object.keys(patch).length === 0) throw invalid("没给要改的字段");
+        if (Object.keys(patch).length === 0) throw invalid(loc("没给要改的字段", "No fields to change were given"));
         return { task: service().updateTask(actor.team.id, taskId, patch as never) };
       },
     },
@@ -353,7 +354,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const taskId = reqStr(args, "task_id");
         const task = deps.store.getTeamTask(taskId);
         if (task === undefined || task.team_id !== actor.team.id) {
-          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, `找不到任务 ${taskId}`, "先 list_tasks");
+          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), loc("先 list_tasks", "Run list_tasks first"));
         }
         return { task: taskView(task), attempts: service().listAttempts(actor.team.id, taskId) };
       },
@@ -391,7 +392,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const actor = actorOf(ctx);
         const broadcast = args["broadcast"] === true;
         const toRef = str(args, "to");
-        if (!broadcast && toRef === undefined) throw invalid("私信要写 to，广播要 broadcast=true");
+        if (!broadcast && toRef === undefined) throw invalid(loc("私信要写 to，广播要 broadcast=true", "A DM needs to; a broadcast needs broadcast=true"));
         const to = broadcast ? null : resolveMember(actor.team.id, toRef as string);
         const result = service().sendMessage(
           actor.team.id,
@@ -435,10 +436,10 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const taskId = reqStr(args, "task_id");
         const task = deps.store.getTeamTask(taskId);
         if (task === undefined || task.team_id !== actor.team.id) {
-          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, `找不到任务 ${taskId}`, null);
+          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), null);
         }
         if (!actor.isLead && task.assignee_member_id !== actor.member.id) {
-          throw forbidden("只能挂起自己的任务", "看任务指派");
+          throw forbidden(loc("只能挂起自己的任务", "You can only park your own tasks"), loc("看任务指派", "Check the task assignment"));
         }
         return {
           task: service().markTaskWaiting(actor.team.id, taskId, `等回复：${reqStr(args, "waiting_for")}`),
@@ -476,10 +477,10 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const taskId = reqStr(args, "task_id");
         const task = deps.store.getTeamTask(taskId);
         if (task === undefined || task.team_id !== actor.team.id) {
-          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, `找不到任务 ${taskId}`, null);
+          throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), null);
         }
         if (!actor.isLead && task.assignee_member_id !== actor.member.id) {
-          throw forbidden("只能交自己的任务", "任务指派不对就找 lead");
+          throw forbidden(loc("只能交自己的任务", "You can only hand in your own tasks"), loc("任务指派不对就找 lead", "If the assignment looks wrong, ask the lead"));
         }
         const details = str(args, "details");
         const evidence = strList(args, "evidence");
@@ -515,7 +516,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           ? resolveMember(actor.team.id, toRef)
           : deps.store.getTeamMember(actor.team.lead_member_id ?? "");
         if (to === undefined || to.id === actor.member.id) {
-          throw invalid("找不到求助对象（你自己是 lead 的话直接问用户或指定成员）");
+          throw invalid(loc("找不到求助对象（你自己是 lead 的话直接问用户或指定成员）", "No one to ask for help (if you're the lead, ask the user or name a member)"));
         }
         const result = service().sendMessage(
           actor.team.id,

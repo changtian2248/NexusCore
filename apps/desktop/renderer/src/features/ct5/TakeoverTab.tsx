@@ -6,6 +6,10 @@ import {
   type MemoryTakeoverStatus,
 } from "@nexuscore/contracts";
 import { ct5ErrorMessage, ct5Request } from "./api.js";
+import { takeoverText } from "./TakeoverTab.strings.js";
+import { commonText } from "../../i18n/common.js";
+import { lazy } from "../../i18n/locale.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 /**
  * C10：接管状态页读活数据，不再是静态表。
@@ -16,13 +20,13 @@ import { ct5ErrorMessage, ct5Request } from "./api.js";
  * 核验（零成本 / 模型 canary）直接在这里跑。
  */
 
-const STATE_LABEL: Record<MemoryTakeoverState, string> = {
-  full: "完整接管",
-  limited: "有限接入",
-  native_conflict: "原生记忆冲突",
-  unsupported: "不支持",
-  unauthorized: "未授权",
-};
+const STATE_LABEL: Record<MemoryTakeoverState, string> = lazy(() => ({
+  full: takeoverText.fullTakeover,
+  limited: takeoverText.limitedIntegration,
+  native_conflict: takeoverText.nativeMemoryConflict,
+  unsupported: takeoverText.unsupported,
+  unauthorized: takeoverText.notAuthorized,
+}));
 const STATE_TONE: Record<MemoryTakeoverState, string> = {
   full: "ok",
   limited: "warn",
@@ -37,15 +41,15 @@ const CHECK_TONE: Record<string, string> = {
   blocked: "warn",
   not_applicable: "muted",
 };
-const CHECK_LABEL: Record<string, string> = {
-  passed: "已证明",
-  failed: "没通过",
-  unverified: "未验证",
-  blocked: "阻塞",
-  not_applicable: "不适用",
-};
+const CHECK_LABEL: Record<string, string> = lazy(() => ({
+  passed: takeoverText.proven,
+  failed: takeoverText.failed,
+  unverified: takeoverText.unverified,
+  blocked: takeoverText.blocked,
+  not_applicable: takeoverText.notApplicable,
+}));
 
-const fetchImpl = (input: string, init?: RequestInit) => fetch(input, init);
+const fetchImpl = (input: string, init?: RequestInit) => fetchWithLocale(input, init);
 
 async function load(): Promise<MemoryTakeoverResponse> {
   const { body } = await ct5Request(fetchImpl, "/api/v1/memory/takeover");
@@ -86,8 +90,8 @@ export function TakeoverTab() {
     return (
       <div className="ct5-tab-body" data-testid="ct5-memory-takeover">
         <section className="ct5-card">
-          <h3 className="ct5-card-title">七家记忆接管</h3>
-          <p className="ct5-policy-note">{error ?? "加载中…"}</p>
+          <h3 className="ct5-card-title">{takeoverText.memoryTakeoverAcrossTheSeven}</h3>
+          <p className="ct5-policy-note">{error ?? takeoverText.loading}</p>
         </section>
       </div>
     );
@@ -97,15 +101,13 @@ export function TakeoverTab() {
   return (
     <div className="ct5-tab-body" data-testid="ct5-memory-takeover">
       <section className="ct5-card">
-        <h3 className="ct5-card-title">七家记忆接管（活状态）</h3>
+        <h3 className="ct5-card-title">{takeoverText.memoryTakeoverAcrossTheSevenExecutorsLive}</h3>
         <p className="ct5-policy-note">
-          严格统一模式下，没证明原生记忆已关闭的执行器不会启动——不是它坏了，是接管还没证明。
-          逐家切到兼容模式能跑，但会话会醒目标注「不符合唯一记忆保证」。完整接管必须本机跑过模型
-          canary（预植原生记忆进不来、测试回合不双写），执行器一升级，旧证明自动作废。
+          {takeoverText.inStrictUnifiedModeAn}
         </p>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", margin: "10px 0" }}>
           <label>
-            默认模式{" "}
+            {takeoverText.defaultMode}{" "}
             <select
               value={settings.default_mode}
               disabled={busy !== null}
@@ -118,12 +120,12 @@ export function TakeoverTab() {
                 )
               }
             >
-              <option value="strict">严格统一</option>
-              <option value="compat">兼容</option>
+              <option value="strict">{takeoverText.strictUnified}</option>
+              <option value="compat">{takeoverText.compatibility}</option>
             </select>
           </label>
           <label>
-            记忆服务宕机时{" "}
+            {takeoverText.whenTheMemoryServiceIs}{" "}
             <select
               value={settings.outage_policy}
               disabled={busy !== null}
@@ -136,8 +138,8 @@ export function TakeoverTab() {
                 )
               }
             >
-              <option value="degrade">显式降级继续（不回退原生记忆）</option>
-              <option value="block">阻止启动</option>
+              <option value="degrade">{takeoverText.continueExplicitlyDegradedNoFallback}</option>
+              <option value="block">{takeoverText.blockStartup}</option>
             </select>
           </label>
         </div>
@@ -146,11 +148,11 @@ export function TakeoverTab() {
           <table className="ct5-table">
             <thead>
               <tr>
-                <th>执行器</th>
-                <th>状态</th>
-                <th>模式</th>
-                <th>版本 / 核验</th>
-                <th>操作</th>
+                <th>{takeoverText.executor}</th>
+                <th>{takeoverText.status}</th>
+                <th>{takeoverText.mode}</th>
+                <th>{takeoverText.versionVerification}</th>
+                <th>{takeoverText.actions}</th>
               </tr>
             </thead>
             <tbody>
@@ -204,7 +206,7 @@ function HarnessRows(props: {
           <select
             value={h.mode}
             disabled={busy !== null}
-            aria-label={`${h.harness} 模式`}
+            aria-label={takeoverText.mode2(h.harness)}
             onChange={(e) =>
               void act(`${h.harness}-mode`, () =>
                 ct5Request(fetchImpl, "/api/v1/memory/takeover/settings", {
@@ -214,30 +216,30 @@ function HarnessRows(props: {
               )
             }
           >
-            <option value="strict">严格</option>
-            <option value="compat">兼容</option>
+            <option value="strict">{takeoverText.strict}</option>
+            <option value="compat">{takeoverText.compatibility}</option>
           </select>
         </td>
         <td>
-          {h.harness_version ?? "版本未知"}
+          {h.harness_version ?? takeoverText.versionUnknown}
           {h.verified_at !== null
             ? ` · canary ${h.verified_at.slice(0, 10)}`
             : h.stale_verification
-              ? " · 升级过，旧 canary 已失效"
-              : " · 没跑过 canary"}
+              ? takeoverText.upgradedTheOldCanaryNo
+              : takeoverText.noCanaryRunYet}
         </td>
         <td>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button type="button" disabled={busy !== null} onClick={() => void verify("zero_cost")}>
-              零成本核验
+              {takeoverText.zeroCostCheck}
             </button>
             <button
               type="button"
               disabled={busy !== null}
-              title="真跑两个模型回合，会花少量真额度"
+              title={takeoverText.runsTwoRealModelTurns}
               onClick={() => void verify("model_canary")}
             >
-              {busy === `${h.harness}-model_canary` ? "canary 运行中…" : "模型 canary"}
+              {busy === `${h.harness}-model_canary` ? takeoverText.canaryRunning : takeoverText.modelCanary}
             </button>
           </div>
         </td>
@@ -247,20 +249,20 @@ function HarnessRows(props: {
           <td colSpan={5}>
             <p style={{ margin: "4px 0 8px" }}>{h.summary}</p>
             <p className="ct5-policy-note" style={{ margin: "0 0 4px" }}>
-              注入：{h.injection} · 隔离：{h.isolation} · 工具桥：{h.tool_channel}
-              {h.disabled_switches.length > 0 && <> · 关闭开关：{h.disabled_switches.join("；")}</>}
+              {takeoverText.injection}{h.injection}{takeoverText.isolation}{h.isolation}{takeoverText.toolBridge}{h.tool_channel}
+              {h.disabled_switches.length > 0 && <>{takeoverText.offSwitches}{h.disabled_switches.join(commonText.semi)}</>}
             </p>
             <ul style={{ margin: "6px 0", paddingLeft: 18 }}>
               {h.checks.map((c) => (
                 <li key={c.id} style={{ marginBottom: 4 }}>
                   <span className={`ct5-badge ct5-badge-${CHECK_TONE[c.status]}`}>{CHECK_LABEL[c.status]}</span>{" "}
                   <strong>{c.label}</strong>
-                  {c.required_for_full ? "" : "（不挡完整接管，但挂着）"} — {c.detail}
+                  {c.required_for_full ? "" : takeoverText.doesnTBlockFullTakeover} — {c.detail}
                 </li>
               ))}
             </ul>
             {h.next_steps.length > 0 && (
-              <p className="ct5-policy-note">下一步：{h.next_steps.join("；")}</p>
+              <p className="ct5-policy-note">{takeoverText.nextStep}{h.next_steps.join(commonText.semi)}</p>
             )}
           </td>
         </tr>

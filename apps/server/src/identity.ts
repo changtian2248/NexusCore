@@ -20,6 +20,7 @@ import { ERROR_CODES } from "@nexuscore/contracts";
 import type { Store } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { TurnCredential } from "./tool-bridge/types.js";
+import { loc } from "@nexuscore/contracts";
 
 /**
  * 请求身份。tool 只能碰工具端点，session（nxs_）在 HTTP 面什么都碰不了——
@@ -69,7 +70,7 @@ export class IdentityService {
     expiresAt: string | null;
   } {
     if (this.store.getSession(sessionId) === undefined) {
-      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在", "检查会话 id");
+      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc("会话不存在", "Session doesn't exist"), loc("检查会话 id", "Check the session id"));
     }
     const ts = this.now();
     this.store.revokeIdentityCredentials("session", sessionId, ts);

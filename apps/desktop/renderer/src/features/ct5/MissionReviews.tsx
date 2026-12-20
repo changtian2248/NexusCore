@@ -8,6 +8,7 @@ import {
 } from "./logic.js";
 import { missionText as t, ui } from "./strings.js";
 import { Loading, Retry, useCardData } from "./WorkspaceUI.js";
+import { commonText } from "../../i18n/common.js";
 
 interface PanelProps {
   missionId: string;
@@ -65,14 +66,14 @@ function DecisionCard({ decision, disabled, respond }: {
               <span>
                 <strong>{option.label}</strong>{" "}
                 {option.id === decision.recommended_option_id && <span className="ct5-tag ct5-tag-accent">{t.recommended}</span>}
-                {option.description && <span className="ct5-muted">：{option.description}</span>}
-                {option.estimated_impact !== null && <span className="ct5-muted">（{t.impact}{option.estimated_impact}）</span>}
+                {option.description && <span className="ct5-muted">{commonText.colon}{option.description}</span>}
+                {option.estimated_impact !== null && <span className="ct5-muted">{commonText.openParen}{t.impact}{option.estimated_impact}{commonText.closeParen}</span>}
               </span>
             </label>
           ))}
         </div>
       )}
-      {decision.risks.length > 0 && <p className="ct5-warn-text">{t.risks}{decision.risks.join("；")}</p>}
+      {decision.risks.length > 0 && <p className="ct5-warn-text">{t.risks}{decision.risks.join(commonText.semi)}</p>}
       {pending ? (
         <div className="ct5-decision-actions">
           <input className="text-input ct5-grow" aria-label={t.conditions} placeholder={t.conditions} value={conditions}
@@ -83,7 +84,7 @@ function DecisionCard({ decision, disabled, respond }: {
             <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} onClick={() => submit("defer")}>{ui.defer}</button>
           </div>
         </div>
-      ) : <p className="ct5-muted">{t.resolved}（{decisionStatusLabel(decision.status)}{decision.resolved_at ? ` · ${formatTime(decision.resolved_at)}` : ""}）</p>}
+      ) : <p className="ct5-muted">{t.resolved}{commonText.openParen}{decisionStatusLabel(decision.status)}{decision.resolved_at ? ` · ${formatTime(decision.resolved_at)}` : ""}{commonText.closeParen}</p>}
     </li>
   );
 }

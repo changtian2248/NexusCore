@@ -46,6 +46,7 @@ import type {
 } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { MissionService } from "./service.js";
+import { loc } from "@nexuscore/contracts";
 
 export const SOFT_RATIO = 0.8;
 export { periodWindow };
@@ -232,8 +233,8 @@ export class MissionBudgetService {
     if (mission.status === "archived") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        "使命已归档，不能修改预算配置",
-        "归档使命不再接受预算变更",
+        loc("使命已归档，不能修改预算配置", "The mission is archived, so its budget configuration can't change"),
+        loc("归档使命不再接受预算变更", "An archived mission no longer accepts budget changes"),
       );
     }
     const ts = this.now();
@@ -284,8 +285,8 @@ export class MissionBudgetService {
     if (mission.status === "archived") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        "使命已归档，不能申请预算增额",
-        "归档使命不再接受新的增额申请",
+        loc("使命已归档，不能申请预算增额", "The mission is archived, so it can't request a budget top-up"),
+        loc("归档使命不再接受新的增额申请", "An archived mission no longer accepts new top-up requests"),
       );
     }
     const create = this.createDecision;
@@ -451,7 +452,7 @@ export class MissionBudgetService {
   reserve(missionId: string, input: ReserveInput): ReserveResult {
     this.service.requireMissionRow(missionId);
     if (!Number.isFinite(input.tokens) || input.tokens < 0) {
-      throw new HttpError(ERROR_CODES.BUDGET_INVALID, "tokens 非法", "tokens 必须是非负有限数");
+      throw new HttpError(ERROR_CODES.BUDGET_INVALID, loc("tokens 非法", "Invalid tokens"), loc("tokens 必须是非负有限数", "tokens must be a non-negative finite number"));
     }
     const result = this.gate.admit(input.sessionId ?? null, {
       entry: input.entry ?? "mission_planning",
@@ -482,7 +483,7 @@ export class MissionBudgetService {
     const row = this.requireReservable(missionId, entryId, true);
     if (row.status === "settled" && input?.tokens != null && Math.trunc(input.tokens) !== row.settled_amount) {
       // 同值重放是幂等（runtime 和执行器都会来结算），冲突值是账对不上，拒绝。
-      throw new HttpError(ERROR_CODES.BUDGET_INVALID, "预留记录已按别的金额结算", "查账本收据，别用第二次结算改账");
+      throw new HttpError(ERROR_CODES.BUDGET_INVALID, loc("预留记录已按别的金额结算", "That reservation was already settled for a different amount"), loc("查账本收据，别用第二次结算改账", "Check the ledger receipt; a second settlement doesn't rewrite the books"));
     }
     if (row.status === "reserved") {
       if (getReceipt(this.store, entryId) !== undefined) {
@@ -579,8 +580,8 @@ export class MissionBudgetService {
     ) {
       throw new HttpError(
         ERROR_CODES.BUDGET_INVALID,
-        "预留记录无效或已处理",
-        "只有本使命处于 reserved 状态的预留记录可以结算或释放",
+        loc("预留记录无效或已处理", "That reservation is invalid or already handled"),
+        loc("只有本使命处于 reserved 状态的预留记录可以结算或释放", "Only this mission's reservations in reserved status can settle or release"),
       );
     }
     return row;

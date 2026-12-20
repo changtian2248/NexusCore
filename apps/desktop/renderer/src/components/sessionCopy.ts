@@ -1,6 +1,7 @@
 import type { CreateSessionBody, HarnessDescriptor, SessionView } from "@nexuscore/contracts";
+import { localized } from "../i18n/locale.js";
 
-export const sessionCopy = {
+export const sessionCopy = localized("session.copy", {
   settings: "会话设置",
   more: "更多设置",
   defaultModel: "默认模型",
@@ -12,7 +13,19 @@ export const sessionCopy = {
   sending: "发送中…",
   enter: "Enter",
   newlineKey: "Shift + Enter",
-} as const;
+} as const, {
+  settings: "Session settings",
+  more: "More settings",
+  defaultModel: "default model",
+  current: "Current value",
+  modelRequired: "Enter a model ID, or switch back to the executor's default model.",
+  titleBlank: "The title can't be all spaces. Leave it empty if you don't need one.",
+  titleLimit: "Titles can be at most 120 characters.",
+  titleCount: "{count} / 120",
+  sending: "Sending…",
+  enter: "Enter",
+  newlineKey: "Shift + Enter",
+});
 
 export function validateSessionTitle(title: string): string | null {
   if (title.length > 120) return sessionCopy.titleLimit;

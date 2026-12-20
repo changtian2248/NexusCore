@@ -1,3 +1,4 @@
+import { inline } from "../i18n/inline.js";
 import {
   useEffect,
   useId,
@@ -20,7 +21,7 @@ import type {
 import { a5Api } from "../features/m5/a5Api.js";
 import { permissionNote } from "../features/m5/a5Logic.js";
 import { ModelPicker } from "../features/m5/a5Ui.js";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
 import { toApiError, type ApiError } from "../lib/api.js";
 import { resolveCapabilities } from "../lib/capabilities.js";
 import { isPermissionPreset } from "@nexuscore/contracts";
@@ -38,6 +39,7 @@ import {
 } from "../lib/honestState.js";
 import { AlertCircleIcon, ChevronDownIcon, XIcon } from "./Icons.js";
 import { sessionCopy, validateSessionTitle } from "./sessionCopy.js";
+import { commonText } from "../i18n/common.js";
 
 const MODEL_DEFAULT = "__default__";
 const MODEL_CUSTOM = "__custom__";
@@ -340,17 +342,17 @@ export function NewSessionPanel({
         <div className="modal-head">
           <div>
             <h2 className="modal-title" id={titleId}>
-              {zhCN.newSession.title}
+              {copy.newSession.title}
             </h2>
-            <p className="modal-subtitle">{zhCN.newSession.subtitle}</p>
+            <p className="modal-subtitle">{copy.newSession.subtitle}</p>
           </div>
           <button
             type="button"
             className="icon-btn"
             onClick={onClose}
             disabled={submitting}
-            aria-label={zhCN.newSession.close}
-            title={zhCN.newSession.close}
+            aria-label={copy.newSession.close}
+            title={copy.newSession.close}
           >
             <XIcon size={16} />
           </button>
@@ -359,41 +361,41 @@ export function NewSessionPanel({
         <form className="modal-form" onSubmit={(event) => void handleSubmit(event)}>
           {instances.length > 0 && (
             <section className="form-section">
-              <h3 className="field-label">执行器实例</h3>
+              <h3 className="field-label">{inline.session.instance}</h3>
               <select className="select" value={instanceId} disabled={submitting} data-testid="new-session-instance"
                 onChange={(event) => setInstanceId(event.target.value)}>
-                <option value="">不用实例（直接选执行器，供应商和凭据不跟着走）</option>
+                <option value="">{inline.session.noInstance}</option>
                 {instances.map((item) => {
                   const provider = providers.find((x) => x.id === item.provider_id);
                   return (
                     <option key={item.id} value={item.id}>
-                      {item.name} · {item.harness}{item.slot ? ` · 槽位 ${item.slot}` : ""} · {provider?.official ? "官方订阅" : provider?.name ?? "供应商不见了"}
+                      {item.name} · {item.harness}{item.slot ? inline.session.slotSuffix(item.slot) : ""} · {provider?.official ? inline.session.officialSubscription : provider?.name ?? inline.session.providerMissing}
                     </option>
                   );
                 })}
               </select>
               <p className="form-note">
                 {instance === null
-                  ? "选实例的话，供应商、Key、模型目录和槽位能力都跟着实例走，设置里改的下一轮就生效。"
-                  : `模型、effort 和权限按这个实例的真实能力给${instance.slot ? `（槽位 ${instance.slot}）` : ""}。服务端建会话时还会再验一遍，选错当场报错。`}
+                  ? inline.session.instanceHint
+                  : inline.session.instanceCaps(instance.slot ?? null)}
               </p>
             </section>
           )}
           {instance === null && (
           <section className="form-section">
-            <h3 className="field-label">{zhCN.newSession.harnessSection}</h3>
+            <h3 className="field-label">{copy.newSession.harnessSection}</h3>
             {harnesses.length === 0 ? (
               <p className="form-note">
                 {harnessesLoading
-                  ? zhCN.newSession.harnessesLoading
-                  : zhCN.newSession.noReadyHarness}
+                  ? copy.newSession.harnessesLoading
+                  : copy.newSession.noReadyHarness}
               </p>
             ) : (
               <>
                 <div
                   className="harness-options"
                   role="radiogroup"
-                  aria-label={zhCN.newSession.harnessSection}
+                  aria-label={copy.newSession.harnessSection}
                 >
                   {listed.map((harness) => {
                     const ready = isRunnable(harness);
@@ -426,7 +428,7 @@ export function NewSessionPanel({
                             </span>
                             {honest.recommended && (
                               <span className="harness-option-state state-ready">
-                                {zhCN.harnessDetail.recommendedBadge}
+                                {copy.harnessDetail.recommendedBadge}
                               </span>
                             )}
                           </span>
@@ -439,7 +441,7 @@ export function NewSessionPanel({
                             </span>
                           ) : (
                             <span className="harness-option-reason">
-                              {fmt(zhCN.newSession.harnessReason, {
+                              {fmt(copy.newSession.harnessReason, {
                                 reason:
                                   harness.unavailable_reason ??
                                   availabilityLabel(harness.availability),
@@ -451,7 +453,7 @@ export function NewSessionPanel({
                     );
                   })}
                 </div>
-                {!anyRunnableReal && <p className="form-note">{zhCN.harnessState.noRunnableReal}</p>}
+                {!anyRunnableReal && <p className="form-note">{copy.harnessState.noRunnableReal}</p>}
                 {harnesses.some(isSimulated) && (
                   <label className="form-note">
                     <input
@@ -460,7 +462,7 @@ export function NewSessionPanel({
                       onChange={(event) => setShowSimulated(event.target.checked)}
                       data-testid="new-session-show-simulated"
                     />{" "}
-                    {zhCN.harnessState.showSimulated}
+                    {copy.harnessState.showSimulated}
                   </label>
                 )}
               </>
@@ -470,7 +472,7 @@ export function NewSessionPanel({
 
           <div className="form-grid">
             <label className="field field-full title-field">
-              <span className="field-label">{zhCN.newSession.titleLabel}</span>
+              <span className="field-label">{copy.newSession.titleLabel}</span>
               <input
                 ref={titleInputRef}
                 className="text-input"
@@ -479,7 +481,7 @@ export function NewSessionPanel({
                   setTitle(event.target.value);
                   setTitleError(null);
                 }}
-                placeholder={zhCN.newSession.titlePlaceholder}
+                placeholder={copy.newSession.titlePlaceholder}
                 maxLength={120}
                 autoComplete="off"
                 disabled={submitting}
@@ -492,37 +494,37 @@ export function NewSessionPanel({
             </label>
 
             {instance !== null ? (
-              <ModelPicker catalog={instanceCatalog} value={instanceModel} label="模型"
-                noneLabel={`实例默认${instance.defaults.model ? `（${instance.defaults.model}）` : ""}`}
+              <ModelPicker catalog={instanceCatalog} value={instanceModel} label={inline.session.model}
+                noneLabel={inline.session.instanceDefault(instance.defaults.model ?? null)}
                 testId="new-session-instance-model" disabled={submitting}
                 onChange={setInstanceModel} />
             ) : (
               <>
             <SelectField
-              label={zhCN.newSession.modelLabel}
+              label={copy.newSession.modelLabel}
               value={modelChoice}
               onChange={setModelChoice}
               disabled={submitting || selectedHarness === undefined || !caps.modelsSupported}
               hint={modelHint}
               testId="new-session-model"
             >
-              <option value={MODEL_DEFAULT}>{zhCN.newSession.modelDefault}</option>
+              <option value={MODEL_DEFAULT}>{copy.newSession.modelDefault}</option>
               {models.map((model) => (
                 <option key={model.id} value={model.id}>
-                  {model.label}（{model.id}）{model.is_default === true ? " · 默认" : ""}
+                  {model.label}{commonText.openParen}{model.id}{commonText.closeParen}{model.is_default === true ? inline.session.defaultSuffix : ""}
                 </option>
               ))}
-              <option value={MODEL_CUSTOM}>{zhCN.newSession.modelCustom}</option>
+              <option value={MODEL_CUSTOM}>{copy.newSession.modelCustom}</option>
             </SelectField>
 
             {modelChoice === MODEL_CUSTOM && caps.modelsSupported && (
               <label className="field">
-                <span className="field-label">{zhCN.newSession.modelCustom.replace("…", "")}</span>
+                <span className="field-label">{copy.newSession.modelCustom.replace("…", "")}</span>
                 <input
                   className="text-input"
                   value={customModel}
                   onChange={(event) => setCustomModel(event.target.value)}
-                  placeholder={zhCN.newSession.modelCustomPlaceholder}
+                  placeholder={copy.newSession.modelCustomPlaceholder}
                   autoComplete="off"
                   spellCheck={false}
                   disabled={submitting}
@@ -535,14 +537,14 @@ export function NewSessionPanel({
             )}
 
             <SelectField
-              label={zhCN.newSession.effortLabel}
+              label={copy.newSession.effortLabel}
               value={effort}
               onChange={setEffort}
               disabled={submitting || efforts.length === 0}
               hint={efforts.length === 0 ? (activeCaps?.notes.join(" ") || effortHint) : null}
               testId="new-session-effort"
             >
-              <option value={VALUE_NONE}>{zhCN.newSession.effortDefault}</option>
+              <option value={VALUE_NONE}>{copy.newSession.effortDefault}</option>
               {efforts.map((value) => (
                 <option key={value} value={value}>
                   {value}
@@ -551,37 +553,37 @@ export function NewSessionPanel({
             </SelectField>
 
             <SelectField
-              label={zhCN.newSession.permissionLabel}
+              label={copy.newSession.permissionLabel}
               value={permission}
               onChange={(value) => { if (confirmFullAccess(value)) setPermission(value); }}
               disabled={submitting}
               hint={permission !== VALUE_NONE
                 ? (presetNote(presetInfo, permission) ?? permissionNote(instance?.harness ?? selectedHarnessId, permission))
-                : (activeCaps?.permission_note ?? "不指定就落到推荐默认：工作区内自动、工作区外和网络要批。不是没给权限，也不是全给。")}
+                : (activeCaps?.permission_note ?? inline.session.permissionDefaultNote)}
               testId="new-session-permission"
             >
-              <option value={VALUE_NONE}>工作区内自动（默认）</option>
+              <option value={VALUE_NONE}>{inline.session.workspaceAutoDefault}</option>
               <PermissionOptions info={presetInfo} nativeModes={permissionModes} />
             </SelectField>
 
             {instance === null && caps.slotsSupported && (
               harnessCaps !== null && harnessCaps.slots.length > 0 ? (
-                <SelectField label={zhCN.newSession.slotLabel} value={slot}
+                <SelectField label={copy.newSession.slotLabel} value={slot}
                   onChange={(value) => { setSlot(value); setPermission(VALUE_NONE); }}
                   disabled={submitting} testId="new-session-slot"
-                  hint="权限选项按这个槽位的包内特征收窄。">
-                  <option value="">不选（适配器挑默认）</option>
+                  hint={inline.session.slotHint}>
+                  <option value="">{inline.session.slotAuto}</option>
                   {harnessCaps.slots.map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.usable}>
-                      {item.id}（{item.version ?? "版本未知"}）{item.usable ? item.permission_modes.length > 0 ? " · 有权限旗" : " · 没权限旗" : " · 跑不了"}
+                      {item.id}{commonText.openParen}{item.version ?? inline.session.versionUnknown}{commonText.closeParen}{item.usable ? item.permission_modes.length > 0 ? inline.session.hasPermissionFlag : inline.session.noPermissionFlag : inline.session.cannotRun}
                     </option>
                   ))}
                 </SelectField>
               ) : (
                 <label className="field">
-                  <span className="field-label">{zhCN.newSession.slotLabel}</span>
+                  <span className="field-label">{copy.newSession.slotLabel}</span>
                   <input className="text-input" value={slot} onChange={(event) => setSlot(event.target.value)}
-                    placeholder="这家没有槽位清单可核对" autoComplete="off" spellCheck={false}
+                    placeholder={inline.session.noSlotList} autoComplete="off" spellCheck={false}
                     disabled={submitting} data-testid="new-session-slot" />
                 </label>
               )
@@ -589,12 +591,12 @@ export function NewSessionPanel({
 
             {instance === null && caps.profilesSupported && (
               <label className="field">
-                <span className="field-label">{zhCN.newSession.profileLabel}</span>
+                <span className="field-label">{copy.newSession.profileLabel}</span>
                 <input
                   className="text-input"
                   value={profile}
                   onChange={(event) => setProfile(event.target.value)}
-                  placeholder={zhCN.newSession.profilePlaceholder}
+                  placeholder={copy.newSession.profilePlaceholder}
                   autoComplete="off"
                   spellCheck={false}
                   disabled={submitting}
@@ -604,12 +606,12 @@ export function NewSessionPanel({
             )}
 
             <label className="field field-full">
-              <span className="field-label">{zhCN.newSession.workspaceLabel}</span>
+              <span className="field-label">{copy.newSession.workspaceLabel}</span>
               <input
                 className="text-input"
                 value={workspace}
                 onChange={(event) => setWorkspace(event.target.value)}
-                placeholder={zhCN.newSession.workspacePlaceholder}
+                placeholder={copy.newSession.workspacePlaceholder}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={submitting}
@@ -621,7 +623,7 @@ export function NewSessionPanel({
             <div className="form-error" role="alert">
               <AlertCircleIcon size={16} />
               <div className="form-error-body">
-                <p className="form-error-title">{zhCN.newSession.errorTitle}</p>
+                <p className="form-error-title">{copy.newSession.errorTitle}</p>
                 <p className="form-error-message">{error.message}</p>
                 {error.hint !== null && error.hint.length > 0 && (
                   <p className="form-error-hint">{error.hint}</p>
@@ -638,7 +640,7 @@ export function NewSessionPanel({
               onClick={onClose}
               disabled={submitting}
             >
-              {zhCN.newSession.cancel}
+              {copy.newSession.cancel}
             </button>
             <button
               type="submit"
@@ -646,7 +648,7 @@ export function NewSessionPanel({
               disabled={!canSubmit}
               data-testid="new-session-submit"
             >
-              {submitting ? <><span className="spinner spinner-xs" aria-hidden="true" />{zhCN.newSession.submitting}</> : zhCN.newSession.submit}
+              {submitting ? <><span className="spinner spinner-xs" aria-hidden="true" />{copy.newSession.submitting}</> : copy.newSession.submit}
             </button>
           </div>
         </form>

@@ -7,7 +7,8 @@ import type {
   SessionView,
   TeamEvent,
 } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
+import { useLocale } from "../i18n/locale.js";
 import { api, toApiError } from "./api.js";
 import {
   createInitialEventState,
@@ -300,6 +301,20 @@ export function useNexus(): NexusHook {
     };
   }, [retryNonce]);
 
+  // 执行器列表带着服务端文案（不可用原因、能力矩阵、运行警告），
+  // 语言变了就静默重拉一次，不然侧边栏会一直说旧语言。
+  // 其余面板的数据等下次导航，见 docs/I18N.md。
+  const { locale } = useLocale();
+  const firstLocale = useRef(true);
+  useEffect(() => {
+    if (firstLocale.current) { firstLocale.current = false; return; }
+    let disposed = false;
+    void api.listHarnesses().then((list) => {
+      if (!disposed) { setHarnesses(list); setHarnessesError(null); }
+    }).catch(() => { /* 保留旧列表，手动刷新会报 */ });
+    return () => { disposed = true; };
+  }, [locale]);
+
   const refreshHarnesses = useCallback(async () => {
     setHarnessesLoading(true);
     setHarnessesError(null);
@@ -309,7 +324,7 @@ export function useNexus(): NexusHook {
       setHarnessesError(null);
     } catch (error) {
       setHarnessesError(toApiError(error).message);
-      reportError(error, zhCN.toasts.harnessRefreshFailed);
+      reportError(error, copy.toasts.harnessRefreshFailed);
     } finally {
       setHarnessesLoading(false);
     }
@@ -336,7 +351,7 @@ export function useNexus(): NexusHook {
         dispatch({ type: "session.upsert", session });
         return true;
       } catch (error) {
-        reportError(error, failureTitle ?? zhCN.toasts.patchFailed);
+        reportError(error, failureTitle ?? copy.toasts.patchFailed);
         return false;
       }
     },
@@ -350,7 +365,7 @@ export function useNexus(): NexusHook {
         dispatch({ type: "session.upsert", session: result.session });
         return true;
       } catch (error) {
-        reportError(error, zhCN.toasts.sendFailed);
+        reportError(error, copy.toasts.sendFailed);
         return false;
       }
     },
@@ -363,7 +378,7 @@ export function useNexus(): NexusHook {
         await api.cancelSession(id);
         return true;
       } catch (error) {
-        reportError(error, zhCN.toasts.cancelFailed);
+        reportError(error, copy.toasts.cancelFailed);
         return false;
       }
     },

@@ -22,6 +22,7 @@ import {
 } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 import { containsSensitiveContent, type MemoryService } from "./service.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 扫描上限选项（默认值：200 文件 / 1MB / 每文件 10 块）。 */
 export interface LegacyScanOptions {
@@ -263,7 +264,7 @@ export function importLegacy(
   const parsed = legacyImportBodySchema.parse(body);
   const scope = memory.store.getMemoryScope(scopeId);
   if (scope === undefined) {
-    throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+    throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
   }
 
   // ---------- 整批预检（任一失败则不写入任何项） ----------
@@ -284,8 +285,8 @@ export function importLegacy(
     if (containsSensitiveContent(upsert.title) || containsSensitiveContent(upsert.summary) || containsSensitiveContent(upsert.body_md)) {
       throw new HttpError(
         ERROR_CODES.MEMORY_SENSITIVE_CONTENT,
-        "导入内容含疑似凭据/敏感内容，已拒绝整批导入",
-        "移除敏感内容后重试",
+        loc("导入内容含疑似凭据/敏感内容，已拒绝整批导入", "The import contains suspected credentials or sensitive content, so the whole batch was refused"),
+        loc("移除敏感内容后重试", "Remove the sensitive content and try again"),
       );
     }
   }
@@ -293,7 +294,7 @@ export function importLegacy(
   for (const upsert of upsertBodies) {
     const tomb = memory.store.findTombstoneByIdempotency(scopeId, upsert.idempotency_key);
     if (tomb !== undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "导入项对应的记忆已被遗忘，不可复活", null);
+      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("导入项对应的记忆已被遗忘，不可复活", "The memory an imported item points at has been forgotten and can't come back"), null);
     }
   }
 

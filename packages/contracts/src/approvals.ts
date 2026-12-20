@@ -17,6 +17,7 @@
  *    沉默永远等于拒绝。
  */
 import { z } from "zod";
+import { loc, type LocalizedText } from "./i18n.js";
 
 /* ------------------------------------------------------------------ 预设 */
 
@@ -43,11 +44,12 @@ export function isPermissionPreset(value: string | null | undefined): value is P
 /** 原生档位里等价于「完全放行」的，显式选它们也要确认，别从后门绕。 */
 export const FULL_ACCESS_NATIVE_MODES = ["bypassPermissions", "danger-full-access", "full"] as const;
 
-export const PERMISSION_PRESET_LABELS: Record<PermissionPreset, string> = {
-  read_only: "只读",
-  workspace: "工作区内自动（默认）",
-  ask: "每个动作都问",
-  full_access: "完全放行",
+/** 预设名是声明的一部分，所以双版写在这里，调用方按当前语言解析。 */
+export const PERMISSION_PRESET_LABELS: Record<PermissionPreset, LocalizedText> = {
+  read_only: loc("只读", "Read only"),
+  workspace: loc("工作区内自动（默认）", "Automatic inside the workspace (default)"),
+  ask: loc("每个动作都问", "Ask about every action"),
+  full_access: loc("完全放行", "Full access"),
 };
 
 /** 这家逐动作审批走什么通道。none 就是只能事前定档位，明说。 */

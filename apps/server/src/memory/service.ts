@@ -86,6 +86,8 @@ import {
   type MemoryScopeRow,
   type MemoryTombstoneRow,
 } from "./store.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /** 访问者（服务端强制身份）。 */
 export type MemoryActor =
@@ -287,7 +289,10 @@ export class MemoryService {
       id: row.id,
       kind: row.kind,
       owner: row.owner,
-      name: row.name,
+      // 种子作用域的名字是文案，不是用户数据；改过名就原样给。
+      name: row.id === "scope_user_default" && row.name === "用户"
+        ? localized(loc("用户", "User"))
+        : row.name,
       access_policy: row.access_policy,
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -396,14 +401,14 @@ export class MemoryService {
       const binding = this.sessionBinder(actor.id);
       if (binding === null) {
         this.recordAccess(actor, action, scopeId, null, "denied", "unknown_session");
-        throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "会话身份不认识，记忆访问被拒绝");
+        throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("会话身份不认识，记忆访问被拒绝", "Unrecognized session identity; memory access was refused"));
       }
       if (binding.kind === "internal") {
         this.recordAccess(actor, action, scopeId, null, "denied", "internal_no_memory");
         throw new HttpError(
           ERROR_CODES.MEMORY_ACCESS_DENIED,
-          "内部会话（提取/整理/审查）没有记忆作用域",
-          "它要的上下文由服务端提供，不许自己去捞长期记忆",
+          loc("内部会话（提取/整理/审查）没有记忆作用域", "Internal sessions (extraction, consolidation, review) have no memory scope"),
+          loc("它要的上下文由服务端提供，不许自己去捞长期记忆", "The service provides the context they need; they don't get to fish through long-term memory themselves"),
         );
       }
     }
@@ -412,17 +417,17 @@ export class MemoryService {
       if (actor.kind === "session") {
         // 和「存在但没绑上」给同一句拒绝，免得 404/403 变成探针。
         this.recordAccess(actor, action, scopeId, null, "denied", "no_grant");
-        throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "无该记忆作用域的访问授权");
+        throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("无该记忆作用域的访问授权", "No access grant for that memory scope"));
       }
       this.recordAccess(actor, action, scopeId, null, "not_found", "scope_not_found");
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
     }
     if (actor.kind === "reviewer") {
       this.recordAccess(actor, action, scopeId, null, "denied", "reviewer_no_memory");
       throw new HttpError(
         ERROR_CODES.MEMORY_ACCESS_DENIED,
-        "审查员不可访问记忆",
-        "独立审查为零记忆隔离",
+        loc("审查员不可访问记忆", "Reviewers can't access memory"),
+        loc("独立审查为零记忆隔离", "Independent review runs with zero-memory isolation"),
       );
     }
     if (actor.kind === "owner") return scope;
@@ -430,14 +435,14 @@ export class MemoryService {
     if (actor.kind === "session") this.assertSessionMemoryAllowed(actor.id, need, action, scopeId);
     if (scope.access_policy === "owner_only") {
       this.recordAccess(actor, action, scopeId, null, "denied", "owner_only");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "无该记忆作用域的访问授权", "仅所有者可访问该作用域");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("无该记忆作用域的访问授权", "No access grant for that memory scope"), loc("仅所有者可访问该作用域", "Only the owner can access that scope"));
     }
     const grant = this.store.getScopeGrant(scopeId, actor.kind, actor.id);
     const allowed =
       need === "read" ? grant?.can_read : need === "write" ? grant?.can_write : grant?.can_forget;
     if (allowed !== 1) {
       this.recordAccess(actor, action, scopeId, null, "denied", "no_grant");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "无该记忆作用域的访问授权");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("无该记忆作用域的访问授权", "No access grant for that memory scope"));
     }
     return scope;
   }
@@ -463,13 +468,13 @@ export class MemoryService {
       "denied",
       `session_memory_${settings.mode}`,
     );
-    const what = need === "read" ? "读取" : need === "write" ? "写入" : "遗忘";
+    const what = localized(need === "read" ? loc("读取", "reading") : need === "write" ? loc("写入", "writing") : loc("遗忘", "forgetting"));
     throw new HttpError(
       ERROR_CODES.MEMORY_ACCESS_DENIED,
-      `本会话记忆模式（${settings.mode}）不允许${what}记忆`,
+      loc(`本会话记忆模式（${settings.mode}）不允许${what}记忆`, `This session's memory mode (${settings.mode}) doesn't allow ${what} memory`),
       settings.mode === "no_read" && need === "forget"
-        ? "不读取的会话看不见条目，不能盲删；先恢复默认模式再遗忘"
-        : "这是用户在会话记忆条里选的模式，模型改不了；需要时请用户自己切换",
+        ? loc("不读取的会话看不见条目，不能盲删；先恢复默认模式再遗忘", "A session that doesn't read can't see entries, so it can't delete blind. Restore the default mode first, then forget")
+        : loc("这是用户在会话记忆条里选的模式，模型改不了；需要时请用户自己切换", "This is the mode you picked in the session memory strip, and the model can't change it. Switch it yourself when you need to"),
       { session_memory_mode: settings.mode, need },
     );
   }
@@ -494,7 +499,7 @@ export class MemoryService {
   listScopes(actor: MemoryActor): MemoryScope[] {
     if (actor.kind === "reviewer") {
       this.recordAccess(actor, "manage", null, null, "denied", "reviewer_no_memory");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "审查员不可访问记忆", "独立审查为零记忆隔离");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("审查员不可访问记忆", "Reviewers can't access memory"), loc("独立审查为零记忆隔离", "Independent review runs with zero-memory isolation"));
     }
     if (actor.kind === "session" && this.sessionBinder !== null) {
       const binding = this.sessionBinder(actor.id);
@@ -514,7 +519,7 @@ export class MemoryService {
   createScope(actor: MemoryActor, rawBody: CreateMemoryScopeBody): MemoryScope {
     if (actor.kind !== "owner") {
       this.recordAccess(actor, "manage", null, null, "denied", "non_owner");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "仅所有者可管理记忆作用域");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("仅所有者可管理记忆作用域", "Only the owner can manage memory scopes"));
     }
     const body = createMemoryScopeBodySchema.parse(rawBody);
     const ts = this.now();
@@ -543,8 +548,8 @@ export class MemoryService {
     if (!/^[a-z0-9_:-]{1,120}$/.test(id)) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "作用域 id 不合法",
-        "仅允许小写字母、数字、下划线、冒号与连字符，长度 1-120",
+        loc("作用域 id 不合法", "Invalid scope id"),
+        loc("仅允许小写字母、数字、下划线、冒号与连字符，长度 1-120", "Only lowercase letters, digits, underscores, colons, and hyphens, 1–120 long"),
       );
     }
     const existing = this.store.getMemoryScope(id);
@@ -557,7 +562,7 @@ export class MemoryService {
           message: issue.message,
         })),
       };
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "作用域参数不合法", null, details);
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("作用域参数不合法", "Invalid scope parameters"), null, details);
     }
     const body = parsed.data;
     const ts = this.now();
@@ -582,13 +587,13 @@ export class MemoryService {
   grantScope(actor: MemoryActor, scopeId: string, rawBody: GrantMemoryScopeBody): MemoryScopeGrant {
     if (actor.kind !== "owner") {
       this.recordAccess(actor, "manage", scopeId, null, "denied", "non_owner");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "仅所有者可管理记忆授权");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("仅所有者可管理记忆授权", "Only the owner can manage memory grants"));
     }
     const body = grantMemoryScopeBodySchema.parse(rawBody);
     const scope = this.store.getMemoryScope(scopeId);
     if (scope === undefined) {
       this.recordAccess(actor, "manage", scopeId, null, "not_found", "scope_not_found");
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
     }
     const ts = this.now();
     this.store.upsertScopeGrant({
@@ -604,7 +609,7 @@ export class MemoryService {
     });
     const grant = this.store.getScopeGrant(scopeId, body.principal_kind, body.principal_id);
     if (grant === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆授权不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆授权不存在: ${scopeId}`, `Memory grant doesn't exist: ${scopeId}`));
     }
     return this.grantView(grant);
   }
@@ -616,7 +621,7 @@ export class MemoryService {
   grantScopeAuto(scopeId: string, rawBody: GrantMemoryScopeBody): void {
     const body = grantMemoryScopeBodySchema.parse(rawBody);
     if (this.store.getMemoryScope(scopeId) === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
     }
     const row = this.store.getScopeGrant(scopeId, body.principal_kind, body.principal_id);
     if (row !== undefined && (row.origin ?? "explicit") !== "auto") return;
@@ -646,15 +651,15 @@ export class MemoryService {
   ): { revoked: boolean } {
     if (actor.kind !== "owner") {
       this.recordAccess(actor, "manage", scopeId, null, "denied", "non_owner");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "仅所有者可管理记忆授权");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("仅所有者可管理记忆授权", "Only the owner can manage memory grants"));
     }
     const row = this.store.getScopeGrant(scopeId, principalKind, principalId);
     if (row === undefined) return { revoked: false };
     if ((row.origin ?? "explicit") === "auto") {
       throw new HttpError(
         ERROR_CODES.MEMORY_CONFLICT,
-        "这是服务端按归属自动绑的授权，撤销了下一轮对账还会回来",
-        "真要挡住就发一条全拒的显式授权，或者改变归属本身（移出团队/换工作区）",
+        loc("这是服务端按归属自动绑的授权，撤销了下一轮对账还会回来", "This grant was bound automatically by ownership; revoke it and the next turn's reconciliation brings it back"),
+        loc("真要挡住就发一条全拒的显式授权，或者改变归属本身（移出团队/换工作区）", "To really block it, issue an explicit grant that refuses everything, or change the ownership itself (leave the team, switch workspaces)"),
       );
     }
     this.store.deleteScopeGrant(scopeId, principalKind, principalId);
@@ -746,7 +751,7 @@ export class MemoryService {
   rebuildViews(scopeId: string): void {
     const scope = this.store.getMemoryScope(scopeId);
     if (scope === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
     }
     const scopeDir = join(this.viewsDir, scopeId);
     const topicsDir = join(scopeDir, "topics");
@@ -826,8 +831,8 @@ export class MemoryService {
       this.recordAccess(actor, "upsert", body.scope_id, null, "denied", "sensitive_content");
       throw new HttpError(
         ERROR_CODES.MEMORY_SENSITIVE_CONTENT,
-        "疑似凭据/敏感内容，已拒绝写入",
-        "移除密钥/令牌后重试",
+        loc("疑似凭据/敏感内容，已拒绝写入", "Suspected credentials or sensitive content; the write was refused"),
+        loc("移除密钥/令牌后重试", "Remove the key or token and try again"),
       );
     }
 
@@ -846,8 +851,8 @@ export class MemoryService {
         this.recordAccess(actor, "upsert", body.scope_id, null, "conflict", "tombstoned");
         throw new HttpError(
           ERROR_CODES.MEMORY_CONFLICT,
-          "该幂等键对应的记忆已被遗忘，不可复活",
-          "使用新的幂等键或新的内容",
+          loc("该幂等键对应的记忆已被遗忘，不可复活", "The memory behind that idempotency key has been forgotten and can't come back"),
+          loc("使用新的幂等键或新的内容", "Use a new idempotency key or new content"),
         );
       }
     }
@@ -902,7 +907,7 @@ export class MemoryService {
     const entry = this.store.getMemoryEntry(entryId);
     if (entry === undefined || entry.scope_id !== scopeId) {
       this.recordAccess(actor, "upsert", scopeId, entryId, "not_found", "entry_missing");
-      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, "记忆条目不存在或已遗忘");
+      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, loc("记忆条目不存在或已遗忘", "That memory entry doesn't exist or has been forgotten"));
     }
     if (body.expected_revision !== Number(entry.revision)) {
       // C8/T04：同一次更新重试（幂等键相同、且正是上次写出的那一版）
@@ -919,8 +924,8 @@ export class MemoryService {
       this.recordAccess(actor, "upsert", scopeId, entryId, "conflict", "revision_conflict");
       throw new HttpError(
         ERROR_CODES.MEMORY_CONFLICT,
-        "记忆版本冲突",
-        "条目已被别处更新；重新读取当前 revision，再决定怎么改",
+        loc("记忆版本冲突", "Memory version conflict"),
+        loc("条目已被别处更新；重新读取当前 revision，再决定怎么改", "The entry was updated elsewhere; read the current revision again, then decide how to change it"),
         { entry_id: entryId, current_revision: Number(entry.revision) },
       );
     }
@@ -940,8 +945,8 @@ export class MemoryService {
       this.recordAccess(actor, "upsert", scopeId, entryId, "denied", "sensitive_content");
       throw new HttpError(
         ERROR_CODES.MEMORY_SENSITIVE_CONTENT,
-        "疑似凭据/敏感内容，已拒绝写入",
-        "移除密钥/令牌后重试",
+        loc("疑似凭据/敏感内容，已拒绝写入", "Suspected credentials or sensitive content; the write was refused"),
+        loc("移除密钥/令牌后重试", "Remove the key or token and try again"),
       );
     }
 
@@ -949,7 +954,7 @@ export class MemoryService {
       const other = this.store.findEntryByIdempotency(scopeId, body.idempotency_key);
       if (other !== undefined && other.id !== entryId) {
         this.recordAccess(actor, "upsert", scopeId, entryId, "conflict", "idempotency_conflict");
-        throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "幂等键已被其它记忆条目占用", "使用新的幂等键");
+        throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("幂等键已被其它记忆条目占用", "That idempotency key is already taken by another memory entry"), loc("使用新的幂等键", "Use a new idempotency key"));
       }
     }
 
@@ -979,8 +984,8 @@ export class MemoryService {
       this.recordAccess(actor, "upsert", scopeId, entryId, "conflict", "revision_conflict_cas");
       throw new HttpError(
         ERROR_CODES.MEMORY_CONFLICT,
-        "记忆版本冲突",
-        "条目刚被别处更新；重新读取当前 revision，再决定怎么改",
+        loc("记忆版本冲突", "Memory version conflict"),
+        loc("条目刚被别处更新；重新读取当前 revision，再决定怎么改", "The entry was just updated elsewhere; read the current revision again, then decide how to change it"),
         { entry_id: entryId, current_revision: current === undefined ? null : Number(current.revision) },
       );
     }
@@ -997,7 +1002,7 @@ export class MemoryService {
     this.rebuildViews(scopeId);
     const latest = this.store.getMemoryEntry(entryId);
     if (latest === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, "记忆条目不存在或已遗忘");
+      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, loc("记忆条目不存在或已遗忘", "That memory entry doesn't exist or has been forgotten"));
     }
     return { entry: this.entryView(latest), created: false, revision: newRevision };
   }
@@ -1011,7 +1016,7 @@ export class MemoryService {
       this.store.findLatestTombstone(scopeId, entryId) !== undefined
     ) {
       this.recordAccess(actor, "read", scopeId, entryId, "not_found", null);
-      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, "记忆条目不存在或已遗忘");
+      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, loc("记忆条目不存在或已遗忘", "That memory entry doesn't exist or has been forgotten"));
     }
     this.recordAccess(actor, "read", scopeId, entryId, "allowed", null);
     return {
@@ -1055,7 +1060,7 @@ export class MemoryService {
     const entry = this.store.getMemoryEntry(entryId);
     if (entry === undefined || entry.scope_id !== scopeId) {
       this.recordAccess(actor, "forget", scopeId, entryId, "not_found", null);
-      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, "记忆条目不存在或已遗忘");
+      throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, loc("记忆条目不存在或已遗忘", "That memory entry doesn't exist or has been forgotten"));
     }
     const ts = this.now();
 
@@ -1117,14 +1122,14 @@ export class MemoryService {
         this.recordAccess(actor, "propose_rule", input.scope_id, id, "denied", "source_out_of_scope");
         throw new HttpError(
           ERROR_CODES.MEMORY_ENTRY_NOT_FOUND,
-          "依据条目不在这个作用域里",
-          "source_entry_ids 只能引用同一作用域的条目",
+          loc("依据条目不在这个作用域里", "The source entries aren't in this scope"),
+          loc("source_entry_ids 只能引用同一作用域的条目", "source_entry_ids can only reference entries in the same scope"),
         );
       }
     }
     if (scanSensitive([input.title, input.rationale, input.proposed_rule])) {
       this.recordAccess(actor, "propose_rule", input.scope_id, null, "denied", "sensitive_content");
-      throw new HttpError(ERROR_CODES.MEMORY_SENSITIVE_CONTENT, "疑似凭据/敏感内容，已拒绝提案");
+      throw new HttpError(ERROR_CODES.MEMORY_SENSITIVE_CONTENT, loc("疑似凭据/敏感内容，已拒绝提案", "Suspected credentials or sensitive content; the proposal was refused"));
     }
     const row: MemoryRulesProposalRow = {
       id: this.newId(),
@@ -1195,7 +1200,7 @@ export class MemoryService {
     // 检索条目，不许把整个作用域打包带走。
     if (actor.kind === "session" || actor.kind === "reviewer") {
       this.recordAccess(actor, "export", scopeId, null, "denied", "export_owner_only");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "导出记忆只能由用户本人在记忆管理里做");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("导出记忆只能由用户本人在记忆管理里做", "Only you can export memory, from memory management"));
     }
     const scope = this.authorize(actor, scopeId, "read", "export");
     const entries = this.store.listMemoryEntries(scopeId);
@@ -1215,7 +1220,7 @@ export class MemoryService {
     const body = memoryImportBodySchema.parse(rawBody);
     const target = this.store.getMemoryScope(body.target_scope_id);
     if (target === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${body.target_scope_id}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${body.target_scope_id}`, `Memory scope doesn't exist: ${body.target_scope_id}`));
     }
     this.authorize(actor, target.id, "write", "import");
     let created = 0;
@@ -1261,14 +1266,14 @@ export class MemoryService {
     const body = respondMemoryRuleProposalBodySchema.parse(rawBody);
     const row = this.store.getMemoryRuleProposal(proposalId);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, "规则提案不存在");
+      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, loc("规则提案不存在", "That rule proposal doesn't exist"));
     }
     if (actor.kind !== "owner") {
       this.recordAccess(actor, "manage", row.scope_id, proposalId, "denied", "owner_only");
-      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "仅所有者可处置规则提案");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, loc("仅所有者可处置规则提案", "Only the owner can settle rule proposals"));
     }
     if (row.status !== "pending_approval") {
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "规则提案已处置", "仅 pending_approval 的提案可审批");
+      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("规则提案已处置", "The rule proposal has already been settled"), loc("仅 pending_approval 的提案可审批", "Only a pending_approval proposal can be reviewed"));
     }
     this.store.updateMemoryRuleProposalStatus(
       proposalId,
@@ -1405,7 +1410,7 @@ export class MemoryService {
           };
         });
       }
-      throw new HttpError(ERROR_CODES.MEMORY_TOOL_INVALID, "记忆工具参数非法", null, details);
+      throw new HttpError(ERROR_CODES.MEMORY_TOOL_INVALID, loc("记忆工具参数非法", "Invalid memory tool parameters"), null, details);
     }
   }
 
@@ -1516,7 +1521,7 @@ export class MemoryService {
         return this.proposeRule(actor, input);
       }
       default:
-        throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
+        throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, loc(`未知记忆工具: ${tool}`, `Unknown memory tool: ${tool}`));
     }
   }
 

@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ADAPTER_PROTOCOL_VERSION, API_VERSION, type WsServerMessage } from "@nexuscore/contracts";
+import { ADAPTER_PROTOCOL_VERSION, API_VERSION, loc, type WsServerMessage } from "@nexuscore/contracts";
+import { localeFromHeader, localized, runWithLocale } from "./locale.js";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ServerConfig } from "./config.js";
@@ -90,6 +91,12 @@ export async function startServer(
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
 
+  // 语言上下文必须是最外层钩子：done 之后的所有钩子、路由和服务都在里面跑，
+  // 深处的文案声明和 HttpError 才问得到这次请求要哪门语言（见 locale.ts）。
+  app.addHook("onRequest", (request, _reply, done) => {
+    runWithLocale(localeFromHeader(request.headers["accept-language"]), done);
+  });
+
   app.addHook("onRequest", async (request) => {
     (request as { nxcStarted?: number }).nxcStarted = Date.now();
   });
@@ -113,8 +120,8 @@ export async function startServer(
       void reply.status(400).send({
         error: {
           code: "NXC-VALIDATION-INVALID_REQUEST",
-          message: "请求体不是合法 JSON",
-          hint: "检查 Content-Type 与 JSON 语法",
+          message: localized(loc("请求体不是合法 JSON", "The request body isn't valid JSON")),
+          hint: localized(loc("检查 Content-Type 与 JSON 语法", "Check the Content-Type and the JSON syntax")),
           details: {},
         },
       });
@@ -123,7 +130,7 @@ export async function startServer(
     void reply.status(500).send({
       error: {
         code: "NXC-INTERNAL-ERROR",
-        message: "服务器内部错误",
+        message: localized(loc("服务器内部错误", "Internal server error")),
         hint: null,
         details: {},
       },
@@ -134,8 +141,11 @@ export async function startServer(
     void reply.status(404).send({
       error: {
         code: "NXC-NOT_FOUND-ROUTE",
-        message: `没有这个接口：${request.method} ${request.url.split("?")[0]}`,
-        hint: "接口都在 /api/v1 下",
+        message: localized(loc(
+          `没有这个接口：${request.method} ${request.url.split("?")[0]}`,
+          `No such endpoint: ${request.method} ${request.url.split("?")[0]}`,
+        )),
+        hint: localized(loc("接口都在 /api/v1 下", "Every endpoint lives under /api/v1")),
         details: {},
       },
     });

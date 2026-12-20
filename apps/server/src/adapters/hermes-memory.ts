@@ -20,6 +20,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CODES, NxcError } from "@nexuscore/contracts";
 import { atomicWriteText, backupBeforeWrite, type RestoreAction } from "../memory/harness-control.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 export const HERMES_MEMORY_KEYS = {
   memory_enabled: "false",
@@ -68,8 +70,8 @@ export function overlayHermesMemoryConfig(text: string): string {
       else if (/^memory:\s*\S/.test(line)) {
         throw new NxcError(
           ERROR_CODES.CONFIG_INVALID,
-          "Hermes config.yaml 的 memory 段是流式写法（memory: {...}），受管叠加不敢猜它的结构",
-          "把 memory 段改成普通缩进块，或者自己把 memory_enabled/user_profile_enabled 设成 false",
+          localized(loc("Hermes config.yaml 的 memory 段是流式写法（memory: {...}），受管叠加不敢猜它的结构", "The memory section of Hermes config.yaml uses flow style (memory: {...}), and the managed overlay won't guess at its structure")),
+          localized(loc("把 memory 段改成普通缩进块，或者自己把 memory_enabled/user_profile_enabled 设成 false", "Turn the memory section into a normal indented block, or set memory_enabled/user_profile_enabled to false yourself")),
         );
       }
     } else if (/^\S/.test(line) && line.trim() !== "") {

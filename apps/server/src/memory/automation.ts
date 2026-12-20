@@ -37,6 +37,7 @@ import type {
   MemoryJobRow,
   MemoryStore,
 } from "./store.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 自动化服务构造选项（CT4_SPEC §5.2）。 */
 export interface MemoryAutomationServiceOptions {
@@ -611,7 +612,7 @@ export class MemoryAutomationService {
   /** 用户手动触发 AutoDream：scope 必须存在；已有 active dream job 时返回既有 run。 */
   requestDream(scopeId: string, input?: { reason?: string | undefined }): MemoryDreamRun {
     if (this.memoryStore.getMemoryScope(scopeId) === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
     }
     const active = this.memoryStore.findActiveDreamJob(scopeId);
     if (active !== undefined) {
@@ -1251,10 +1252,10 @@ export class MemoryAutomationService {
   cancelDream(dreamId: string): MemoryDreamRun {
     const run = this.memoryStore.getMemoryDreamRun(dreamId);
     if (run === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, `AutoDream 运行不存在: ${dreamId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, loc(`AutoDream 运行不存在: ${dreamId}`, `AutoDream run doesn't exist: ${dreamId}`));
     }
     if (run.status !== "pending" && run.status !== "running") {
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "AutoDream 运行已结束，不能取消");
+      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("AutoDream 运行已结束，不能取消", "The AutoDream run has already ended and can't be canceled"));
     }
     const ts = this.now();
     this.memoryStore.updateMemoryDreamRun(run.id, { status: "cancelled", ended_at: ts });
@@ -1279,15 +1280,15 @@ export class MemoryAutomationService {
   rollbackDream(dreamId: string): MemoryDreamRun {
     const run = this.memoryStore.getMemoryDreamRun(dreamId);
     if (run === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, `AutoDream 运行不存在: ${dreamId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, loc(`AutoDream 运行不存在: ${dreamId}`, `AutoDream run doesn't exist: ${dreamId}`));
     }
     if (run.status !== "completed" || run.rolled_back_at !== null) {
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "仅已完成且未回滚的 AutoDream 运行可回滚");
+      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("仅已完成且未回滚的 AutoDream 运行可回滚", "Only a completed, not-yet-rolled-back AutoDream run can roll back"));
     }
     const snapshot = parseJsonRecord(run.snapshot_json);
     const rawChanges = snapshot?.["changes"];
     if (!Array.isArray(rawChanges)) {
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "AutoDream 运行缺少可回滚快照");
+      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("AutoDream 运行缺少可回滚快照", "The AutoDream run is missing a snapshot to roll back to"));
     }
     const changes: DreamSnapshotChange[] = [];
     for (const raw of rawChanges) {
@@ -1423,7 +1424,7 @@ export class MemoryAutomationService {
 
   listDreams(scopeId: string, limit = 20): MemoryDreamRun[] {
     if (this.memoryStore.getMemoryScope(scopeId) === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
     }
     return this.memoryStore.listMemoryDreamRuns(scopeId, limit).map((row) => this.dreamRunView(row));
   }
@@ -1431,7 +1432,7 @@ export class MemoryAutomationService {
   getDream(dreamId: string): MemoryDreamRun {
     const run = this.memoryStore.getMemoryDreamRun(dreamId);
     if (run === undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, `AutoDream 运行不存在: ${dreamId}`);
+      throw new HttpError(ERROR_CODES.MEMORY_NOT_FOUND, loc(`AutoDream 运行不存在: ${dreamId}`, `AutoDream run doesn't exist: ${dreamId}`));
     }
     return this.dreamRunView(run);
   }

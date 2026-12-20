@@ -3,6 +3,9 @@ import { UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, type UiPackActive } f
 import { HostBridge, describeError, isManagerHotkey, resolveIframeSrc, type HostBridgeStatus } from "./bridge.js";
 import { createHostEventSource, type HostEventSource } from "./events.js";
 import { UiPackCenter } from "../features/packs/UiPackCenter.js";
+import { getLocale } from "../i18n/locale.js";
+import { hostText } from "./HostApp.strings.js";
+import { fetchWithLocale } from "../i18n/locale.js";
 
 type BridgeStatusView = HostBridgeStatus | "builtin";
 type BridgeManifest = { boot?: { timeout_ms?: number }; start_path?: string | null } | null;
@@ -53,10 +56,10 @@ export function HostApp() {
     if (!same) { clearLoadTimer(); setRecovery(false); setLoading(true); setBridgeStatus(next.builtin ? "builtin" : "idle"); }
   }, [clearLoadTimer]);
   const loadActive = useCallback(async () => {
-    const response = await fetch("/api/v1/ui-packs/active", { cache: "no-store" });
+    const response = await fetchWithLocale("/api/v1/ui-packs/active", { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const parsed = uiPackActiveResponseSchema.safeParse(await response.json() as unknown);
-    if (!parsed.success) throw new Error("活动 UI 包响应格式不合法");
+    if (!parsed.success) throw new Error(hostText.theActiveUiPackResponse);
     return parsed.data.active;
   }, []);
   const runFetchActive = useCallback(async (mode: "boot" | "poll" | "action") => {
@@ -142,7 +145,7 @@ export function HostApp() {
     const storagePrefix = `nexuscore.uipack.${active.id}.`;
     const bridge = new HostBridge({
       pack: { id: active.id, name: active.name, version: active.version, capabilities: active.capabilities, entry_url: active.entry_url, generation: active.generation, manifest: toBridgeManifest(active), builtin: false },
-      host: { version: UI_PACK_HOST_VERSION, locale: navigator.language || "zh-CN", theme: readTheme(), themeTokens: null },
+      host: { version: UI_PACK_HOST_VERSION, locale: getLocale(), theme: readTheme(), themeTokens: null },
       isBuiltin: false,
       deps: {
         postToPack: (message) => iframe.contentWindow?.postMessage(message, "*"),
@@ -157,13 +160,13 @@ export function HostApp() {
           if (headers) for (const [key, value] of Object.entries(headers)) if (!["authorization", "cookie"].includes(key.toLowerCase())) requestHeaders[key] = value;
           const init: RequestInit = { method, headers: requestHeaders };
           if (body !== undefined) init.body = JSON.stringify(body);
-          const response = await fetch(path, init); const text = await response.text();
+          const response = await fetchWithLocale(path, init); const text = await response.text();
           let parsed: unknown = null; if (text) { try { parsed = JSON.parse(text) as unknown; } catch { parsed = text; } }
           return { status: response.status, body: parsed };
         },
         storage: {
           get: (key) => { const raw = localStorage.getItem(storagePrefix + key); if (raw === null) return undefined; try { return JSON.parse(raw) as unknown; } catch { return raw; } },
-          set: (key, value) => { const serialized = JSON.stringify(value); if (serialized === undefined) throw new Error("存储值无法 JSON 序列化"); localStorage.setItem(storagePrefix + key, serialized); },
+          set: (key, value) => { const serialized = JSON.stringify(value); if (serialized === undefined) throw new Error(hostText.theStoredValueCanT); localStorage.setItem(storagePrefix + key, serialized); },
           remove: (key) => localStorage.removeItem(storagePrefix + key),
           clear: () => { const keys: string[] = []; for (let i = 0; i < localStorage.length; i += 1) { const key = localStorage.key(i); if (key?.startsWith(storagePrefix)) keys.push(key); } keys.forEach((key) => localStorage.removeItem(key)); },
         },
@@ -184,16 +187,16 @@ export function HostApp() {
     });
     bridge.start();
     let eventSource: HostEventSource | null = null;
-    try { eventSource = createHostEventSource({ onEvent: (channel, event) => bridge.sendEvent(channel, event) }); } catch (error) { console.warn("[ui-pack host] 事件源启动失败", error); }
+    try { eventSource = createHostEventSource({ onEvent: (channel, event) => bridge.sendEvent(channel, event) }); } catch (error) { console.warn(hostText.uiPackHostEventSource, error); }
     return () => { cancelled = true; eventSource?.close(); bridge.dispose(); };
   }, [active, localReloadNonce, openManager, reloadActiveLocal]);
 
   const frameKey = active ? `${active.id}:${active.generation}:${localReloadNonce}` : "";
   return <div className="host-root" data-bridge-status={bridgeStatus}>
     {active && <iframe key={frameKey} ref={iframeRef} className="host-frame" title={active.name} src={resolveIframeSrc(active)} sandbox={active.builtin ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!active.builtin) setRecovery(true); }} />}
-    {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><span className="host-spinner" aria-hidden="true" /><p className="host-overlay-text">正在加载界面…</p>{active && <p className="host-overlay-pack">{active.name}</p>}</div>}
-    {fatalError && <div className="host-overlay host-fatal" role="alert"><h1 className="host-fatal-title">无法连接 NexusCore 服务</h1><p className="host-fatal-detail">{fatalError}</p><p className="host-fatal-hint">请确认本地服务已启动；界面会自动重试，也可以打开 UI 包管理器恢复。</p><div className="host-fatal-actions"><button type="button" className="host-btn host-btn-primary" onClick={() => { void runFetchActive("boot"); }}>重试</button><button type="button" className="host-btn" onClick={openManager}>打开 UI 管理器</button></div></div>}
-    {recovery && fatalError === null && active && !active.builtin && <div className="host-bar" role="alert"><span className="host-bar-text">当前界面包未响应握手（可能未接入 NexusUI SDK 或已损坏）</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>打开 UI 管理器</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetch("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>恢复默认界面</button></div></div>}
-    {managerOpen && <div className="host-manager" role="dialog" aria-modal="true" aria-label="界面管理器" onKeyDown={handleManagerKeyDown}><div className="host-manager-panel"><button className="host-manager-close" type="button" onClick={closeManager} aria-label="关闭管理器">关闭</button><UiPackCenter /></div></div>}
+    {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><span className="host-spinner" aria-hidden="true" /><p className="host-overlay-text">{hostText.loadingTheInterface}</p>{active && <p className="host-overlay-pack">{active.name}</p>}</div>}
+    {fatalError && <div className="host-overlay host-fatal" role="alert"><h1 className="host-fatal-title">{hostText.canTReachTheNexusCore}</h1><p className="host-fatal-detail">{fatalError}</p><p className="host-fatal-hint">{hostText.makeSureTheLocalService}</p><div className="host-fatal-actions"><button type="button" className="host-btn host-btn-primary" onClick={() => { void runFetchActive("boot"); }}>{hostText.retry}</button><button type="button" className="host-btn" onClick={openManager}>{hostText.openTheUiManager}</button></div></div>}
+    {recovery && fatalError === null && active && !active.builtin && <div className="host-bar" role="alert"><span className="host-bar-text">{hostText.theCurrentInterfacePackDidn}</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>{hostText.openTheUiManager}</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetchWithLocale("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>{hostText.restoreTheDefaultInterface}</button></div></div>}
+    {managerOpen && <div className="host-manager" role="dialog" aria-modal="true" aria-label={hostText.interfaceManager} onKeyDown={handleManagerKeyDown}><div className="host-manager-panel"><button className="host-manager-close" type="button" onClick={closeManager} aria-label={hostText.closeTheManager}>{hostText.close}</button><UiPackCenter /></div></div>}
   </div>;
 }

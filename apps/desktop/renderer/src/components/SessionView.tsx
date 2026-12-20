@@ -3,7 +3,7 @@ import type {
   PatchSessionBody,
   SessionView as SessionViewData,
 } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import type { SessionEventState } from "../lib/eventStore.js";
 import { Composer } from "./Composer.js";
 import { ApprovalInbox } from "./ApprovalInbox.js";
@@ -33,7 +33,7 @@ export function SessionView({
   const running = session.status === "running";
 
   return (
-    <section className="session-view" aria-label={session.title.length > 0 ? session.title : zhCN.header.untitled}>
+    <section className="session-view" aria-label={session.title.length > 0 ? session.title : copy.header.untitled}>
       <SessionHeader
         session={session}
         harnesses={harnesses}

@@ -9,11 +9,7 @@ import type {
 } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage, type BackupPresetsView } from "../api.js";
 import {
-  BACKUP_PASSWORD_WARNING,
   BACKUP_PRESET_LABELS,
-  BACKUP_RESTORE_CONFIRM_PREFIX,
-  BACKUP_SECRETS_NOTE,
-  BACKUP_SESSIONS_NOTE,
   backupCategoryLabel,
   backupJobKindLabel,
   backupJobStatusLabel,
@@ -21,10 +17,11 @@ import {
   describeBackup,
   effectiveBackupCategories,
   formatBytes,
-  formatDateTime,
-} from "../logic.js";
+  formatDateTime, m5Notes } from "../logic.js";
 import type { BackupFormInput, M5ToastFn } from "../logic.js";
 import { ErrorLine, ErrorList, Notice, type UiNotice } from "../ui.js";
+import { backupText } from "./BackupPanel.strings.js";
+import { commonText } from "../../../i18n/common.js";
 
 export interface BackupPanelProps {
   readonly refreshNonce?: number | undefined;
@@ -54,21 +51,21 @@ function backupJobStatusTone(status: BackupJob["status"]): "ok" | "warn" | "bad"
 /** 密码强度提示（仅前端提示；真正校验以服务端 ≥8 字符为准）。 */
 function passwordStrengthHint(password: string): string {
   const length = Array.from(password).length;
-  if (length === 0) return "未设置密码";
-  if (length < 8) return `强度：弱（当前 ${length} 个字符，至少需要 8 个）`;
+  if (length === 0) return backupText.noPasswordSet;
+  if (length < 8) return backupText.strengthWeakCharactersNowAt(length);
   const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) =>
     pattern.test(password),
   ).length;
-  if (length >= 12 && classes >= 3) return `强度：强（${length} 个字符，${classes} 类字符）`;
-  if (length >= 10 || classes >= 3) return `强度：中（${length} 个字符，${classes} 类字符）`;
-  return `强度：偏弱（${length} 个字符，建议混合大小写/数字/符号）`;
+  if (length >= 12 && classes >= 3) return backupText.strengthStrongCharactersCharacterClasses(length, classes);
+  if (length >= 10 || classes >= 3) return backupText.strengthMediumCharactersCharacterClasses(length, classes);
+  return backupText.strengthOnTheWeakSide(length);
 }
 
 function activeJobText(job: BackupJob): string {
   const kind = backupJobKindLabel(job.kind);
   const status = backupJobStatusLabel(job.status);
-  const phase = job.phase !== null && job.phase.length > 0 ? ` · 阶段：${job.phase}` : "";
-  return `${kind}任务 · ${status}${phase}`;
+  const phase = job.phase !== null && job.phase.length > 0 ? backupText.phase(job.phase) : "";
+  return backupText.job(kind, status, phase);
 }
 
 /**
@@ -246,16 +243,16 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
             setPassword("");
             setPasswordConfirm("");
             if (nextActive.status === "succeeded") {
-              const suffix = nextActive.backup_id !== null ? `：${nextActive.backup_id}` : "";
-              report("success", `${backupJobKindLabel(nextActive.kind)}完成${suffix}`);
+              const suffix = nextActive.backup_id !== null ? `${commonText.colon}${nextActive.backup_id}` : "";
+              report("success", backupText.finished(backupJobKindLabel(nextActive.kind), suffix));
             } else if (nextActive.status === "failed") {
               const detail =
                 nextActive.error !== null
                   ? `${nextActive.error.code}: ${nextActive.error.message}`
-                  : "未知错误";
-              report("error", `${backupJobKindLabel(nextActive.kind)}失败：${detail}`);
+                  : backupText.unknownError;
+              report("error", backupText.failed(backupJobKindLabel(nextActive.kind), detail));
             } else {
-              report("info", `${backupJobKindLabel(nextActive.kind)}已取消`);
+              report("info", backupText.canceled(backupJobKindLabel(nextActive.kind)));
             }
           }
         }
@@ -306,9 +303,9 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
     const name = presetName.trim();
     // 「从当前自定义类别保存」：未单独勾选时回退到新建备份表单当前的自定义类别。
     const categories = presetCategories.length > 0 ? presetCategories : customCategories;
-    if (name.length === 0) errors.push("预设名称不能为空");
-    else if (name.length > 40) errors.push("预设名称不能超过 40 字");
-    if (categories.length === 0) errors.push("至少勾选 1 个内容类别（或先在下方自定义备份中勾选类别）");
+    if (name.length === 0) errors.push(backupText.thePresetNameCanT);
+    else if (name.length > 40) errors.push(backupText.thePresetNameCanTExceed40);
+    if (categories.length === 0) errors.push(backupText.selectAtLeastOneContent);
     if (errors.length > 0) {
       setPresetErrors(errors);
       return;
@@ -328,7 +325,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       );
       setPresetName("");
       setPresetCategories([]);
-      report("success", `已保存我的预设：${saved.name}`);
+      report("success", backupText.savedYourPreset(saved.name));
     } catch (cause) {
       if (!mountedRef.current) return;
       setPresetErrors([m5ErrorMessage(cause)]);
@@ -339,7 +336,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
   const handleDeletePreset = async (preset: UserBackupPreset): Promise<void> => {
     if (presetBusyId !== null) return;
-    if (!window.confirm(`确认删除我的预设「${preset.name}」？`)) return;
+    if (!window.confirm(backupText.deleteYourPreset(preset.name))) return;
     setPresetBusyId(preset.id);
     try {
       await m5Api.deleteBackupPreset(preset.id);
@@ -350,10 +347,10 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
           : { builtin: previous.builtin, user: previous.user.filter((item) => item.id !== preset.id) },
       );
       if (presetChoice === `user:${preset.id}`) setPresetChoice("standard");
-      report("success", `已删除我的预设：${preset.name}`);
+      report("success", backupText.deletedYourPreset(preset.name));
     } catch (cause) {
       if (!mountedRef.current) return;
-      report("error", `删除预设失败：${m5ErrorMessage(cause)}`);
+      report("error", backupText.deletingThePresetFailed(m5ErrorMessage(cause)));
     } finally {
       if (mountedRef.current) setPresetBusyId(null);
     }
@@ -387,7 +384,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       setJobs((previous) => [job, ...previous.filter((item) => item.id !== job.id)]);
       setActiveJob(job);
       setActiveJobId(job.id);
-      report("info", `已创建${backupJobKindLabel(job.kind)}任务，正在后台执行…`);
+      report("info", backupText.jobCreatedItSRunning(backupJobKindLabel(job.kind)));
     } catch (cause) {
       if (!mountedRef.current) return;
       setFormErrors([m5ErrorMessage(cause)]);
@@ -433,7 +430,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
   const handleConfirmRestore = async (backup: BackupSummary, target: RestoreTargetState): Promise<void> => {
     if (target.loading || target.creating || target.preview === null) return;
-    if (!window.confirm(`${BACKUP_RESTORE_CONFIRM_PREFIX}（${backup.id}）？`)) return;
+    if (!window.confirm(`${m5Notes.backupRestoreConfirm}${commonText.openParen}${backup.id}${commonText.closeParen}${commonText.question}`)) return;
     patchRestore(backup.id, { creating: true, error: null });
     try {
       const body =
@@ -446,7 +443,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       setJobs((previous) => [job, ...previous.filter((item) => item.id !== job.id)]);
       setActiveJob(job);
       setActiveJobId(job.id);
-      report("info", `已创建恢复任务（备份 ${backup.id}），正在后台执行…`);
+      report("info", backupText.restoreJobCreatedBackupIt(backup.id));
     } catch (cause) {
       if (!mountedRef.current) return;
       patchRestore(backup.id, { creating: false, error: m5ErrorMessage(cause) });
@@ -455,17 +452,17 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
   const handleDeleteBackup = async (backup: BackupSummary): Promise<void> => {
     if (deleteBusyId !== null) return;
-    if (!window.confirm(`确认删除备份 ${backup.id}？归档文件将被移除且不可恢复。`)) return;
+    if (!window.confirm(backupText.deleteBackupTheArchiveFile(backup.id))) return;
     setDeleteBusyId(backup.id);
     try {
       await m5Api.deleteBackup(backup.id);
       if (!mountedRef.current) return;
       if (restoreTarget?.backupId === backup.id) setRestoreTarget(null);
-      report("success", `已删除备份：${backup.id}`);
+      report("success", backupText.backupDeleted(backup.id));
       reload();
     } catch (cause) {
       if (!mountedRef.current) return;
-      report("error", `删除备份失败：${m5ErrorMessage(cause)}`);
+      report("error", backupText.deletingTheBackupFailed(m5ErrorMessage(cause)));
     } finally {
       if (mountedRef.current) setDeleteBusyId(null);
     }
@@ -476,7 +473,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
     if (importing) return;
     const path = importPath.trim();
     if (path.length === 0) {
-      setImportError("请输入要导入的归档文件路径");
+      setImportError(backupText.enterThePathOfThe);
       return;
     }
     setImportError(null);
@@ -485,7 +482,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       const imported = await m5Api.importBackup(path);
       if (!mountedRef.current) return;
       setImportPath("");
-      report("success", `已导入备份：${imported.id}`);
+      report("success", backupText.backupImported(imported.id));
       reload();
     } catch (cause) {
       if (!mountedRef.current) return;
@@ -498,16 +495,16 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
   const recentJobs = jobs.slice(-20).reverse();
 
   return (
-    <section className="m5-panel" aria-label="备份与恢复">
+    <section className="m5-panel" aria-label={backupText.backupRestore}>
       <div className="m5-panel-head">
         <div>
-          <h3 className="m5-panel-title">备份与恢复</h3>
+          <h3 className="m5-panel-title">{backupText.backupRestore}</h3>
           <p className="m5-hint">
-            默认不含密钥；含密钥的备份必须设置密码并整包加密。备份/恢复为后台任务，恢复前自动生成预备份。
+            {backupText.secretsArenTIncludedBy}
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload} disabled={backupsLoading}>
-          刷新
+          {backupText.refresh}
         </button>
       </div>
 
@@ -515,18 +512,18 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
       {/* ───────────── 预设卡片 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">备份预设</h4>
-        <span className="m5-muted">内置 3 个 + 我的预设</span>
+        <h4 className="m5-section-title">{backupText.backupPresets}</h4>
+        <span className="m5-muted">{backupText.n3BuiltInYourOwn}</span>
       </div>
       {presetsError !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载备份预设失败：{presetsError}</p>
+          <p>{backupText.loadingBackupPresetsFailed}{presetsError}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {backupText.retry}
           </button>
         </div>
       )}
-      {presets === null && presetsError === null && <p className="m5-muted">正在加载备份预设…</p>}
+      {presets === null && presetsError === null && <p className="m5-muted">{backupText.loadingBackupPresets}</p>}
       {presets !== null && (
         <>
           <div className="m5-card-grid">
@@ -537,7 +534,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                   <div className="m5-badge-row">
                     <span className="m5-tag m5-mono">{preset.id}</span>
                     {preset.categories.includes("secrets") && (
-                      <span className="m5-badge m5-badge-warn">含密钥 · 强制密码</span>
+                      <span className="m5-badge m5-badge-warn">{backupText.containsSecretsPasswordRequired}</span>
                     )}
                   </div>
                 </div>
@@ -555,14 +552,14 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                 <div className="m5-card-head">
                   <h5 className="m5-card-title">{preset.name}</h5>
                   <div className="m5-badge-row">
-                    <span className="m5-badge m5-badge-accent">我的预设</span>
+                    <span className="m5-badge m5-badge-accent">{backupText.yourPreset}</span>
                     <button
                       type="button"
                       className="btn btn-sm m5-btn-danger"
                       onClick={() => void handleDeletePreset(preset)}
                       disabled={presetBusyId === preset.id}
                     >
-                      {presetBusyId === preset.id ? "删除中…" : "删除"}
+                      {presetBusyId === preset.id ? backupText.deleting : backupText.delete}
                     </button>
                   </div>
                 </div>
@@ -573,33 +570,33 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                     </span>
                   ))}
                 </div>
-                <p className="m5-muted">创建：{formatDateTime(preset.created_at)}</p>
+                <p className="m5-muted">{backupText.created}{formatDateTime(preset.created_at)}</p>
               </article>
             ))}
           </div>
 
           <form className="m5-subcard" onSubmit={(event) => void handleSavePreset(event)}>
             <div className="m5-card-head">
-              <h5 className="m5-card-title">另存为我的预设（从当前自定义类别保存）</h5>
+              <h5 className="m5-card-title">{backupText.saveAsYourOwnPreset}</h5>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => setPresetCategories([...customCategories])}
                 disabled={customCategories.length === 0}
-                title={customCategories.length === 0 ? "请先在下方「自定义备份」勾选类别" : "带入下方自定义类别"}
+                title={customCategories.length === 0 ? backupText.selectCategoriesInCustomBackup : backupText.bringInTheCustomCategories}
               >
-                带入当前自定义类别
+                {backupText.bringInTheCurrentCustom}
               </button>
             </div>
             <div className="m5-form-row">
               <label className="m5-field m5-grow">
-                <span className="m5-field-label">预设名称（1..40 字）</span>
+                <span className="m5-field-label">{backupText.presetName140Characters}</span>
                 <input
                   className="m5-input"
                   type="text"
                   value={presetName}
                   maxLength={40}
-                  placeholder="例如：我的日常备份"
+                  placeholder={backupText.forExampleMyDailyBackup}
                   onChange={(event) => setPresetName(event.target.value)}
                 />
               </label>
@@ -613,7 +610,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                     onChange={() => toggleCategory(presetCategories, category, setPresetCategories)}
                   />
                   <span>
-                    {backupCategoryLabel(category)}（{category}）
+                    {backupCategoryLabel(category)}{commonText.openParen}{category}{commonText.closeParen}
                   </span>
                 </label>
               ))}
@@ -621,7 +618,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
             <ErrorList errors={presetErrors} />
             <div className="m5-form-actions">
               <button type="submit" className="btn btn-secondary btn-sm" disabled={savingPreset}>
-                {savingPreset ? "正在保存…" : "保存为我的预设"}
+                {savingPreset ? backupText.saving : backupText.saveAsMyPreset}
               </button>
             </div>
           </form>
@@ -630,13 +627,13 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
       {/* ───────────── 新建备份 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">新建备份</h4>
-        <span className="m5-muted">范围 → 预设 → 会话 → 密码</span>
+        <h4 className="m5-section-title">{backupText.newBackup}</h4>
+        <span className="m5-muted">{backupText.scopePresetSessionsPassword}</span>
       </div>
       <form className="m5-card" onSubmit={(event) => void handleCreateBackup(event)}>
         <div className="m5-form-grid">
           <div className="m5-field m5-field-full">
-            <span className="m5-field-label">备份范围</span>
+            <span className="m5-field-label">{backupText.backupScope}</span>
             <div className="m5-check-row">
               <label className="m5-check">
                 <input
@@ -645,7 +642,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                   checked={scopeMode === "all"}
                   onChange={() => setScopeMode("all")}
                 />
-                <span>全量（all）</span>
+                <span>{backupText.everythingAll}</span>
               </label>
               <label className="m5-check">
                 <input
@@ -654,7 +651,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                   checked={scopeMode === "harnesses"}
                   onChange={() => setScopeMode("harnesses")}
                 />
-                <span>指定执行器（harnesses，至少选 1 个）</span>
+                <span>{backupText.namedExecutorsHarnessesPickAt}</span>
               </label>
             </div>
             {scopeMode === "harnesses" && (
@@ -662,8 +659,8 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                 {harnessIds.length === 0 ? (
                   <p className="m5-muted">
                     {overviewError !== null
-                      ? `加载执行器列表失败：${overviewError}`
-                      : "正在加载执行器列表…"}
+                      ? backupText.loadingTheExecutorListFailed(overviewError)
+                      : backupText.loadingTheExecutorList}
                   </p>
                 ) : (
                   harnessIds.map((harnessId) => (
@@ -688,7 +685,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
           </div>
 
           <label className="m5-field">
-            <span className="m5-field-label">备份预设</span>
+            <span className="m5-field-label">{backupText.backupPresets}</span>
             <select
               className="m5-select"
               value={presetChoice}
@@ -696,23 +693,23 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
             >
               {(["settings", "standard", "full"] as const).map((id) => (
                 <option key={id} value={id}>
-                  {BACKUP_PRESET_LABELS[id]}（{id}）
+                  {BACKUP_PRESET_LABELS[id]}{commonText.openParen}{id}{commonText.closeParen}
                 </option>
               ))}
-              <option value="custom">自定义备份（custom）</option>
+              <option value="custom">{backupText.customBackupCustom}</option>
               {presets?.user.map((preset) => (
                 <option key={preset.id} value={`user:${preset.id}`}>
-                  我的预设：{preset.name}
+                  {backupText.yourPreset2}{preset.name}
                 </option>
               )) ?? null}
             </select>
           </label>
 
           <div className="m5-field">
-            <span className="m5-field-label">本次生效类别</span>
+            <span className="m5-field-label">{backupText.categoriesInEffectThisTime}</span>
             <div className="m5-tag-row">
               {effectiveCategories.length === 0 ? (
-                <span className="m5-muted">（未选择类别）</span>
+                <span className="m5-muted">{backupText.noCategoriesSelected}</span>
               ) : (
                 effectiveCategories.map((category) => (
                   <span className="m5-tag" key={category}>
@@ -725,7 +722,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
           {presetChoice === "custom" && (
             <div className="m5-field m5-field-full">
-              <span className="m5-field-label">自定义类别 custom_categories（至少选 1 个）</span>
+              <span className="m5-field-label">{backupText.customCategoriesCustomCategoriesPick}</span>
               <div className="m5-check-grid">
                 {BACKUP_CATEGORIES.map((category) => (
                   <label className="m5-check" key={category}>
@@ -735,7 +732,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       onChange={() => toggleCategory(customCategories, category, setCustomCategories)}
                     />
                     <span>
-                      {backupCategoryLabel(category)}（{category}）
+                      {backupCategoryLabel(category)}{commonText.openParen}{category}{commonText.closeParen}
                     </span>
                   </label>
                 ))}
@@ -750,9 +747,9 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                 checked={includeSessions}
                 onChange={(event) => setIncludeSessions(event.target.checked)}
               />
-              <span>包含会话记录 include_sessions（默认关闭）</span>
+              <span>{backupText.includeSessionRecordsIncludeSessions}</span>
             </label>
-            <p className="m5-hint">{BACKUP_SESSIONS_NOTE}</p>
+            <p className="m5-hint">{m5Notes.backupSessions}</p>
             {includeSessions && (
               <label className="m5-check">
                 <input
@@ -760,46 +757,46 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                   checked={includePrivateSessions}
                   onChange={(event) => setIncludePrivateSessions(event.target.checked)}
                 />
-                <span>连私有 / 关了记忆的会话也包含 include_private_sessions（默认不包含）</span>
+                <span>{backupText.includePrivateAndMemoryOff}</span>
               </label>
             )}
           </div>
 
           <label className="m5-field">
             <span className="m5-field-label">
-              密码 password（{containsSecrets ? "含密钥：必填" : "可选"}）
+              {backupText.password}{containsSecrets ? backupText.containsSecretsRequired : backupText.optional}{commonText.closeParen}
             </span>
             <input
               className="m5-input"
               type="password"
               autoComplete="new-password"
               value={password}
-              placeholder={containsSecrets ? "至少 8 个字符" : "留空表示不加密"}
+              placeholder={containsSecrets ? backupText.atLeast8Characters : backupText.leaveEmptyForNoEncryption}
               onChange={(event) => setPassword(event.target.value)}
             />
             <span className="m5-hint">{passwordStrengthHint(password)}</span>
           </label>
           <label className="m5-field">
-            <span className="m5-field-label">确认密码（两次输入需一致）</span>
+            <span className="m5-field-label">{backupText.confirmPasswordBothEntriesMust}</span>
             <input
               className="m5-input"
               type="password"
               autoComplete="new-password"
               value={passwordConfirm}
-              placeholder="再次输入密码"
+              placeholder={backupText.enterThePasswordAgain}
               onChange={(event) => setPasswordConfirm(event.target.value)}
             />
           </label>
-          {containsSecrets && <p className="m5-warn-text m5-field-full">{BACKUP_SECRETS_NOTE}</p>}
-          {password.length > 0 && <p className="m5-warn-text m5-field-full">{BACKUP_PASSWORD_WARNING}</p>}
+          {containsSecrets && <p className="m5-warn-text m5-field-full">{m5Notes.backupSecrets}</p>}
+          {password.length > 0 && <p className="m5-warn-text m5-field-full">{m5Notes.backupPasswordWarning}</p>}
         </div>
 
         <ErrorList errors={formErrors} />
         <div className="m5-form-actions">
           <button type="submit" className="btn btn-primary btn-sm" disabled={submitting}>
-            {submitting ? "正在创建备份任务…" : "开始备份"}
+            {submitting ? backupText.creatingTheBackupJob : backupText.startBackup}
           </button>
-          <span className="m5-hint">提交后由后台任务执行；进度在下方与任务列表展示。</span>
+          <span className="m5-hint">{backupText.aBackgroundJobDoesThe}</span>
         </div>
       </form>
 
@@ -807,29 +804,29 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       {activeJob !== null && (
         <div className="m5-subcard" role="status">
           <div className="m5-card-head">
-            <h4 className="m5-card-title">当前任务进度</h4>
+            <h4 className="m5-card-title">{backupText.currentJobProgress}</h4>
             <div className="m5-badge-row">
               <span className={`m5-badge m5-badge-${backupJobStatusTone(activeJob.status)}`}>
                 {backupJobStatusLabel(activeJob.status)}
               </span>
-              {isActiveJob(activeJob) && <span className="m5-badge m5-badge-warn">每 1.5 秒刷新</span>}
+              {isActiveJob(activeJob) && <span className="m5-badge m5-badge-warn">{backupText.refreshesEvery15Seconds}</span>}
             </div>
           </div>
           <p className="m5-text">{activeJobText(activeJob)}</p>
           <p className="m5-meta-line m5-muted">
-            任务 ID：{activeJob.id} · 创建：{formatDateTime(activeJob.created_at)}
-            {activeJob.backup_id !== null ? ` · 备份 ID：${activeJob.backup_id}` : ""}
+            {backupText.jobId}{activeJob.id}{backupText.created2}{formatDateTime(activeJob.created_at)}
+            {activeJob.backup_id !== null ? backupText.backupId(activeJob.backup_id) : ""}
           </p>
           {activeJob.progress_message !== null && activeJob.progress_message.length > 0 && (
-            <p className="m5-meta-line">进度消息：{activeJob.progress_message}</p>
+            <p className="m5-meta-line">{backupText.progress}{activeJob.progress_message}</p>
           )}
           {activeJob.error !== null && (
             <div className="m5-error-block" role="alert">
               <p>
-                <code className="m5-code">{activeJob.error.code}</code>：{activeJob.error.message}
+                <code className="m5-code">{activeJob.error.code}</code>{commonText.colon}{activeJob.error.message}
               </p>
               {activeJob.error.hint !== null && activeJob.error.hint.length > 0 && (
-                <p className="m5-muted">提示：{activeJob.error.hint}</p>
+                <p className="m5-muted">{backupText.hint}{activeJob.error.hint}</p>
               )}
             </div>
           )}
@@ -838,22 +835,22 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
       {/* ───────────── 备份列表 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">备份列表</h4>
-        <span className="m5-muted">共 {backups.length} 条</span>
+        <h4 className="m5-section-title">{backupText.backups}</h4>
+        <span className="m5-muted">{backupText.total}{backups.length}{backupText.items}</span>
       </div>
       {backupsError !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载备份列表失败：{backupsError}</p>
+          <p>{backupText.loadingTheBackupListFailed}{backupsError}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {backupText.retry}
           </button>
         </div>
       )}
       {backupsLoading && backups.length === 0 && backupsError === null && (
-        <p className="m5-muted">正在加载备份列表…</p>
+        <p className="m5-muted">{backupText.loadingTheBackupList}</p>
       )}
       {!backupsLoading && backupsError === null && backups.length === 0 && (
-        <p className="m5-empty">暂无备份。可在上方新建备份，或从下方导入已有归档。</p>
+        <p className="m5-empty">{backupText.noBackupsYetCreateOne}</p>
       )}
       <ul className="m5-list">
         {backups.map((backup, index) => {
@@ -878,14 +875,14 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                     className="btn btn-secondary btn-sm"
                     onClick={() => openRestore(backup)}
                   >
-                    {restoreOpen ? "收起恢复" : "预览恢复"}
+                    {restoreOpen ? backupText.collapseRestore : backupText.previewRestore}
                   </button>
                   <a
                     className="btn btn-secondary btn-sm"
                     href={m5Api.backupExportUrl(backup.id)}
                     download={`${backup.id}.nxcbackup`}
                   >
-                    导出
+                    {backupText.export}
                   </a>
                   <button
                     type="button"
@@ -893,15 +890,15 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                     onClick={() => void handleDeleteBackup(backup)}
                     disabled={deleteBusyId === backup.id}
                   >
-                    {deleteBusyId === backup.id ? "删除中…" : "删除"}
+                    {deleteBusyId === backup.id ? backupText.deleting : backupText.delete}
                   </button>
                 </div>
               </div>
               <p className="m5-text">{desc.summary}</p>
               <div className="m5-tag-row">
-                <span className="m5-tag">预设：{desc.presetLabel}</span>
-                <span className="m5-tag">范围：{desc.scopeLabel}</span>
-                <span className="m5-tag">大小：{desc.sizeLabel}</span>
+                <span className="m5-tag">{backupText.preset}{desc.presetLabel}</span>
+                <span className="m5-tag">{backupText.scope}{desc.scopeLabel}</span>
+                <span className="m5-tag">{backupText.size}{desc.sizeLabel}</span>
                 <span className="m5-tag">{desc.secretsLabel}</span>
                 <span className="m5-tag">{desc.sessionsLabel}</span>
                 <span className="m5-tag">{desc.encryptedLabel}</span>
@@ -911,20 +908,20 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
               {target !== null && (
                 <div className="m5-subcard">
                   <div className="m5-card-head">
-                    <h5 className="m5-card-title">恢复预览与确认</h5>
-                    {backup.encrypted && <span className="m5-badge m5-badge-warn">加密归档</span>}
+                    <h5 className="m5-card-title">{backupText.restorePreviewAndConfirmation}</h5>
+                    {backup.encrypted && <span className="m5-badge m5-badge-warn">{backupText.encryptedArchive}</span>}
                   </div>
                   <div className="m5-form-row">
                     <label className="m5-field m5-grow">
                       <span className="m5-field-label">
-                        恢复密码（{backup.encrypted ? "加密归档必填" : "未加密可留空"}）
+                        {backupText.restorePassword}{backup.encrypted ? backupText.requiredForAnEncryptedArchive : backupText.notEncryptedSoItCan}{commonText.closeParen}
                       </span>
                       <input
                         className="m5-input"
                         type="password"
                         autoComplete="off"
                         value={target.password}
-                        placeholder={backup.encrypted ? "输入归档密码" : "可留空"}
+                        placeholder={backup.encrypted ? backupText.enterTheArchivePassword : backupText.canStayEmpty}
                         onChange={(event) =>
                           patchRestore(backup.id, {
                             password: event.target.value,
@@ -940,16 +937,16 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       onClick={() => void handlePreviewRestore(backup, target)}
                       disabled={target.loading || target.creating}
                     >
-                      {target.loading ? "正在预览…" : "执行预览"}
+                      {target.loading ? backupText.previewing : backupText.runPreview}
                     </button>
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
                       onClick={() => void handleConfirmRestore(backup, target)}
                       disabled={target.preview === null || target.loading || target.creating}
-                      title={target.preview === null ? "请先执行预览" : "确认恢复"}
+                      title={target.preview === null ? backupText.runThePreviewFirst : backupText.confirmRestore}
                     >
-                      {target.creating ? "正在创建恢复任务…" : "确认恢复"}
+                      {target.creating ? backupText.creatingTheRestoreJob : backupText.confirmRestore}
                     </button>
                   </div>
                   <ErrorLine message={target.error} />
@@ -957,40 +954,40 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                     <div className="m5-preview">
                       <div className="m5-stat-grid">
                         <div className="m5-stat">
-                          <span>条目数</span>
+                          <span>{backupText.entries}</span>
                           <strong>{target.preview.entries_count}</strong>
                         </div>
                         <div className="m5-stat">
-                          <span>总大小</span>
+                          <span>{backupText.totalSize}</span>
                           <strong>{formatBytes(target.preview.total_bytes)}</strong>
                         </div>
                         <div className="m5-stat">
-                          <span>含密钥</span>
-                          <strong>{target.preview.contains_secrets ? "是" : "否"}</strong>
+                          <span>{backupText.containsSecrets}</span>
+                          <strong>{target.preview.contains_secrets ? backupText.yes : backupText.no}</strong>
                         </div>
                         <div className="m5-stat">
-                          <span>含会话</span>
-                          <strong>{target.preview.include_sessions ? "是" : "否"}</strong>
+                          <span>{backupText.containsSessions}</span>
+                          <strong>{target.preview.include_sessions ? backupText.yes : backupText.no}</strong>
                         </div>
                       </div>
                       <p className="m5-meta-line m5-muted">
-                        预设：{target.preview.preset_label ?? target.preview.preset_id ?? "未知"} · 范围：
+                        {backupText.preset}{target.preview.preset_label ?? target.preview.preset_id ?? backupText.unknown}{backupText.scope2}
                         {target.preview.scope === null
-                          ? "未知"
+                          ? backupText.unknown
                           : target.preview.scope.mode === "all"
-                            ? "全量"
-                            : `指定执行器：${target.preview.harnesses.join("、")}`}
+                            ? backupText.everything
+                            : backupText.namedExecutors(target.preview.harnesses.join(commonText.listSep))}
                       </p>
                       <div>
-                        <span className="m5-field-label">内容类别</span>
+                        <span className="m5-field-label">{backupText.contentCategories}</span>
                         {target.preview.categories.length === 0 ? (
-                          <p className="m5-muted">（无）</p>
+                          <p className="m5-muted">{backupText.none}</p>
                         ) : (
                           <ul className="m5-bullet-list">
                             {target.preview.categories.map((entry) => (
                               <li key={`${entry.harness_id}/${entry.category}`}>
                                 <span className="m5-mono">{entry.harness_id}</span> /{" "}
-                                {backupCategoryLabel(entry.category)}：{entry.files} 个文件
+                                {backupCategoryLabel(entry.category)}{commonText.colon}{entry.files}{backupText.files}
                               </li>
                             ))}
                           </ul>
@@ -998,12 +995,12 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       </div>
                       {target.preview.session_summary.length > 0 && (
                         <div>
-                          <span className="m5-field-label">会话摘要</span>
+                          <span className="m5-field-label">{backupText.sessionSummary}</span>
                           <ul className="m5-bullet-list">
                             {target.preview.session_summary.map((entry) => (
                               <li key={entry.harness_id}>
-                                <span className="m5-mono">{entry.harness_id}</span>：会话 {entry.sessions}、轮次{" "}
-                                {entry.turns}、事件 {entry.events}、{formatBytes(entry.bytes)}
+                                <span className="m5-mono">{entry.harness_id}</span>{backupText.text}{entry.sessions}{backupText.sessionsTurns}{" "}
+                                {entry.turns}{backupText.events}{entry.events}{commonText.listSep}{formatBytes(entry.bytes)}
                               </li>
                             ))}
                           </ul>
@@ -1011,7 +1008,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       )}
                       {target.preview.secrets_not_restored.length > 0 && (
                         <div>
-                          <span className="m5-field-label">不会恢复的密钥项</span>
+                          <span className="m5-field-label">{backupText.secretItemsThatWonT}</span>
                           <ul className="m5-bullet-list">
                             {target.preview.secrets_not_restored.map((item) => (
                               <li key={item} className="m5-mono">
@@ -1023,16 +1020,16 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       )}
                       {target.preview.plugins_to_reinstall.length > 0 && (
                         <div>
-                          <span className="m5-field-label">需要重装的插件（不会自动联网下载）</span>
+                          <span className="m5-field-label">{backupText.pluginsThatNeedReinstallingNothing}</span>
                           <ul className="m5-bullet-list">
                             {target.preview.plugins_to_reinstall.map((entry) => (
                               <li key={entry.slot_id}>
-                                槽位 <span className="m5-mono">{entry.slot_id}</span>：
+                                {backupText.slot}<span className="m5-mono">{entry.slot_id}</span>{commonText.colon}
                                 {entry.plugins.length === 0
-                                  ? "（无）"
+                                  ? backupText.none
                                   : entry.plugins
                                       .map((plugin) => `${plugin.name}@${plugin.version}`)
-                                      .join("、")}
+                                      .join(commonText.listSep)}
                               </li>
                             ))}
                           </ul>
@@ -1040,7 +1037,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       )}
                       {target.preview.warnings.length > 0 && (
                         <div>
-                          <span className="m5-field-label">警告</span>
+                          <span className="m5-field-label">{backupText.warnings}</span>
                           <ul className="m5-bullet-list">
                             {target.preview.warnings.map((warning) => (
                               <li key={warning}>{warning}</li>
@@ -1059,23 +1056,23 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
       {/* ───────────── 导入备份 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">导入备份</h4>
-        <span className="m5-muted">从本机路径导入 .nxcbackup 归档</span>
+        <h4 className="m5-section-title">{backupText.importABackup}</h4>
+        <span className="m5-muted">{backupText.importANxcbackupArchiveFrom}</span>
       </div>
       <form className="m5-subcard" onSubmit={(event) => void handleImport(event)}>
         <div className="m5-form-row">
           <label className="m5-field m5-grow">
-            <span className="m5-field-label">归档文件路径</span>
+            <span className="m5-field-label">{backupText.archiveFilePath}</span>
             <input
               className="m5-input"
               type="text"
               value={importPath}
-              placeholder="例如 C:\backups\xxx.nxcbackup"
+              placeholder={backupText.forExampleCBackupsXxx}
               onChange={(event) => setImportPath(event.target.value)}
             />
           </label>
           <button type="submit" className="btn btn-secondary btn-sm" disabled={importing}>
-            {importing ? "正在导入…" : "导入"}
+            {importing ? backupText.importing : backupText.import}
           </button>
         </div>
         <ErrorLine message={importError} />
@@ -1083,12 +1080,12 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
       {/* ───────────── 备份任务列表 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">备份任务（最近 20 条）</h4>
+        <h4 className="m5-section-title">{backupText.backupJobsLatest20}</h4>
         <span className="m5-muted">kind / status / phase / error</span>
       </div>
-      {jobsError !== null && <ErrorLine message={`加载备份任务失败：${jobsError}`} />}
+      {jobsError !== null && <ErrorLine message={backupText.loadingBackupJobsFailed(jobsError)} />}
       {recentJobs.length === 0 ? (
-        <p className="m5-empty">暂无备份或恢复任务。</p>
+        <p className="m5-empty">{backupText.noBackupOrRestoreJobs}</p>
       ) : (
         <ul className="m5-list">
           {recentJobs.map((job) => (
@@ -1101,12 +1098,12 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                 <span className="m5-tag">{job.phase ?? "—"}</span>
                 <span className="m5-muted">{formatDateTime(job.created_at)}</span>
                 {job.backup_id !== null && (
-                  <span className="m5-mono m5-muted">备份 {job.backup_id.slice(0, 8)}</span>
+                  <span className="m5-mono m5-muted">{backupText.backup}{job.backup_id.slice(0, 8)}</span>
                 )}
               </div>
               {job.error !== null && (
                 <p className="m5-error">
-                  <code className="m5-code">{job.error.code}</code>：{job.error.message}
+                  <code className="m5-code">{job.error.code}</code>{commonText.colon}{job.error.message}
                 </p>
               )}
               {job.progress_message !== null && job.progress_message.length > 0 && (

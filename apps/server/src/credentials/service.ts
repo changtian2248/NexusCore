@@ -14,6 +14,7 @@ import { ensureProviderSchema } from "../providers/schema.js";
 import type { SecretBackend } from "./backend.js";
 import { PassphraseVault } from "./passphrase-vault.js";
 import { DpapiBackend, SecretServiceBackend, type CommandRunner } from "./system-backends.js";
+import { loc } from "@nexuscore/contracts";
 
 /**
  * 凭据服务（A4）：数据库只存引用，明文只在后端和「拉起子进程那一刻」出现。
@@ -110,7 +111,7 @@ export class CredentialService {
 
   initialize(passphrase: string): VaultState {
     if (this.active.initialize === undefined) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "当前后端是系统凭据库，没有口令要设", null);
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("当前后端是系统凭据库，没有口令要设", "The current backend is the system credential store, so there's no passphrase to set"), null);
     }
     this.active.initialize(passphrase);
     return this.state();
@@ -118,7 +119,7 @@ export class CredentialService {
 
   unlock(passphrase: string): VaultState {
     if (this.active.unlock === undefined) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "当前后端是系统凭据库，不用解锁", null);
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("当前后端是系统凭据库，不用解锁", "The current backend is the system credential store, so there's nothing to unlock"), null);
     }
     this.active.unlock(passphrase);
     return this.state();
@@ -147,7 +148,7 @@ export class CredentialService {
   replace(ref: string, secret: string): CredentialStatus {
     const row = this.row(ref);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "这条凭据引用不存在", null, { ref });
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("这条凭据引用不存在", "That credential reference doesn't exist"), null, { ref });
     }
     this.backendOf(row).set(ref, secret);
     this.store.db
@@ -160,7 +161,7 @@ export class CredentialService {
   clear(ref: string): CredentialStatus {
     const row = this.row(ref);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "这条凭据引用不存在", null, { ref });
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("这条凭据引用不存在", "That credential reference doesn't exist"), null, { ref });
     }
     this.backendOf(row).delete(ref);
     this.store.db
@@ -216,20 +217,20 @@ export class CredentialService {
     if (source.kind === "environment") {
       const value = this.env[source.variable];
       if (value === undefined || value === "") {
-        throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, `服务端环境里没有 ${source.variable}`, "检查变量名，或者改用文件导入");
+        throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc(`服务端环境里没有 ${source.variable}`, `The service environment has no ${source.variable}`), loc("检查变量名，或者改用文件导入", "Check the variable name, or import from a file instead"));
       }
       warnings.push("钥匙来自服务端进程环境。导入之后它进了凭据库，环境里那份可以撤掉，少一处暴露。");
       return { secret: value.trim(), warnings };
     }
     if (!isAbsolute(source.path)) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "凭据文件要给绝对路径", null);
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("凭据文件要给绝对路径", "The credential file needs an absolute path"), null);
     }
     if (!existsSync(source.path)) {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, `凭据文件不存在：${source.path}`, null);
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc(`凭据文件不存在：${source.path}`, `The credential file doesn't exist: ${source.path}`), null);
     }
     const stat = statSync(source.path);
     if (!stat.isFile() || stat.size > 64 * 1024) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "凭据文件不像一份密钥文件", "它应该是几十字节到几 KB 的普通文件");
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("凭据文件不像一份密钥文件", "The credential file doesn't look like a key file"), loc("它应该是几十字节到几 KB 的普通文件", "It should be a plain file of a few dozen bytes to a few KB"));
     }
     if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
       warnings.push(`这个文件同机别人也能读（权限 ${(stat.mode & 0o777).toString(8)}）。建议 chmod 600，或者导入后删掉它。`);
@@ -238,7 +239,7 @@ export class CredentialService {
     if (source.kind === "raw_file") {
       const secret = text.trim();
       if (secret === "" || /\s/.test(secret)) {
-        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "文件内容不像一把钥匙", "原始文件应该只有钥匙本身；KEY=value 形态请用 env_file 并指明变量名");
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("文件内容不像一把钥匙", "The file's contents don't look like a key"), loc("原始文件应该只有钥匙本身；KEY=value 形态请用 env_file 并指明变量名", "A raw file should hold only the key itself; for KEY=value shape, use env_file and name the variable"));
       }
       return { secret, warnings };
     }
@@ -256,8 +257,8 @@ export class CredentialService {
     }
     throw new HttpError(
       ERROR_CODES.CREDENTIAL_NOT_SET,
-      `文件里没有 ${source.variable} 这一项（或它为空）`,
-      "检查变量名。NexusCore 不会把文件内容摆出来帮你对。",
+      loc(`文件里没有 ${source.variable} 这一项（或它为空）`, `The file has no ${source.variable} entry (or it's empty)`),
+      loc("检查变量名。NexusCore 不会把文件内容摆出来帮你对。", "Check the variable name. NexusCore won't lay out the file's contents to help you compare."),
     );
   }
 
@@ -270,7 +271,7 @@ export class CredentialService {
   private backendOf(row: CredentialRow): SecretBackend {
     const backend = this.backends[row.backend as CredentialBackendId];
     if (backend === undefined) {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, `凭据后端不认识：${row.backend}`, null);
+      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, loc(`凭据后端不认识：${row.backend}`, `Unrecognized credential backend: ${row.backend}`), null);
     }
     return backend;
   }

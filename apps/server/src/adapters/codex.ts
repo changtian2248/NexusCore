@@ -58,6 +58,8 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { CumulativeUsage, mapUsage } from "./common/usage.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const MESSAGE_LIMIT = 300;
 const RPC_TIMEOUT_MS = 30_000;
@@ -264,21 +266,21 @@ export class CodexAdapter implements HarnessAdapter {
     // D-042：只看受管 home 的登录文件；用户个人 ~/.codex 的登录态不算 NexusCore 隔离目录可用。
     const isolatedHint =
       this.isolatedHome !== undefined && !configured
-        ? "在设置里给这个 Codex 实例点「官方登录」，NexusCore 会带受管 CODEX_HOME 拉起官方流程，不会影响 ~/.codex；手动方式在登录页的高级选项里"
+        ? localized(loc("在设置里给这个 Codex 实例点「官方登录」，NexusCore 会带受管 CODEX_HOME 拉起官方流程，不会影响 ~/.codex；手动方式在登录页的高级选项里", "Use “official login” for this Codex instance in Settings and NexusCore launches the official flow with the managed CODEX_HOME, leaving ~/.codex untouched; the manual route lives in the login page's advanced options"))
         : null;
     if (!installed) {
       availability = "not_installed";
-      reason = `未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`;
+      reason = localized(loc(`未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`, `codex wasn't found; you can configure the exe in ${join(this.dataDirOf(), "harness", "codex", "config.json")}`));
     } else if (!configured) {
       availability = "not_configured";
-      reason = "未发现 codex auth.json（只检查文件是否存在且非空，不读取内容）";
+      reason = localized(loc("未发现 codex auth.json（只检查文件是否存在且非空，不读取内容）", "No codex auth.json was found (only existence and non-emptiness are checked, never contents)"));
     }
-    if (isolatedHint !== null && reason !== null) reason = `${reason}；${isolatedHint}`;
+    if (isolatedHint !== null && reason !== null) reason = localized(loc(`${reason}；${isolatedHint}`, `${reason}. ${isolatedHint}`));
 
     return {
       id: "codex",
       name: "codex",
-      description: "OpenAI codex app-server（JSON-RPC）驱动；只读探测入口与登录文件。模型目录未接入，当前代码路径未真测。",
+      description: localized(loc("OpenAI codex app-server（JSON-RPC）驱动；只读探测入口与登录文件。模型目录未接入，当前代码路径未真测。", "OpenAI codex app-server (JSON-RPC) driver; it only probes the entry point and login files. The model catalog isn't connected, and the current code path hasn't been run for real.")),
       installed,
       version: entry?.version ?? null,
       auth_state: installed && configured ? "configured" : "missing",
@@ -362,16 +364,16 @@ export class CodexAdapter implements HarnessAdapter {
     if (!record) {
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        `codex 槽位不存在: ${slotId}`,
-        "检查会话的 harness_slot 或 slots.json",
+        localized(loc(`codex 槽位不存在: ${slotId}`, `codex slot doesn't exist: ${slotId}`)),
+        localized(loc("检查会话的 harness_slot 或 slots.json", "Check the session's harness_slot or slots.json")),
       );
     }
     const entry = this.slotEntry(record);
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `codex 槽位 ${slotId} 的包不完整`,
-        "重新安装该槽位，或在会话里换一个槽位",
+        localized(loc(`codex 槽位 ${slotId} 的包不完整`, `The codex slot ${slotId} package is incomplete`)),
+        localized(loc("重新安装该槽位，或在会话里换一个槽位", "Reinstall that slot, or pick another slot in the session")),
       );
     }
     return entry;
@@ -460,8 +462,8 @@ export class CodexAdapter implements HarnessAdapter {
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`,
-        "安装 @openai/codex、在配置里填写 exe 路径，或一键安装 codex 槽位",
+        localized(loc(`未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`, `codex wasn't found; you can configure the exe in ${join(this.dataDirOf(), "harness", "codex", "config.json")}`)),
+        localized(loc("安装 @openai/codex、在配置里填写 exe 路径，或一键安装 codex 槽位", "Install @openai/codex, set the exe path in the configuration, or one-click install a codex slot")),
       );
     }
     // A7（BUG-A7-1）：沙箱和审批策略只认 runtime 解析好的预设。
@@ -476,8 +478,8 @@ export class CodexAdapter implements HarnessAdapter {
       if (!(PERMISSION_MODES as readonly string[]).includes(requested)) {
         throw new NxcError(
           ERROR_CODES.HARNESS_NOT_SUPPORTED,
-          `codex 适配器不支持权限模式「${requested}」`,
-          "改用权限预设（read_only / workspace / ask / full_access），或原生档 read-only / workspace-write / danger-full-access",
+          localized(loc(`codex 适配器不支持权限模式「${requested}」`, `The codex adapter doesn't support permission mode “${requested}”`)),
+          localized(loc("改用权限预设（read_only / workspace / ask / full_access），或原生档 read-only / workspace-write / danger-full-access", "Use a permission preset (read_only / workspace / ask / full_access), or a native mode: read-only / workspace-write / danger-full-access")),
         );
       }
       mode = requested as (typeof PERMISSION_MODES)[number];
@@ -677,8 +679,8 @@ export class CodexAdapter implements HarnessAdapter {
       if (threadId === "") {
         throw new NxcError(
           ERROR_CODES.HARNESS_EXEC_FAILED,
-          "codex thread/start 未返回 thread id",
-          "检查 codex 登录态与配置",
+          localized(loc("codex thread/start 未返回 thread id", "codex thread/start didn't return a thread id")),
+          localized(loc("检查 codex 登录态与配置", "Check the codex login state and configuration")),
         );
       }
       state.threadId = threadId;

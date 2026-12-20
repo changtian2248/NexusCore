@@ -1,3 +1,4 @@
+import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationView } from "@nexuscore/contracts";
 import { AlertTriangleIcon, CheckIcon, GaugeIcon, LayersIcon, MessageSquareIcon, ShieldIcon, SparklesIcon } from "../../components/Icons.js";
@@ -64,13 +65,13 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
         <span className="ct5-notif-kind-icon"><NotificationKindIcon kind={item.kind} /></span>
         <span className="ct5-tag ct5-tag-accent">{notificationKindLabel(item.kind)}</span>
         <RelativeTime value={item.created_at} />
-        {unread && <span className="ct5-dot" aria-label="未读" />}
+        {unread && <span className="ct5-dot" aria-label={inline.notifications.unread} />}
       </div>
       <p className="ct5-notif-digest">{notificationDigest(item.payload)}</p>
       <div className="ct5-notif-item-meta">
-        <span className="ct5-muted ct5-small">状态：{notificationStatusLabel(item.status)}</span>
+        <span className="ct5-muted ct5-small">{inline.notifications.status(notificationStatusLabel(item.status))}</span>
         {missionId !== null && (
-          <span className="ct5-muted ct5-small">· 使命 {missionId}</span>
+          <span className="ct5-muted ct5-small">{inline.notifications.mission(missionId)}</span>
         )}
       </div>
       <div className="ct5-notif-item-actions">
@@ -81,7 +82,7 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
             disabled={busy}
             onClick={() => onMarkRead(item)}
           >
-            标记已读
+            {inline.notifications.markRead}
           </button>
         )}
         {missionId !== null && onOpenMission !== undefined && (
@@ -90,7 +91,7 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
             className="btn btn-ghost btn-sm"
             onClick={() => onOpenMission(missionId)}
           >
-            查看使命
+            {inline.notifications.openMission}
           </button>
         )}
       </div>
@@ -217,7 +218,7 @@ export function NotificationsPanel({
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={nt.label(unreadCount)}
-        title="通知中心"
+        title={inline.notifications.title}
         onClick={() => changeOpen(!open)}
       >
         <BellIcon />

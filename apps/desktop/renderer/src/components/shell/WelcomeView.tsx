@@ -1,5 +1,5 @@
 import { LogoMark, PlusIcon, ShellEvolutionIcon, ShellMissionIcon, ShellSearchIcon, ShellTeamIcon } from "../Icons.js";
-import { zhCN } from "../../i18n/zh-CN.js";
+import { copy } from "../../i18n/index.js";
 import type { Workspace } from "./WorkspaceBar.js";
 
 export function WelcomeView({ onNewSession, onNewTeam, onNewMission, onNavigate, onCommands }: {
@@ -9,7 +9,7 @@ export function WelcomeView({ onNewSession, onNewTeam, onNewMission, onNavigate,
   onNavigate: (workspace: Workspace) => void;
   onCommands: () => void;
 }) {
-  const t = zhCN.shell;
+  const t = copy.shell;
   const entries = [
     { Icon: PlusIcon, title: t.startSession, eyebrow: "01 / SESSION", run: onNewSession },
     { Icon: ShellTeamIcon, title: t.startTeam, eyebrow: "02 / TEAM", run: onNewTeam },
@@ -52,7 +52,7 @@ export function WelcomeView({ onNewSession, onNewTeam, onNewMission, onNavigate,
           </button>
         ))}
       </div>
-      <footer className="nc-welcome-footer"><span><LogoMark size={15} /> NEXUSCORE · {zhCN.app.tagline}</span><span>ONE CONSOLE / MANY EXECUTORS</span></footer>
+      <footer className="nc-welcome-footer"><span><LogoMark size={15} /> NEXUSCORE · {copy.app.tagline}</span><span>ONE CONSOLE / MANY EXECUTORS</span></footer>
     </section>
   );
 }

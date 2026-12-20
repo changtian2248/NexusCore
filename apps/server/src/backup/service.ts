@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
-import {
+import { type LocalizedText, loc,
   ERROR_CODES,
   type BackupCategory,
   type BackupJob,
@@ -40,6 +40,7 @@ import {
   saveUserPreset,
   type ResolvedPreset,
 } from "./presets.js";
+import { localized } from "../locale.js";
 
 export interface BackupDeps {
   dataDir: string;
@@ -71,16 +72,16 @@ const CATALOG_IDS = CATALOG.map((entry) => entry.id);
 const CATALOG_SET = new Set<string>(CATALOG_IDS);
 
 const RESTORE_WARNINGS = [
-  "外部真实配置与凭据只做备份，不会自动写回本机真实配置目录",
-  "dsh 插件将按清单提示重新安装；本版本不会自动联网下载",
+  loc("外部真实配置与凭据只做备份，不会自动写回本机真实配置目录", "External real configuration and credentials only get backed up; they won't be written back into this machine's real configuration directories automatically"),
+  loc("dsh 插件将按清单提示重新安装；本版本不会自动联网下载", "dsh plugins get reinstalled from the manifest's prompts; this version won't download anything automatically"),
 ];
 
-function invalid(message: string): HttpError {
+function invalid(message: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, message);
 }
 
 function notFound(id: string): HttpError {
-  return new HttpError(ERROR_CODES.BACKUP_NOT_FOUND, `找不到备份: ${id}`);
+  return new HttpError(ERROR_CODES.BACKUP_NOT_FOUND, loc(`找不到备份: ${id}`, `Backup not found: ${id}`));
 }
 
 /** 归档条目路径形如 payload/harness/<h>/<category>/...（readArchive 已剥掉 tar 的 payload/ 前缀）。 */
@@ -164,7 +165,7 @@ export class BackupCenter {
   } {
     const builtin = (["settings", "standard", "full"] as const).map((id) => ({
       id,
-      label: BUILTIN_PRESETS[id].label,
+      label: localized(BUILTIN_PRESETS[id].label),
       categories: [...BUILTIN_PRESETS[id].categories],
     }));
     return { builtin, user: listUserPresets(this.store) };
@@ -223,7 +224,7 @@ export class BackupCenter {
       header = readArchiveHeader(sourcePath);
     } catch (error) {
       if (error instanceof HttpError && error.code === ERROR_CODES.BACKUP_CORRUPT) throw error;
-      throw new HttpError(ERROR_CODES.BACKUP_CORRUPT, "无法读取归档");
+      throw new HttpError(ERROR_CODES.BACKUP_CORRUPT, loc("无法读取归档", "The archive can't be read"));
     }
     const id = randomUUID();
     mkdirSync(this.backupsDir(), { recursive: true });
@@ -286,7 +287,7 @@ export class BackupCenter {
   getJob(id: string): BackupJob {
     const job = this.jobs.find((item) => item.id === id);
     if (job === undefined) {
-      throw new HttpError(ERROR_CODES.BACKUP_JOB_NOT_FOUND, `找不到备份任务: ${id}`);
+      throw new HttpError(ERROR_CODES.BACKUP_JOB_NOT_FOUND, loc(`找不到备份任务: ${id}`, `Backup job not found: ${id}`));
     }
     return { ...job };
   }
@@ -302,7 +303,7 @@ export class BackupCenter {
     id: string,
     opts: { password?: string; confirm: boolean },
   ): Promise<BackupJob> {
-    if (opts.confirm !== true) throw invalid("恢复必须显式确认");
+    if (opts.confirm !== true) throw invalid(loc("恢复必须显式确认", "Restoring needs explicit confirmation"));
     const file = this.archivePath(id);
     if (!existsSync(file)) throw notFound(id);
     const opened = await readArchive(file, opts.password === undefined ? {} : { password: opts.password });
@@ -352,10 +353,10 @@ export class BackupCenter {
     if (scope.mode === "all") return { mode: "all", harnesses: [...CATALOG_IDS] };
     const harnesses: string[] = [];
     for (const id of scope.harnesses) {
-      if (!CATALOG_SET.has(id)) throw invalid(`未知的执行器: ${id}`);
+      if (!CATALOG_SET.has(id)) throw invalid(loc(`未知的执行器: ${id}`, `Unknown executor: ${id}`));
       if (!harnesses.includes(id)) harnesses.push(id);
     }
-    if (harnesses.length === 0) throw invalid("至少选择一个执行器");
+    if (harnesses.length === 0) throw invalid(loc("至少选择一个执行器", "Pick at least one executor"));
     return { mode: "harnesses", harnesses };
   }
 
@@ -364,12 +365,12 @@ export class BackupCenter {
     if (resolved.requires_password && !given) {
       throw new HttpError(
         ERROR_CODES.BACKUP_PASSWORD_REQUIRED,
-        "该备份包含密钥，必须设置密码",
-        "忘记密码将永久无法恢复",
+        loc("该备份包含密钥，必须设置密码", "That backup contains secrets, so it needs a password"),
+        loc("忘记密码将永久无法恢复", "Forget the password and it can never be restored"),
       );
     }
     if (given && [...(password as string)].length < 8) {
-      throw new HttpError(ERROR_CODES.BACKUP_WEAK_PASSWORD, "密码至少 8 个字符", "请使用更长的密码");
+      throw new HttpError(ERROR_CODES.BACKUP_WEAK_PASSWORD, loc("密码至少 8 个字符", "The password needs at least 8 characters"), loc("请使用更长的密码", "Use a longer password"));
     }
     return given ? password : undefined;
   }
@@ -387,7 +388,7 @@ export class BackupCenter {
 
   private patch(id: string, patch: Partial<BackupJob>): BackupJob {
     const job = this.jobs.find((item) => item.id === id);
-    if (job === undefined) throw new Error(`内部错误：任务不存在 ${id}`);
+    if (job === undefined) throw new Error(localized(loc(`内部错误：任务不存在 ${id}`, `Internal error: job doesn't exist ${id}`)));
     Object.assign(job, patch);
     this.emit(job);
     return job;
@@ -405,7 +406,7 @@ export class BackupCenter {
 
   private fail(jobId: string, error: unknown): void {
     const code = error instanceof HttpError ? error.code : ERROR_CODES.INTERNAL_ERROR;
-    const message = error instanceof Error ? error.message : "备份任务失败";
+    const message = error instanceof Error ? error.message : localized(loc("备份任务失败", "The backup job failed"));
     const hint = error instanceof HttpError ? error.hint : null;
     this.patch(jobId, {
       status: "failed",
@@ -426,7 +427,7 @@ export class BackupCenter {
   ): Promise<void> {
     const partial = join(this.backupsDir(), `${backupId}.partial`);
     try {
-      this.patch(jobId, { status: "running", phase: "collecting", progress_message: "正在采集", started_at: this.now() });
+      this.patch(jobId, { status: "running", phase: "collecting", progress_message: localized(loc("正在采集", "Collecting")), started_at: this.now() });
       const collected = await collectBackup({
         store: this.store,
         dataDir: this.deps.dataDir,
@@ -439,7 +440,7 @@ export class BackupCenter {
           : (this.deps.privateSessionIds?.() ?? new Set<string>()),
         now: this.now,
       });
-      this.patch(jobId, { phase: "writing", progress_message: "正在写入归档" });
+      this.patch(jobId, { phase: "writing", progress_message: localized(loc("正在写入归档", "Writing the archive")) });
       mkdirSync(this.backupsDir(), { recursive: true });
       const header = await writeArchive(partial, {
         manifest: collected.manifest,
@@ -465,7 +466,7 @@ export class BackupCenter {
       };
       if (auto !== undefined) meta.auto = auto;
       writeFileSync(this.metaPath(backupId), JSON.stringify(meta));
-      this.patch(jobId, { phase: "done", status: "succeeded", ended_at: this.now(), progress_message: "备份完成" });
+      this.patch(jobId, { phase: "done", status: "succeeded", ended_at: this.now(), progress_message: localized(loc("备份完成", "Backup complete")) });
     } catch (error) {
       rmSync(partial, { force: true });
       rmSync(this.metaPath(backupId), { force: true });
@@ -490,7 +491,7 @@ export class BackupCenter {
 
   private async runRestoreJob(jobId: string, manifest: BackupManifest, entries: ArchiveEntry[]): Promise<void> {
     try {
-      this.patch(jobId, { status: "running", phase: "pre_backup", progress_message: "恢复前自动备份", started_at: this.now() });
+      this.patch(jobId, { status: "running", phase: "pre_backup", progress_message: localized(loc("恢复前自动备份", "Automatic backup before restore")), started_at: this.now() });
       const preId = randomUUID();
       const scope = this.manifestScope(manifest);
       const preset = resolvePreset({ preset: "standard" }, listUserPresets(this.store));
@@ -506,14 +507,14 @@ export class BackupCenter {
       const current = this.jobs.find((item) => item.id === jobId);
       if (current?.status === "failed") return;
 
-      this.patch(jobId, { phase: "applying", progress_message: "正在恢复" });
+      this.patch(jobId, { phase: "applying", progress_message: localized(loc("正在恢复", "Restoring")) });
       // 应用前只读预校验：坏行在这里就失败，避免先写了设置/会话再报错留下部分恢复状态。
       this.prevalidateEntries(entries);
       let warnings = 0;
       // 槽位表先取本机当前值：插件设置属于本机已安装的槽位，不能跟着备份里的 slots.json 写回源机路径。
       const slotsBefore = readDshSlots(this.deps.dataDir);
       for (const entry of entries) warnings += this.applyEntry(entry, slotsBefore);
-      const progress = warnings > 0 ? `恢复完成（${warnings} 项已跳过）` : "恢复完成";
+      const progress = warnings > 0 ? localized(loc(`恢复完成（${warnings} 项已跳过）`, `Restore complete (${warnings} items skipped)`)) : localized(loc("恢复完成", "Restore complete"));
       this.patch(jobId, { phase: "done", status: "succeeded", ended_at: this.now(), progress_message: progress });
     } catch (error) {
       this.fail(jobId, error);
@@ -612,17 +613,17 @@ export class BackupCenter {
         const value = record[field];
         if (kind === "string") {
           if (typeof value !== "string" || value === "") {
-            throw new Error(`恢复归档校验失败：${file} 第 ${index + 1} 行缺少有效 ${field}`);
+            throw new Error(localized(loc(`恢复归档校验失败：${file} 第 ${index + 1} 行缺少有效 ${field}`, `Restore archive validation failed: ${file} line ${index + 1} is missing a valid ${field}`)));
           }
         } else if (typeof value !== "number" || !Number.isFinite(value)) {
-          throw new Error(`恢复归档校验失败：${file} 第 ${index + 1} 行缺少有效 ${field}`);
+          throw new Error(localized(loc(`恢复归档校验失败：${file} 第 ${index + 1} 行缺少有效 ${field}`, `Restore archive validation failed: ${file} line ${index + 1} is missing a valid ${field}`)));
         }
       }
       for (const field of nullable) {
         const value = record[field];
         if (value === undefined || value === null) continue;
         if (typeof value !== "string") {
-          throw new Error(`恢复归档校验失败：${file} 第 ${index + 1} 行字段 ${field} 类型非法`);
+          throw new Error(localized(loc(`恢复归档校验失败：${file} 第 ${index + 1} 行字段 ${field} 类型非法`, `Restore archive validation failed: ${file} line ${index + 1} has an illegal type for field ${field}`)));
         }
       }
     }
@@ -723,7 +724,7 @@ export class BackupCenter {
         slot_id: slot.slot_id,
         plugins: slot.profiles.flatMap((profile) => profile.plugins),
       })),
-      warnings: [...RESTORE_WARNINGS],
+      warnings: RESTORE_WARNINGS.map((warning) => localized(warning)),
     };
   }
 

@@ -1,4 +1,4 @@
-import {
+import { type LocalizedText,
   ERROR_CODES,
   HARNESS_MODEL_SUPPORT,
   isPermissionPreset,
@@ -7,6 +7,8 @@ import {
 } from "@nexuscore/contracts";
 import { permissionDeclaration, resolvePermission } from "../approvals/permissions.js";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * A5：一个会话/实例的选择到底合不合法，一处判定。
@@ -72,10 +74,13 @@ export function capabilitiesFor(
     if (chosen !== undefined) {
       permissionModes = [...chosen.permission_modes];
       permissionNote = chosen.note;
-      if (!chosen.usable) notes.push(chosen.note ?? `槽位 ${chosen.id} 跑不了`);
+      if (!chosen.usable) notes.push(chosen.note ?? localized(loc(`槽位 ${chosen.id} 跑不了`, `Slot ${chosen.id} can't run`)));
     } else if (slot !== null) {
       permissionModes = [];
-      permissionNote = `槽位 ${slot} 不存在（现有：${adapterSlots.map((s) => s.id).join("、") || "无"}）`;
+      permissionNote = localized(loc(
+        `槽位 ${slot} 不存在（现有：${adapterSlots.map((s) => s.id).join("、") || "无"}）`,
+        `Slot ${slot} doesn't exist (existing: ${adapterSlots.map((s) => s.id).join(", ") || "none"})`,
+      ));
     } else {
       const usable = adapterSlots.filter((item) => item.usable);
       const first = usable[0];
@@ -87,15 +92,20 @@ export function capabilitiesFor(
             );
       const richer = usable.filter((item) => item.permission_modes.length > permissionModes.length);
       if (richer.length > 0) {
-        permissionNote =
-          `槽位之间权限能力不一致：${usable
-            .map((item) => `${item.id}（${item.version ?? "?"}）${item.permission_modes.length > 0 ? "有权限旗" : "没权限旗"}`)
-            .join("、")}。没选槽位时这里只给所有槽位都支持的；选定槽位后按那个槽位给。`;
+        const listed = (zh: boolean) => usable
+          .map((item) => zh
+            ? `${item.id}（${item.version ?? "?"}）${item.permission_modes.length > 0 ? "有权限旗" : "没权限旗"}`
+            : `${item.id} (${item.version ?? "?"}) ${item.permission_modes.length > 0 ? "has permission flags" : "has no permission flags"}`)
+          .join(zh ? "、" : ", ");
+        permissionNote = localized(loc(
+          `槽位之间权限能力不一致：${listed(true)}。没选槽位时这里只给所有槽位都支持的；选定槽位后按那个槽位给。`,
+          `Slots don't agree on permission capabilities: ${listed(false)}. With no slot picked, this offers only what every slot supports; pick a slot and it follows that slot.`,
+        ));
       }
     }
   }
-  if (!acceptsModel && support !== undefined) notes.push(support.catalog_note ?? support.model_channel);
-  if (caps.efforts.length === 0 && support !== undefined) notes.push(support.effort_note);
+  if (!acceptsModel && support !== undefined) notes.push(localized(support.catalog_note ?? support.model_channel));
+  if (caps.efforts.length === 0 && support !== undefined) notes.push(localized(support.effort_note));
   return { acceptsModel, efforts: [...caps.efforts], permissionModes, permissionNote, slots, notes };
 }
 
@@ -112,8 +122,8 @@ export function assertModelShape(model: string): void {
   if (model.trim() !== model || model.length === 0 || model.length > 200 || /[\s\u0000-\u001f]/.test(model) || model.startsWith("-")) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      `模型 ID「${model.slice(0, 60)}」形状不合法`,
-      "模型 ID 不能带空格或控制字符，也不能以 - 开头。复制供应商目录里的原样 ID。",
+      loc(`模型 ID「${model.slice(0, 60)}」形状不合法`, `Model ID “${model.slice(0, 60)}” isn't in a valid shape`),
+      loc("模型 ID 不能带空格或控制字符，也不能以 - 开头。复制供应商目录里的原样 ID。", "A model ID can't carry spaces or control characters, and it can't start with -. Copy the exact ID from the provider catalog."),
     );
   }
 }
@@ -129,37 +139,40 @@ export function validateSelection(
 ): void {
   const caps = descriptor.capabilities;
   const harness = descriptor.id;
-  const invalid = (message: string, hint: string | null): HttpError =>
+  const invalid = (message: string | LocalizedText, hint: string | LocalizedText | null): HttpError =>
     new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, message, hint);
 
   const slot = selection.harness_slot ?? null;
   if (slot !== null) {
-    if (!caps.slots) throw invalid(`${harness} 没有槽位，槽位 ${slot} 用不上`, "清空槽位再建");
+    if (!caps.slots) throw invalid(loc(`${harness} 没有槽位，槽位 ${slot} 用不上`, `${harness} has no slots, so slot ${slot} can't apply`), loc("清空槽位再建", "Clear the slot and create again"));
     const known = slotCapabilitiesOf(adapter);
     if (known.length > 0) {
       const chosen = known.find((item) => item.id === slot);
       if (chosen === undefined) {
         throw invalid(
-          `槽位 ${slot} 不存在`,
-          `现有槽位：${known.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。槽位在设置里选，不用手打。`,
+          loc(`槽位 ${slot} 不存在`, `Slot ${slot} doesn't exist`),
+          loc(`现有槽位：${known.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。槽位在设置里选，不用手打。`, `Existing slots: ${known.map((s) => `${s.id} (${s.version ?? "?"})`).join(", ")}. Slots are picked in Settings, not typed by hand.`),
         );
       }
       if (!chosen.usable) {
-        throw invalid(`槽位 ${slot} 跑不了`, chosen.note ?? "换一个槽位");
+        throw invalid(loc(`槽位 ${slot} 跑不了`, `Slot ${slot} can't run`), chosen.note ?? loc("换一个槽位", "Pick another slot"));
       }
     }
   }
   if (selection.harness_profile != null && !caps.profiles) {
-    throw invalid(`${harness} 没有 Profile`, "清空 Profile 再建");
+    throw invalid(loc(`${harness} 没有 Profile`, `${harness} has no Profiles`), loc("清空 Profile 再建", "Clear the Profile and create again"));
   }
 
   const resolved = capabilitiesFor(descriptor, adapter, slot);
   if (selection.effort != null && !resolved.efforts.includes(selection.effort)) {
     throw invalid(
-      `effort ${selection.effort} 不属于 ${harness}`,
+      loc(`effort ${selection.effort} 不属于 ${harness}`, `Effort ${selection.effort} doesn't belong to ${harness}`),
       resolved.efforts.length > 0
-        ? `合法值：${resolved.efforts.join(" / ")}${HARNESS_MODEL_SUPPORT[harness] ? `。${HARNESS_MODEL_SUPPORT[harness]!.effort_note}` : ""}`
-        : (HARNESS_MODEL_SUPPORT[harness]?.effort_note ?? "这家不支持设置 effort"),
+        ? loc(
+            `合法值：${resolved.efforts.join(" / ")}${HARNESS_MODEL_SUPPORT[harness] ? `。${HARNESS_MODEL_SUPPORT[harness]!.effort_note["zh-CN"]}` : ""}`,
+            `Legal values: ${resolved.efforts.join(" / ")}${HARNESS_MODEL_SUPPORT[harness] ? `. ${HARNESS_MODEL_SUPPORT[harness]!.effort_note.en}` : ""}`,
+          )
+        : (HARNESS_MODEL_SUPPORT[harness]?.effort_note ?? loc("这家不支持设置 effort", "This executor doesn't support setting effort")),
     );
   }
   if (selection.permission_mode != null && isPermissionPreset(selection.permission_mode)) {
@@ -183,11 +196,14 @@ export function validateSelection(
         );
         throw invalid(
           slot === null
-            ? `只读预设不是每个槽位都支持，得先选槽位`
-            : `槽位 ${slot} 没有权限旗，只读预设在它上面强制不了`,
+            ? loc("只读预设不是每个槽位都支持，得先选槽位", "The read-only preset isn't supported by every slot, so pick a slot first")
+            : loc(`槽位 ${slot} 没有权限旗，只读预设在它上面强制不了`, `Slot ${slot} has no permission flags, so the read-only preset can't be enforced on it`),
           supporting.length > 0
-            ? `带权限旗的槽位：${supporting.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。${resolved.permissionNote ?? ""}`
-            : (resolved.permissionNote ?? "换带权限旗的槽位，或者换一家能强制只读的执行器"),
+            ? loc(
+                `带权限旗的槽位：${supporting.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。${resolved.permissionNote ?? ""}`,
+                `Slots with permission flags: ${supporting.map((s) => `${s.id} (${s.version ?? "?"})`).join(", ")}. ${resolved.permissionNote ?? ""}`,
+              )
+            : (resolved.permissionNote ?? loc("换带权限旗的槽位，或者换一家能强制只读的执行器", "Switch to a slot with permission flags, or to an executor that can enforce read-only")),
         );
       }
     }
@@ -199,25 +215,28 @@ export function validateSelection(
     );
     if (slot === null && supporting.length > 0) {
       throw invalid(
-        `权限 ${selection.permission_mode} 不是每个槽位都支持，得先选槽位`,
-        `支持它的槽位：${supporting.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。${resolved.permissionNote ?? ""}`,
+        loc(`权限 ${selection.permission_mode} 不是每个槽位都支持，得先选槽位`, `Permission ${selection.permission_mode} isn't supported by every slot, so pick a slot first`),
+        loc(`支持它的槽位：${supporting.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。${resolved.permissionNote ?? ""}`, `Slots that support it: ${supporting.map((s) => `${s.id} (${s.version ?? "?"})`).join(", ")}. ${resolved.permissionNote ?? ""}`),
       );
     }
     throw invalid(
       slot === null
-        ? `权限模式 ${selection.permission_mode} 不属于 ${harness}`
-        : `槽位 ${slot} 不支持权限模式 ${selection.permission_mode}`,
+        ? loc(`权限模式 ${selection.permission_mode} 不属于 ${harness}`, `Permission mode ${selection.permission_mode} doesn't belong to ${harness}`)
+        : loc(`槽位 ${slot} 不支持权限模式 ${selection.permission_mode}`, `Slot ${slot} doesn't support permission mode ${selection.permission_mode}`),
       resolved.permissionModes.length > 0
-        ? `这个${slot === null ? "执行器" : "槽位"}能用的：${resolved.permissionModes.join(" / ")}`
-        : (resolved.permissionNote ?? "这家不支持设置权限模式，权限只能靠它自己的配置"),
+        ? loc(
+            `这个${slot === null ? "执行器" : "槽位"}能用的：${resolved.permissionModes.join(" / ")}`,
+            `What this ${slot === null ? "executor" : "slot"} can use: ${resolved.permissionModes.join(" / ")}`,
+          )
+        : (resolved.permissionNote ?? loc("这家不支持设置权限模式，权限只能靠它自己的配置", "This executor doesn't support setting a permission mode; permissions come from its own configuration")),
     );
   }
   if (selection.model != null) {
     assertModelShape(selection.model);
     if (!resolved.acceptsModel) {
       throw invalid(
-        `${harness} 传不进模型，模型 ${selection.model} 不会生效`,
-        HARNESS_MODEL_SUPPORT[harness]?.catalog_note ?? "这家的模型由它自己的配置决定，NexusCore 现在传不进去。清空模型再建。",
+        loc(`${harness} 传不进模型，模型 ${selection.model} 不会生效`, `${harness} can't take a model, so model ${selection.model} wouldn't take effect`),
+        HARNESS_MODEL_SUPPORT[harness]?.catalog_note ?? loc("这家的模型由它自己的配置决定，NexusCore 现在传不进去。清空模型再建。", "This executor's own configuration decides its model, and NexusCore can't pass one in right now. Clear the model and create again."),
       );
     }
   }

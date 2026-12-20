@@ -38,6 +38,8 @@ import {
 import { effectiveModel, extractExternalChanges, generateNativeConfig, mcodeProviderSlug } from "./native-config.js";
 import { ensureProviderSchema } from "./schema.js";
 import { scanYamlKeys, yamlProblems } from "./yaml-lite.js";
+import { loc, type LocalizedText } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * 供应商 / 实例 / 订阅账号 / 受管配置服务（A4）。
@@ -55,12 +57,12 @@ import { scanYamlKeys, yamlProblems } from "./yaml-lite.js";
 export const CONFIG_HISTORY_KEEP = 30;
 
 /** 官方订阅种子。dsh/Hermes 没有订阅概念，不给它们编一个。 */
-const OFFICIAL_SUBSCRIPTIONS: { harness: string; name: string }[] = [
-  { harness: "codex", name: "ChatGPT 官方订阅" },
-  { harness: "claude-code", name: "Claude 官方订阅" },
-  { harness: "cc-haha", name: "cc-haha 自己的订阅" },
-  { harness: "mcode", name: "MiniMax 官方账号" },
-  { harness: "antigravity", name: "Google 账号" },
+const OFFICIAL_SUBSCRIPTIONS: { harness: string; name: LocalizedText }[] = [
+  { harness: "codex", name: loc("ChatGPT 官方订阅", "ChatGPT official subscription") },
+  { harness: "claude-code", name: loc("Claude 官方订阅", "Claude official subscription") },
+  { harness: "cc-haha", name: loc("cc-haha 自己的订阅", "cc-haha's own subscription") },
+  { harness: "mcode", name: loc("MiniMax 官方账号", "MiniMax official account") },
+  { harness: "antigravity", name: loc("Google 账号", "Google account") },
 ];
 
 interface ProviderRow {
@@ -122,16 +124,16 @@ function checkUrl(raw: string | null | undefined, label: string): string | null 
   try {
     url = new URL(raw.trim());
   } catch {
-    throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `${label} 不是合法 URL`, "形如 https://api.example.com/v1");
+    throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`${label} 不是合法 URL`, `${label} isn't a valid URL`), loc("形如 https://api.example.com/v1", "Something like https://api.example.com/v1"));
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `${label} 只认 http/https`, null);
+    throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`${label} 只认 http/https`, `${label} only accepts http/https`), null);
   }
   if (url.username !== "" || url.password !== "") {
     throw new HttpError(
       ERROR_CODES.PROVIDER_INVALID,
-      `${label} 里不能带用户名密码`,
-      "URL 会进数据库、日志和 diff。凭据请走凭据录入，代理需要认证的话现在还不支持，明说在这",
+      loc(`${label} 里不能带用户名密码`, `${label} must not carry a username and password`),
+      loc("URL 会进数据库、日志和 diff。凭据请走凭据录入，代理需要认证的话现在还不支持，明说在这", "URLs end up in the database, logs, and diffs. Credentials go through credential entry; a proxy that needs authentication isn't supported yet, and that's stated right here"),
     );
   }
   return raw.trim().replace(/\/+$/, "");
@@ -194,7 +196,7 @@ export class ProviderService {
         )
         .run(
           officialSubscriptionProviderId(seed.harness),
-          seed.name,
+          seed.name["zh-CN"],
           JSON.stringify([seed.harness]),
           JSON.stringify(EMPTY_OVERRIDES),
           seed.harness,
@@ -216,7 +218,7 @@ export class ProviderService {
   getProvider(id: string): ProviderView {
     const row = this.providerRow(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, `供应商不存在：${id}`, null);
+      throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, loc(`供应商不存在：${id}`, `Provider doesn't exist: ${id}`), null);
     }
     return this.providerView(row);
   }
@@ -224,13 +226,13 @@ export class ProviderService {
   createProvider(body: CreateProviderBody): ProviderView {
     const baseUrl = checkUrl(body.base_url, "Base URL");
     if (body.protocol === "local" && baseUrl === null) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "本地服务必须给 Base URL", "比如 http://127.0.0.1:11434/v1");
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("本地服务必须给 Base URL", "A local service needs a base URL"), loc("比如 http://127.0.0.1:11434/v1", "For example, http://127.0.0.1:11434/v1"));
     }
     this.checkHarnessScope(body.harness_scope);
     this.checkModels(body.models);
     const authType = body.auth_type ?? (body.protocol === "local" ? "none" : "api_key");
     if (authType === "none" && body.api_key !== undefined) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "无认证的供应商不收 API Key", "要么改认证类型，要么别填 Key");
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("无认证的供应商不收 API Key", "A provider without authentication doesn't take an API key"), loc("要么改认证类型，要么别填 Key", "Change the authentication type, or don't fill in a key"));
     }
     // Key 先进凭据库：库锁着就当场失败，不留一个「建好了但没钥匙」的半成品。
     const credential = body.api_key !== undefined ? this.credentials.create(body.api_key) : null;
@@ -258,7 +260,7 @@ export class ProviderService {
           JSON.stringify({
             ...EMPTY_OVERRIDES,
             ...definedOnly(body.request_overrides),
-            proxy: checkUrl(body.request_overrides?.proxy, "代理"),
+            proxy: checkUrl(body.request_overrides?.proxy, localized(loc("代理", "The proxy"))),
           }),
           now,
           now,
@@ -285,8 +287,8 @@ export class ProviderService {
       if (illegal.length > 0) {
         throw new HttpError(
           ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE,
-          "官方订阅不是自定义供应商",
-          `它的配置面是登录和模型目录，${illegal.join("、")} 不能改。要用 API Key 就新建一个供应商。`,
+          loc("官方订阅不是自定义供应商", "An official subscription isn't a custom provider"),
+          loc(`它的配置面是登录和模型目录，${illegal.join("、")} 不能改。要用 API Key 就新建一个供应商。`, `Its configuration surface is login and the model catalog, and ${illegal.join("、")} can't change. For an API key, create a new provider.`),
         );
       }
     }
@@ -306,7 +308,7 @@ export class ProviderService {
         ...before.request_overrides,
         ...definedOnly(body.request_overrides),
         ...(body.request_overrides?.proxy !== undefined
-          ? { proxy: checkUrl(body.request_overrides.proxy, "代理") }
+          ? { proxy: checkUrl(body.request_overrides.proxy, localized(loc("代理", "The proxy"))) }
           : {}),
       },
       updated_at: this.now(),
@@ -331,8 +333,8 @@ export class ProviderService {
       if (drifted.length > 0) {
         throw new HttpError(
           ERROR_CODES.CONFIG_DRIFT,
-          `实例「${instance.name}」的受管配置被外部改过，供应商变更停在门口`,
-          "先去那个实例的受管配置里三选一（以外部为准/恢复受管/手动合并），或者这次变更关掉自动应用",
+          loc(`实例「${instance.name}」的受管配置被外部改过，供应商变更停在门口`, `Instance “${instance.name}”'s managed configuration was changed externally, so the provider change stopped at the door`),
+          loc("先去那个实例的受管配置里三选一（以外部为准/恢复受管/手动合并），或者这次变更关掉自动应用", "Settle the three-way choice in that instance's managed configuration first (external wins, restore managed, manual merge), or turn off automatic apply for this change"),
           { instance_id: instance.id, files: drifted.map((file) => file.relative_path) },
         );
       }
@@ -358,7 +360,7 @@ export class ProviderService {
       this.fault?.("provider-db");
       this.store.transaction(() => {
         this.writeProviderRow(after);
-        for (const plan of plans) this.recordApplied(plan.instance.id, plan.files, `供应商「${after.name}」变更`);
+        for (const plan of plans) this.recordApplied(plan.instance.id, plan.files, localized(loc(`供应商「${after.name}」变更`, `Provider “${after.name}” changed`)));
       });
     } catch (error) {
       for (const snapshot of snapshots) {
@@ -371,13 +373,13 @@ export class ProviderService {
       }
       throw error instanceof HttpError
         ? error
-        : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, "供应商变更没写成，已经回滚", "配置和引用都保持变更前的样子");
+        : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, loc("供应商变更没写成，已经回滚", "The provider change didn't write and has been rolled back"), loc("配置和引用都保持变更前的样子", "Configuration and references stay exactly as they were before the change"));
     }
     return {
       provider: this.getProvider(id),
       impact: this.impactOfInstances(instances.map((instance) => instance.id), [
-        "改动对下一轮生效；正在跑的轮次用的是开始时锁定的配置。",
-        ...(pending.length > 0 ? [`${pending.length} 个实例的受管配置还没应用这次变更。`] : []),
+        localized(loc("改动对下一轮生效；正在跑的轮次用的是开始时锁定的配置。", "The change takes effect next turn; a turn already running uses the configuration locked in when it started.")),
+        ...(pending.length > 0 ? [localized(loc(`${pending.length} 个实例的受管配置还没应用这次变更。`, `${pending.length} instances haven't applied this change to their managed configuration yet.`))] : []),
       ]),
       pending_instances: pending,
     };
@@ -386,14 +388,14 @@ export class ProviderService {
   deleteProvider(id: string): { deleted: string } {
     const provider = this.getProvider(id);
     if (provider.official) {
-      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, "官方订阅删不掉", "不用它就不建它的实例");
+      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, loc("官方订阅删不掉", "An official subscription can't be deleted"), loc("不用它就不建它的实例", "If you don't use it, just don't create its instance"));
     }
     const instances = this.instancesOfProvider(id);
     if (instances.length > 0) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_IN_USE,
-        `还有 ${instances.length} 个实例在用「${provider.name}」，不留悬空引用`,
-        "先把这些实例改到别的供应商或删掉，再删供应商",
+        loc(`还有 ${instances.length} 个实例在用「${provider.name}」，不留悬空引用`, `${instances.length} instances still use “${provider.name}”, and dangling references aren't left behind`),
+        loc("先把这些实例改到别的供应商或删掉，再删供应商", "Move those instances to another provider or delete them first, then delete the provider"),
         { instances: instances.map((instance) => ({ id: instance.id, name: instance.name, harness: instance.harness })) },
       );
     }
@@ -406,7 +408,7 @@ export class ProviderService {
     this.getProvider(id);
     return this.impactOfInstances(
       this.instancesOfProvider(id).map((instance) => instance.id),
-      ["保存前预览：下面这些实例、会话、团队、使命和排队任务都会受这次变更影响，生效时机是下一轮。"],
+      [localized(loc("保存前预览：下面这些实例、会话、团队、使命和排队任务都会受这次变更影响，生效时机是下一轮。", "Preview before saving: the instances, sessions, teams, missions, and queued tasks below all feel this change, and it takes effect next turn."))],
     );
   }
 
@@ -414,7 +416,7 @@ export class ProviderService {
   putProviderCredential(id: string, secret: string): { credential: NonNullable<ProviderView["credential"]>; impact: ChangeImpact; running_turns_keep_old_secret: number } {
     const provider = this.getProvider(id);
     if (provider.official) {
-      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, "官方订阅不收 API Key", "订阅走官方登录");
+      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, loc("官方订阅不收 API Key", "An official subscription doesn't take an API key"), loc("订阅走官方登录", "Subscriptions go through the official login"));
     }
     const credential =
       provider.credential_ref === null
@@ -430,7 +432,7 @@ export class ProviderService {
   clearProviderCredential(id: string): { credential: NonNullable<ProviderView["credential"]>; impact: ChangeImpact; running_turns_keep_old_secret: number } {
     const provider = this.getProvider(id);
     if (provider.credential_ref === null) {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "这个供应商本来就没设 Key", null);
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("这个供应商本来就没设 Key", "This provider never had a key set"), null);
     }
     const credential = this.credentials.clear(provider.credential_ref);
     const impact = this.providerImpact(id);
@@ -482,13 +484,13 @@ export class ProviderService {
   async fetchProviderModels(id: string): Promise<{ provider: ProviderView; fetched: number; note: string }> {
     const provider = this.getProvider(id);
     if (provider.official || provider.base_url === null) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "官方订阅和没填 Base URL 的供应商没有可拉的目录", "模型目录手填就行");
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("官方订阅和没填 Base URL 的供应商没有可拉的目录", "Official subscriptions and providers without a base URL have no catalog to fetch"), loc("模型目录手填就行", "Entering the model catalog by hand works fine"));
     }
     const url = `${provider.base_url.replace(/\/+$/, "")}/models`;
     const headers: Record<string, string> = { accept: "application/json" };
     if (provider.credential_ref !== null && provider.credential?.set === true) {
       const secret = this.credentials.resolve(provider.credential_ref);
-      if (secret === null) throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "凭据引用在，但钥匙不在库里", "重新录入一次");
+      if (secret === null) throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("凭据引用在，但钥匙不在库里", "The credential reference is there, but the key isn't in the vault"), loc("重新录入一次", "Record it once more"));
       if (provider.protocol === "anthropic_compat") {
         headers["x-api-key"] = secret;
         headers["anthropic-version"] = "2023-06-01";
@@ -500,13 +502,13 @@ export class ProviderService {
     try {
       response = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
     } catch {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `连不上 ${url}`, "检查 Base URL 和代理；目录也可以手填");
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`连不上 ${url}`, `Can't reach ${url}`), loc("检查 Base URL 和代理；目录也可以手填", "Check the base URL and proxy; the catalog can also be entered by hand"));
     }
     if (!response.ok) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_INVALID,
-        `拉目录被上游拒了（HTTP ${response.status}）`,
-        response.status === 401 || response.status === 403 ? "多半是 Key 不对。目录也可以手填。" : "目录也可以手填",
+        loc(`拉目录被上游拒了（HTTP ${response.status}）`, `Upstream refused the catalog fetch (HTTP ${response.status})`),
+        response.status === 401 || response.status === 403 ? loc("多半是 Key 不对。目录也可以手填。", "Most likely the key is wrong. The catalog can also be entered by hand.") : loc("目录也可以手填", "The catalog can also be entered by hand"),
       );
     }
     const body = (await response.json().catch(() => null)) as { data?: { id?: unknown; display_name?: unknown }[] } | null;
@@ -532,20 +534,25 @@ export class ProviderService {
     const fetchedIds = new Set(fetched.map((m) => m.id));
     const models = [...fetched, ...provider.models.filter((m) => m.source === "user_entered" && !fetchedIds.has(m.id))];
     if (models.length === 0) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "上游回了，但目录里没有能认的模型", "手填吧");
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("上游回了，但目录里没有能认的模型", "Upstream answered, but the catalog holds no recognizable models"), loc("手填吧", "Enter them by hand"));
     }
     this.store.db.prepare("UPDATE providers SET models_json = ?, models_fetched_at = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(models), this.now(), this.now(), id);
-    return { provider: this.getProvider(id), fetched: fetched.length, note: "上下文和多模态上游没给的留了空；手填条目没被覆盖，上游没回的手填模型也保留了。" };
+    return { provider: this.getProvider(id), fetched: fetched.length, note: localized(loc("上下文和多模态上游没给的留了空；手填条目没被覆盖，上游没回的手填模型也保留了。", "Context and multimodality stay empty where the upstream didn't provide them. Hand-entered entries weren't overwritten, and hand-entered models the upstream didn't return stayed too.")) };
   }
 
   private providerView(row: ProviderRow): ProviderView {
     const count = this.store.db
       .prepare("SELECT COUNT(*) AS n FROM executor_instances WHERE provider_id = ?")
       .get(row.id) as { n: number };
+    // 官方订阅行不可改，名字是种子文案不是用户数据，出门时按语言给。
+    // 用户自己建的供应商名原样过，翻译它等于改用户的东西。
+    const officialSeed = row.official === 1
+      ? OFFICIAL_SUBSCRIPTIONS.find((seed) => seed.harness === row.official_harness && seed.name["zh-CN"] === row.name)
+      : undefined;
     return {
       id: row.id,
-      name: row.name,
+      name: officialSeed ? localized(officialSeed.name) : row.name,
       protocol: row.protocol as ProviderView["protocol"],
       base_url: row.base_url,
       auth_type: row.auth_type as ProviderView["auth_type"],
@@ -570,7 +577,7 @@ export class ProviderService {
   private checkHarnessScope(scope: string[] | undefined): void {
     for (const harness of scope ?? []) {
       if (HARNESS_PROVIDER_SUPPORT[harness] === undefined) {
-        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `不认识的执行器：${harness}`, null);
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`不认识的执行器：${harness}`, `Unrecognized executor: ${harness}`), null);
       }
     }
   }
@@ -579,7 +586,7 @@ export class ProviderService {
     const seen = new Set<string>();
     for (const model of models ?? []) {
       if (seen.has(model.id)) {
-        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `模型目录里 ${model.id} 重复`, null);
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`模型目录里 ${model.id} 重复`, `${model.id} appears twice in the model catalog`), null);
       }
       seen.add(model.id);
     }
@@ -589,13 +596,13 @@ export class ProviderService {
   assertProviderFits(harness: string, provider: ProviderView): void {
     const support = HARNESS_PROVIDER_SUPPORT[harness];
     if (support === undefined) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `不认识的执行器：${harness}`, null);
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`不认识的执行器：${harness}`, `Unrecognized executor: ${harness}`), null);
     }
     if (provider.official) {
       if (provider.official_harness !== harness) {
         throw new HttpError(
           ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-          `「${provider.name}」是 ${provider.official_harness} 的官方订阅，挂不到 ${harness} 上`,
+          loc(`「${provider.name}」是 ${provider.official_harness} 的官方订阅，挂不到 ${harness} 上`, `“${provider.name}” is ${provider.official_harness}'s official subscription and can't attach to ${harness}`),
           null,
         );
       }
@@ -604,15 +611,15 @@ export class ProviderService {
     if (provider.harness_scope.length > 0 && !provider.harness_scope.includes(harness)) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-        `供应商「${provider.name}」的适用范围里没有 ${harness}`,
-        "改供应商的适用范围，或者选别的供应商",
+        loc(`供应商「${provider.name}」的适用范围里没有 ${harness}`, `Provider “${provider.name}” doesn't apply to ${harness}`),
+        loc("改供应商的适用范围，或者选别的供应商", "Change the provider's scope, or pick another provider"),
       );
     }
     const protocol = provider.protocol === "local" ? "openai_compat" : provider.protocol;
     if (!support.protocols.includes(protocol as (typeof support.protocols)[number])) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-        `${harness} 不支持 ${provider.protocol} 供应商`,
+        loc(`${harness} 不支持 ${provider.protocol} 供应商`, `${harness} doesn't support ${provider.protocol} providers`),
         support.custom_base_url.note,
       );
     }
@@ -629,7 +636,7 @@ export class ProviderService {
 
   getInstance(id: string): ExecutorInstanceView {
     const row = this.instanceRow(id);
-    if (row === undefined) throw new HttpError(ERROR_CODES.INSTANCE_NOT_FOUND, `实例不存在：${id}`, null);
+    if (row === undefined) throw new HttpError(ERROR_CODES.INSTANCE_NOT_FOUND, loc(`实例不存在：${id}`, `Instance doesn't exist: ${id}`), null);
     return this.instanceView(row);
   }
 
@@ -679,7 +686,7 @@ export class ProviderService {
           JSON.stringify({
             ...EMPTY_OVERRIDES,
             ...definedOnly(body.request_overrides),
-            proxy: checkUrl(body.request_overrides?.proxy, "代理"),
+            proxy: checkUrl(body.request_overrides?.proxy, localized(loc("代理", "The proxy"))),
           }),
           now,
           now,
@@ -692,7 +699,7 @@ export class ProviderService {
     if (instance.home_path !== null) mkdirSync(instance.home_path, { recursive: true, mode: 0o700 });
     // 受管 home 建完就落配置。外部目录默认只读：不自动写用户的原生目录，
     // 显式预览/应用（三选一）才动。共享 home 由主人实例管，客人绝不覆盖。
-    if (instance.home.mode === "managed") this.applyManagedConfig(id, { reason: "实例创建" });
+    if (instance.home.mode === "managed") this.applyManagedConfig(id, { reason: localized(loc("实例创建", "Instance created")) });
     return this.getInstance(id);
   }
 
@@ -730,7 +737,7 @@ export class ProviderService {
         ...before.request_overrides,
         ...definedOnly(body.request_overrides),
         ...(body.request_overrides?.proxy !== undefined
-          ? { proxy: checkUrl(body.request_overrides.proxy, "代理") }
+          ? { proxy: checkUrl(body.request_overrides.proxy, localized(loc("代理", "The proxy"))) }
           : {}),
       },
       updated_at: this.now(),
@@ -748,8 +755,8 @@ export class ProviderService {
       if (drifted.length > 0) {
         throw new HttpError(
           ERROR_CODES.CONFIG_DRIFT,
-          `实例「${after.name}」的受管配置被外部改过`,
-          "先三选一处理漂移，或者这次变更关掉自动应用",
+          loc(`实例「${after.name}」的受管配置被外部改过`, `Instance “${after.name}”'s managed configuration was changed externally`),
+          loc("先三选一处理漂移，或者这次变更关掉自动应用", "Settle the drift with the three-way choice first, or turn off automatic apply for this change"),
           { instance_id: id, files: drifted.map((file) => file.relative_path) },
         );
       }
@@ -768,7 +775,7 @@ export class ProviderService {
       this.fault?.("instance-db");
       this.store.transaction(() => {
         this.writeInstanceRow(after);
-        if (writes.length > 0) this.recordApplied(id, generated.files, "实例变更");
+        if (writes.length > 0) this.recordApplied(id, generated.files, localized(loc("实例变更", "Instance changed")));
       });
     } catch (error) {
       for (const snapshot of snapshots) {
@@ -781,14 +788,14 @@ export class ProviderService {
       }
       throw error instanceof HttpError
         ? error
-        : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, "实例变更没写成，已经回滚", null);
+        : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, loc("实例变更没写成，已经回滚", "The instance change didn't write and has been rolled back"), null);
     }
     return {
       instance: this.getInstance(id),
       impact: this.impactOfInstances([id], [
         body.provider_id !== undefined && body.provider_id !== before.provider_id
-          ? "换了供应商：已有原生会话下一轮会去新上游续聊，上下文缓存别指望还在；想干净就开新会话。"
-          : "改动对下一轮生效。",
+          ? localized(loc("换了供应商：已有原生会话下一轮会去新上游续聊，上下文缓存别指望还在；想干净就开新会话。", "The provider changed: existing native sessions will resume against the new upstream next turn, so don't count on context caches surviving. Start a new session if you want it clean."))
+          : localized(loc("改动对下一轮生效。", "The change takes effect next turn.")),
       ]),
     };
   }
@@ -824,8 +831,8 @@ export class ProviderService {
     if (sessions.length > 0) {
       throw new HttpError(
         ERROR_CODES.INSTANCE_IN_USE,
-        `还有 ${sessions.length} 个会话绑着「${instance.name}」`,
-        "先解绑或删掉这些会话。实例删了会话历史还在，但它就不知道该用谁跑下一轮了",
+        loc(`还有 ${sessions.length} 个会话绑着「${instance.name}」`, `${sessions.length} sessions are still bound to “${instance.name}”`),
+        loc("先解绑或删掉这些会话。实例删了会话历史还在，但它就不知道该用谁跑下一轮了", "Unbind or delete those sessions first. Deleting the instance keeps session history, but the session would no longer know who should run its next turn"),
         { sessions },
       );
     }
@@ -835,8 +842,8 @@ export class ProviderService {
     if (shared.length > 0) {
       throw new HttpError(
         ERROR_CODES.INSTANCE_IN_USE,
-        `${shared.length} 个实例在共享它的 home`,
-        "先给它们换 home",
+        loc(`${shared.length} 个实例在共享它的 home`, `${shared.length} instances share its home`),
+        loc("先给它们换 home", "Give them another home first"),
         { instances: shared.map((other) => other.id) },
       );
     }
@@ -865,17 +872,17 @@ export class ProviderService {
         .prepare("UPDATE executor_instances SET credential_ref = ?, updated_at = ? WHERE id = ?")
         .run(credential.ref, this.now(), id);
     }
-    const impact = this.impactOfInstances([id], ["新钥匙下一轮生效。"]);
+    const impact = this.impactOfInstances([id], [localized(loc("新钥匙下一轮生效。", "The new key takes effect next turn."))]);
     return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
   }
 
   clearInstanceCredential(id: string) {
     const instance = this.getInstance(id);
     if (instance.credential_ref === null) {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "这个实例没有自己的 Key，它用的是供应商那把", null);
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("这个实例没有自己的 Key，它用的是供应商那把", "This instance has no key of its own; it uses the provider's"), null);
     }
     const credential = this.credentials.clear(instance.credential_ref);
-    const impact = this.impactOfInstances([id], ["清除后这个实例下一轮会因为没钥匙被拒，不会悄悄退回供应商那把。"]);
+    const impact = this.impactOfInstances([id], [localized(loc("清除后这个实例下一轮会因为没钥匙被拒，不会悄悄退回供应商那把。", "Once cleared, this instance gets refused next turn for having no key; it won't quietly fall back to the provider's."))]);
     return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
   }
 
@@ -954,15 +961,15 @@ export class ProviderService {
   private checkHome(home: InstanceHome | undefined, harness: string, selfId?: string): void {
     if (home === undefined) return;
     if (home.mode === "external" && !isAbsolute(home.path)) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "外部原生目录要给绝对路径", null);
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("外部原生目录要给绝对路径", "An external native directory needs an absolute path"), null);
     }
     if (home.mode === "shared_with") {
       if (home.instance_id === selfId) {
-        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "实例不能共享自己的 home", null);
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("实例不能共享自己的 home", "An instance can't share its own home"), null);
       }
       const target = this.getInstance(home.instance_id);
       if (target.harness !== harness) {
-        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "只能共享同一家执行器的 home", null);
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("只能共享同一家执行器的 home", "Only instances of the same executor can share a home"), null);
       }
     }
   }
@@ -976,7 +983,7 @@ export class ProviderService {
     if (accountId !== null && accountId !== undefined) {
       const account = this.getSubscriptionAccount(accountId);
       if (account.harness !== harness) {
-        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `订阅账号是 ${account.harness} 的，挂不到 ${harness} 实例上`, null);
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`订阅账号是 ${account.harness} 的，挂不到 ${harness} 实例上`, `The subscription account belongs to ${account.harness} and can't attach to a ${harness} instance`), null);
       }
     }
   }
@@ -1001,7 +1008,7 @@ export class ProviderService {
     const row = this.store.db.prepare("SELECT * FROM quota_pools WHERE id = ?").get(id) as
       | { id: string; name: string; note: string | null; created_at: string; updated_at: string }
       | undefined;
-    if (row === undefined) throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, `额度池不存在：${id}`, null);
+    if (row === undefined) throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, loc(`额度池不存在：${id}`, `Quota pool doesn't exist: ${id}`), null);
     const accounts = this.store.db
       .prepare("SELECT id FROM subscription_accounts WHERE quota_pool_id = ?")
       .all(id) as unknown as { id: string }[];
@@ -1083,8 +1090,8 @@ export class ProviderService {
     if (this.providerRow(providerId) === undefined) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_INVALID,
-        `${body.harness} 没有官方订阅，建不了订阅账号`,
-        "dsh 和 Hermes 是 API Key 的家，额度在供应商那边，不在这里编账号",
+        loc(`${body.harness} 没有官方订阅，建不了订阅账号`, `${body.harness} has no official subscription, so no subscription account can be created`),
+        loc("dsh 和 Hermes 是 API Key 的家，额度在供应商那边，不在这里编账号", "dsh and Hermes are API-key executors; their quota lives with the provider, and no account gets invented here"),
       );
     }
     if (body.quota_pool_id !== null && body.quota_pool_id !== undefined) this.getQuotaPool(body.quota_pool_id);
@@ -1124,7 +1131,7 @@ export class ProviderService {
           created_at: string; updated_at: string;
         }
       | undefined;
-    if (row === undefined) throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, `订阅账号不存在：${id}`, null);
+    if (row === undefined) throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, loc(`订阅账号不存在：${id}`, `Subscription account doesn't exist: ${id}`), null);
     const instances = this.store.db
       .prepare("SELECT id FROM executor_instances WHERE subscription_account_id = ?")
       .all(id) as unknown as { id: string }[];
@@ -1305,23 +1312,23 @@ export class ProviderService {
       state: generated.state,
       reason: generated.reason,
       files,
-      impact: this.impactOfInstances([instanceId], ["受管配置下一轮生效，正在跑的轮次不受影响。"]),
+      impact: this.impactOfInstances([instanceId], [localized(loc("受管配置下一轮生效，正在跑的轮次不受影响。", "The managed configuration takes effect next turn; a turn already running isn't affected."))]),
       drift_choices: hasDrift
         ? [
             {
               id: "accept_external",
-              label: "以外部为准",
-              consequence: "文件现在的内容成为新基线，能确定的字段（模型、Base URL）同步回设置，其余留在文件里。",
+              label: localized(loc("以外部为准", "Keep the external version")),
+              consequence: localized(loc("文件现在的内容成为新基线，能确定的字段（模型、Base URL）同步回设置，其余留在文件里。", "What the file holds now becomes the new baseline. Fields that can be determined (model, Base URL) sync back into Settings, and the rest stays in the file.")),
             },
             {
               id: "restore_managed",
-              label: "恢复受管",
-              consequence: "按设置里的值重新生成，外部改动被覆盖。覆盖前的内容进配置历史，能回滚。",
+              label: localized(loc("恢复受管", "Restore managed")),
+              consequence: localized(loc("按设置里的值重新生成，外部改动被覆盖。覆盖前的内容进配置历史，能回滚。", "Regenerate from the values in Settings, overwriting the external changes. What was there before goes into configuration history, so it can roll back.")),
             },
             {
               id: "manual_merge",
-              label: "手动合并",
-              consequence: "你给合并好的内容，服务端校验通过后写入并作为新基线。",
+              label: localized(loc("手动合并", "Merge by hand")),
+              consequence: localized(loc("你给合并好的内容，服务端校验通过后写入并作为新基线。", "You provide the merged content; once the server validates it, it gets written and becomes the new baseline.")),
             },
           ]
         : [],
@@ -1341,7 +1348,7 @@ export class ProviderService {
   ): { state: string; reason: string | null; version: number | null; notes: string[] } {
     const instance = this.getInstance(instanceId);
     if (instance.home.mode === "shared_with") {
-      return { state: "shared_home", reason: "这个实例共享别的实例的 home，配置由主人实例管。去主人实例那里应用，或者给它自己的 home。", version: null, notes: [] };
+      return { state: "shared_home", reason: localized(loc("这个实例共享别的实例的 home，配置由主人实例管。去主人实例那里应用，或者给它自己的 home。", "This instance shares another instance's home, and the owner instance manages the configuration. Apply it there, or give this one a home of its own.")), version: null, notes: [] };
     }
     const provider = this.getProvider(instance.provider_id);
     const generated = generateNativeConfig(instance, provider, this.currentConfigFiles(instance));
@@ -1359,8 +1366,8 @@ export class ProviderService {
       if (resolution === undefined) {
         throw new HttpError(
           ERROR_CODES.CONFIG_DRIFT,
-          "受管配置被外部改过，先三选一",
-          "以外部为准 / 恢复受管 / 手动合并。NexusCore 不会替你选，也不会静默覆盖。",
+          loc("受管配置被外部改过，先三选一", "The managed configuration was changed externally; make the three-way choice first"),
+          loc("以外部为准 / 恢复受管 / 手动合并。NexusCore 不会替你选，也不会静默覆盖。", "External wins, restore managed, or manual merge. NexusCore won't pick for you, and it won't silently overwrite anything."),
           { instance_id: instanceId, files: drifted.map((file) => ({ relative_path: file.relative_path, drift: file.drift })) },
         );
       }
@@ -1368,7 +1375,7 @@ export class ProviderService {
         files = generated.files.map((file, index) => {
           const state = drift[index]!;
           if (state.current === null) {
-            notes.push(`${file.relative_path} 在外部被删了，按设置重新生成`);
+            notes.push(localized(loc(`${file.relative_path} 在外部被删了，按设置重新生成`, `${file.relative_path} was deleted externally, so it regenerated from Settings`)));
             return { relative_path: file.relative_path, content: file.content };
           }
           const extracted = extractExternalChanges(instance.harness, file.relative_path, state.current);
@@ -1378,7 +1385,7 @@ export class ProviderService {
           }
           if (extracted.base_url !== null) {
             if (provider.instance_count > 1) {
-              notes.push("Base URL 没同步回供应商：还有别的实例在用它，一个实例的外部改动不该悄悄改掉大家的");
+              notes.push(localized(loc("Base URL 没同步回供应商：还有别的实例在用它，一个实例的外部改动不该悄悄改掉大家的", "The Base URL didn't sync back to the provider: other instances still use it, and one instance's external change shouldn't quietly change everyone's")));
             } else {
               provider.base_url = checkUrl(extracted.base_url, "Base URL");
             }
@@ -1397,12 +1404,12 @@ export class ProviderService {
         for (const file of last?.files ?? []) base[file.relative_path] = file.content;
         const restored = generateNativeConfig(instance, provider, base);
         files = restored.files.map((file) => ({ relative_path: file.relative_path, content: file.content }));
-        notes.push("外部改动已进配置历史，想找回来可以回滚到上一版");
+        notes.push(localized(loc("外部改动已进配置历史，想找回来可以回滚到上一版", "The external changes are in configuration history; roll back to the previous version to get them back")));
         dbUpdates = () => {
           this.recordHistory(
             instanceId,
             drift.filter((f) => f.current !== null).map((f) => ({ relative_path: f.relative_path, content: f.current! })),
-            "漂移恢复前的外部内容",
+            localized(loc("漂移恢复前的外部内容", "External content before drift recovery")),
           );
         };
       } else {
@@ -1410,12 +1417,12 @@ export class ProviderService {
         files = generated.files.map((file) => {
           const content = merged.get(file.relative_path);
           if (content === undefined) {
-            throw new HttpError(ERROR_CODES.CONFIG_INVALID, `手动合并缺了 ${file.relative_path} 的内容`, null);
+            throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc(`手动合并缺了 ${file.relative_path} 的内容`, `The manual merge is missing the contents of ${file.relative_path}`), null);
           }
           this.validateConfigContent(file.format, content);
           return { relative_path: file.relative_path, content };
         });
-        notes.push("手动合并的内容校验通过，成为新基线");
+        notes.push(localized(loc("手动合并的内容校验通过，成为新基线", "The hand-merged content passed validation and became the new baseline")));
       }
     }
 
@@ -1428,7 +1435,7 @@ export class ProviderService {
       this.fault?.("config-db");
       version = this.store.transaction(() => {
         dbUpdates?.();
-        return this.recordApplied(instanceId, files, options.reason ?? "手动应用");
+        return this.recordApplied(instanceId, files, options.reason ?? localized(loc("手动应用", "Applied by hand")));
       });
     } catch (error) {
       for (const snap of snapshots) {
@@ -1437,7 +1444,7 @@ export class ProviderService {
           else writeFileSync(snap.path, snap.content, { encoding: "utf8", mode: 0o600 });
         } catch { /* 回滚尽力而为 */ }
       }
-      throw error instanceof HttpError ? error : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, "受管配置没写成，已经回滚", null);
+      throw error instanceof HttpError ? error : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, loc("受管配置没写成，已经回滚", "The managed configuration didn't write and has been rolled back"), null);
     }
     return { state: "applied", reason: null, version, notes };
   }
@@ -1447,13 +1454,13 @@ export class ProviderService {
       try {
         JSON.parse(content);
       } catch {
-        throw new HttpError(ERROR_CODES.CONFIG_INVALID, "合并后的内容不是合法 JSON", null);
+        throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("合并后的内容不是合法 JSON", "The merged contents aren't valid JSON"), null);
       }
       return;
     }
     const problems = yamlProblems(content);
     if (problems.length > 0) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "合并后的 YAML 没过校验", problems.join("；"));
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("合并后的 YAML 没过校验", "The merged YAML didn't pass validation"), problems.join("；"));
     }
   }
 
@@ -1545,29 +1552,29 @@ export class ProviderService {
   rollbackConfig(instanceId: string, version?: number): { version: number; notes: string[] } {
     const instance = this.getInstance(instanceId);
     if (instance.home_path === null) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "这个实例没有受管 home", null);
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("这个实例没有受管 home", "This instance has no managed home"), null);
     }
     const rows = this.store.db
       .prepare("SELECT * FROM managed_config_versions WHERE instance_id = ? ORDER BY version DESC")
       .all(instanceId) as unknown as { version: number; files_json: string; contains_redactions: number }[];
     const target = version === undefined ? rows[1] : rows.find((row) => row.version === version);
     if (target === undefined) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "没有可以回滚的版本", "配置历史里至少要有两版，或者指定一个存在的版本号");
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("没有可以回滚的版本", "There's no version to roll back to"), loc("配置历史里至少要有两版，或者指定一个存在的版本号", "The configuration history needs at least two versions, or name a version that exists"));
     }
     const files = parseJson(target.files_json, []) as { relative_path: string; content: string }[];
     writeFilesWithRollback(
       files.map((file) => ({ path: join(instance.home_path!, file.relative_path), content: file.content, restricted: true })),
       this.fault,
     );
-    const newVersion = this.recordApplied(instanceId, files, `回滚到第 ${target.version} 版`);
+    const newVersion = this.recordApplied(instanceId, files, localized(loc(`回滚到第 ${target.version} 版`, `Rolled back to version ${target.version}`)));
     return {
       version: newVersion,
       notes: [
-        `已回滚到第 ${target.version} 版的内容，并记成新的一版（历史不改写）。`,
+        localized(loc(`已回滚到第 ${target.version} 版的内容，并记成新的一版（历史不改写）。`, `Rolled back to version ${target.version}'s content and recorded it as a new version (history doesn't get rewritten).`)),
         ...(target.contains_redactions === 1
-          ? ["这一版历史里有遮盖过的秘密字段；凭据本来就在轮次开始时重新注入，所以不影响运行。"]
+          ? [localized(loc("这一版历史里有遮盖过的秘密字段；凭据本来就在轮次开始时重新注入，所以不影响运行。", "This version of the history holds masked secret fields; credentials get injected again when a turn starts anyway, so runs aren't affected."))]
           : []),
-        "设置里的供应商/实例字段没有跟着回滚——回滚的是文件，下次应用配置会按设置重新生成。",
+        localized(loc("设置里的供应商/实例字段没有跟着回滚——回滚的是文件，下次应用配置会按设置重新生成。", "The provider and instance fields in Settings didn't roll back with it — the file is what rolled back, and the next configuration apply regenerates from Settings.")),
       ],
     };
   }
@@ -1579,23 +1586,23 @@ export class ProviderService {
     const session = this.store.db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) as
       | { id: string; harness: string; harness_session_id: string | null; status: string }
       | undefined;
-    if (session === undefined) throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, `会话不存在：${sessionId}`, null);
+    if (session === undefined) throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc(`会话不存在：${sessionId}`, `Session doesn't exist: ${sessionId}`), null);
     if (session.harness !== instance.harness) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_INVALID,
-        `会话是 ${session.harness} 的，实例「${instance.name}」是 ${instance.harness} 的`,
-        "先换执行器，或者直接用实例开新会话",
+        loc(`会话是 ${session.harness} 的，实例「${instance.name}」是 ${instance.harness} 的`, `The session belongs to ${session.harness}, and instance “${instance.name}” belongs to ${instance.harness}`),
+        loc("先换执行器，或者直接用实例开新会话", "Switch executors first, or open a new session with the instance"),
       );
     }
     if (session.status === "running") {
-      throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在跑，跑完再换实例", null);
+      throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在跑，跑完再换实例", "The session is running; switch instances after it finishes"), null);
     }
     const existing = this.instanceForSession(sessionId);
     if (existing !== null && existing !== instanceId && session.harness_session_id !== null) {
       throw new HttpError(
         ERROR_CODES.SESSION_HARNESS_LOCKED,
-        "这个会话已经有原生会话了，不能直接换实例",
-        "原生 id 在另一个 home 里大概率不存在，硬换会串会话或报错。请用新实例开新会话，显式迁移（交接摘要）是后面的事。",
+        loc("这个会话已经有原生会话了，不能直接换实例", "This session already has a native session, so the instance can't just be swapped"),
+        loc("原生 id 在另一个 home 里大概率不存在，硬换会串会话或报错。请用新实例开新会话，显式迁移（交接摘要）是后面的事。", "The native id most likely doesn't exist in another home, and forcing the swap would cross sessions or error out. Open a new session with the new instance; explicit migration (a handoff summary) comes later."),
       );
     }
     this.store.db
@@ -1631,12 +1638,12 @@ export class ProviderService {
     if (instanceId === null) return null;
     const instance = this.getInstance(instanceId);
     if (!instance.enabled) {
-      throw new HttpError(ERROR_CODES.HARNESS_NOT_LOGGED_IN, `实例「${instance.name}」被禁用了`, "在设置里启用它，或者换个实例");
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_LOGGED_IN, loc(`实例「${instance.name}」被禁用了`, `Instance “${instance.name}” is disabled`), loc("在设置里启用它，或者换个实例", "Enable it in Settings, or pick another instance"));
     }
     const provider = this.getProvider(instance.provider_id);
     const support = HARNESS_PROVIDER_SUPPORT[instance.harness]!;
     if (support.blocked_reason !== null && !provider.official) {
-      throw new HttpError(ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS, `${instance.harness} 的自定义供应商还没放行`, support.blocked_reason);
+      throw new HttpError(ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS, loc(`${instance.harness} 的自定义供应商还没放行`, `Custom providers aren't allowed for ${instance.harness} yet`), support.blocked_reason);
     }
 
     // 运行前漂移闸：用户在终端改过受管配置就停下来，不静默覆盖也不假装没看见。
@@ -1647,12 +1654,12 @@ export class ProviderService {
       if (state!.drift === "external_change" || state!.drift === "missing") {
         throw new HttpError(
           ERROR_CODES.CONFIG_DRIFT,
-          `实例「${instance.name}」的受管配置被外部改过，这一轮先不跑`,
-          "去设置里三选一（以外部为准/恢复受管/手动合并）再发。NexusCore 不会静默覆盖你的改动，也不会假装它不存在。",
+          loc(`实例「${instance.name}」的受管配置被外部改过，这一轮先不跑`, `Instance “${instance.name}”'s managed configuration was changed externally, so this turn won't run yet`),
+          loc("去设置里三选一（以外部为准/恢复受管/手动合并）再发。NexusCore 不会静默覆盖你的改动，也不会假装它不存在。", "Make the three-way choice in Settings (external wins, restore managed, manual merge), then send again. NexusCore won't silently overwrite your changes, and it won't pretend they aren't there."),
           { instance_id: instanceId, relative_path: relative },
         );
       }
-      if (state!.drift === "never_applied") this.applyManagedConfig(instanceId, { reason: "首次运行前应用" });
+      if (state!.drift === "never_applied") this.applyManagedConfig(instanceId, { reason: localized(loc("首次运行前应用", "Applied before the first run")) });
       configFiles = [join(instance.home_path, relative)];
     }
 
@@ -1673,8 +1680,8 @@ export class ProviderService {
     if (instance.harness === "cc-haha" && !provider.official && model === null) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_INVALID,
-        "这个 cc-haha 实例没选模型",
-        "适配器的写死默认是 grok-4.7，自定义供应商上多半不存在。请给供应商设默认模型或在会话里选一个。",
+        loc("这个 cc-haha 实例没选模型", "This cc-haha instance has no model selected"),
+        loc("适配器的写死默认是 grok-4.7，自定义供应商上多半不存在。请给供应商设默认模型或在会话里选一个。", "The adapter's hard-coded default is grok-4.7, which most likely doesn't exist on a custom provider. Set a default model for the provider, or pick one in the session."),
       );
     }
     let dispose = (): void => undefined;
@@ -1686,8 +1693,8 @@ export class ProviderService {
       if (provider.auth_type !== "none" && secret === null) {
         throw new HttpError(
           ERROR_CODES.CREDENTIAL_NOT_SET,
-          `供应商「${provider.name}」还没有 API Key`,
-          "在设置里给供应商（或这个实例）录入 Key 再发",
+          loc(`供应商「${provider.name}」还没有 API Key`, `Provider “${provider.name}” has no API key yet`),
+          loc("在设置里给供应商（或这个实例）录入 Key 再发", "Record a key for the provider (or this instance) in Settings, then send again"),
         );
       }
       switch (instance.harness) {
@@ -1702,8 +1709,8 @@ export class ProviderService {
           if (provider.base_url !== null) {
             throw new HttpError(
               ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-              "Codex 的自定义端点还没验通，这一轮不跑",
-              "A2 实测 OPENAI_BASE_URL 不被 app-server 吃。悄悄忽略它会让你以为在用中转、实际打官方，所以这里明确拒绝。先用官方端点的 Key 或订阅登录。",
+              loc("Codex 的自定义端点还没验通，这一轮不跑", "Codex's custom endpoint hasn't been verified to work, so this turn won't run"),
+              loc("A2 实测 OPENAI_BASE_URL 不被 app-server 吃。悄悄忽略它会让你以为在用中转、实际打官方，所以这里明确拒绝。先用官方端点的 Key 或订阅登录。", "A2 measured that the app-server doesn't eat OPENAI_BASE_URL. Ignoring it quietly would leave you thinking you're on a relay while requests actually hit the official endpoint, so it's refused explicitly here. Use an official-endpoint key or a subscription login for now."),
             );
           }
           if (secret !== null) env["CODEX_API_KEY"] = secret;
@@ -1713,12 +1720,12 @@ export class ProviderService {
           if (provider.base_url !== null) {
             throw new HttpError(
               ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-              "dsh 的自定义端点还没验通，这一轮不跑",
-              "模型和供应商走 cordis patch，写法待真实调用验证。现在只有 DEEPSEEK_API_KEY 这条。",
+              loc("dsh 的自定义端点还没验通，这一轮不跑", "dsh's custom endpoint hasn't been verified to work, so this turn won't run"),
+              loc("模型和供应商走 cordis patch，写法待真实调用验证。现在只有 DEEPSEEK_API_KEY 这条。", "The model and provider go through a cordis patch whose shape still needs a real call to verify it. Right now there's only the DEEPSEEK_API_KEY route."),
             );
           }
           if (secret !== null) env["DEEPSEEK_API_KEY"] = secret;
-          notes.push("dsh 的模型由槽位 profile 决定，实例默认模型还没法传进去（patch 写法待验）。");
+          notes.push(localized(loc("dsh 的模型由槽位 profile 决定，实例默认模型还没法传进去（patch 写法待验）。", "dsh's slot profile decides its model, and the instance default model can't get in yet (the patch syntax still needs verifying).")));
           break;
         }
         case "mcode": {
@@ -1730,12 +1737,12 @@ export class ProviderService {
         default:
           throw new HttpError(
             ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-            `${instance.harness} 的供应商注入还没实现`,
+            loc(`${instance.harness} 的供应商注入还没实现`, `Provider injection for ${instance.harness} isn't implemented yet`),
             support.custom_base_url.note,
           );
       }
     } else {
-      notes.push("官方订阅：NexusCore 不注入任何凭据，登录态由官方工具自己管。");
+      notes.push(localized(loc("官方订阅：NexusCore 不注入任何凭据，登录态由官方工具自己管。", "Official subscription: NexusCore injects no credentials, and the official tool manages its own sign-in state.")));
       // spawn 前登录闸：Codex 无凭据照样建线程连 WebSocket 重试，agy 等 60 秒。
       // 认证文件位置已知的家先 stat（只判存在），没登录就当场指路去设置里登录。
       // cc-haha 的 grok OAuth 不在实例 home 里，AG 的文件位置没验过，这两家不拦。
@@ -1744,8 +1751,8 @@ export class ProviderService {
         if (files.length > 0 && !files.some((file) => existsSync(join(instance.home_path!, file)))) {
           throw new HttpError(
             ERROR_CODES.HARNESS_NOT_LOGGED_IN,
-            `实例「${instance.name}」还没登录`,
-            "在设置里给这个实例点「官方登录」，或者导入你已有的原生配置",
+            loc(`实例「${instance.name}」还没登录`, `Instance “${instance.name}” isn't logged in yet`),
+            loc("在设置里给这个实例点「官方登录」，或者导入你已有的原生配置", "Use “official login” for this instance in Settings, or import the native configuration you already have"),
           );
         }
       }
@@ -1823,7 +1830,7 @@ export class ProviderService {
     try {
       writeFileSync(entry.path, entry.original, { encoding: "utf8", mode: 0o600 });
     } catch {
-      console.warn(`[nexuscore] mcode 受管配置的密钥 scrub 失败：${entry.path}。请手动检查这个文件。`);
+      console.warn(localized(loc(`[nexuscore] mcode 受管配置的密钥 scrub 失败：${entry.path}。请手动检查这个文件。`, `[nexuscore] Scrubbing the key from mcode's managed configuration failed: ${entry.path}. Check this file by hand.`)));
     }
   }
 

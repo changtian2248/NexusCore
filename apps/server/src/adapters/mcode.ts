@@ -39,6 +39,8 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const MESSAGE_LIMIT = 500;
 const PERMISSION_MODES = ["smart", "full", "off"];
@@ -157,13 +159,13 @@ export class McodeAdapter implements HarnessAdapter {
     const config = this.loadConfig();
     const entry = this.resolveEntry(config.root);
     const models = [
-      { id: DEFAULT_MODEL, label: "MiniMax M3.1 Flash（默认）", is_default: true },
+      { id: DEFAULT_MODEL, label: localized(loc("MiniMax M3.1 Flash（默认）", "MiniMax M3.1 Flash (default)")), is_default: true },
     ];
     const base = {
       id: "mcode",
       name: "minimax-code",
       description:
-        "minimax-code（mcode exec）。权限 smart / full / off；--model 是否被 exec 接受【待真测】，可在 config.json 设 omit_model_flag。",
+        localized(loc("minimax-code（mcode exec）。权限 smart / full / off；--model 是否被 exec 接受【待真测】，可在 config.json 设 omit_model_flag。", "minimax-code (mcode exec). Permissions are smart / full / off; whether exec accepts --model still needs a real run, and omit_model_flag can be set in config.json.")),
       capabilities: CAPABILITIES,
       models,
     };
@@ -175,7 +177,7 @@ export class McodeAdapter implements HarnessAdapter {
         auth_state: "missing",
         install_state: "not_installed",
         availability: "not_installed",
-        unavailable_reason: `未找到 @minimax-ai/code；可在 ${this.configPath()} 配置 root`,
+        unavailable_reason: localized(loc(`未找到 @minimax-ai/code；可在 ${this.configPath()} 配置 root`, `@minimax-ai/code wasn't found; you can configure root in ${this.configPath()}`)),
       };
     }
     const loggedIn = this.hasLogin(this.mcodeDataDir(config));
@@ -190,8 +192,8 @@ export class McodeAdapter implements HarnessAdapter {
       unavailable_reason: loggedIn
         ? null
         : isolated !== undefined
-          ? `未发现 mcode 登录态（auth.json 或 config.yaml 中的 apiKey）；在 NexusCore 隔离目录完成一次官方登录（MINIMAX_DATA_DIR=${isolated}），不会影响 ~/.minimax`
-          : "未发现 mcode 登录态（auth.json 或 config.yaml 中的 apiKey）",
+          ? localized(loc(`未发现 mcode 登录态（auth.json 或 config.yaml 中的 apiKey）；在 NexusCore 隔离目录完成一次官方登录（MINIMAX_DATA_DIR=${isolated}），不会影响 ~/.minimax`, `No mcode login state was found (auth.json, or an apiKey in config.yaml). Complete one official login in the NexusCore isolated directory (MINIMAX_DATA_DIR=${isolated}); ~/.minimax won't be touched`))
+          : localized(loc("未发现 mcode 登录态（auth.json 或 config.yaml 中的 apiKey）", "No mcode login state was found (auth.json, or an apiKey in config.yaml)")),
     };
   }
 
@@ -288,16 +290,16 @@ export class McodeAdapter implements HarnessAdapter {
     if (!record) {
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        `mcode 槽位不存在: ${slot}`,
-        "检查会话的 harness_slot 或 slots.json",
+        localized(loc(`mcode 槽位不存在: ${slot}`, `mcode slot doesn't exist: ${slot}`)),
+        localized(loc("检查会话的 harness_slot 或 slots.json", "Check the session's harness_slot or slots.json")),
       );
     }
     const entry = this.slotEntry(record);
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `mcode 槽位 ${slot} 的包不完整`,
-        "重新安装该槽位，或在会话里换一个槽位",
+        localized(loc(`mcode 槽位 ${slot} 的包不完整`, `The mcode slot ${slot} package is incomplete`)),
+        localized(loc("重新安装该槽位，或在会话里换一个槽位", "Reinstall that slot, or pick another slot in the session")),
       );
     }
     return entry;
@@ -361,8 +363,8 @@ export class McodeAdapter implements HarnessAdapter {
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 @minimax-ai/code，或一键安装 mcode 槽位",
-        `在 ${this.configPath()} 配置 root`,
+        localized(loc("未找到 @minimax-ai/code，或一键安装 mcode 槽位", "@minimax-ai/code wasn't found; one-click install an mcode slot instead")),
+        localized(loc(`在 ${this.configPath()} 配置 root`, `Configure root in ${this.configPath()}`)),
       );
     }
     // A7：预设映射优先（只读/逐动作问在 runtime 就被拒绝了，这家
@@ -371,8 +373,8 @@ export class McodeAdapter implements HarnessAdapter {
     if (!PERMISSION_MODES.includes(permission)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `mcode exec 不支持权限模式 ${permission}（可用：smart / full / off）`,
-        "改用 smart / full / off，或清空权限模式",
+        localized(loc(`mcode exec 不支持权限模式 ${permission}（可用：smart / full / off）`, `mcode exec doesn't support permission mode ${permission} (available: smart / full / off)`)),
+        localized(loc("改用 smart / full / off，或清空权限模式", "Use smart / full / off, or clear the permission mode")),
       );
     }
 

@@ -1,5 +1,6 @@
 import {
   capabilityMatrixEntry,
+  loc,
   deriveAvailability,
   isHonestlyRecommended,
   type CapabilityClaims,
@@ -7,6 +8,7 @@ import {
   type InstallState,
   type VerificationLevel,
 } from "@nexuscore/contracts";
+import { currentLocale, localized } from "./locale.js";
 
 /**
  * A1 诚实状态的服务端收口点。
@@ -46,7 +48,7 @@ function intersectClaims(descriptor: HarnessDescriptor, matrix: CapabilityClaims
   const claims = { ...matrix };
   for (const key of BOOLEAN_CLAIM_KEYS) {
     if (!descriptor.capabilities[key] && claims[key].level !== "unsupported") {
-      claims[key] = { level: "unsupported", reason: "当前通道/版本/配置下这条路不在" };
+      claims[key] = { level: "unsupported", reason: localized(loc("当前通道/版本/配置下这条路不在", "This route isn't there under the current channel, version, or configuration")) };
     }
   }
   return claims;
@@ -59,24 +61,24 @@ function runWarningFor(
   runnable: boolean,
 ): string | null {
   if (kind === "simulated") {
-    return "模拟执行器：不调用任何真实模型，输出和用量都是本地编的，只适合演练和测试";
+    return localized(loc("模拟执行器：不调用任何真实模型，输出和用量都是本地编的，只适合演练和测试", "Simulated executor: it calls no real model, and its output and usage are made up locally. It's only good for practice and tests"));
   }
   if (!runnable) return null;
   if (installState === "installed_unconfigured") {
-    return "已安装，但登录/凭据状态探测不到，而且这条代码路径没真测过；可以直接试，运行可能当场失败";
+    return localized(loc("已安装，但登录/凭据状态探测不到，而且这条代码路径没真测过；可以直接试，运行可能当场失败", "Installed, but the login and credential state can't be probed, and this code path hasn't been run for real. You can try it directly; the run may fail on the spot"));
   }
   if (level === "probe_passed") {
-    return "零成本探针通过了，真实模型调用还没验证过；第一次真跑请盯着结果";
+    return localized(loc("零成本探针通过了，真实模型调用还没验证过；第一次真跑请盯着结果", "The zero-cost probes passed, but a real model call hasn't been verified yet. Watch the first real run closely"));
   }
   if (level === "unverified") {
-    return "未验证：适配器代码和夹具测试都有，但真实调用没跑过（或原始证据没入库）；可以直接试，结果别当成已验收";
+    return localized(loc("未验证：适配器代码和夹具测试都有，但真实调用没跑过（或原始证据没入库）；可以直接试，结果别当成已验收", "Unverified: the adapter code and fixture tests exist, but a real call hasn't run (or the raw evidence never entered the repository). You can try it directly — just don't treat the result as accepted"));
   }
   return null;
 }
 
 /** 给一条适配器描述套上两条轴。注册表是唯一调用方，测试可以直接验它。 */
 export function applyHonestState(descriptor: HarnessDescriptor): HarnessDescriptor {
-  const entry = capabilityMatrixEntry(descriptor.id);
+  const entry = capabilityMatrixEntry(descriptor.id, currentLocale());
   const kind = entry.kind;
   const verification = entry.verification;
   const installState: InstallState =

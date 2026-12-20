@@ -12,6 +12,8 @@ import {
 } from "../logic.js";
 import type { M5ToastFn } from "../strings.js";
 import { ErrorLine, ErrorList, Notice, type UiNotice } from "../ui.js";
+import { profilesText } from "./ProfilesPanel.strings.js";
+import { commonText } from "../../../i18n/common.js";
 
 export interface ProfilesPanelProps {
   readonly refreshNonce?: number | undefined;
@@ -25,7 +27,7 @@ function bindCombo(profile: CapabilityProfile): string {
   if (profile.provider !== null) parts.push(`provider=${profile.provider}`);
   if (profile.model !== null) parts.push(`model=${profile.model}`);
   if (profile.effort !== null) parts.push(`effort=${profile.effort}`);
-  return parts.length > 0 ? parts.join(" · ") : "默认组合";
+  return parts.length > 0 ? parts.join(" · ") : profilesText.defaultCombination;
 }
 
 function RatingSelect({
@@ -181,7 +183,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
       if (!mountedRef.current) return;
       setProfiles((previous) => previous.map((item) => (item.id === updated.id ? updated : item)));
       setEditingId(null);
-      report("success", `画像已保存：${updated.label}`);
+      report("success", profilesText.profileSaved(updated.label));
     } catch (cause) {
       if (!mountedRef.current) return;
       setEditErrors([m5ErrorMessage(cause)]);
@@ -206,7 +208,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
       setProfiles((previous) => [...previous, created]);
       setNewForm(profileFormDefaults(newForm.harness_id));
       setShowCreate(false);
-      report("success", `已新建画像：${created.label}`);
+      report("success", profilesText.profileCreated(created.label));
     } catch (cause) {
       if (!mountedRef.current) return;
       setCreateErrors([m5ErrorMessage(cause)]);
@@ -217,7 +219,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
 
   const handleReset = async (profile: CapabilityProfile): Promise<void> => {
     if (resetBusyId !== null) return;
-    if (!window.confirm(`确认将画像「${profile.label}」重置为默认？`)) return;
+    if (!window.confirm(profilesText.resetTheProfileToIts(profile.label))) return;
     setResetBusyId(profile.id);
     try {
       const updated = await m5Api.resetProfile(profile.id);
@@ -227,10 +229,10 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
         setEditingId(null);
         setEditErrors([]);
       }
-      report("success", `画像已重置：${updated.label}`);
+      report("success", profilesText.profileReset(updated.label));
     } catch (cause) {
       if (!mountedRef.current) return;
-      report("error", `重置画像失败：${m5ErrorMessage(cause)}`);
+      report("error", profilesText.resettingTheProfileFailed(m5ErrorMessage(cause)));
     } finally {
       if (mountedRef.current) setResetBusyId(null);
     }
@@ -246,13 +248,13 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
         {options.withCombo && (
           <>
             <label className="m5-field">
-              <span className="m5-field-label">执行器（harness_id）</span>
+              <span className="m5-field-label">{profilesText.executorHarnessId}</span>
               <select
                 className="m5-select"
                 value={form.harness_id}
                 onChange={(event) => onChange({ ...form, harness_id: event.target.value })}
               >
-                <option value="">请选择执行器</option>
+                <option value="">{profilesText.pickAnExecutor}</option>
                 {harnessOptions.map((harnessId) => (
                   <option key={harnessId} value={harnessId}>
                     {harnessId}
@@ -261,112 +263,112 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
               </select>
             </label>
             <label className="m5-field">
-              <span className="m5-field-label">模型（可选）</span>
+              <span className="m5-field-label">{profilesText.modelOptional}</span>
               <input
                 className="m5-input"
                 type="text"
                 value={form.model ?? ""}
-                placeholder="如 deepseek-chat / gpt-6-luna"
+                placeholder={profilesText.likeDeepseekChatGpt6}
                 onChange={(event) => onChange({ ...form, model: event.target.value })}
               />
             </label>
             <label className="m5-field">
-              <span className="m5-field-label">供应商 provider（可选）</span>
+              <span className="m5-field-label">{profilesText.providerOptional}</span>
               <input
                 className="m5-input"
                 type="text"
                 value={form.provider ?? ""}
-                placeholder="如 deepseek / openai"
+                placeholder={profilesText.likeDeepseekOpenai}
                 onChange={(event) => onChange({ ...form, provider: event.target.value })}
               />
             </label>
             <label className="m5-field">
-              <span className="m5-field-label">effort（可选）</span>
+              <span className="m5-field-label">{profilesText.effortOptional}</span>
               <input
                 className="m5-input"
                 type="text"
                 value={form.effort ?? ""}
-                placeholder="如 low / medium / high / max"
+                placeholder={profilesText.likeLowMediumHighMax}
                 onChange={(event) => onChange({ ...form, effort: event.target.value })}
               />
             </label>
           </>
         )}
         <label className="m5-field m5-field-full">
-          <span className="m5-field-label">画像名称（label）</span>
+          <span className="m5-field-label">{profilesText.profileNameLabel}</span>
           <input
             className="m5-input"
             type="text"
             value={form.label}
             maxLength={80}
-            placeholder="例如：DSH 深度思考画像"
+            placeholder={profilesText.forExampleDshDeepThinking}
             onChange={(event) => onChange({ ...form, label: event.target.value })}
           />
         </label>
         <RatingSelect
-          label="质量（1..5）"
+          label={profilesText.quality15}
           value={form.quality}
           onChange={(quality) => onChange({ ...form, quality })}
         />
         <RatingSelect
-          label="速度（1..5）"
+          label={profilesText.speed15}
           value={form.speed}
           onChange={(speed) => onChange({ ...form, speed })}
         />
         <RatingSelect
-          label="成本（1..5，越高越省）"
+          label={profilesText.cost15HigherIs}
           value={form.cost}
           onChange={(cost) => onChange({ ...form, cost })}
         />
         <label className="m5-field m5-field-check">
-          <span className="m5-field-label">旗舰（flagship）</span>
+          <span className="m5-field-label">{profilesText.flagship}</span>
           <label className="m5-check">
             <input
               type="checkbox"
               checked={form.flagship === true}
               onChange={(event) => onChange({ ...form, flagship: event.target.checked })}
             />
-            <span>标记为旗舰画像</span>
+            <span>{profilesText.markAsAFlagshipProfile}</span>
           </label>
         </label>
         <label className="m5-field m5-field-full">
-          <span className="m5-field-label">优势 strengths（英文/中文逗号分隔）</span>
+          <span className="m5-field-label">{profilesText.strengthsSeparatedByEnglishOr}</span>
           <input
             className="m5-input"
             type="text"
             value={typeof form.strengths === "string" ? form.strengths : ""}
-            placeholder="如：代码, 中文, 长上下文"
+            placeholder={profilesText.likeCodeChineseLongContext}
             onChange={(event) => onChange({ ...form, strengths: event.target.value })}
           />
         </label>
         <label className="m5-field m5-field-full">
-          <span className="m5-field-label">劣势 weaknesses（英文/中文逗号分隔）</span>
+          <span className="m5-field-label">{profilesText.weaknessesSeparatedByEnglishOr}</span>
           <input
             className="m5-input"
             type="text"
             value={typeof form.weaknesses === "string" ? form.weaknesses : ""}
-            placeholder="如：长上下文"
+            placeholder={profilesText.likeLongContext}
             onChange={(event) => onChange({ ...form, weaknesses: event.target.value })}
           />
         </label>
         <label className="m5-field m5-field-full">
-          <span className="m5-field-label">最适合 best_for（英文/中文逗号分隔）</span>
+          <span className="m5-field-label">{profilesText.bestForSeparatedByEnglish}</span>
           <input
             className="m5-input"
             type="text"
             value={typeof form.best_for === "string" ? form.best_for : ""}
-            placeholder="如：日常开发, 重构"
+            placeholder={profilesText.likeEverydayDevelopmentRefactoring}
             onChange={(event) => onChange({ ...form, best_for: event.target.value })}
           />
         </label>
         <label className="m5-field m5-field-full">
-          <span className="m5-field-label">备注 notes</span>
+          <span className="m5-field-label">{profilesText.notes}</span>
           <textarea
             className="m5-textarea"
             value={form.notes ?? ""}
             maxLength={4000}
             rows={3}
-            placeholder="主观备注（最多 4000 字）"
+            placeholder={profilesText.subjectiveNotesUpTo4000}
             onChange={(event) => onChange({ ...form, notes: event.target.value })}
           />
         </label>
@@ -375,12 +377,12 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
   );
 
   return (
-    <section className="m5-panel" aria-label="模型画像">
+    <section className="m5-panel" aria-label={profilesText.modelProfiles}>
       <div className="m5-panel-head">
         <div>
-          <h3 className="m5-panel-title">模型画像</h3>
+          <h3 className="m5-panel-title">{profilesText.modelProfiles}</h3>
           <p className="m5-hint">
-            主观评分与备注可在此编辑；实测聚合（sample_count / avg_tokens 等）由程序维护，不可直接修改。
+            {profilesText.youCanEditTheSubjective}
           </p>
         </div>
         <div className="m5-actions">
@@ -390,7 +392,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
             onClick={reload}
             disabled={loading}
           >
-            刷新
+            {profilesText.refresh}
           </button>
           <button
             type="button"
@@ -400,30 +402,30 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
               setCreateErrors([]);
             }}
           >
-            {showCreate ? "收起新建表单" : "新建画像"}
+            {showCreate ? profilesText.collapseTheNewProfileForm : profilesText.newProfile}
           </button>
         </div>
       </div>
 
       <Notice notice={notice} onDismiss={() => setNotice(null)} />
       {harnessError !== null && (
-        <ErrorLine message={`加载执行器列表失败（可选执行器可能不完整）：${harnessError}`} />
+        <ErrorLine message={profilesText.loadingTheExecutorListFailed(harnessError)} />
       )}
 
       {showCreate && (
         <form className="m5-card" onSubmit={(event) => void handleCreate(event)}>
           <div className="m5-card-head">
-            <h4 className="m5-card-title">新建画像</h4>
-            <span className="m5-muted">默认主观评分 3 / 3 / 3</span>
+            <h4 className="m5-card-title">{profilesText.newProfile}</h4>
+            <span className="m5-muted">{profilesText.defaultSubjectiveRatings33}</span>
           </div>
           {renderProfileFormFields(newForm, setNewForm, { withCombo: true })}
           {harnessOptions.length === 0 && (
-            <p className="m5-warn-text">尚未获取到可用执行器列表，请先刷新或检查安装中心。</p>
+            <p className="m5-warn-text">{profilesText.noUsableExecutorListYet}</p>
           )}
           <ErrorList errors={createErrors} />
           <div className="m5-form-actions">
             <button type="submit" className="btn btn-primary btn-sm" disabled={creating}>
-              {creating ? "正在创建…" : "创建画像"}
+              {creating ? profilesText.creating : profilesText.createProfile}
             </button>
             <button
               type="button"
@@ -434,7 +436,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
               }}
               disabled={creating}
             >
-              取消
+              {profilesText.cancel}
             </button>
           </div>
         </form>
@@ -442,17 +444,17 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
 
       {loadError !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载画像列表失败：{loadError}</p>
+          <p>{profilesText.loadingTheProfileListFailed}{loadError}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {profilesText.retry}
           </button>
         </div>
       )}
       {loading && profiles.length === 0 && loadError === null && (
-        <p className="m5-muted">正在加载模型画像…</p>
+        <p className="m5-muted">{profilesText.loadingModelProfiles}</p>
       )}
       {!loading && loadError === null && profiles.length === 0 && (
-        <p className="m5-empty">暂无模型画像。可点击「新建画像」创建第一条主观画像。</p>
+        <p className="m5-empty">{profilesText.noModelProfilesYetClick}</p>
       )}
 
       <ul className="m5-list">
@@ -466,9 +468,9 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
                 <div className="m5-title-row">
                   <span className="m5-item-title">{profile.label}</span>
                   <span className="m5-tag m5-mono">{profile.harness_id}</span>
-                  {subjective.flagship && <span className="m5-badge m5-badge-accent">旗舰</span>}
-                  <span className="m5-badge">来源：{profileSourceLabel(profile.source)}</span>
-                  {profile.user_overridden && <span className="m5-badge m5-badge-warn">用户已覆盖</span>}
+                  {subjective.flagship && <span className="m5-badge m5-badge-accent">{profilesText.flagship2}</span>}
+                  <span className="m5-badge">{profilesText.source}{profileSourceLabel(profile.source)}</span>
+                  {profile.user_overridden && <span className="m5-badge m5-badge-warn">{profilesText.overriddenByYou}</span>}
                 </div>
                 <div className="m5-actions">
                   {isEditing ? (
@@ -478,7 +480,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
                       onClick={cancelEdit}
                       disabled={savingEdit}
                     >
-                      取消编辑
+                      {profilesText.cancelEditing}
                     </button>
                   ) : (
                     <button
@@ -486,7 +488,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
                       className="btn btn-secondary btn-sm"
                       onClick={() => startEdit(profile)}
                     >
-                      编辑
+                      {profilesText.edit}
                     </button>
                   )}
                   <button
@@ -495,42 +497,42 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
                     onClick={() => void handleReset(profile)}
                     disabled={resetBusyId === profile.id || isEditing}
                   >
-                    {resetBusyId === profile.id ? "重置中…" : "重置"}
+                    {resetBusyId === profile.id ? profilesText.resetting : profilesText.reset}
                   </button>
                 </div>
               </div>
 
               <p className="m5-meta-line m5-muted">
-                组合：{bindCombo(profile)} · 更新：{formatDateTime(profile.updated_at)}
+                {profilesText.combination}{bindCombo(profile)}{profilesText.updated}{formatDateTime(profile.updated_at)}
               </p>
               <div className="m5-tag-row">
-                <span className="m5-tag">质量 {subjective.ratings.quality}/5</span>
-                <span className="m5-tag">速度 {subjective.ratings.speed}/5</span>
-                <span className="m5-tag">成本 {subjective.ratings.cost}/5</span>
-                <span className="m5-tag">实测样本 {observed.sample_count}</span>
+                <span className="m5-tag">{profilesText.quality}{subjective.ratings.quality}/5</span>
+                <span className="m5-tag">{profilesText.speed}{subjective.ratings.speed}/5</span>
+                <span className="m5-tag">{profilesText.cost}{subjective.ratings.cost}/5</span>
+                <span className="m5-tag">{profilesText.measuredSamples}{observed.sample_count}</span>
                 <span className="m5-tag">
-                  平均 tokens {observed.avg_tokens === null ? "—" : formatTokenCount(observed.avg_tokens)}
+                  {profilesText.averageTokens}{observed.avg_tokens === null ? "—" : formatTokenCount(observed.avg_tokens)}
                 </span>
               </div>
               {subjective.strengths.length > 0 && (
                 <p className="m5-meta-line">
-                  <span className="m5-field-label">优势：</span>
-                  {subjective.strengths.join("、")}
+                  <span className="m5-field-label">{profilesText.strengths}</span>
+                  {subjective.strengths.join(commonText.listSep)}
                 </p>
               )}
               {subjective.weaknesses.length > 0 && (
                 <p className="m5-meta-line">
-                  <span className="m5-field-label">劣势：</span>
-                  {subjective.weaknesses.join("、")}
+                  <span className="m5-field-label">{profilesText.weaknesses}</span>
+                  {subjective.weaknesses.join(commonText.listSep)}
                 </p>
               )}
               {subjective.best_for.length > 0 && (
                 <p className="m5-meta-line">
-                  <span className="m5-field-label">最适合：</span>
-                  {subjective.best_for.join("、")}
+                  <span className="m5-field-label">{profilesText.bestFor}</span>
+                  {subjective.best_for.join(commonText.listSep)}
                 </p>
               )}
-              {subjective.notes.length > 0 && <p className="m5-text">备注：{subjective.notes}</p>}
+              {subjective.notes.length > 0 && <p className="m5-text">{profilesText.notes2}{subjective.notes}</p>}
 
               {isEditing && (
                 <form
@@ -538,14 +540,14 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
                   onSubmit={(event) => void handleSaveEdit(event, profile)}
                 >
                   <div className="m5-card-head">
-                    <h4 className="m5-card-title">编辑画像（仅提交变更字段）</h4>
+                    <h4 className="m5-card-title">{profilesText.editProfileOnlyChangedFields}</h4>
                     <span className="m5-muted m5-mono">{profile.id}</span>
                   </div>
                   {renderProfileFormFields(editForm, setEditForm, { withCombo: false })}
                   <ErrorList errors={editErrors} />
                   <div className="m5-form-actions">
                     <button type="submit" className="btn btn-primary btn-sm" disabled={savingEdit}>
-                      {savingEdit ? "正在保存…" : "保存修改"}
+                      {savingEdit ? profilesText.saving : profilesText.saveChanges}
                     </button>
                     <button
                       type="button"
@@ -553,7 +555,7 @@ export function ProfilesPanel({ refreshNonce = 0, onToast }: ProfilesPanelProps)
                       onClick={cancelEdit}
                       disabled={savingEdit}
                     >
-                      取消
+                      {profilesText.cancel}
                     </button>
                   </div>
                 </form>

@@ -29,6 +29,7 @@ import {
   usageInScope,
 } from "./ledger.js";
 import { usageTotalFromJson } from "./usage.js";
+import { loc } from "@nexuscore/contracts";
 
 export interface BudgetServiceOptions {
   store: Store;
@@ -116,14 +117,14 @@ export class BudgetService {
 
   private requireTeam(teamId: string): void {
     if (this.store.getTeam(teamId) === undefined) {
-      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, `团队不存在: ${teamId}`);
+      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, loc(`团队不存在: ${teamId}`, `Team doesn't exist: ${teamId}`));
     }
   }
 
   private requireMember(teamId: string, memberId: string): TeamMemberRow {
     const member = this.store.getTeamMember(memberId);
     if (member === undefined || member.team_id !== teamId) {
-      throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, `成员不存在: ${memberId}`);
+      throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, loc(`成员不存在: ${memberId}`, `Member doesn't exist: ${memberId}`));
     }
     return member;
   }

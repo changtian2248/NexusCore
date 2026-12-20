@@ -37,6 +37,8 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const MESSAGE_LIMIT = 500;
 // A2 实测：plan-mode 没注册，全集只有这三个。
@@ -280,8 +282,8 @@ export class DshAdapter implements HarnessAdapter {
     const notes = [...this.detectionNotes(usable), ...this.skipNotes(skipped)];
     const tail = notes.length > 0 ? notes.join("") : "";
     const description = first
-      ? `dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`
-      : `dsh 多版本槽位。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`;
+      ? localized(loc(`dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`, `dsh multi-version slots (${usable.length}: ${versions}). Capabilities come from features inside each slot's package; managed configuration for model and effort isn't connected yet, and real calls are unverified.${tail}`))
+      : localized(loc(`dsh 多版本槽位。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`, `dsh multi-version slots. Capabilities come from features inside each slot's package; managed configuration for model and effort isn't connected yet, and real calls are unverified.${tail}`));
     return {
       id: "dsh",
       name: "dsh",
@@ -295,10 +297,10 @@ export class DshAdapter implements HarnessAdapter {
       availability: first || skipped.length > 0 ? "not_configured" : "not_installed",
       ...(first ? {} : { runnable: false }),
       unavailable_reason: first
-        ? "已登记可用槽位，但槽位里的凭据/登录状态探测不到；真实调用未验证"
+        ? localized(loc("已登记可用槽位，但槽位里的凭据/登录状态探测不到；真实调用未验证", "Usable slots are registered, but the credential and login state inside them can't be probed; real calls are unverified"))
         : skipped.length > 0
-          ? `已配置的 DSH 槽位都不支持 --json 无头事件流（${this.slotsPath()}）`
-          : `尚未配置 DSH 槽位（${this.slotsPath()}）`,
+          ? localized(loc(`已配置的 DSH 槽位都不支持 --json 无头事件流（${this.slotsPath()}）`, `None of the configured DSH slots supports the --json headless event stream (${this.slotsPath()})`))
+          : localized(loc(`尚未配置 DSH 槽位（${this.slotsPath()}）`, `No DSH slot is configured yet (${this.slotsPath()})`)),
       capabilities: { ...BASE_CAPABILITIES, permission_modes: permission },
       models: [],
     };
@@ -390,20 +392,23 @@ export class DshAdapter implements HarnessAdapter {
     const unread = slots.filter((slot) => !slot.capabilities.detected);
     if (unread.length > 0) {
       const listed = unread.map((slot) => `${slot.id}@${slot.version}`).join(", ");
-      notes.push(`槽位 ${listed} 未能读取 headless 包特征，按版本号保守推断。`);
+      notes.push(localized(loc(`槽位 ${listed} 未能读取 headless 包特征，按版本号保守推断。`, ` Slots ${listed} wouldn't yield their headless package features, so they're inferred conservatively from the version number.`)));
     }
     const unlisted = slots.filter((slot) => !SURVEYED_VERSIONS.has(slot.version));
     if (unlisted.length > 0) {
       const listed = [...new Set(unlisted.map((slot) => slot.version))].join(", ");
-      notes.push(`版本 ${listed} 未列入兼容矩阵（已按包内特征自动识别）。`);
+      notes.push(localized(loc(`版本 ${listed} 未列入兼容矩阵（已按包内特征自动识别）。`, ` Versions ${listed} aren't in the compatibility matrix (recognized automatically from package features).`)));
     }
     return notes;
   }
 
   private skipNotes(slots: Slot[]): string[] {
     if (slots.length === 0) return [];
-    const listed = slots.map((slot) => `${slot.id}@${slot.version}（不支持 --json 无头事件流）`).join(", ");
-    return [`已跳过槽位 ${listed}。`];
+    const listed = slots.map((slot) => localized(loc(
+      `${slot.id}@${slot.version}（不支持 --json 无头事件流）`,
+      `${slot.id}@${slot.version} (no --json headless event stream)`,
+    ))).join(", ");
+    return [localized(loc(`已跳过槽位 ${listed}。`, ` Skipped slots ${listed}.`))];
   }
 
   /** 只读 slots.json 与 package.json。坏槽位跳过，文件缺失或 JSON 非法视为未配置。 */
@@ -471,8 +476,8 @@ export class DshAdapter implements HarnessAdapter {
     if (slots.length === 0) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "尚未配置 DSH 槽位",
-        `在 ${this.slotsPath()} 配置槽位（M5 提供图形化管理）`,
+        localized(loc("尚未配置 DSH 槽位", "No DSH slot is configured yet")),
+        localized(loc(`在 ${this.slotsPath()} 配置槽位（M5 提供图形化管理）`, `Configure a slot in ${this.slotsPath()} (M5 provides graphical management)`)),
       );
     }
     const wanted = input.harness_slot ?? slots[0]!.id;
@@ -480,8 +485,8 @@ export class DshAdapter implements HarnessAdapter {
     if (!slot) {
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        `DSH 槽位不存在: ${wanted}`,
-        "检查会话的 harness_slot 或 slots.json",
+        localized(loc(`DSH 槽位不存在: ${wanted}`, `DSH slot doesn't exist: ${wanted}`)),
+        localized(loc("检查会话的 harness_slot 或 slots.json", "Check the session's harness_slot or slots.json")),
       );
     }
     this.assertRunnable(slot, input);
@@ -801,8 +806,8 @@ export class DshAdapter implements HarnessAdapter {
     if (caps.detected && !caps.flags.json) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `该 DSH 槽位（${slot.version}）不支持 --json 无头事件流`,
-        "换用受支持的槽位版本",
+        localized(loc(`该 DSH 槽位（${slot.version}）不支持 --json 无头事件流`, `That DSH slot (${slot.version}) doesn't support the --json headless event stream`)),
+        localized(loc("换用受支持的槽位版本", "Switch to a supported slot version")),
       );
     }
     const legacyMode = input.permission ? input.permission.legacy_native_mode : input.permission_mode;
@@ -811,8 +816,8 @@ export class DshAdapter implements HarnessAdapter {
       // 还可能带着它，运行前当场说清，别把非法值递给子进程。
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `dsh 没有权限模式 ${legacyMode}`,
-        `合法值：${PERMISSION_MODES.join(" / ")}，或统一预设 read_only / workspace / full_access。在会话设置里改掉再发。`,
+        localized(loc(`dsh 没有权限模式 ${legacyMode}`, `dsh has no permission mode ${legacyMode}`)),
+        localized(loc(`合法值：${PERMISSION_MODES.join(" / ")}，或统一预设 read_only / workspace / full_access。在会话设置里改掉再发。`, `Valid values: ${PERMISSION_MODES.join(" / ")}, or the unified presets read_only / workspace / full_access. Change it in the session settings and send again.`)),
       );
     }
     // A7：只读预设和显式原生档落到没权限旗的旧槽位上必须拒绝，不能
@@ -825,15 +830,15 @@ export class DshAdapter implements HarnessAdapter {
       const basis = caps.detected ? "包内没有 --permission-mode" : "未能读取 headless 包特征，按版本号保守推断";
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `该 DSH 槽位（${slot.version}）不支持 --permission-mode（${basis}），无法强制执行权限`,
-        "改用带 --permission-mode 的槽位（0.2.2 起），或清空权限模式",
+        localized(loc(`该 DSH 槽位（${slot.version}）不支持 --permission-mode（${basis}），无法强制执行权限`, `That DSH slot (${slot.version}) doesn't support --permission-mode (${basis}), so permissions can't be enforced`)),
+        localized(loc("改用带 --permission-mode 的槽位（0.2.2 起），或清空权限模式", "Switch to a slot with --permission-mode (0.2.2 and up), or clear the permission mode")),
       );
     }
     if (input.harness_session_id && caps.detected && !caps.flags.sessionId) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `该 DSH 槽位（${slot.version}）不支持 --session-id，无法续接会话`,
-        "换用 0.1.6 及以上的槽位，或清空 harness_session_id",
+        localized(loc(`该 DSH 槽位（${slot.version}）不支持 --session-id，无法续接会话`, `That DSH slot (${slot.version}) doesn't support --session-id, so the session can't be resumed`)),
+        localized(loc("换用 0.1.6 及以上的槽位，或清空 harness_session_id", "Switch to a slot 0.1.6 or newer, or clear harness_session_id")),
       );
     }
   }

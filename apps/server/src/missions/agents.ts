@@ -20,6 +20,7 @@ import type { MemoryProvisioner } from "../memory/provisioning.js";
 import type { MemoryService } from "../memory/service.js";
 import type { CreateSessionInput, SessionRuntime } from "../runtime.js";
 import type { TeamService } from "../teams/service.js";
+import { loc } from "@nexuscore/contracts";
 
 /**
  * 主 Agent 绑定配置。A1 后没有默认值：`harness` 为 null/缺失就是没配置，
@@ -114,7 +115,7 @@ export class AgentService {
   requireAgent(agentId: string): AgentRow {
     const row = this.store.getAgent(agentId);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, `Agent 不存在: ${agentId}`, null);
+      throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, loc(`Agent 不存在: ${agentId}`, `Agent doesn't exist: ${agentId}`), null);
     }
     return row;
   }
@@ -162,7 +163,7 @@ export class AgentService {
   ): Promise<{ agent: AgentRow; binding: AgentBindingRow; session: SessionView }> {
     const leadAgentId = mission.lead_agent_id;
     if (leadAgentId === null || leadAgentId === "") {
-      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, "使命缺少主 Agent", null);
+      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("使命缺少主 Agent", "The mission has no lead agent"), null);
     }
     const agent = this.requireAgent(leadAgentId);
 
@@ -193,7 +194,7 @@ export class AgentService {
     // 2. 新建：先建会话（失败直接抛，不改任何既有状态）。
     const cfg = this.defaultLead ?? {};
     if (cfg.harness === undefined || cfg.harness === null || cfg.harness === "") {
-      throw executorNotConfiguredError("使命主控");
+      throw executorNotConfiguredError(loc("使命主控", "The mission lead"));
     }
     const input: CreateSessionInput = {
       harness: cfg.harness,
@@ -256,7 +257,7 @@ export class AgentService {
   ): Promise<{ agent: Agent; binding: AgentBinding; session: SessionView }> {
     const agent = this.requireAgent(agentId);
     if (agent.mission_id === null || agent.mission_id === "") {
-      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, "Agent 未关联使命，不能换绑", null);
+      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("Agent 未关联使命，不能换绑", "The agent isn't linked to a mission, so it can't be rebound"), null);
     }
     const missionId = agent.mission_id;
     const mission = this.store.getMission(missionId);
@@ -267,19 +268,19 @@ export class AgentService {
     ) {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${mission?.status ?? "missing"} 不允许换绑`,
-        "已归档或已完成的使命只读",
+        loc(`使命当前状态 ${mission?.status ?? "missing"} 不允许换绑`, `The mission's current status ${mission?.status ?? "missing"} doesn't allow rebinding`),
+        loc("已归档或已完成的使命只读", "Archived or completed missions are read-only"),
       );
     }
     if (agent.status !== "active") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `Agent 当前状态 ${agent.status} 不允许换绑`,
+        loc(`Agent 当前状态 ${agent.status} 不允许换绑`, `The agent's current status ${agent.status} doesn't allow rebinding`),
         null,
       );
     }
     if (agent.role === "temp_reviewer") {
-      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, "临时审查员不允许换绑", null);
+      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("临时审查员不允许换绑", "Temporary reviewers can't be rebound"), null);
     }
 
     // 先建新会话：未知 harness / not ready 直接向上抛，此时旧 binding 与 agent 均未改动。

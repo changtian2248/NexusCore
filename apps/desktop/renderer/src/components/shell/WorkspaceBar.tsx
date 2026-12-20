@@ -1,11 +1,11 @@
 import { useEffect, type KeyboardEvent as ReactKeyEvent, type ReactNode } from "react";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { lazy, fmt, copy  } from "../../i18n/index.js";
 import {
   LayersIcon, MessageSquareIcon, ShellEvolutionIcon, ShellMissionIcon,
   ShellPackIcon, ShellSearchIcon, ShellSettingsIcon,
 } from "../Icons.js";
 
-const t = zhCN.shell;
+const t = lazy(() => copy.shell); // 模块级抄会冻住语言
 export const pages = [
   { id: "sessions", Icon: MessageSquareIcon },
   { id: "missions", Icon: ShellMissionIcon },

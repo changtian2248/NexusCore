@@ -35,14 +35,18 @@ import {
 } from "./common/process.js";
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const MESSAGE_LIMIT = 500;
 const PRINT_TIMEOUT = "840s";
 const PERMISSION_MODES = ["accept-edits", "plan", "auto"];
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
-const APPEAL = "前往 antigravity.google.com/appeal 申诉，或改用其它执行器";
-const DEFAULT_BLOCKED_REASON =
-  "Antigravity 账号已被限制（403 TOS 封禁）；请走官方申诉 antigravity.google.com/appeal";
+const APPEAL = () => localized(loc("前往 antigravity.google.com/appeal 申诉，或改用其它执行器", "Appeal at antigravity.google.com/appeal, or use another executor"));
+const DEFAULT_BLOCKED_REASON = () => localized(loc(
+  "Antigravity 账号已被限制（403 TOS 封禁）；请走官方申诉 antigravity.google.com/appeal",
+  "The Antigravity account is restricted (403 TOS ban); use the official appeal at antigravity.google.com/appeal",
+));
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -106,8 +110,10 @@ const CAPABILITIES = {
   permission_modes: [...PERMISSION_MODES],
 };
 
-const DESCRIPTION =
-  "Antigravity（agy）。模型目录未接入，真实调用未验证；账号受限时走官方申诉，不绕过限制。";
+const DESCRIPTION = () => localized(loc(
+  "Antigravity（agy）。模型目录未接入，真实调用未验证；账号受限时走官方申诉，不绕过限制。",
+  "Antigravity (agy). The model catalog isn't connected and real calls are unverified; a restricted account goes through the official appeal, never around the restriction.",
+));
 
 function fileStat(path: string): Stats | null {
   try {
@@ -158,7 +164,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     const base = {
       id: "antigravity",
       name: "antigravity",
-      description: DESCRIPTION,
+      description: DESCRIPTION(),
       capabilities: CAPABILITIES,
       models: [] as HarnessDescriptor["models"],
       version: null,
@@ -170,7 +176,7 @@ export class AntigravityAdapter implements HarnessAdapter {
         auth_state: "blocked",
         install_state: "blocked",
         availability: "blocked",
-        unavailable_reason: config.blockedReason ?? DEFAULT_BLOCKED_REASON,
+        unavailable_reason: config.blockedReason ?? DEFAULT_BLOCKED_REASON(),
       };
     }
     if (!installed) {
@@ -179,7 +185,7 @@ export class AntigravityAdapter implements HarnessAdapter {
         auth_state: "missing",
         install_state: "not_installed",
         availability: "not_installed",
-        unavailable_reason: `未找到 agy.exe；可在 ${this.configPath()} 配置 exe`,
+        unavailable_reason: localized(loc(`未找到 agy.exe；可在 ${this.configPath()} 配置 exe`, `agy.exe wasn't found; you can configure the exe in ${this.configPath()}`)),
       };
     }
     // BUG-A1-1：exe 在那儿只证明装了。登录/403 探测不到，就老实报
@@ -189,7 +195,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       auth_state: "unknown",
       install_state: "installed_unconfigured",
       availability: "not_configured",
-      unavailable_reason: "已找到 agy 可执行文件，但登录状态探测不到（可能未登录或账号受限）；真实调用未验证",
+      unavailable_reason: localized(loc("已找到 agy 可执行文件，但登录状态探测不到（可能未登录或账号受限）；真实调用未验证", "The agy executable is there, but the login state can't be probed (you may not be logged in, or the account may be restricted); real calls are unverified")),
     };
   }
 
@@ -260,14 +266,14 @@ export class AntigravityAdapter implements HarnessAdapter {
 
     const config = this.loadConfig();
     if (config.blocked) {
-      throw new NxcError(ERROR_CODES.HARNESS_BLOCKED, config.blockedReason ?? DEFAULT_BLOCKED_REASON, APPEAL);
+      throw new NxcError(ERROR_CODES.HARNESS_BLOCKED, config.blockedReason ?? DEFAULT_BLOCKED_REASON(), APPEAL());
     }
     const exe = this.resolveExe(config);
     if (fileStat(exe)?.isFile() !== true) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `未找到 agy.exe；可在 ${this.configPath()} 配置 exe`,
-        "安装 agy 或在 config.json 填写 exe",
+        localized(loc(`未找到 agy.exe；可在 ${this.configPath()} 配置 exe`, `agy.exe wasn't found; you can configure the exe in ${this.configPath()}`)),
+        localized(loc("安装 agy 或在 config.json 填写 exe", "Install agy, or set the exe in config.json")),
       );
     }
     // A7：预设映射优先于配置文件里的旧默认。
@@ -275,15 +281,15 @@ export class AntigravityAdapter implements HarnessAdapter {
     if (!PERMISSION_MODES.includes(mode)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `antigravity 不支持模式 ${mode}（可用：accept-edits / plan / auto）`,
-        "改用 accept-edits / plan / auto",
+        localized(loc(`antigravity 不支持模式 ${mode}（可用：accept-edits / plan / auto）`, `antigravity doesn't support mode ${mode} (available: accept-edits / plan / auto)`)),
+        localized(loc("改用 accept-edits / plan / auto", "Use accept-edits / plan / auto")),
       );
     }
     if (input.effort !== null && !EFFORTS.includes(input.effort)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `antigravity 不支持 effort ${input.effort}（可用：${EFFORTS.join(" / ")}）`,
-        "改用 none / low / medium / high / xhigh / max，或清空 effort",
+        localized(loc(`antigravity 不支持 effort ${input.effort}（可用：${EFFORTS.join(" / ")}）`, `antigravity doesn't support effort ${input.effort} (available: ${EFFORTS.join(" / ")})`)),
+        localized(loc("改用 none / low / medium / high / xhigh / max，或清空 effort", "Use none / low / medium / high / xhigh / max, or clear the effort")),
       );
     }
     // C10+A9：统一记忆走前缀，整条进 stdin 的 stream-json。argv 时代的

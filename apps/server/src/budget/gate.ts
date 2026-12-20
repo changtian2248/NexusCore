@@ -51,6 +51,8 @@ import {
   type ReceiptRow,
 } from "./ledger.js";
 import type { MergedUsage } from "./usage.js";
+import { localized } from "../locale.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 调用上下文。字段全可选：缺的归属闸会从会话反查，缺的估算按入口保守给。 */
 export interface ModelCallContext {
@@ -106,7 +108,7 @@ export type AdmitResult =
 /** 闸拒绝的 HTTP 形态：409 + 结构化 denial，界面直接显示被哪道池拦下。 */
 export class BudgetExceededError extends HttpError {
   constructor(readonly denial: BudgetDenial) {
-    super(ERROR_CODES.BUDGET_EXCEEDED, denial.message, "追加预算、等窗口重置，或改小这次调用", {
+    super(ERROR_CODES.BUDGET_EXCEEDED, denial.message, localized(loc("追加预算、等窗口重置，或改小这次调用", "Add budget, wait for the window to reset, or make this call smaller")), {
       denial: denial as unknown as Record<string, unknown>,
     });
     this.name = "BudgetExceededError";
@@ -228,14 +230,14 @@ export class BudgetGate {
           denial: {
             pool_kind: "team",
             pool_id: existing.team_id ?? "",
-            pool_name: "预算账本",
+            pool_name: localized(loc("预算账本", "Budget ledger")),
             window_kind: null,
             reason: "hard_limit",
             requested_tokens: 0,
             available_tokens: 0,
             hard_limit_tokens: null,
             resets_at: null,
-            message: "这个 attempt 已经核销过，重试请建新 attempt",
+            message: localized(loc("这个 attempt 已经核销过，重试请建新 attempt", "This attempt was already settled; create a new attempt to retry")),
           },
         };
       }
@@ -271,14 +273,14 @@ export class BudgetGate {
         denial: {
           pool_kind: "mission",
           pool_id: receipt.mission_id ?? "",
-          pool_name: "预算账本",
+          pool_name: localized(loc("预算账本", "Budget ledger")),
           window_kind: null,
           reason: "hard_limit",
           requested_tokens: receipt.reserved_tokens,
           available_tokens: 0,
           hard_limit_tokens: null,
           resets_at: null,
-          message: "预算预留已经用过了，这次调用需要重新预留",
+          message: localized(loc("预算预留已经用过了，这次调用需要重新预留", "The budget reservation was already used, so this call needs a fresh reservation")),
         },
       };
     }
@@ -457,7 +459,7 @@ export class BudgetGate {
       if (check.hard === null) continue;
       if (check.used + check.reserved + merged.total_tokens > check.hard) {
         return this.denialOf(check, merged.total_tokens, "hard_limit",
-          `运行中用量 ${merged.total_tokens} 已超过${check.name}硬上限（上限 ${check.hard}，其它已用加预留 ${check.used + check.reserved}），这一轮停在这里`);
+          localized(loc(`运行中用量 ${merged.total_tokens} 已超过${check.name}硬上限（上限 ${check.hard}，其它已用加预留 ${check.used + check.reserved}），这一轮停在这里`, `Usage during the run (${merged.total_tokens}) exceeded the ${check.name} hard limit (limit ${check.hard}, other used plus reserved ${check.used + check.reserved}), so this turn stops here`)));
       }
     }
     return null;
@@ -651,7 +653,7 @@ export class BudgetGate {
         checks.push({
           kind: "mission",
           id: resolved.missionId,
-          name: "使命预算",
+          name: localized(loc("使命预算", "Mission budget")),
           windowKind: pool.period,
           hard: period.hard_limit_tokens === null ? null : period.hard_limit_tokens + extra,
           soft:
@@ -680,7 +682,7 @@ export class BudgetGate {
       checks.push({
         kind: "team",
         id: resolved.teamId,
-        name: "团队预算",
+        name: localized(loc("团队预算", "Team budget")),
         windowKind: period,
         hard,
         soft: row?.soft_cap_tokens ?? (hard !== null ? Math.floor(hard * DEFAULT_SOFT_RATIO) : null),
@@ -703,7 +705,7 @@ export class BudgetGate {
           checks.push({
             kind: "member",
             id: resolved.memberId,
-            name: `成员 ${member?.name ?? resolved.memberId} 的预算`,
+            name: localized(loc(`成员 ${member?.name ?? resolved.memberId} 的预算`, `Member ${member?.name ?? resolved.memberId}'s budget`)),
             windowKind: period,
             hard: cap,
             soft: Math.floor(cap * DEFAULT_SOFT_RATIO),
@@ -722,17 +724,17 @@ export class BudgetGate {
     for (const check of checks) {
       if (check.cost !== undefined && check.cost.usedMicros >= check.cost.limitMicros) {
         return this.denialOf(check, estimate, "cost_limit",
-          `${check.name}费用已达上限，不再启动新调用`);
+          localized(loc(`${check.name}费用已达上限，不再启动新调用`, `The ${check.name} cost reached its limit, so no new calls start`)));
       }
       if (check.hard === null) continue;
       const total = check.used + check.reserved + estimate;
       if (total > check.hard) {
         return this.denialOf(check, estimate, "hard_limit",
-          `预计预留 ${estimate} 后超过${check.name}硬上限（上限 ${check.hard}，已用 ${check.used}，已预留 ${check.reserved}，剩余 ${Math.max(0, check.hard - check.used - check.reserved)}）`);
+          localized(loc(`预计预留 ${estimate} 后超过${check.name}硬上限（上限 ${check.hard}，已用 ${check.used}，已预留 ${check.reserved}，剩余 ${Math.max(0, check.hard - check.used - check.reserved)}）`, `Reserving an estimated ${estimate} would exceed the ${check.name} hard limit (limit ${check.hard}, used ${check.used}, reserved ${check.reserved}, remaining ${Math.max(0, check.hard - check.used - check.reserved)})`)));
       }
       if (lane === "background" && check.interactiveReserve > 0 && total > check.hard - check.interactiveReserve) {
         return this.denialOf(check, estimate, "interactive_reserve",
-          `后台调用不能碰交互保留区：${check.name}最后 ${check.interactiveReserve} token 是留给用户本人的（已用加预留 ${check.used + check.reserved}，上限 ${check.hard}）`);
+          localized(loc(`后台调用不能碰交互保留区：${check.name}最后 ${check.interactiveReserve} token 是留给用户本人的（已用加预留 ${check.used + check.reserved}，上限 ${check.hard}）`, `Background calls can't touch the interactive reserve: the last ${check.interactiveReserve} tokens of ${check.name} belong to you personally (used plus reserved ${check.used + check.reserved}, limit ${check.hard})`)));
       }
     }
     return null;

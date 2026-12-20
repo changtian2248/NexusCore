@@ -1,3 +1,4 @@
+import { inline } from "../i18n/inline.js";
 import type {
   ApprovalDecideBody,
   ApprovalItem,
@@ -38,7 +39,8 @@ import type {
   TeamPolicy,
   TeamTask,
 } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
+import { fetchWithLocale } from "../i18n/locale.js";
 
 /**
  * REST 客户端：只访问同源 `/api/v1/...`（开发期由 Vite 代理注入 token）。
@@ -104,7 +106,7 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
     const message =
       typeof rawMessage === "string" && rawMessage.length > 0
         ? rawMessage
-        : fmt(zhCN.errors.httpGeneric, { status });
+        : fmt(copy.errors.httpGeneric, { status });
     const hint = typeof rawHint === "string" && rawHint.length > 0 ? rawHint : null;
     if (isRecord(rawDetails)) {
       return { code, message, hint, status, details: rawDetails };
@@ -115,8 +117,8 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
   if (status === 502 || status === 504) {
     return {
       code: "NXC-CLIENT-LOCAL_SERVICE_UNAVAILABLE",
-      message: zhCN.errors.unavailable,
-      hint: zhCN.errors.unavailableHint,
+      message: copy.errors.unavailable,
+      hint: copy.errors.unavailableHint,
       status,
     };
   }
@@ -124,15 +126,15 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
   if (status === 0) {
     return {
       code: "NXC-CLIENT-NETWORK",
-      message: zhCN.errors.network,
-      hint: zhCN.errors.networkHint,
+      message: copy.errors.network,
+      hint: copy.errors.networkHint,
       status: 0,
     };
   }
 
   return {
     code: `NXC-CLIENT-HTTP_${status}`,
-    message: fmt(zhCN.errors.httpGeneric, { status }),
+    message: fmt(copy.errors.httpGeneric, { status }),
     hint: null,
     status,
   };
@@ -141,8 +143,8 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
 function badResponseError(): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-BAD_RESPONSE",
-    message: zhCN.errors.badResponse,
-    hint: zhCN.errors.badResponseHint,
+    message: copy.errors.badResponse,
+    hint: copy.errors.badResponseHint,
     status: 200,
   });
 }
@@ -155,7 +157,7 @@ export function toApiError(error: unknown): ApiError {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: FetchLike = (input, init) => fetch(input, init);
+const defaultFetch: FetchLike = (input, init) => fetchWithLocale(input, init);
 
 export interface RequestOptions {
   readonly method?: "GET" | "POST" | "PATCH" | "DELETE";
@@ -175,8 +177,8 @@ function isAbortError(cause: unknown): boolean {
 function timeoutError(): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-TIMEOUT",
-    message: "请求超时",
-    hint: "本地服务长时间没有响应，请稍后重试",
+    message: inline.api.timeout,
+    hint: inline.api.timeoutHint,
     status: 0,
   });
 }

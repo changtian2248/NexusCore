@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { APPEARANCE_ACCENTS, APPEARANCE_DENSITIES, SHORTCUT_HELP } from "./strings.js";
+import { useLocale, type LocalePreference } from "../../i18n/locale.js";
+import { settingsChrome as sc } from "./chromeStrings.js";
 
 export type AccentPreference = (typeof APPEARANCE_ACCENTS)[number]["id"];
 export type DensityPreference = (typeof APPEARANCE_DENSITIES)[number]["id"];
@@ -71,12 +73,12 @@ export function useAppearance(): AppearancePreference & {
 
 export function ShortcutHelp() {
   return (
-    <section className="m5-panel" aria-label="快捷键帮助">
-      <h3 className="m5-panel-title">快捷键</h3>
-      <p className="m5-hint">输入焦点在可编辑控件中时，工作空间快捷键不会抢占输入。</p>
+    <section className="m5-panel" aria-label={sc.shortcutsAria}>
+      <h3 className="m5-panel-title">{sc.shortcuts}</h3>
+      <p className="m5-hint">{sc.shortcutsHint}</p>
       <div className="m5-table-wrap">
         <table className="m5-table">
-          <thead><tr><th scope="col">快捷键</th><th scope="col">作用</th></tr></thead>
+          <thead><tr><th scope="col">{sc.shortcutKeys}</th><th scope="col">{sc.shortcutAction}</th></tr></thead>
           <tbody>{SHORTCUT_HELP.map((item) => <tr key={item.keys}><td className="m5-mono">{item.keys}</td><td>{item.label}</td></tr>)}</tbody>
         </table>
       </div>
@@ -91,18 +93,27 @@ export function AppearanceSettings({
   readonly appearance: ReturnType<typeof useAppearance>;
   readonly theme: { readonly preference: string; readonly cycle: () => void };
 }) {
+  const { preference, locale, setPreference } = useLocale();
+  const languageOptions: readonly { readonly id: LocalePreference; readonly label: string }[] = [
+    { id: "system", label: sc.languageSystem },
+    { id: "zh-CN", label: sc.languageZh },
+    { id: "en", label: sc.languageEn },
+  ];
   return (
-    <section className="m5-panel" aria-label="界面外观与快捷键">
-      <div className="m5-panel-head"><div><h3 className="m5-panel-title">界面外观</h3><p className="m5-hint">更改后立即应用，并保存在本机偏好中。</p></div></div>
+    <section className="m5-panel" aria-label={sc.appearanceAria}>
+      <div className="m5-panel-head"><div><h3 className="m5-panel-title">{sc.appearance}</h3><p className="m5-hint">{sc.appearanceHint}</p></div></div>
       <div className="m5-card-grid">
-        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">强调色</h4></div><div className="m5-actions" role="group" aria-label="选择强调色">
+        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.language}</h4><span className="m5-tag">{sc.languageCurrent(locale === "zh-CN" ? sc.languageZh : sc.languageEn)}</span></div><p className="m5-hint">{sc.languageHint}</p><div className="m5-actions" role="group" aria-label={sc.languageGroup}>
+          {languageOptions.map((item) => <button key={item.id} type="button" className={`btn ${preference === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={preference === item.id} onClick={() => setPreference(item.id)}>{item.label}</button>)}
+        </div></article>
+        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.accent}</h4></div><div className="m5-actions" role="group" aria-label={sc.accentGroup}>
           {APPEARANCE_ACCENTS.map((item) => <button key={item.id} type="button" className={`btn ${appearance.accent === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={appearance.accent === item.id} onClick={() => appearance.setAccent(item.id)}>{item.label}</button>)}
         </div></article>
-        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">显示密度</h4></div><div className="m5-actions" role="group" aria-label="选择显示密度">
+        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.density}</h4></div><div className="m5-actions" role="group" aria-label={sc.densityGroup}>
           {APPEARANCE_DENSITIES.map((item) => <button key={item.id} type="button" className={`btn ${appearance.density === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={appearance.density === item.id} onClick={() => appearance.setDensity(item.id)}>{item.label}</button>)}
         </div></article>
-        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">主题模式</h4><span className="m5-tag">当前：{theme.preference}</span></div><p className="m5-hint">在跟随系统、浅色与深色之间循环。</p><button type="button" className="btn btn-secondary btn-sm" onClick={theme.cycle}>切换主题</button></article>
-        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">减少动效</h4><span className="m5-tag">{appearance.reduceMotion ? "已开启" : "已关闭"}</span></div><p className="m5-hint">减少界面过渡与动画效果。</p><button type="button" className="btn btn-secondary btn-sm" aria-pressed={appearance.reduceMotion} onClick={() => appearance.setReduceMotion(!appearance.reduceMotion)}>{appearance.reduceMotion ? "关闭减少动效" : "开启减少动效"}</button></article>
+        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.themeMode}</h4><span className="m5-tag">{sc.themeCurrent(theme.preference)}</span></div><p className="m5-hint">{sc.themeHint}</p><button type="button" className="btn btn-secondary btn-sm" onClick={theme.cycle}>{sc.themeSwitch}</button></article>
+        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.reduceMotion}</h4><span className="m5-tag">{appearance.reduceMotion ? sc.on : sc.off}</span></div><p className="m5-hint">{sc.reduceMotionHint}</p><button type="button" className="btn btn-secondary btn-sm" aria-pressed={appearance.reduceMotion} onClick={() => appearance.setReduceMotion(!appearance.reduceMotion)}>{appearance.reduceMotion ? sc.reduceMotionOff : sc.reduceMotionOn}</button></article>
       </div>
       <ShortcutHelp />
     </section>

@@ -1,3 +1,4 @@
+import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   BEHAVIOR_TENDENCIES, DECISION_AUTHORITY_PRESETS, RESOURCE_STRATEGIES, WAKE_POLICY_MODES,
@@ -14,6 +15,8 @@ import { MISSION_STATUS_LABELS, completionLabels, missionText as t, ui } from ".
 import type { MissionFormInput } from "./logic.js";
 import { ActivityIcon, Loading, Notice, Retry, useCardData } from "./WorkspaceUI.js";
 import { DecisionCenter, ReviewCenter } from "./MissionReviews.js";
+import { commonText } from "../../i18n/common.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface MissionWorkspaceProps {
   readonly focusMissionId?: string | null;
@@ -126,11 +129,11 @@ function ContractCard({ mission }: { mission: MissionDetail["mission"] }) {
   const wake = contract.wake_policy;
   const label = (key: string) => completionLabels[key] ?? key;
   const fields = [
-    [t.why, contract.purpose], [t.goal, contract.objective], [t.scope, contract.scope.join("、") || ui.empty],
-    [t.excluded, contract.non_goals.join("、") || ui.empty], [t.authority, decisionAuthorityLabel(contract.decision_authority)],
+    [t.why, contract.purpose], [t.goal, contract.objective], [t.scope, contract.scope.join(commonText.listSep) || ui.empty],
+    [t.excluded, contract.non_goals.join(commonText.listSep) || ui.empty], [t.authority, decisionAuthorityLabel(contract.decision_authority)],
     [t.behavior, behaviorTendencyLabel(contract.behavior_tendency)],
     [t.completion, t.completionSummary(label(policy.on_target), label(policy.on_behind), label(policy.on_deadline))],
-    [t.strategy, `${resourceStrategyLabel(contract.resource_strategy)}（${resourceStrategyHint(contract.resource_strategy)}）`],
+    [t.strategy, `${resourceStrategyLabel(contract.resource_strategy)}${commonText.openParen}${resourceStrategyHint(contract.resource_strategy)}${commonText.closeParen}`],
     [t.wake, t.wakeSummary(wakeModeLabel(wake.mode), wake.min_cooldown_seconds, wake.max_next_wake_days, wake.timezone, wake.interval_seconds)],
   ] as const;
   return <section className="ct5-card">
@@ -286,7 +289,7 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
         <span className="ct5-muted">{t.eventCount(events.data?.length ?? 0, EVENT_DISPLAY_LIMIT)}</span>
         <button type="button" className="btn btn-secondary btn-sm" disabled={events.loading} onClick={() => { void events.reload(); void detail.reload(); }}>{ui.refresh}</button>
       </div>
-      {cycle && <p className="ct5-note">{t.latest}{cycle.cycle_no}（{cycle.status}）：{cycle.summary ?? t.noSummary}</p>}
+      {cycle && <p className="ct5-note">{t.latest}{cycle.cycle_no}{commonText.openParen}{cycle.status}{`${commonText.closeParen}${commonText.colon}`}{cycle.summary ?? t.noSummary}</p>}
       {events.error ? <Retry message={events.error} retry={events.reload} /> : events.loading ? <Loading /> : !events.data?.length ? <p className="ct5-muted">{t.noEvents}</p> : (
         <ol className="ct5-list ct5-event-list" tabIndex={0} aria-label={t.events}>
           {events.data.map((event) => <li className="ct5-event-row" key={event.id}>
@@ -312,7 +315,7 @@ function LeadExecutorNotice() {
   const [lead, setLead] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
-    void fetch("/api/v1/runtime", { method: "GET" })
+    void fetchWithLocale("/api/v1/runtime", { method: "GET" })
       .then(async (response) => (response.ok ? ((await response.json()) as unknown) : null))
       .then((raw) => {
         if (!alive || raw === null || typeof raw !== "object") return;
@@ -329,15 +332,14 @@ function LeadExecutorNotice() {
     return (
       <div className="ct5-card" role="alert" data-testid="mission-lead-not-configured">
         <p className="ct5-warn-text">
-          使命主控未配置执行器：周期不会自己跑，更不会拿模拟执行器糊弄。先在「设置 → 执行器」安装并登录一家真实执行器，
-          再用环境变量 NEXUSCORE_CT_LEAD_HARNESS 指定主控（设置界面里的指定入口还在 A5）。想先演练流程可以显式指定 mock，输出会标模拟。
+          {inline.mission.leadMissing}
         </p>
       </div>
     );
   }
   return (
     <p className="ct5-muted ct5-small" data-testid="mission-lead-executor">
-      使命主控执行器：{lead}{lead === "mock" ? "（模拟演练，不调用真实模型）" : ""}
+      {inline.mission.lead(lead)}
     </p>
   );
 }

@@ -1,8 +1,9 @@
 import {
   ERROR_CODES,
   HARNESS_PROVIDER_SUPPORT,
-  PROVIDER_CONFIG_FIELDS,
-  SECRET_FIELD_DECLARATIONS,
+  providerConfigFields,
+  providerSupportView,
+  secretFieldDeclarations,
   applyManagedConfigBodySchema,
   cloneInstanceBodySchema,
   createInstanceBodySchema,
@@ -24,6 +25,8 @@ import type { CredentialService } from "../credentials/service.js";
 import { HttpError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
 import type { ProviderService } from "./service.js";
+import { loc } from "@nexuscore/contracts";
+import { currentLocale } from "../locale.js";
 
 /**
  * A4 的 API。放在功能目录里，http.ts 只加一行注册——并行四条线都在
@@ -44,7 +47,7 @@ export function parseBody<T>(
   if (!parsed.success) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      "请求体不合法",
+      loc("请求体不合法", "Invalid request body"),
       parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("；"),
     );
   }
@@ -69,9 +72,9 @@ export function registerProviderRoutes(
 
   /* 声明：设置页按它画表单、按它说清每家能配什么 */
   app.get("/api/v1/provider-support", async () => ({
-    harnesses: Object.values(HARNESS_PROVIDER_SUPPORT),
-    config_fields: PROVIDER_CONFIG_FIELDS,
-    secret_fields: SECRET_FIELD_DECLARATIONS,
+    harnesses: Object.values(HARNESS_PROVIDER_SUPPORT).map((support) => providerSupportView(support, currentLocale())),
+    config_fields: providerConfigFields(currentLocale()),
+    secret_fields: secretFieldDeclarations(currentLocale()),
   }));
 
   /* 供应商 */

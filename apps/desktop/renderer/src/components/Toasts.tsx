@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import type { ToastItem } from "../lib/useNexus.js";
 import { AlertCircleIcon, AlertTriangleIcon, CheckIcon, InfoIcon, XIcon } from "./Icons.js";
 
@@ -56,8 +56,8 @@ function ToastCard({
         type="button"
         className="toast-close"
         onClick={() => onDismiss(toast.id)}
-        aria-label={zhCN.toasts.dismiss}
-        title={zhCN.toasts.dismiss}
+        aria-label={copy.toasts.dismiss}
+        title={copy.toasts.dismiss}
       >
         <XIcon size={14} />
       </button>
@@ -73,7 +73,7 @@ export interface ToastsProps {
 export function Toasts({ toasts, onDismiss }: ToastsProps) {
   if (toasts.length === 0) return null;
   return (
-    <div className="toast-region" role="region" aria-label={zhCN.toasts.regionLabel}>
+    <div className="toast-region" role="region" aria-label={copy.toasts.regionLabel}>
       <div className="toast-stack" role="presentation">
       {toasts.map((toast) => (
         <div key={toast.id} className="toast-item">

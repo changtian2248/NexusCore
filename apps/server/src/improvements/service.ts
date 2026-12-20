@@ -15,6 +15,7 @@ import {
 } from "@nexuscore/contracts";
 import type { ImprovementProposalRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
 
 /** ImprovementProposalService 构造选项。 */
 export interface ImprovementProposalServiceOptions {
@@ -40,13 +41,13 @@ export class ImprovementProposalService {
     if (body.mission_id !== undefined && body.mission_id !== null) {
       const mission = this.store.getMission(body.mission_id);
       if (mission === undefined) {
-        throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, `使命不存在: ${body.mission_id}`, null);
+        throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, loc(`使命不存在: ${body.mission_id}`, `Mission doesn't exist: ${body.mission_id}`), null);
       }
     }
     if (body.agent_id !== undefined && body.agent_id !== null) {
       const agent = this.store.getAgent(body.agent_id);
       if (agent === undefined) {
-        throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, `Agent 不存在: ${body.agent_id}`, null);
+        throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, loc(`Agent 不存在: ${body.agent_id}`, `Agent doesn't exist: ${body.agent_id}`), null);
       }
     }
 
@@ -93,15 +94,15 @@ export class ImprovementProposalService {
     if (row === undefined) {
       throw new HttpError(
         ERROR_CODES.IMPROVEMENT_PROPOSAL_NOT_FOUND,
-        `改进提案不存在: ${id}`,
-        "检查提案 id",
+        loc(`改进提案不存在: ${id}`, `Improvement proposal doesn't exist: ${id}`),
+        loc("检查提案 id", "Check the proposal id"),
       );
     }
     if (row.status !== "pending_approval") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        "提案已处理，不能重复审批",
-        `当前状态 ${row.status}`,
+        loc("提案已处理，不能重复审批", "The proposal has already been handled and can't be reviewed again"),
+        loc(`当前状态 ${row.status}`, `Current status: ${row.status}`),
       );
     }
     const ts = this.now();

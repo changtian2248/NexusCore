@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { ERROR_CODES, type CredentialBackendInfo } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 import { writeFileAtomicRestricted, type SecretBackend } from "./backend.js";
+import { loc, type LocalizedText } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * 系统凭据库：Linux Secret Service 和 Windows DPAPI（A4）。
@@ -51,7 +53,7 @@ export class SecretServiceBackend implements SecretBackend {
   private readonly runner: CommandRunner;
   private readonly binary: string | null;
   private readonly hasSessionBus: boolean;
-  private probed: { ok: boolean; reason: string | null } | null = null;
+  private probed: { ok: boolean; reason: LocalizedText | null } | null = null;
   private roundTripOk = false;
   private readonly platform: NodeJS.Platform;
 
@@ -63,20 +65,20 @@ export class SecretServiceBackend implements SecretBackend {
     this.hasSessionBus = (env["DBUS_SESSION_BUS_ADDRESS"] ?? "") !== "";
   }
 
-  private probe(): { ok: boolean; reason: string | null } {
+  private probe(): { ok: boolean; reason: LocalizedText | null } {
     if (this.probed !== null) return this.probed;
     if (this.platform !== "linux") {
-      this.probed = { ok: false, reason: "只有 Linux 上有 Secret Service" };
+      this.probed = { ok: false, reason: loc("只有 Linux 上有 Secret Service", "Secret Service exists only on Linux") };
       return this.probed;
     }
     if (this.binary === null) {
-      this.probed = { ok: false, reason: "没装 libsecret 的 secret-tool" };
+      this.probed = { ok: false, reason: loc("没装 libsecret 的 secret-tool", "libsecret's secret-tool isn't installed") };
       return this.probed;
     }
     if (!this.hasSessionBus) {
       this.probed = {
         ok: false,
-        reason: "没有 D-Bus 会话（DBUS_SESSION_BUS_ADDRESS 为空），多半是无桌面或服务没在桌面会话里跑",
+        reason: loc("没有 D-Bus 会话（DBUS_SESSION_BUS_ADDRESS 为空），多半是无桌面或服务没在桌面会话里跑", "There's no D-Bus session (DBUS_SESSION_BUS_ADDRESS is empty), probably no desktop, or the service isn't running inside the desktop session"),
       };
       return this.probed;
     }
@@ -91,7 +93,7 @@ export class SecretServiceBackend implements SecretBackend {
       this.probed =
         status === 1 && stderr.trim() === ""
           ? { ok: true, reason: null }
-          : { ok: false, reason: "Secret Service 没应答（钥匙串可能锁着，或桌面环境没提供这个服务）" };
+          : { ok: false, reason: loc("Secret Service 没应答（钥匙串可能锁着，或桌面环境没提供这个服务）", "Secret Service didn't answer (the keyring may be locked, or the desktop environment doesn't provide this service)") };
     }
     return this.probed;
   }
@@ -100,13 +102,13 @@ export class SecretServiceBackend implements SecretBackend {
     const probe = this.probe();
     return {
       id: this.id,
-      label: "Linux Secret Service（系统钥匙串）",
+      label: localized(loc("Linux Secret Service（系统钥匙串）", "Linux Secret Service (system keyring)")),
       available: probe.ok,
       verified_here: this.roundTripOk,
       strength:
-        "系统钥匙串在管：Key 不落在 NexusCore 的文件里，解锁跟着你的桌面登录走。" +
-        "同一个桌面会话里的其它程序理论上也能问钥匙串要，NexusCore 因此不把 D-Bus 地址传给模型子进程。",
-      unavailable_reason: probe.reason,
+        localized(loc("系统钥匙串在管：Key 不落在 NexusCore 的文件里，解锁跟着你的桌面登录走。", "The system keyring holds them: keys don't sit in NexusCore's files, and unlocking follows your desktop sign-in. ")) +
+        localized(loc("同一个桌面会话里的其它程序理论上也能问钥匙串要，NexusCore 因此不把 D-Bus 地址传给模型子进程。", "Other programs in the same desktop session could in theory ask the keyring too, which is why NexusCore doesn't pass the D-Bus address to model child processes.")),
+      unavailable_reason: localized(probe.reason),
     };
   }
 
@@ -119,8 +121,8 @@ export class SecretServiceBackend implements SecretBackend {
     if (!probe.ok || this.binary === null) {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_BACKEND_UNAVAILABLE,
-        "系统钥匙串不可用",
-        probe.reason ?? "改用口令加密的本地凭据库",
+        loc("系统钥匙串不可用", "The system keychain isn't available"),
+        localized(probe.reason ?? loc("改用口令加密的本地凭据库", "Use the passphrase-encrypted local credential vault instead")),
       );
     }
     return this.binary;
@@ -209,15 +211,15 @@ export class DpapiBackend implements SecretBackend {
     const onWindows = this.platform === "win32";
     return {
       id: this.id,
-      label: "Windows DPAPI（绑当前用户）",
+      label: localized(loc("Windows DPAPI（绑当前用户）", "Windows DPAPI (bound to the current user)")),
       available: onWindows,
       // 本机 Ubuntu 测不了。真机上完成一次存取往返之前，这里就是 false。
       verified_here: this.roundTripOk,
       strength:
-        "密文绑你的 Windows 登录凭据，拷到别的机器或别的用户下解不开，不用记口令。" +
-        "代价是换机时 Key 带不走（本来就该重新签发），而且以你的身份运行的程序都能解——" +
-        "这正是子进程环境白名单和受管目录隔离要挡的事。",
-      unavailable_reason: onWindows ? null : "只有 Windows 上有 DPAPI",
+        localized(loc("密文绑你的 Windows 登录凭据，拷到别的机器或别的用户下解不开，不用记口令。", "The ciphertext binds to your Windows sign-in credentials, so copying it to another machine or user won't open it, and there's no passphrase to remember. ")) +
+        localized(loc("代价是换机时 Key 带不走（本来就该重新签发），而且以你的身份运行的程序都能解——", "The cost is that keys don't travel when you change machines (they should be reissued anyway), and anything running as you can decrypt them — ")) +
+        localized(loc("这正是子进程环境白名单和受管目录隔离要挡的事。", "exactly what the child-process environment allowlist and managed-directory isolation exist to stop.")),
+      unavailable_reason: onWindows ? null : localized(loc("只有 Windows 上有 DPAPI", "DPAPI exists only on Windows")),
     };
   }
 
@@ -229,8 +231,8 @@ export class DpapiBackend implements SecretBackend {
     if (this.platform !== "win32") {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_BACKEND_UNAVAILABLE,
-        "DPAPI 只有 Windows 上有",
-        "这台机器请用系统钥匙串或口令加密的本地凭据库",
+        loc("DPAPI 只有 Windows 上有", "DPAPI only exists on Windows"),
+        loc("这台机器请用系统钥匙串或口令加密的本地凭据库", "On this machine, use the system keychain or the passphrase-encrypted local vault"),
       );
     }
   }
@@ -241,7 +243,7 @@ export class DpapiBackend implements SecretBackend {
       const parsed = JSON.parse(readFileSync(this.path, "utf8")) as { entries?: Record<string, string> };
       return parsed.entries ?? {};
     } catch {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, "DPAPI 密文文件损坏了", "重新签发并替换各家的 Key");
+      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, loc("DPAPI 密文文件损坏了", "The DPAPI ciphertext file is damaged"), loc("重新签发并替换各家的 Key", "Reissue and replace each provider's key"));
     }
   }
 
@@ -258,7 +260,7 @@ export class DpapiBackend implements SecretBackend {
     this.requireWindows();
     const sealed = this.powershell("protect", secret).trim();
     if (sealed === "") {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_BACKEND_UNAVAILABLE, "DPAPI 没回密文", "PowerShell 可能被策略拦了");
+      throw new HttpError(ERROR_CODES.CREDENTIAL_BACKEND_UNAVAILABLE, loc("DPAPI 没回密文", "DPAPI didn't return any ciphertext"), loc("PowerShell 可能被策略拦了", "PowerShell may have been blocked by policy"));
     }
     const entries = this.read();
     entries[ref] = sealed;
@@ -275,8 +277,8 @@ export class DpapiBackend implements SecretBackend {
     } catch {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_CORRUPT,
-        "DPAPI 解不开这条凭据",
-        "多半是换了机器或 Windows 用户。去对应平台重新签发一把 Key 再替换",
+        loc("DPAPI 解不开这条凭据", "DPAPI can't decrypt this credential"),
+        loc("多半是换了机器或 Windows 用户。去对应平台重新签发一把 Key 再替换", "Most likely the machine or Windows user changed. Reissue a key at the provider, then replace it"),
         { ref },
       );
     }

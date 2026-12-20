@@ -8,6 +8,8 @@ import { CATALOG } from "../install/catalog.js";
 import { readDshSlots } from "../install/slots.js";
 import type { BackupManifest, ManifestEntry } from "./archive.js";
 import { effectiveCategories, type ResolvedPreset } from "./presets.js";
+import { localized } from "../locale.js";
+import { loc } from "@nexuscore/contracts";
 
 export const SECRET_KEY_RE =
   /(api[-_]?key|apikey|token|secret|password|passwd|authorization|credential|oauth)/i;
@@ -169,7 +171,7 @@ export async function collectBackup(input: CollectInput): Promise<CollectResult>
       if (harnessId === "dsh") {
         dshPlugins = collectDshPlugins(input.dataDir, files, skipped, keepSecret);
       } else {
-        skipped.push({ harness_id: harnessId, category: "plugins", reason: "该执行器没有插件" });
+        skipped.push({ harness_id: harnessId, category: "plugins", reason: localized(loc("该执行器没有插件", "This executor has no plugins")) });
       }
     }
     if (input.include_sessions) {
@@ -292,7 +294,7 @@ function collectExternal(
   const specs = (EXTERNAL[harnessId] ?? []).filter((spec) => spec.category === category);
   if (specs.length === 0) {
     if (category !== "secrets") {
-      skipped.push({ harness_id: harnessId, category, reason: "该执行器没有这一类内容" });
+      skipped.push({ harness_id: harnessId, category, reason: localized(loc("该执行器没有这一类内容", "This executor has nothing in this category")) });
     }
     return;
   }
@@ -335,7 +337,7 @@ function collectHermes(
   };
   const spec = map[category];
   if (spec === undefined) {
-    skipped.push({ harness_id: "hermes", category, reason: "该执行器没有这一类内容" });
+    skipped.push({ harness_id: "hermes", category, reason: localized(loc("该执行器没有这一类内容", "This executor has nothing in this category")) });
     return;
   }
   takeSource(root, "hermes", category, spec.rel, spec.kind, files, skipped, keepSecret, true);
@@ -355,24 +357,24 @@ function takeSource(
   const full = join(root, ...rel.split("/"));
   const stat = safeStat(full);
   if (stat === undefined) {
-    skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
+    skipped.push({ harness_id: harnessId, category, reason: localized(loc("文件/目录不存在", "The file or directory doesn't exist")) });
     return;
   }
   const source = rootIsHome ? rel : rel;
   if (kind === "tree") {
     if (!stat.isDirectory()) {
-      skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
+      skipped.push({ harness_id: harnessId, category, reason: localized(loc("文件/目录不存在", "The file or directory doesn't exist")) });
       return;
     }
     walkTree(full, full, harnessId, category, files, skipped);
     return;
   }
   if (!stat.isFile()) {
-    skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
+    skipped.push({ harness_id: harnessId, category, reason: localized(loc("文件/目录不存在", "The file or directory doesn't exist")) });
     return;
   }
   if (stat.size > MAX_FILE_BYTES) {
-    skipped.push({ harness_id: harnessId, category, reason: "单文件超过 5MB" });
+    skipped.push({ harness_id: harnessId, category, reason: localized(loc("单文件超过 5MB", "A single file exceeds 5MB")) });
     return;
   }
   const data = readFileSync(full);
@@ -461,7 +463,7 @@ function walkTree(
   try {
     entries = readdirSync(dir, { withFileTypes: true });
   } catch {
-    skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
+    skipped.push({ harness_id: harnessId, category, reason: localized(loc("文件/目录不存在", "The file or directory doesn't exist")) });
     return;
   }
   for (const entry of entries) {
@@ -469,7 +471,7 @@ function walkTree(
     const stat = safeStat(full);
     if (stat === undefined) continue;
     if (stat.isSymbolicLink()) {
-      skipped.push({ harness_id: harnessId, category, reason: `跳过符号链接 ${entry.name}` });
+      skipped.push({ harness_id: harnessId, category, reason: localized(loc(`跳过符号链接 ${entry.name}`, `Skipped symlink ${entry.name}`)) });
       continue;
     }
     if (stat.isDirectory()) {
@@ -478,7 +480,7 @@ function walkTree(
     }
     if (!stat.isFile()) continue;
     if (stat.size > MAX_FILE_BYTES) {
-      skipped.push({ harness_id: harnessId, category, reason: `单文件超过 5MB: ${entry.name}` });
+      skipped.push({ harness_id: harnessId, category, reason: localized(loc(`单文件超过 5MB: ${entry.name}`, `Single file over 5MB: ${entry.name}`)) });
       continue;
     }
     const rel = relative(root, full).split(sep).join("/");
@@ -494,7 +496,7 @@ function collectDshPlugins(
 ): DshPluginManifest[] {
   const slots = readDshSlots(dataDir);
   if (slots.length === 0) {
-    skipped.push({ harness_id: "dsh", category: "plugins", reason: "没有槽位" });
+    skipped.push({ harness_id: "dsh", category: "plugins", reason: localized(loc("没有槽位", "No slots")) });
     return [];
   }
   const manifests: DshPluginManifest[] = [];
@@ -514,7 +516,7 @@ function collectDshPlugins(
       collectPluginSettings(profileDir, profileDir, slot.id, profile, files, keepSecret);
     }
     if (profileNames.length === 0) {
-      skipped.push({ harness_id: "dsh", category: "plugins", reason: `槽位 ${slot.id} 没有 profile` });
+      skipped.push({ harness_id: "dsh", category: "plugins", reason: localized(loc(`槽位 ${slot.id} 没有 profile`, `Slot ${slot.id} has no profile`)) });
     }
     manifests.push({ slot_id: slot.id, version: slot.version === "" ? null : slot.version, profiles });
   }
@@ -592,11 +594,11 @@ function collectSessions(
     skipped.push({
       harness_id: harnessId,
       category: "sessions",
-      reason: `${dropped} 个私有或关了记忆的会话未包含（需要时在备份时显式勾选）`,
+      reason: localized(loc(`${dropped} 个私有或关了记忆的会话未包含（需要时在备份时显式勾选）`, `${dropped} private or memory-off sessions aren't included (tick them explicitly when backing up if you need them)`)),
     });
   }
   if (sessions.length === 0) {
-    if (dropped === 0) skipped.push({ harness_id: harnessId, category: "sessions", reason: "没有会话" });
+    if (dropped === 0) skipped.push({ harness_id: harnessId, category: "sessions", reason: localized(loc("没有会话", "No sessions")) });
     return;
   }
   const ids = sessions.map((session) => session.id);

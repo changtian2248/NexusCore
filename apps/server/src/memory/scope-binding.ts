@@ -46,6 +46,7 @@ import {
 import type { SessionRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { MemoryService } from "./service.js";
+import { loc } from "@nexuscore/contracts";
 
 export const USER_SCOPE_ID = "scope_user_default";
 
@@ -338,8 +339,8 @@ export class SessionScopeBinder {
     if (target === undefined) {
       throw new HttpError(
         ERROR_CODES.MEMORY_SCOPE_NOT_FOUND,
-        "要关联的项目不存在",
-        "先让那个项目的工作区建过会话，或者检查 project_id / scope_id",
+        loc("要关联的项目不存在", "The project to link doesn't exist"),
+        loc("先让那个项目的工作区建过会话，或者检查 project_id / scope_id", "Create a session in that project's workspace first, or check project_id / scope_id"),
       );
     }
     const ts = this.now();

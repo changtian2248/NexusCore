@@ -7,8 +7,10 @@ import type {
   ImprovementProposalStatus,
   MemoryEntryType,
 } from "@nexuscore/contracts";
+import { lazy, localized } from "../../i18n/locale.js";
+import { evolutionEn } from "./strings.en.js";
 
-export const evolutionStrings = {
+export const evolutionStrings = localized("evolution.evolutionStrings", {
   title: "演化工作空间",
   subtitle: "管理 Agent 派生、记忆继承与人工改进提案。",
   sectionAgents: "Agent 派生与继承",
@@ -116,50 +118,50 @@ export const evolutionStrings = {
   typeFeedback: "反馈",
   typeProject: "项目",
   typeReference: "参考",
-} as const;
+} as const, evolutionEn.evolutionStrings);
 
-export const roleLabels: Record<AgentRole, string> = {
+export const roleLabels: Record<AgentRole, string> = lazy(() => ({
   lead: evolutionStrings.roleLead,
   member: evolutionStrings.roleMember,
   temp_reviewer: evolutionStrings.roleReviewer,
-};
+}));
 
-export const statusLabels: Record<AgentStatus, string> = {
+export const statusLabels: Record<AgentStatus, string> = lazy(() => ({
   active: evolutionStrings.statusActive,
   suspended: evolutionStrings.statusSuspended,
   retired: evolutionStrings.statusRetired,
   failed: evolutionStrings.statusFailed,
-};
+}));
 
-export const memoryScopeLabels: Record<AgentMemoryScope, string> = {
+export const memoryScopeLabels: Record<AgentMemoryScope, string> = lazy(() => ({
   mission: evolutionStrings.scopeMission,
   agent: evolutionStrings.scopeAgent,
   none: evolutionStrings.scopeNone,
-};
+}));
 
-export const tendencyLabels: Record<BehaviorTendency, string> = {
+export const tendencyLabels: Record<BehaviorTendency, string> = localized("evolution.tendencyLabels", {
   faithful_executor: "忠实执行者",
   independent_partner: "独立伙伴",
   critical_expert: "批判专家",
   creative_explorer: "创意探索者",
-};
+}, evolutionEn.tendencyLabels);
 
-export const layerLabels: Record<ImprovementLayer, string> = {
+export const layerLabels: Record<ImprovementLayer, string> = lazy(() => ({
   skill: evolutionStrings.layerSkill,
   workflow: evolutionStrings.layerWorkflow,
   plugin: evolutionStrings.layerPlugin,
   system: evolutionStrings.layerSystem,
-};
+}));
 
-export const proposalStatusLabels: Record<ImprovementProposalStatus, string> = {
+export const proposalStatusLabels: Record<ImprovementProposalStatus, string> = lazy(() => ({
   pending_approval: evolutionStrings.pending,
   approved: evolutionStrings.approved,
   rejected: evolutionStrings.rejected,
-};
+}));
 
-export const entryTypeLabels: Record<MemoryEntryType, string> = {
+export const entryTypeLabels: Record<MemoryEntryType, string> = lazy(() => ({
   user: evolutionStrings.typeUser,
   feedback: evolutionStrings.typeFeedback,
   project: evolutionStrings.typeProject,
   reference: evolutionStrings.typeReference,
-};
+}));

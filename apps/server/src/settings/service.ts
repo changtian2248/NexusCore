@@ -37,6 +37,8 @@ import type { SessionRuntime } from "../runtime.js";
 import { permissionDeclaration } from "../approvals/permissions.js";
 import { stateLabel, type MemoryTakeoverService } from "../memory/takeover.js";
 import { assertModelShape, capabilitiesFor } from "./selection.js";
+import { currentLocale, localized } from "../locale.js";
+import { loc } from "@nexuscore/contracts";
 
 /**
  * A5 的服务端：模型目录、实例真实能力、有效配置、连接测试三档、
@@ -126,7 +128,7 @@ export class SettingsService {
   private async descriptor(harness: string): Promise<HarnessDescriptor> {
     const entry = this.deps.registry.get(harness);
     if (entry === undefined) {
-      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, `执行器 ${harness} 不存在`, "查看 /harnesses");
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, loc(`执行器 ${harness} 不存在`, `Executor ${harness} doesn't exist`), loc("查看 /harnesses", "See /harnesses"));
     }
     return this.deps.registry.describe(entry);
   }
@@ -143,9 +145,9 @@ export class SettingsService {
         version: slot.version,
         // 安装登记没有包内特征判据：权限按整家描述符给，basis 里明说。
         permission_modes: [...descriptor.capabilities.permission_modes],
-        basis: "安装登记（这家没有槽位级特征探测，权限按整家能力给）",
+        basis: localized(loc("安装登记（这家没有槽位级特征探测，权限按整家能力给）", "Install registry (this executor has no slot-level feature probe, so permissions follow the whole executor's capabilities)")),
         usable: slot.status !== "broken",
-        note: slot.status === "broken" ? "安装中心标了这个槽位是坏的" : null,
+        note: slot.status === "broken" ? localized(loc("安装中心标了这个槽位是坏的", "The install center marked this slot broken")) : null,
       }));
     } catch {
       return [];
@@ -192,7 +194,7 @@ export class SettingsService {
     const accepts = support?.accepts_model ?? descriptor.capabilities.models;
     const provider = instance === null ? null : this.deps.providers.getProvider(instance.provider_id);
     const handfillNote =
-      "手填的模型 ID 会原样传给工具，NexusCore 没验证过它存在——写错会在真调用时被上游拒，不会悄悄换成别的模型。";
+      localized(loc("手填的模型 ID 会原样传给工具，NexusCore 没验证过它存在——写错会在真调用时被上游拒，不会悄悄换成别的模型。", "A hand-entered model ID goes to the tool exactly as typed, and NexusCore hasn't verified it exists. A typo gets refused by the upstream on the real call; it won't quietly become another model."));
     if (!accepts) {
       return {
         harness,
@@ -202,8 +204,8 @@ export class SettingsService {
         handfill_allowed: false,
         entries: [],
         fetched_at: null,
-        unavailable_reason: support?.catalog_note ?? "这家的适配器传不进模型。",
-        handfill_note: "这家不能手填：收下一个永远不生效的设置，比不给框更糟。",
+        unavailable_reason: localized(support?.catalog_note ?? loc("这家的适配器传不进模型。", "This executor's adapter can't take a model.")),
+        handfill_note: localized(loc("这家不能手填：收下一个永远不生效的设置，比不给框更糟。", "No hand-entry here: accepting a setting that never takes effect is worse than not offering the box.")),
       };
     }
     const entries: ModelCatalogEntry[] = [];
@@ -234,11 +236,11 @@ export class SettingsService {
     }
     let reason: string | null = null;
     if (provider !== null && !provider.official && provider.models.length === 0) {
-      reason = `供应商「${provider.name}」的目录还没拉过，也没手填。可以点「拉取模型目录」（会向 ${provider.base_url ?? "供应商"} 发一次 GET /models，不消耗输出额度），或者直接手填。`;
+      reason = localized(loc(`供应商「${provider.name}」的目录还没拉过，也没手填。可以点「拉取模型目录」（会向 ${provider.base_url ?? localized(loc("供应商", "the provider"))} 发一次 GET /models，不消耗输出额度），或者直接手填。`, `The catalog for provider “${provider.name}” hasn't been pulled, and nothing's hand-entered either. Pull the model catalog (one GET /models to ${provider.base_url ?? localized(loc("供应商", "the provider"))}, no output quota spent), or hand-enter directly.`));
     } else if (entries.length === 0 || (provider?.official === true)) {
-      reason = support?.catalog_note ?? null;
+      reason = localized(support?.catalog_note ?? null);
     } else if (provider !== null && provider.models_fetched_at === null && provider.models.length > 0) {
-      reason = "这份目录全是手填的，没向上游核对过。";
+      reason = localized(loc("这份目录全是手填的，没向上游核对过。", "This catalog is entirely hand-entered; it hasn't been checked against the upstream."));
     }
     return {
       harness,
@@ -270,87 +272,93 @@ export class SettingsService {
     const push = (value: EffectiveValueView): void => void values.push(value);
 
     push({
-      key: "harness", label: "执行器", value: `${descriptor.name}（${instance.harness}）`,
-      source: "instance", source_label: "实例", applies: "new_session",
-      note: descriptor.version === null ? "版本未知：这家没有静态版本来源（A10 补），能力按已验证范围收窄。" : `版本 ${descriptor.version}`,
+      key: "harness", label: localized(loc("执行器", "Executor")), value: `${descriptor.name}（${instance.harness}）`,
+      source: "instance", source_label: localized(loc("实例", "Instance")), applies: "new_session",
+      note: descriptor.version === null ? localized(loc("版本未知：这家没有静态版本来源（A10 补），能力按已验证范围收窄。", "Version unknown: this executor has no static version source (A10 will fill it in), so capabilities narrow to the verified range.")) : localized(loc(`版本 ${descriptor.version}`, `Version ${descriptor.version}`)),
     });
     push({
-      key: "slot", label: "槽位", value: instance.slot,
+      key: "slot", label: localized(loc("槽位", "Slot")), value: instance.slot,
       source: instance.slot === null ? "none" : "instance",
-      source_label: instance.slot === null ? "未设（适配器挑默认槽位）" : "实例",
+      source_label: instance.slot === null ? localized(loc("未设（适配器挑默认槽位）", "Not set (the adapter picks the default slot)")) : localized(loc("实例", "Instance")),
       applies: "new_session", note: instance.profile === null ? null : `Profile：${instance.profile}`,
     });
     push({
-      key: "provider", label: "供应商",
-      value: provider.official ? `${provider.name}（官方订阅）` : `${provider.name}（${provider.protocol}）`,
-      source: "instance", source_label: "实例引用", applies: "next_run",
-      note: support?.blocked_reason ?? null,
+      key: "provider", label: localized(loc("供应商", "Provider")),
+      value: provider.official ? localized(loc(`${provider.name}（官方订阅）`, `${provider.name} (official subscription)`)) : `${provider.name}（${provider.protocol}）`,
+      source: "instance", source_label: localized(loc("实例引用", "Instance reference")), applies: "next_run",
+      note: localized(support?.blocked_reason ?? null),
     });
     if (!provider.official) {
       push({
         key: "base_url", label: "Base URL", value: provider.base_url,
         source: provider.base_url === null ? "none" : "provider",
-        source_label: provider.base_url === null ? "未设（工具自己的官方端点）" : `供应商「${provider.name}」`,
+        source_label: provider.base_url === null ? localized(loc("未设（工具自己的官方端点）", "Not set (the tool's own official endpoint)")) : localized(loc(`供应商「${provider.name}」`, `Provider “${provider.name}”`)),
         applies: "next_run",
-        note: support === undefined ? null : support.custom_base_url.state === "supported" ? null : support.custom_base_url.note,
+        note: support === undefined ? null : support.custom_base_url.state === "supported" ? null : localized(support.custom_base_url.note),
       });
       const credential = instance.credential ?? provider.credential;
       push({
         key: "credential", label: "API Key",
-        value: provider.auth_type === "none" ? "不需要（本地/无认证）" : credential?.set === true ? `已设置 ····${credential.last4 ?? ""}` : null,
+        value: provider.auth_type === "none" ? localized(loc("不需要（本地/无认证）", "Not needed (local / no authentication)")) : credential?.set === true ? localized(loc(`已设置 ····${credential.last4 ?? ""}`, `Set ····${credential.last4 ?? ""}`)) : null,
         source: instance.credential?.set === true ? "instance" : credential?.set === true ? "provider" : "none",
-        source_label: instance.credential?.set === true ? "实例专属 Key（盖过供应商的）" : credential?.set === true ? `供应商「${provider.name}」` : "未设置",
+        source_label: instance.credential?.set === true ? localized(loc("实例专属 Key（盖过供应商的）", "Instance-specific key (overrides the provider's)")) : credential?.set === true ? localized(loc(`供应商「${provider.name}」`, `Provider “${provider.name}”`)) : localized(loc("未设置", "Not set")),
         applies: "next_run",
-        note: "只写不读：界面和接口永远只有「已设置 + 末四位」，明文只在拉起子进程那一刻注入。",
+        note: localized(loc("只写不读：界面和接口永远只有「已设置 + 末四位」，明文只在拉起子进程那一刻注入。", "Write-only: the interface and the API only ever hold “set + last four”, and the plaintext goes in at the moment the child process starts.")),
       });
     } else {
       push({
-        key: "credential", label: "登录",
-        value: "官方工具自己管（NexusCore 不注入凭据）",
-        source: "harness", source_label: "官方订阅", applies: "next_run",
-        note: "登录态看连接测试的认证档；真账号登录七家都还没跑过，卡片不会虚报已登录。",
+        key: "credential", label: localized(loc("登录", "Sign-in")),
+        value: localized(loc("官方工具自己管（NexusCore 不注入凭据）", "The official tool manages it (NexusCore injects no credentials)")),
+        source: "harness", source_label: localized(loc("官方订阅", "Official subscription")), applies: "next_run",
+        note: localized(loc("登录态看连接测试的认证档；真账号登录七家都还没跑过，卡片不会虚报已登录。", "Sign-in state comes from the connection test's authentication tier. No real account sign-in has run for any of the seven yet, and the card won't claim one happened.")),
       });
     }
 
     const model = effectiveModel(instance, provider);
     const catalogEntry = model === null ? undefined : provider.models.find((m) => m.id === model);
     push({
-      key: "model", label: "默认模型", value: model,
+      key: "model", label: localized(loc("默认模型", "Default model")), value: model,
       source: instance.defaults.model !== null ? "instance" : model !== null ? "provider" : "none",
       source_label:
-        instance.defaults.model !== null ? "实例默认"
-        : provider.default_model !== null ? `供应商「${provider.name}」默认`
-        : model !== null ? "供应商目录里标了默认的条目"
-        : "未设（工具自己的默认，NexusCore 不知道是什么）",
+        instance.defaults.model !== null ? localized(loc("实例默认", "Instance default"))
+        : provider.default_model !== null ? localized(loc(`供应商「${provider.name}」默认`, `Provider “${provider.name}” default`))
+        : model !== null ? localized(loc("供应商目录里标了默认的条目", "The entry marked default in the provider catalog"))
+        : localized(loc("未设（工具自己的默认，NexusCore 不知道是什么）", "Not set (the tool's own default, which NexusCore doesn't know)")),
       applies: "next_run",
       note:
         modelSupport?.accepts_model === false
-          ? modelSupport.catalog_note
+          ? localized(modelSupport.catalog_note)
           : model === null ? null
-          : catalogEntry === undefined ? "这个模型不在供应商目录里，按手填对待，未验证。"
-          : `目录来源：${{ provider_models: "供应商 /models", user_entered: "手填", bundled: "包内清单", official_api: "官方接口" }[catalogEntry.source]}。${modelSupport?.model_channel ?? ""}`,
+          : catalogEntry === undefined ? localized(loc("这个模型不在供应商目录里，按手填对待，未验证。", "This model isn't in the provider catalog, so it counts as hand-entered and unverified."))
+          : localized(loc(
+              `目录来源：${{ provider_models: "供应商 /models", user_entered: "手填", bundled: "包内清单", official_api: "官方接口" }[catalogEntry.source]}。${modelSupport?.model_channel["zh-CN"] ?? ""}`,
+              `Catalog source: ${{ provider_models: "provider /models", user_entered: "hand-entered", bundled: "bundled list", official_api: "official API" }[catalogEntry.source]}. ${modelSupport?.model_channel.en ?? ""}`,
+            )),
     });
     push({
-      key: "effort", label: "默认 effort", value: instance.defaults.effort,
+      key: "effort", label: localized(loc("默认 effort", "Default effort")), value: instance.defaults.effort,
       source: instance.defaults.effort === null ? "none" : "instance",
-      source_label: instance.defaults.effort === null ? "未设（不传，工具用自己的默认）" : "实例默认",
-      applies: "new_session", note: modelSupport?.effort_note ?? null,
+      source_label: instance.defaults.effort === null ? localized(loc("未设（不传，工具用自己的默认）", "Not set (not passed; the tool uses its own default)")) : localized(loc("实例默认", "Instance default")),
+      applies: "new_session", note: localized(modelSupport?.effort_note ?? null),
     });
     const permissionChoice = instance.defaults.permission_preset;
     const presetInfo = permissionDeclaration(instance.harness);
     push({
-      key: "permission", label: "默认权限",
+      key: "permission", label: localized(loc("默认权限", "Default permissions")),
       value: permissionChoice === null ? null
-        : isPermissionPreset(permissionChoice) ? `${PERMISSION_PRESET_LABELS[permissionChoice]}（${permissionChoice}）`
-        : `原生档 ${permissionChoice}`,
+        : isPermissionPreset(permissionChoice) ? `${localized(PERMISSION_PRESET_LABELS[permissionChoice])} (${permissionChoice})`
+        : localized(loc(`原生档 ${permissionChoice}`, `Native mode ${permissionChoice}`)),
       source: permissionChoice === null ? "none" : "instance",
-      source_label: permissionChoice === null ? "未设（落到推荐默认：工作区内自动、工作区外和网络要批）" : "实例默认",
+      source_label: permissionChoice === null ? localized(loc("未设（落到推荐默认：工作区内自动、工作区外和网络要批）", "Not set (falls to the recommended default: automatic inside the workspace, approval outside it and for the network)")) : localized(loc("实例默认", "Instance default")),
       applies: "new_session",
       note: permissionChoice !== null && isPermissionPreset(permissionChoice)
-        ? (presetInfo?.presets[permissionChoice].unsupported
+        ? localized(presetInfo?.presets[permissionChoice].unsupported
           ?? presetInfo?.presets[permissionChoice].degradation
-          ?? "统一预设，runtime 每轮按这家的声明映射成原生旗；审批通道：" + (presetInfo?.channel ?? "none") + "。")
-        : "统一预设（只读/工作区/每个动作都问/完全放行）和这家的原生档都能选；表达不了的预设建会话时当场拒，不降级假装。",
+          ?? loc(
+            "统一预设，runtime 每轮按这家的声明映射成原生旗；审批通道：" + (presetInfo?.channel ?? "none") + "。",
+            "A unified preset; the runtime maps it to native flags each turn from this executor's declaration. Approval channel: " + (presetInfo?.channel ?? "none") + ".",
+          ))
+        : localized(loc("统一预设（只读/工作区/每个动作都问/完全放行）和这家的原生档都能选；表达不了的预设建会话时当场拒，不降级假装。", "Unified presets (read only / workspace / ask about every action / full access) and this executor's native modes are both available. A preset it can't express gets refused when the session is created, not downgraded in disguise.")),
     });
     // C10：记忆接管是这个实例能不能在严格模式启动的决定项，设置页必须看得见。
     const takeover = this.deps.takeover?.statusOf({
@@ -358,10 +366,10 @@ export class SettingsService {
     }) ?? null;
     if (takeover !== null) {
       push({
-        key: "memory_takeover", label: "记忆接管（C10）",
-        value: `${stateLabel(takeover.state)} · ${takeover.mode === "strict" ? "严格统一" : "兼容模式"}`,
-        source: "harness", source_label: "本机核验推导", applies: "next_run",
-        note: takeover.summary + (takeover.next_steps.length > 0 ? ` 下一步：${takeover.next_steps.join("；")}` : ""),
+        key: "memory_takeover", label: localized(loc("记忆接管（C10）", "Memory takeover (C10)")),
+        value: `${stateLabel(takeover.state)} · ${takeover.mode === "strict" ? localized(loc("严格统一", "Strict unified")) : localized(loc("兼容模式", "Compatibility mode"))}`,
+        source: "harness", source_label: localized(loc("本机核验推导", "Derived from local verification")), applies: "next_run",
+        note: takeover.summary + (takeover.next_steps.length > 0 ? localized(loc(` 下一步：${takeover.next_steps.join("；")}`, ` Next steps: ${takeover.next_steps.join("; ")}`)) : ""),
       });
     }
 
@@ -373,60 +381,60 @@ export class SettingsService {
     const overrideSource = (key: "timeout_ms" | "retries" | "proxy"): EffectiveValueView["source"] =>
       instance.request_overrides[key] !== null ? "instance" : provider.request_overrides[key] !== null ? "provider" : "none";
     push({
-      key: "proxy", label: "代理", value: overrides.proxy, source: overrideSource("proxy"),
-      source_label: overrides.proxy === null ? "未设（服务端环境里的代理不会透传给子进程）" : overrideSource("proxy") === "instance" ? "实例" : "供应商",
-      applies: "next_run", note: "只给这个实例的子进程，七家不再全看见服务端的代理。",
+      key: "proxy", label: localized(loc("代理", "Proxy")), value: overrides.proxy, source: overrideSource("proxy"),
+      source_label: overrides.proxy === null ? localized(loc("未设（服务端环境里的代理不会透传给子进程）", "Not set (the proxy in the server's environment doesn't pass through to child processes)")) : overrideSource("proxy") === "instance" ? localized(loc("实例", "Instance")) : localized(loc("供应商", "Provider")),
+      applies: "next_run", note: localized(loc("只给这个实例的子进程，七家不再全看见服务端的代理。", "Only this instance's child processes get it; the seven executors no longer all see the server's proxy.")),
     });
     push({
-      key: "timeout", label: "请求超时", value: overrides.timeout_ms === null ? null : `${overrides.timeout_ms} ms`,
+      key: "timeout", label: localized(loc("请求超时", "Request timeout")), value: overrides.timeout_ms === null ? null : `${overrides.timeout_ms} ms`,
       source: overrideSource("timeout_ms"),
-      source_label: overrides.timeout_ms === null ? "未设" : overrideSource("timeout_ms") === "instance" ? "实例" : "供应商",
+      source_label: overrides.timeout_ms === null ? localized(loc("未设", "Not set")) : overrideSource("timeout_ms") === "instance" ? localized(loc("实例", "Instance")) : localized(loc("供应商", "Provider")),
       applies: "next_run",
-      note: overrides.timeout_ms === null ? "没设就用各家自己的默认（多数不设总时限）。" : "整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。",
+      note: overrides.timeout_ms === null ? localized(loc("没设就用各家自己的默认（多数不设总时限）。", "Unset means each executor's own default (most set no overall limit).")) : localized(loc("整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。", "A whole-turn ceiling the common runtime really enforces; time spent waiting for your approval doesn't count. Adapters are processes, not HTTP requests, so this isn't a single-request timeout.")),
     });
     push({
-      key: "retries", label: "重试次数", value: overrides.retries === null ? null : String(overrides.retries),
+      key: "retries", label: localized(loc("重试次数", "Retry count")), value: overrides.retries === null ? null : String(overrides.retries),
       source: overrideSource("retries"),
-      source_label: overrides.retries === null ? "未设" : overrideSource("retries") === "instance" ? "实例" : "供应商",
-      applies: "next_run", note: "首发之外自动再试几次（没设默认 2 次，0 = 不自动重试）。只有网络、被杀、超时、原生会话找不到这类瞬时失败会重试，指数退避；限流和额度等窗口重置不吃次数，要你登录/换 Key 的错误直接停下来喊你。你自己在会话里发的消息不会自动重发——失败的轮次可能已经动过工具，重不重发你说了算。",
+      source_label: overrides.retries === null ? localized(loc("未设", "Not set")) : overrideSource("retries") === "instance" ? localized(loc("实例", "Instance")) : localized(loc("供应商", "Provider")),
+      applies: "next_run", note: localized(loc("首发之外自动再试几次（没设默认 2 次，0 = 不自动重试）。只有网络、被杀、超时、原生会话找不到这类瞬时失败会重试，指数退避；限流和额度等窗口重置不吃次数，要你登录/换 Key 的错误直接停下来喊你。你自己在会话里发的消息不会自动重发——失败的轮次可能已经动过工具，重不重发你说了算。", "How many extra automatic attempts beyond the first (2 by default when unset, 0 = no automatic retries). Only transient failures — network errors, killed processes, timeouts, a missing native session — retry, with exponential backoff; rate limits and quota windows don't eat attempts, and errors that need you to log in again or change a key stop right away and ask you. Messages you send yourself in a session are never resent automatically — a failed turn may already have used tools, so whether to resend is your call.")),
     });
     if (instance.subscription_account_id !== null || instance.quota_pool_id !== null) {
       const account = instance.subscription_account_id === null ? null
         : this.deps.providers.listSubscriptionAccounts().find((a) => a.id === instance.subscription_account_id) ?? null;
       const poolId = this.deps.providers.quotaPoolForInstance(instanceId);
       push({
-        key: "quota", label: "账号与额度池",
-        value: [account === null ? null : `账号「${account.name}」`, poolId === null ? null : `额度池 ${this.deps.providers.getQuotaPool(poolId).name}`].filter(Boolean).join(" · ") || null,
+        key: "quota", label: localized(loc("账号与额度池", "Account and quota pool")),
+        value: [account === null ? null : localized(loc(`账号「${account.name}」`, `Account “${account.name}”`)), poolId === null ? null : localized(loc(`额度池 ${this.deps.providers.getQuotaPool(poolId).name}`, `Quota pool ${this.deps.providers.getQuotaPool(poolId).name}`))].filter(Boolean).join(" · ") || null,
         source: account === null ? "instance" : "subscription_account",
-        source_label: account === null ? "实例直接挂池" : "订阅账号",
-        applies: "next_run", note: "消耗记账和预算闸按这个池归集（B2/B3）。",
+        source_label: account === null ? localized(loc("实例直接挂池", "Instance attached to the pool directly")) : localized(loc("订阅账号", "Subscription account")),
+        applies: "next_run", note: localized(loc("消耗记账和预算闸按这个池归集（B2/B3）。", "Usage accounting and the budget gate collect against this pool (B2/B3).")),
       });
     }
     const envKeys = Object.keys(instance.declared_env);
     if (envKeys.length > 0) {
       push({
-        key: "declared_env", label: "实例环境变量", value: envKeys.join("、"),
-        source: "instance", source_label: "实例声明", applies: "next_run",
-        note: "只列键名。秘密样子的键名在保存时就被拒了，Key 有它该去的地方。",
+        key: "declared_env", label: localized(loc("实例环境变量", "Instance environment variables")), value: envKeys.join("、"),
+        source: "instance", source_label: localized(loc("实例声明", "Instance declaration")), applies: "next_run",
+        note: localized(loc("只列键名。秘密样子的键名在保存时就被拒了，Key 有它该去的地方。", "Key names only. Secret-looking names get refused at save time; keys have their own place to go.")),
       });
     }
 
     const paths: EffectiveConfigView["paths"] = [
       {
-        label: "受管 home",
+        label: localized(loc("受管 home", "Managed home")),
         path: instance.home_path,
         note:
-          instance.home_path === null ? (support?.isolation === "install_per_home" ? "这家的依赖绑在安装 home 里，实例 home 隔离不了（A2 实测），不编假路径。" : "这家的隔离形态还没验通，没有受管 home。")
-          : instance.home.mode === "external" ? "你显式引用了已有的原生目录：原生记忆、配置漂移和多实例共享都跟着来。"
-          : instance.home.mode === "shared_with" ? "和另一个实例共享 home（显式选择）。"
-          : "这个实例自己的目录，默认是空的。",
+          instance.home_path === null ? (support?.isolation === "install_per_home" ? localized(loc("这家的依赖绑在安装 home 里，实例 home 隔离不了（A2 实测），不编假路径。", "This executor ties its dependencies to the install home, so an instance home can't isolate it (A2, measured). No fake path gets invented.")) : localized(loc("这家的隔离形态还没验通，没有受管 home。", "This executor's isolation shape isn't verified yet, so there's no managed home.")))
+          : instance.home.mode === "external" ? localized(loc("你显式引用了已有的原生目录：原生记忆、配置漂移和多实例共享都跟着来。", "You explicitly referenced an existing native directory: native memory, configuration drift, and sharing across instances all come with it."))
+          : instance.home.mode === "shared_with" ? localized(loc("和另一个实例共享 home（显式选择）。", "Shares a home with another instance (an explicit choice)."))
+          : localized(loc("这个实例自己的目录，默认是空的。", "This instance's own directory, empty by default.")),
       },
     ];
     const relativeConfig = support?.managed_config.relative_path ?? null;
     paths.push({
-      label: "受管配置文件",
+      label: localized(loc("受管配置文件", "Managed configuration file")),
       path: relativeConfig !== null && instance.home_path !== null ? join(instance.home_path, relativeConfig) : null,
-      note: support?.managed_config.note ?? null,
+      note: localized(support?.managed_config.note ?? null),
     });
     return {
       instance_id: instanceId,
@@ -476,62 +484,62 @@ export class SettingsService {
     const honest = honestStateOf(descriptor);
     const checks: ConnectionTestResult["checks"] = [];
     checks.push({
-      id: "installed", label: "工具装了没有",
+      id: "installed", label: localized(loc("工具装了没有", "Is the tool installed")),
       state: descriptor.installed ? "pass" : "fail",
       detail: descriptor.installed
-        ? `${descriptor.name}${descriptor.version === null ? "（版本未知：没有静态版本来源，A10 补）" : ` ${descriptor.version}`}`
-        : (descriptor.unavailable_reason ?? "没探测到"),
-      next_step: descriptor.installed ? null : "在执行器页安装，或手选已有路径",
+        ? `${descriptor.name}${descriptor.version === null ? localized(loc("（版本未知：没有静态版本来源，A10 补）", " (version unknown: no static version source, A10 will fill it in)")) : ` ${descriptor.version}`}`
+        : (descriptor.unavailable_reason ?? localized(loc("没探测到", "Not detected"))),
+      next_step: descriptor.installed ? null : localized(loc("在执行器页安装，或手选已有路径", "Install it on the Executors page, or pick an existing path by hand")),
     });
     const caps = await this.instanceCapabilities(instance.id);
     if (instance.slot !== null) {
       const slot = caps.slots.find((s) => s.id === instance.slot);
       checks.push({
-        id: "slot", label: "槽位",
+        id: "slot", label: localized(loc("槽位", "Slot")),
         state: slot === undefined ? (caps.slots.length > 0 ? "fail" : "unknown") : slot.usable ? "pass" : "fail",
         detail: slot === undefined
-          ? caps.slots.length > 0 ? `槽位 ${instance.slot} 不在现有清单里（${caps.slots.map((s) => s.id).join("、")}）` : `槽位 ${instance.slot}，但这家没有槽位清单可核对`
-          : `${slot.id}（${slot.version ?? "版本未知"}），判据：${slot.basis}${slot.note === null ? "" : `。${slot.note}`}`,
-        next_step: slot !== undefined && slot.usable ? null : "在实例配置里换一个能跑的槽位",
+          ? caps.slots.length > 0 ? localized(loc(`槽位 ${instance.slot} 不在现有清单里（${caps.slots.map((s) => s.id).join("、")}）`, `Slot ${instance.slot} isn't in the current list (${caps.slots.map((s) => s.id).join(", ")})`)) : localized(loc(`槽位 ${instance.slot}，但这家没有槽位清单可核对`, `Slot ${instance.slot}, but this executor has no slot list to check against`))
+          : localized(loc(`${slot.id}（${slot.version ?? localized(loc("版本未知", "version unknown"))}），判据：${slot.basis}${slot.note === null ? "" : `。${slot.note}`}`, `${slot.id} (${slot.version ?? localized(loc("版本未知", "version unknown"))}), basis: ${slot.basis}${slot.note === null ? "" : `. ${slot.note}`}`)),
+        next_step: slot !== undefined && slot.usable ? null : localized(loc("在实例配置里换一个能跑的槽位", "Pick a slot that can run, in the instance configuration")),
       });
     }
     const defaultsBad: string[] = [];
     if (instance.defaults.effort !== null && !caps.efforts.includes(instance.defaults.effort)) {
-      defaultsBad.push(`默认 effort ${instance.defaults.effort} 不合法（合法：${caps.efforts.join(" / ") || "这家不支持"}）`);
+      defaultsBad.push(localized(loc(`默认 effort ${instance.defaults.effort} 不合法（合法：${caps.efforts.join(" / ") || localized(loc("这家不支持", "not supported here"))}）`, `Default effort ${instance.defaults.effort} isn't legal (legal: ${caps.efforts.join(" / ") || localized(loc("这家不支持", "not supported here"))})`)));
     }
     if (instance.defaults.permission_preset !== null && isPermissionPreset(instance.defaults.permission_preset)) {
       // A7：预设按声明判，不拿原生清单误拒；只读落在没权限旗的槽位上照样点名。
       const decl = permissionDeclaration(instance.harness);
       const mapping = decl?.presets[instance.defaults.permission_preset];
       if (mapping?.unsupported != null) {
-        defaultsBad.push(`默认权限预设 ${instance.defaults.permission_preset} 这家表达不了：${mapping.unsupported}`);
+        defaultsBad.push(localized(loc(`默认权限预设 ${instance.defaults.permission_preset} 这家表达不了：${localized(mapping.unsupported)}`, `This executor can't express the default permission preset ${instance.defaults.permission_preset}: ${localized(mapping.unsupported)}`)));
       } else if (instance.defaults.permission_preset === "read_only" && caps.slots.length > 0 && caps.permission_modes.length === 0) {
-        defaultsBad.push(`只读预设在这个槽位上没权限旗可落${caps.permission_note === null ? "" : `：${caps.permission_note}`}`);
+        defaultsBad.push(localized(loc(`只读预设在这个槽位上没权限旗可落${caps.permission_note === null ? "" : `：${caps.permission_note}`}`, `The read-only preset has no permission flags to land on in this slot${caps.permission_note === null ? "" : `: ${caps.permission_note}`}`)));
       }
     } else if (instance.defaults.permission_preset !== null && !caps.permission_modes.includes(instance.defaults.permission_preset)) {
-      defaultsBad.push(`默认权限 ${instance.defaults.permission_preset} 在这个槽位上用不了${caps.permission_note === null ? "" : `：${caps.permission_note}`}`);
+      defaultsBad.push(localized(loc(`默认权限 ${instance.defaults.permission_preset} 在这个槽位上用不了${caps.permission_note === null ? "" : `：${caps.permission_note}`}`, `Default permission ${instance.defaults.permission_preset} can't be used on this slot${caps.permission_note === null ? "" : `: ${caps.permission_note}`}`)));
     }
     checks.push({
-      id: "defaults", label: "实例默认合不合法",
+      id: "defaults", label: localized(loc("实例默认合不合法", "Are the instance defaults legal")),
       state: defaultsBad.length > 0 ? "fail" : "pass",
-      detail: defaultsBad.length > 0 ? defaultsBad.join("；") : "模型/effort/权限默认值都在这个实例的真实能力内",
-      next_step: defaultsBad.length > 0 ? "改掉上面点名的默认值再发消息" : null,
+      detail: defaultsBad.length > 0 ? defaultsBad.join("；") : localized(loc("模型/effort/权限默认值都在这个实例的真实能力内", "The model/effort/permission defaults all sit inside this instance's real capabilities")),
+      next_step: defaultsBad.length > 0 ? localized(loc("改掉上面点名的默认值再发消息", "Fix the defaults named above before sending a message")) : null,
     });
     if (support?.blocked_reason != null && !provider.official) {
-      checks.push({ id: "provider_blocked", label: "供应商注入", state: "fail", detail: support.blocked_reason, next_step: "换官方订阅，或等这条注入路径验通" });
+      checks.push({ id: "provider_blocked", label: localized(loc("供应商注入", "Provider injection")), state: "fail", detail: localized(support.blocked_reason), next_step: localized(loc("换官方订阅，或等这条注入路径验通", "Switch to the official subscription, or wait until this injection path is verified")) });
     } else if (!provider.official && provider.base_url !== null && support?.custom_base_url.state !== "supported") {
-      checks.push({ id: "base_url", label: "自定义端点", state: "fail", detail: support?.custom_base_url.note ?? "自定义 Base URL 还没验通，运行时会被明确拒绝，不会悄悄打官方端点。", next_step: "去掉 Base URL 用官方端点，或换一家支持的" });
+      checks.push({ id: "base_url", label: localized(loc("自定义端点", "Custom endpoint")), state: "fail", detail: localized(support?.custom_base_url.note ?? loc("自定义 Base URL 还没验通，运行时会被明确拒绝，不会悄悄打官方端点。", "A custom Base URL isn't verified yet; runs get refused plainly rather than quietly hitting the official endpoint.")), next_step: localized(loc("去掉 Base URL 用官方端点，或换一家支持的", "Drop the Base URL and use the official endpoint, or switch to an executor that supports it")) });
     }
     if (!provider.official && support?.managed_config.relative_path != null && instance.home_path !== null) {
       const plan = this.deps.providers.managedConfigPlan(instance.id);
       const drift = plan.files.find((f) => f.drift === "external_change" || f.drift === "missing");
       checks.push({
-        id: "managed_config", label: "受管配置",
+        id: "managed_config", label: localized(loc("受管配置", "Managed configuration")),
         state: drift !== undefined ? "fail" : plan.files.some((f) => f.drift === "never_applied") ? "warn" : "pass",
         detail: drift !== undefined
-          ? `${drift.relative_path} 被外部改过（或不见了），运行前会停下来让你三选一`
-          : plan.files.some((f) => f.drift === "never_applied") ? "还没应用过，首次运行前会自动生成" : "和基线一致，没有漂移",
-        next_step: drift !== undefined ? "在实例页的受管配置区三选一" : null,
+          ? localized(loc(`${drift.relative_path} 被外部改过（或不见了），运行前会停下来让你三选一`, `${drift.relative_path} was changed externally (or went missing); runs stop first and give you three choices`))
+          : plan.files.some((f) => f.drift === "never_applied") ? localized(loc("还没应用过，首次运行前会自动生成", "Never applied yet; it generates automatically before the first run")) : localized(loc("和基线一致，没有漂移", "Matches the baseline, no drift")),
+        next_step: drift !== undefined ? localized(loc("在实例页的受管配置区三选一", "Make the three-way choice in the instance page's managed configuration section")) : null,
       });
     }
     const takeover = this.deps.takeover?.statusOf({
@@ -541,45 +549,45 @@ export class SettingsService {
       // C10：严格模式下没证明原生记忆关闭的家启动闸会拦，本地档先把这事说清，
       // 别让连接测试全绿、发消息才吃闭门羹。
       checks.push({
-        id: "memory_takeover", label: "记忆接管（C10 启动闸）",
+        id: "memory_takeover", label: localized(loc("记忆接管（C10 启动闸）", "Memory takeover (C10 launch gate)")),
         state: takeover.state === "full" ? "pass" : takeover.mode === "strict" ? "fail" : "warn",
-        detail: `${stateLabel(takeover.state)}，${takeover.mode === "strict" ? "严格统一" : "兼容模式"}。${takeover.summary}`,
+        detail: `${stateLabel(takeover.state)}，${takeover.mode === "strict" ? localized(loc("严格统一", "Strict unified")) : localized(loc("兼容模式", "Compatibility mode"))}。${takeover.summary}`,
         next_step: takeover.state === "full" ? null
-          : takeover.next_steps[0] ?? "去记忆页看逐项检查，或逐家切兼容（会话会醒目标注）",
+          : takeover.next_steps[0] ?? localized(loc("去记忆页看逐项检查，或逐家切兼容（会话会醒目标注）", "See the item-by-item checks on the Memory page, or switch this executor to compatibility (sessions get marked prominently)")),
       });
     }
     checks.push({
-      id: "verification", label: "验证轴（A1）",
+      id: "verification", label: localized(loc("验证轴（A1）", "Verification axis (A1)")),
       state: honest.verification.level === "e2e_verified" ? "pass" : "warn",
-      detail: `这家整体是「${honest.verification.level}」。本地检查只证明装了、配置合法，不证明能跑通一轮。`,
+      detail: localized(loc(`这家整体是「${honest.verification.level}」。本地检查只证明装了、配置合法，不证明能跑通一轮。`, `Overall this executor is “${honest.verification.level}”. Local checks prove only that it's installed and legally configured, not that a turn runs through.`)),
       next_step: null,
     });
     return this.result(instance, "local", checks,
-      checks.some((c) => c.state === "fail") ? "本地就有问题，先修红的再谈登录和真调用。" : "本地这一档没问题。它不证明能跑——认证和真调用是另外两档。");
+      checks.some((c) => c.state === "fail") ? localized(loc("本地就有问题，先修红的再谈登录和真调用。", "There's already a local problem. Fix the red ones before talking about sign-in and real calls.")) : localized(loc("本地这一档没问题。它不证明能跑——认证和真调用是另外两档。", "The local tier is fine. It doesn't prove anything runs — authentication and the real call are the other two tiers.")));
   }
 
   private async authTest(instance: ExecutorInstanceView, provider: ProviderView): Promise<ConnectionTestResult> {
     const probe = await this.deps.auth.probe(instance.id);
     const checks: ConnectionTestResult["checks"] = [{
-      id: "auth_probe", label: provider.official ? "官方登录态" : "凭据在不在",
+      id: "auth_probe", label: provider.official ? localized(loc("官方登录态", "Official sign-in state")) : localized(loc("凭据在不在", "Is the credential there")),
       state: probe.state === "logged_in" || probe.state === "api_key_set" ? "pass" : probe.state === "unknown" ? "unknown" : "fail",
-      detail: `${probe.detail}（判据：${{ auth_file: "认证文件存在性", credential_ref: "凭据库引用", probe_command: "官方探测命令", unavailable: "没法判" }[probe.basis]}，不花钱）`,
+      detail: localized(loc(`${probe.detail}（判据：${localized({ auth_file: loc("认证文件存在性", "auth file existence"), credential_ref: loc("凭据库引用", "credential vault reference"), probe_command: loc("官方探测命令", "official probe command"), unavailable: loc("没法判", "no way to judge") }[probe.basis])}，不花钱）`, `${probe.detail} (basis: ${localized({ auth_file: loc("认证文件存在性", "auth file existence"), credential_ref: loc("凭据库引用", "credential vault reference"), probe_command: loc("官方探测命令", "official probe command"), unavailable: loc("没法判", "no way to judge") }[probe.basis])}, costs nothing)`)),
       next_step: probe.next_step,
     }];
     if (provider.official) {
-      const methods = authMethodsFor(instance.harness);
+      const methods = authMethodsFor(instance.harness, currentLocale());
       checks.push({
-        id: "flow_evidence", label: "登录流程本身验过没有",
+        id: "flow_evidence", label: localized(loc("登录流程本身验过没有", "Has the sign-in flow itself been verified")),
         state: "warn",
-        detail: methods.length === 0 ? "这家没有登记的官方登录方式。"
-          : methods.map((m) => `${m.label}：命令${m.command_evidence === "probed" ? "探针见过" : "来自官方文档"}，整个流程${m.flow_evidence === "pending_real_call" ? "还没用真账号跑通过" : "已验"}`).join("；"),
-        next_step: "真登录要青柠指定账号；没账号的家停在阻塞，不拿假登录态充数",
+        detail: methods.length === 0 ? localized(loc("这家没有登记的官方登录方式。", "This executor has no registered official sign-in method."))
+          : methods.map((m) => localized(loc(`${m.label}：命令${localized(m.command_evidence === "probed" ? loc("探针见过", "seen by the probe") : loc("来自官方文档", "from the official docs"))}，整个流程${localized(m.flow_evidence === "pending_real_call" ? loc("还没用真账号跑通过", "hasn't run through with a real account yet") : loc("已验", "verified"))}`, `${m.label}: command ${localized(m.command_evidence === "probed" ? loc("探针见过", "seen by the probe") : loc("来自官方文档", "from the official docs"))}, and the whole flow ${localized(m.flow_evidence === "pending_real_call" ? loc("还没用真账号跑通过", "hasn't run through with a real account yet") : loc("已验", "verified"))}`))).join("；"),
+        next_step: localized(loc("真登录要青柠指定账号；没账号的家停在阻塞，不拿假登录态充数", "A real sign-in needs an account designated for it; executors without one stay blocked rather than padding the numbers with a fake sign-in state")),
       });
     }
     return this.result(instance, "auth", checks,
       probe.state === "logged_in" || probe.state === "api_key_set"
-        ? "认证这一档过了，但它只证明钥匙/登录态在，上游认不认要真调用。"
-        : "认证这一档没过，下一步在每条检查下面。");
+        ? localized(loc("认证这一档过了，但它只证明钥匙/登录态在，上游认不认要真调用。", "The authentication tier passed, but it proves only that the key or sign-in state exists. Whether the upstream accepts it takes a real call."))
+        : localized(loc("认证这一档没过，下一步在每条检查下面。", "The authentication tier didn't pass; next steps sit under each check.")));
   }
 
   private async realCallTest(
@@ -590,17 +598,17 @@ export class SettingsService {
     const model = options.model ?? effectiveModel(instance, provider);
     if (options.model !== undefined) assertModelShape(options.model);
     const costNote =
-      `这会真发一次最小调用（让模型只回一个词），花一小笔${provider.official ? "订阅额度" : `「${provider.name}」的额度`}，` +
-      `走正式会话和预算闸，结果记进全局账本${model === null ? "" : `，模型 ${model}`}。工具自己的系统提示也算输入，所以输入 token 可能比想象的多。`;
+      localized(loc(`这会真发一次最小调用（让模型只回一个词），花一小笔${localized(provider.official ? loc("订阅额度", "subscription quota") : loc(`「${provider.name}」的额度`, `“${provider.name}” quota`))}，`, `This really sends one minimal call (the model replies with a single word) and spends a little ${localized(provider.official ? loc("订阅额度", "subscription quota") : loc(`「${provider.name}」的额度`, `“${provider.name}” quota`))}, `)) +
+      localized(loc(`走正式会话和预算闸，结果记进全局账本${model === null ? "" : localized(loc(`，模型 ${model}`, `, model ${model}`))}。工具自己的系统提示也算输入，所以输入 token 可能比想象的多。`, `through a formal session and the budget gate, with the result recorded in the global ledger${model === null ? "" : localized(loc(`，模型 ${model}`, `, model ${model}`))}. The tool's own system prompt counts as input, so input tokens may run higher than you'd expect.`));
     if (options.confirm_real_call !== true) {
-      return this.result(instance, "real_call", [], "还没跑。真实调用要你显式确认，界面不许把这一步画成测过了。", {
+      return this.result(instance, "real_call", [], localized(loc("还没跑。真实调用要你显式确认，界面不许把这一步画成测过了。", "Not run yet. A real call needs your explicit confirmation, and the interface mustn't draw this step as tested.")), {
         verdict: "needs_confirmation", cost_note: costNote,
       });
     }
     if (!instance.enabled) {
       return this.result(instance, "real_call",
-        [{ id: "enabled", label: "实例启用", state: "fail", detail: "实例被禁用了", next_step: "先启用它" }],
-        "实例禁用着，没真跑。", { verdict: "blocked", cost_note: costNote });
+        [{ id: "enabled", label: localized(loc("实例启用", "Instance enabled")), state: "fail", detail: localized(loc("实例被禁用了", "The instance is disabled")), next_step: localized(loc("先启用它", "Enable it first")) }],
+        localized(loc("实例禁用着，没真跑。", "The instance is disabled, so nothing really ran.")), { verdict: "blocked", cost_note: costNote });
     }
     const started = Date.now();
     let sessionId: string | null = null;
@@ -608,7 +616,7 @@ export class SettingsService {
       const session = await this.deps.runtime.createSession(
         {
           harness: instance.harness,
-          title: `连接测试 · ${instance.name}`,
+          title: localized(loc(`连接测试 · ${instance.name}`, `Connection test · ${instance.name}`)),
           model,
           effort: instance.defaults.effort,
           permission_mode: instance.defaults.permission_preset,
@@ -620,7 +628,7 @@ export class SettingsService {
       );
       sessionId = session.id;
       this.deps.providers.bindSession(session.id, instance.id);
-      const posted = await this.deps.runtime.postMessage(session.id, "只回复两个字：通了");
+      const posted = await this.deps.runtime.postMessage(session.id, localized(loc("只回复两个字：通了", "Reply with one word: works")));
       const deadline = Date.now() + 180_000;
       let completed: { status?: string; error?: { message?: string; hint?: string | null } | null } | null = null;
       let reply = "";
@@ -647,21 +655,21 @@ export class SettingsService {
       const elapsed = Date.now() - started;
       if (completed === null) {
         return this.result(instance, "real_call",
-          [{ id: "real_call", label: "真实调用", state: "unknown", detail: `等了 ${Math.round(elapsed / 1000)} 秒轮次还没结束。会话留着，去会话里看它到底卡在哪。`, next_step: "打开连接测试会话" }],
-          "真跑了，但没等到结果——不算通过。", {
+          [{ id: "real_call", label: localized(loc("真实调用", "Real call")), state: "unknown", detail: localized(loc(`等了 ${Math.round(elapsed / 1000)} 秒轮次还没结束。会话留着，去会话里看它到底卡在哪。`, `Waited ${Math.round(elapsed / 1000)} seconds and the turn still hasn't ended. The session stays; look in it to see where it's stuck.`)), next_step: localized(loc("打开连接测试会话", "Open the connection test session")) }],
+          localized(loc("真跑了，但没等到结果——不算通过。", "It really ran, but no result arrived — that doesn't count as passing.")), {
             verdict: "warn", cost_note: costNote,
             real_call: { session_id: session.id, turn_id: posted.turn_id, budget_receipt_id: posted.budget_receipt_id, model_requested: model, reply_excerpt: reply.slice(0, 200) || null, usage, elapsed_ms: elapsed },
           });
       }
       const ok = completed.status === "succeeded";
       return this.result(instance, "real_call", [{
-        id: "real_call", label: "真实调用",
+        id: "real_call", label: localized(loc("真实调用", "Real call")),
         state: ok && reply.trim() !== "" ? "pass" : "fail",
         detail: ok
-          ? reply.trim() !== "" ? `模型真回了：「${reply.trim().slice(0, 80)}」。用量和收据在下面，账本里查得到。` : "轮次报成功但一个字都没回——这正是协议不匹配的长相，不算通。"
-          : `轮次失败（${completed.status ?? "?"}）：${completed.error?.message ?? "没给原因"}`,
-        next_step: ok && reply.trim() !== "" ? null : (completed.error?.hint ?? "看连接测试会话里的原始事件"),
-      }], ok && reply.trim() !== "" ? "这一档是真的：模型回了话，账也记了。" : "真跑了，没通。原因在下面，不拿本地检查遮。", {
+          ? reply.trim() !== "" ? localized(loc(`模型真回了：「${reply.trim().slice(0, 80)}」。用量和收据在下面，账本里查得到。`, `The model really replied: “${reply.trim().slice(0, 80)}”. Usage and the receipt are below, and the ledger has them too.`)) : localized(loc("轮次报成功但一个字都没回——这正是协议不匹配的长相，不算通。", "The turn reported success and replied with nothing at all — that's exactly what a protocol mismatch looks like, so it doesn't count as working."))
+          : localized(loc(`轮次失败（${completed.status ?? "?"}）：${completed.error?.message ?? localized(loc("没给原因", "no reason given"))}`, `Turn failed (${completed.status ?? "?"}): ${completed.error?.message ?? localized(loc("没给原因", "no reason given"))}`)),
+        next_step: ok && reply.trim() !== "" ? null : (completed.error?.hint ?? localized(loc("看连接测试会话里的原始事件", "Look at the raw events in the connection test session"))),
+      }], ok && reply.trim() !== "" ? localized(loc("这一档是真的：模型回了话，账也记了。", "This tier is real: the model replied, and the ledger recorded it.")) : localized(loc("真跑了，没通。原因在下面，不拿本地检查遮。", "It really ran and didn't get through. The reason is below, not hidden behind local checks.")), {
         cost_note: costNote,
         real_call: { session_id: session.id, turn_id: posted.turn_id, budget_receipt_id: posted.budget_receipt_id, model_requested: model, reply_excerpt: reply.trim().slice(0, 200) || null, usage, elapsed_ms: elapsed },
       });
@@ -669,10 +677,10 @@ export class SettingsService {
       const message = error instanceof Error ? error.message : String(error);
       const hint = error instanceof HttpError ? error.hint : null;
       return this.result(instance, "real_call", [{
-        id: "real_call", label: "真实调用", state: "fail",
-        detail: sessionId === null ? `会话都没建起来：${message}` : `发送前就被拦了（预算闸/漂移闸/登录闸都在这一层）：${message}`,
+        id: "real_call", label: localized(loc("真实调用", "Real call")), state: "fail",
+        detail: sessionId === null ? localized(loc(`会话都没建起来：${message}`, `The session never even got created: ${message}`)) : localized(loc(`发送前就被拦了（预算闸/漂移闸/登录闸都在这一层）：${message}`, `Stopped before sending (the budget gate, drift gate, and sign-in gate all live at this layer): ${message}`)),
         next_step: hint,
-      }], "真调用没发出去，额度没花。拦它的原因在下面。", { verdict: "blocked", cost_note: costNote });
+      }], localized(loc("真调用没发出去，额度没花。拦它的原因在下面。", "The real call never went out and no quota got spent. What stopped it is below.")), { verdict: "blocked", cost_note: costNote });
     }
   }
 
@@ -689,7 +697,7 @@ export class SettingsService {
     const home = instance.home_path;
     const groups: NativeAssetsView["groups"] = (support?.assets ?? []).map((spec) => {
       if (home === null) {
-        return { kind: spec.kind, label: spec.label, relative_paths: spec.relative_paths, importable: spec.importable, note: spec.note, entries: [], count: null, state: "no_home" as const };
+        return { kind: spec.kind, label: localized(spec.label), relative_paths: spec.relative_paths, importable: spec.importable, note: localized(spec.note), entries: [], count: null, state: "no_home" as const };
       }
       const entries: NativeAssetsView["groups"][number]["entries"] = [];
       let count: number | null = null;
@@ -711,8 +719,8 @@ export class SettingsService {
       }
       if (spec.form === "directory") count = entries.length;
       return {
-        kind: spec.kind, label: spec.label, relative_paths: spec.relative_paths,
-        importable: spec.importable, note: spec.note, entries, count,
+        kind: spec.kind, label: localized(spec.label), relative_paths: spec.relative_paths,
+        importable: spec.importable, note: localized(spec.note), entries, count,
         state: entries.length > 0 ? ("present" as const) : ("empty" as const),
       };
     });
@@ -733,9 +741,9 @@ export class SettingsService {
       instance_id: instanceId,
       harness: instance.harness,
       home_path: home,
-      isolation_note: support?.isolation_note ?? "这家还没登记原生资产路径，盘点为空不代表你没积累。",
+      isolation_note: localized(support?.isolation_note ?? loc("这家还没登记原生资产路径，盘点为空不代表你没积累。", "Native asset paths aren't registered for this executor yet; an empty inventory doesn't mean you have nothing built up.")),
       groups,
-      rules: { note: support?.rules_note ?? "规则加载行为未登记。", files: ruleFiles },
+      rules: { note: localized(support?.rules_note ?? loc("规则加载行为未登记。", "Rules loading behavior isn't registered.")), files: ruleFiles },
     };
   }
 
@@ -748,18 +756,18 @@ export class SettingsService {
     const instance = this.deps.providers.getInstance(instanceId);
     const support = HARNESS_NATIVE_SUPPORT[instance.harness];
     if (instance.home_path === null) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "这个实例没有受管 home，没地方导入", support?.isolation_note ?? null);
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("这个实例没有受管 home，没地方导入", "This instance has no managed home, so there's nowhere to import into"), support?.isolation_note ?? null);
     }
     if (instance.home.mode === "external") {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "这个实例已经直接引用原生目录了", "引用原目录时积累本来就在，导入只会把文件搬到它自己身上");
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("这个实例已经直接引用原生目录了", "This instance already references the native directory directly"), loc("引用原目录时积累本来就在，导入只会把文件搬到它自己身上", "When the original directory is referenced, the accumulation is already there; importing would only move files onto themselves"));
     }
     const source = resolve(sourcePath);
     const stat = safeLstat(source);
     if (stat === null || !stat.isDirectory()) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, `源目录不存在或不是目录：${source}`, "给原生工具的家目录，比如 ~/.minimax 或 ~/.claude（写绝对路径）");
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc(`源目录不存在或不是目录：${source}`, `The source directory doesn't exist or isn't a directory: ${source}`), loc("给原生工具的家目录，比如 ~/.minimax 或 ~/.claude（写绝对路径）", "Give the native tool's home directory, like ~/.minimax or ~/.claude (as an absolute path)"));
     }
     if (source === resolve(instance.home_path)) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "源目录就是实例自己的 home", null);
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("源目录就是实例自己的 home", "The source directory is the instance's own home"), null);
     }
     const items: NativeImportPlan["items"] = [];
     const skipped: NativeImportPlan["skipped"] = [];
@@ -769,7 +777,7 @@ export class SettingsService {
         const found = safeLstat(full);
         if (found === null) continue;
         if (!spec.importable) {
-          skipped.push({ relative_path: rel, reason: spec.note ?? `${spec.label}不走导入` });
+          skipped.push({ relative_path: rel, reason: localized(spec.note ?? loc(`${spec.label["zh-CN"]}不走导入`, `${spec.label.en} don't go through importing`)) });
           continue;
         }
         if (spec.form === "directory" && found.isDirectory()) {
@@ -778,15 +786,15 @@ export class SettingsService {
             const itemRel = `${rel}/${name}`;
             const measured = measureTree(join(full, name));
             if (measured === null) {
-              skipped.push({ relative_path: itemRel, reason: "符号链接或读不了，不搬（链接可能指向目录外）" });
+              skipped.push({ relative_path: itemRel, reason: localized(loc("符号链接或读不了，不搬（链接可能指向目录外）", "A symlink, or unreadable — not moved (links can point outside the directory)")) });
               continue;
             }
             if (measured.oversized > 0) {
-              skipped.push({ relative_path: itemRel, reason: `里面有 ${measured.oversized} 个超过 5MB 的文件，整项不搬，免得搬一半` });
+              skipped.push({ relative_path: itemRel, reason: localized(loc(`里面有 ${measured.oversized} 个超过 5MB 的文件，整项不搬，免得搬一半`, `It contains ${measured.oversized} files over 5MB, so the whole item stays rather than moving half of it`)) });
               continue;
             }
             items.push({
-              relative_path: itemRel, kind: spec.kind, label: spec.label,
+              relative_path: itemRel, kind: spec.kind, label: localized(spec.label),
               form: measured.isDirectory ? "directory" : "file",
               files: measured.files, bytes: measured.bytes,
               conflicts_with_existing: existsSync(join(instance.home_path, rel, name)),
@@ -801,7 +809,7 @@ export class SettingsService {
       const found = safeLstat(full);
       if (found?.isFile() !== true) continue;
       items.push({
-        relative_path: name, kind: "rules", label: "原生规则", form: "file",
+        relative_path: name, kind: "rules", label: localized(loc("原生规则", "Native rules")), form: "file",
         files: 1, bytes: found.size,
         conflicts_with_existing: existsSync(join(instance.home_path, name)),
         contains_executables: false,
@@ -809,9 +817,9 @@ export class SettingsService {
     }
     const total = items.reduce((sum, item) => sum + item.bytes, 0);
     const warnings = [
-      "导入是复制，不是共享：之后原生目录里的改动不会自动同步过来。想一直共用就把实例改成「引用已有的原生目录」，代价是原生记忆和漂移也一起进来。",
-      ...(items.some((i) => i.contains_executables) ? ["有几项含可执行文件或脚本（skills/插件常见）。它们会在工具运行时被执行，逐项看清再勾。"] : []),
-      ...(total > MAX_IMPORT_TOTAL_BYTES ? [`全部加起来 ${(total / 1024 / 1024).toFixed(1)}MB，超过单次导入上限，确认时要少勾一些。`] : []),
+      localized(loc("导入是复制，不是共享：之后原生目录里的改动不会自动同步过来。想一直共用就把实例改成「引用已有的原生目录」，代价是原生记忆和漂移也一起进来。", "Importing copies; it doesn't share. Later changes in the native directory won't sync over by themselves. To share permanently, switch the instance to referencing the existing native directory — at the cost of native memory and drift coming along too.")),
+      ...(items.some((i) => i.contains_executables) ? [localized(loc("有几项含可执行文件或脚本（skills/插件常见）。它们会在工具运行时被执行，逐项看清再勾。", "Some items contain executables or scripts (common in skills and plugins). They'll run when the tool runs, so look through them item by item before ticking."))] : []),
+      ...(total > MAX_IMPORT_TOTAL_BYTES ? [localized(loc(`全部加起来 ${(total / 1024 / 1024).toFixed(1)}MB，超过单次导入上限，确认时要少勾一些。`, `Together that's ${(total / 1024 / 1024).toFixed(1)}MB, over the single-import limit. Tick fewer items when you confirm.`))] : []),
     ];
     const plan: NativeImportPlan = {
       id: randomUUID(), instance_id: instanceId, source_path: source, items, skipped, warnings,
@@ -826,18 +834,18 @@ export class SettingsService {
     const stored = this.importPlans.get(planId);
     if (stored === undefined || Date.parse(stored.plan.expires_at) < Date.parse(this.now())) {
       this.importPlans.delete(planId);
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "导入预览不存在或过期了", "重新预览一次，确认搬的必须是你刚看过的那份清单");
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("导入预览不存在或过期了", "The import preview doesn't exist or has expired"), loc("重新预览一次，确认搬的必须是你刚看过的那份清单", "Preview again, and confirm that what moves is the list you just looked at"));
     }
     const { plan, home } = stored;
     const wanted = new Set(relativePaths);
     const chosen = plan.items.filter((item) => wanted.has(item.relative_path));
     const unknown = relativePaths.filter((rel) => !plan.items.some((item) => item.relative_path === rel));
     if (unknown.length > 0) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, `清单里没有这些项：${unknown.join("、")}`, "只能搬预览列出来的，路径不能自己拼");
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc(`清单里没有这些项：${unknown.join("、")}`, `These items aren't in the list: ${unknown.join("、")}`), loc("只能搬预览列出来的，路径不能自己拼", "Only what the preview listed can move; paths can't be assembled by hand"));
     }
     const total = chosen.reduce((sum, item) => sum + item.bytes, 0);
     if (total > MAX_IMPORT_TOTAL_BYTES) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "这次选的太大了", `单次上限 ${MAX_IMPORT_TOTAL_BYTES / 1024 / 1024}MB，分几次导入`);
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("这次选的太大了", "This selection is too large"), loc(`单次上限 ${MAX_IMPORT_TOTAL_BYTES / 1024 / 1024}MB，分几次导入`, `The cap is ${MAX_IMPORT_TOTAL_BYTES / 1024 / 1024}MB per import, so split it into a few`));
     }
     const imported: string[] = [];
     const skipped: NativeImportResult["skipped"] = [];
@@ -846,26 +854,26 @@ export class SettingsService {
       const to = join(home, ...item.relative_path.split("/"));
       // 计划是服务端生成的，但落盘前再查一次包含关系，防计划被篡改或路径拼接出界。
       if (!inside(plan.source_path, from) || !inside(home, to)) {
-        skipped.push({ relative_path: item.relative_path, reason: "路径越界，拒绝" });
+        skipped.push({ relative_path: item.relative_path, reason: localized(loc("路径越界，拒绝", "Path escapes the directory; refused")) });
         continue;
       }
       if (existsSync(to) && !overwrite) {
-        skipped.push({ relative_path: item.relative_path, reason: "实例里已经有了，没勾覆盖就不动它" });
+        skipped.push({ relative_path: item.relative_path, reason: localized(loc("实例里已经有了，没勾覆盖就不动它", "Already in the instance, and without overwrite ticked it stays untouched")) });
         continue;
       }
       try {
         copyTree(from, to);
         imported.push(item.relative_path);
       } catch (error) {
-        skipped.push({ relative_path: item.relative_path, reason: `复制失败：${error instanceof Error ? error.message : String(error)}` });
+        skipped.push({ relative_path: item.relative_path, reason: localized(loc(`复制失败：${error instanceof Error ? error.message : String(error)}`, `Copy failed: ${error instanceof Error ? error.message : String(error)}`)) });
       }
     }
     this.importPlans.delete(planId);
     return {
       imported, skipped,
       notes: [
-        `搬了 ${imported.length} 项到 ${home}。凭据、配置文件和原生记忆没动。`,
-        "工具下次运行时才会读这些积累；已经开着的原生会话不会中途加载新 skills。",
+        localized(loc(`搬了 ${imported.length} 项到 ${home}。凭据、配置文件和原生记忆没动。`, `Moved ${imported.length} items to ${home}. Credentials, configuration files, and native memory weren't touched.`)),
+        localized(loc("工具下次运行时才会读这些积累；已经开着的原生会话不会中途加载新 skills。", "The tool reads these the next time it runs; native sessions already open won't load new skills mid-flight.")),
       ],
     };
   }
@@ -891,7 +899,7 @@ export class SettingsService {
     if (patch.default_instance_id != null) {
       const instance = this.deps.providers.getInstance(patch.default_instance_id);
       if (!instance.enabled) {
-        throw new HttpError(ERROR_CODES.CONFIG_INVALID, `实例「${instance.name}」禁用着，不能当默认`, "先启用它，或选别的");
+        throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc(`实例「${instance.name}」禁用着，不能当默认`, `Instance “${instance.name}” is disabled and can't be the default`), loc("先启用它，或选别的", "Enable it first, or pick another"));
       }
     }
     const upsert = this.deps.store.db.prepare(
@@ -915,14 +923,14 @@ export class SettingsService {
       .prepare("SELECT id, team_id, harness_id, session_id FROM team_members WHERE id = ?")
       .get(memberId) as { id: string; team_id: string; harness_id: string; session_id: string | null } | undefined;
     if (member === undefined) {
-      throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, `成员不存在：${memberId}`, null);
+      throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, loc(`成员不存在：${memberId}`, `Member doesn't exist: ${memberId}`), null);
     }
     const instance = this.deps.providers.getInstance(instanceId);
     if (instance.harness !== member.harness_id) {
       throw new HttpError(
         ERROR_CODES.CONFIG_INVALID,
-        `成员是 ${member.harness_id}，实例「${instance.name}」是 ${instance.harness}，绑不上`,
-        "给成员选同一家的实例，或者新建成员时就选对执行器",
+        loc(`成员是 ${member.harness_id}，实例「${instance.name}」是 ${instance.harness}，绑不上`, `The member is ${member.harness_id} and instance “${instance.name}” is ${instance.harness}, so they can't bind`),
+        loc("给成员选同一家的实例，或者新建成员时就选对执行器", "Pick an instance from the same executor for the member, or choose the right executor when creating the member"),
       );
     }
     const notes: string[] = [];
@@ -930,9 +938,9 @@ export class SettingsService {
     if (member.session_id !== null) {
       this.deps.providers.bindSession(member.session_id, instanceId);
       sessionBound = true;
-      notes.push("成员会话已经绑到这个实例，下一轮就用它的供应商、凭据和受管 home。");
+      notes.push(localized(loc("成员会话已经绑到这个实例，下一轮就用它的供应商、凭据和受管 home。", "The member session is bound to this instance, and the next turn uses its provider, credentials, and managed home.")));
     } else {
-      notes.push("这个成员还没有会话；绑定记下了，会话建起来时要再绑一次才会生效。");
+      notes.push(localized(loc("这个成员还没有会话；绑定记下了，会话建起来时要再绑一次才会生效。", "This member has no session yet. The binding is recorded, and it'll need binding again once the session exists before it takes effect.")));
     }
     this.deps.store.db.prepare(
       "INSERT INTO member_instance_bindings (member_id, instance_id, bound_at) VALUES (?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET instance_id = excluded.instance_id, bound_at = excluded.bound_at",
@@ -944,14 +952,14 @@ export class SettingsService {
     const member = this.deps.store.db
       .prepare("SELECT id, team_id, session_id FROM team_members WHERE id = ?")
       .get(memberId) as { id: string; team_id: string; session_id: string | null } | undefined;
-    if (member === undefined) throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, `成员不存在：${memberId}`, null);
+    if (member === undefined) throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, loc(`成员不存在：${memberId}`, `Member doesn't exist: ${memberId}`), null);
     const row = this.deps.store.db.prepare("SELECT instance_id FROM member_instance_bindings WHERE member_id = ?").get(memberId) as { instance_id: string } | undefined;
     const sessionInstance = member.session_id === null ? null : this.deps.providers.instanceForSession(member.session_id);
     return {
       member_id: memberId, team_id: member.team_id, session_id: member.session_id,
       instance_id: row?.instance_id ?? sessionInstance,
       session_bound: sessionInstance !== null,
-      notes: row !== undefined && sessionInstance !== row.instance_id ? ["成员记录和会话绑定对不上，以会话为准（会话才是真跑的）。重新绑一次能对齐。"] : [],
+      notes: row !== undefined && sessionInstance !== row.instance_id ? [localized(loc("成员记录和会话绑定对不上，以会话为准（会话才是真跑的）。重新绑一次能对齐。", "The member record and the session binding disagree, so the session wins (the session is what really runs). Binding again lines them up."))] : [],
     };
   }
 
@@ -959,7 +967,7 @@ export class SettingsService {
     const current = this.memberInstance(memberId);
     this.deps.store.db.prepare("DELETE FROM member_instance_bindings WHERE member_id = ?").run(memberId);
     if (current.session_id !== null) this.deps.providers.unbindSession(current.session_id);
-    return { ...current, instance_id: null, session_bound: false, notes: ["解绑了。下一轮回到适配器的全局目录和默认配置。"] };
+    return { ...current, instance_id: null, session_bound: false, notes: [localized(loc("解绑了。下一轮回到适配器的全局目录和默认配置。", "Unbound. The next turn returns to the adapter's global directory and default configuration."))] };
   }
 
   /* -------------------------------------------------------- 原生终端 */
@@ -977,15 +985,15 @@ export class SettingsService {
     const cli = CLI_NAME[instance.harness] ?? null;
     const quote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
     const notes = [
-      "命令里没有密钥：Key 只在轮次子进程里出现，终端里想用 API Key 请自己临时设，别写进 shell 历史之外的文件。",
-      "NexusCore 现在还不能替你拉起系统终端（桌面壳那边的事），这里给的是带正确 env 的命令，复制过去就能用，不用手拼环境变量。",
+      localized(loc("命令里没有密钥：Key 只在轮次子进程里出现，终端里想用 API Key 请自己临时设，别写进 shell 历史之外的文件。", "The command holds no key: keys appear only inside turn child processes. If you want an API key in the terminal, set it temporarily yourself, and don't write it into files beyond shell history.")),
+      localized(loc("NexusCore 现在还不能替你拉起系统终端（桌面壳那边的事），这里给的是带正确 env 的命令，复制过去就能用，不用手拼环境变量。", "NexusCore can't launch a system terminal for you yet (that's the desktop shell's job). This gives you the command with the right env, ready to copy — no hand-assembling environment variables.")),
     ];
     if (cli === null) {
       notes.push(instance.harness === "cc-haha"
-        ? "cc-haha 的 CLI 在桌面包的 sidecar 里，路径随安装方式变，这里不编一条可能跑不了的命令；env 是真的，配上你自己的 sidecar 路径即可。"
-        : "这家的启动形态是槽位里的 node 入口，不是 PATH 上的命令，这里只给 env。");
+        ? localized(loc("cc-haha 的 CLI 在桌面包的 sidecar 里，路径随安装方式变，这里不编一条可能跑不了的命令；env 是真的，配上你自己的 sidecar 路径即可。", "cc-haha's CLI lives in the desktop package's sidecar, and the path varies by install, so no command that might not run gets invented here. The env is real; pair it with your own sidecar path."))
+        : localized(loc("这家的启动形态是槽位里的 node 入口，不是 PATH 上的命令，这里只给 env。", "This executor starts from a node entry inside a slot, not a command on PATH, so this gives env only.")));
     }
-    if (instance.home_path === null) notes.push("这个实例没有受管 home，终端里看到的是工具自己的全局目录。");
+    if (instance.home_path === null) notes.push(localized(loc("这个实例没有受管 home，终端里看到的是工具自己的全局目录。", "This instance has no managed home, so the terminal sees the tool's own global directory.")));
     return {
       instance_id: instanceId,
       harness: instance.harness,
@@ -1058,7 +1066,7 @@ function measureTree(path: string): { files: number; bytes: number; oversized: n
 
 function copyTree(from: string, to: string): void {
   const stat = lstatSync(from);
-  if (stat.isSymbolicLink()) throw new Error("符号链接不复制");
+  if (stat.isSymbolicLink()) throw new Error(localized(loc("符号链接不复制", "Symlinks aren't copied")));
   if (stat.isFile()) {
     mkdirSync(dirname(to), { recursive: true });
     copyFileSync(from, to);

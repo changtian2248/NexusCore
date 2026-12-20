@@ -1,3 +1,4 @@
+import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   MEMORY_ENTRY_TYPES,
@@ -14,6 +15,7 @@ import { LockIcon, RefreshIcon, SparklesIcon } from "../../components/Icons.js";
 import { ct5Api, ct5ErrorMessage } from "./api.js";
 import { memoryModeLabel } from "./logic.js";
 import { memoryEntryTypeLabel, stripText as t, ui } from "./strings.js";
+import { commonText } from "../../i18n/common.js";
 
 export interface SessionMemoryStripProps {
   readonly sessionId: string;
@@ -129,7 +131,7 @@ export function SessionMemoryStrip({ sessionId, onOpenMemory, onDeleted }: Sessi
 
   const forget = (entry: NxmEntry, mode: "archive" | "delete") =>
     run(`forget:${entry.id}`, async (target) => {
-      await ct5Api.forgetInSession(target, { scope_id: entry.scope_id, entry_id: entry.id, mode, reason: "会话内显式忘记" });
+      await ct5Api.forgetInSession(target, { scope_id: entry.scope_id, entry_id: entry.id, mode, reason: inline.memoryStrip.forgetReason });
       if (activeSessionRef.current !== target) return;
       setForgetResults((rows) => rows?.filter((row) => row.id !== entry.id) ?? null);
       setNotice(t.forgotten(entry.title));
@@ -220,10 +222,10 @@ export function SessionMemoryStrip({ sessionId, onOpenMemory, onDeleted }: Sessi
               })}>{t.deleteSession}</button>
           : <div className="ct5-strip-delete" role="group" aria-label={t.deleteSession}>
               <p className="ct5-strip-message">{t.deletePreview}
-                {counts && ` 回合 ${counts.turns}、事件 ${counts.events}、记忆来源引用 ${counts.memory_source_refs}、带原文的后台任务 ${counts.memory_jobs}、会话凭据 ${counts.credentials}、作用域授权 ${counts.scope_grants}。`}
+                {counts && inline.memoryStrip.deleteCounts(counts)}
               </p>
               {preview.blockers.map((blocker) => <p key={blocker} className="ct5-strip-message ct5-error">{blocker}</p>)}
-              <p className="ct5-strip-message ct5-small">{t.deleteRetained}{preview.retained.join("；")}</p>
+              <p className="ct5-strip-message ct5-small">{t.deleteRetained}{preview.retained.join(commonText.semi)}</p>
               <label className="ct5-strip-check">
                 <input type="checkbox" checked={deleteDerived}
                   onChange={(event) => setDeleteDerived(event.target.checked)} />

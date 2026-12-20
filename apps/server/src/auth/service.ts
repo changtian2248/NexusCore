@@ -19,6 +19,8 @@ import { redactConfigText } from "../providers/managed-config.js";
 import type { ProviderService } from "../providers/service.js";
 import { yamlHasProviderApiKey } from "../providers/yaml-lite.js";
 import { readFileSync } from "node:fs";
+import { loc } from "@nexuscore/contracts";
+import { currentLocale, localized } from "../locale.js";
 
 /**
  * A6 认证与登录路径的数据层和机制。
@@ -129,7 +131,7 @@ export class AuthService {
   }
 
   methods(harness: string) {
-    return authMethodsFor(harness);
+    return authMethodsFor(harness, currentLocale());
   }
 
   private instanceEnv(instance: ExecutorInstanceView): { env: NodeJS.ProcessEnv; manual: Record<string, string> } {
@@ -152,15 +154,15 @@ export class AuthService {
     const base = { instance_id: instanceId, harness: instance.harness, checked_at: this.now() };
     if (!provider.official) {
       if (provider.auth_type === "none") {
-        return { ...base, state: "api_key_set", basis: "credential_ref", detail: "本地/无认证供应商，不需要登录", next_step: null };
+        return { ...base, state: "api_key_set", basis: "credential_ref", detail: localized(loc("本地/无认证供应商，不需要登录", "A local / no-authentication provider; no sign-in needed")), next_step: null };
       }
       const status = instance.credential ?? provider.credential;
       return status?.set === true
-        ? { ...base, state: "api_key_set", basis: "credential_ref", detail: `API Key 已设置（末四位 ${status.last4}）。这只证明钥匙在，上游认不认要真调用才知道。`, next_step: null }
-        : { ...base, state: "not_logged_in", basis: "credential_ref", detail: "还没有 API Key", next_step: "在设置里给供应商录入 Key，或从外部文件导入" };
+        ? { ...base, state: "api_key_set", basis: "credential_ref", detail: localized(loc(`API Key 已设置（末四位 ${status.last4}）。这只证明钥匙在，上游认不认要真调用才知道。`, `The API key is set (last four ${status.last4}). That proves only that the key exists; whether the upstream accepts it takes a real call.`)), next_step: null }
+        : { ...base, state: "not_logged_in", basis: "credential_ref", detail: localized(loc("还没有 API Key", "There's no API key yet")), next_step: localized(loc("在设置里给供应商录入 Key，或从外部文件导入", "Enter a key for the provider in Settings, or import one from an external file")) };
     }
 
-    const methods = authMethodsFor(instance.harness);
+    const methods = authMethodsFor(instance.harness, currentLocale());
     const files = methods.flatMap((method) => method.auth_files);
     if (instance.home_path !== null && files.length > 0) {
       const found = files.find((file) => {
@@ -168,16 +170,16 @@ export class AuthService {
         return existsSync(path) && statSync(path).size > 0;
       });
       if (found !== undefined) {
-        return { ...base, state: "logged_in", basis: "auth_file", detail: `受管目录里有 ${found}（只判存在，没读内容）。过期与否要真调用或官方探测才知道。`, next_step: null };
+        return { ...base, state: "logged_in", basis: "auth_file", detail: localized(loc(`受管目录里有 ${found}（只判存在，没读内容）。过期与否要真调用或官方探测才知道。`, `The managed directory holds ${found} (existence only; contents weren't read). Whether it's expired takes a real call or an official probe.`)), next_step: null };
       }
       if (instance.harness === "mcode") {
         const yaml = join(instance.home_path, "config.yaml");
         if (existsSync(yaml) && yamlHasProviderApiKey(readFileSync(yaml, "utf8"))) {
-          return { ...base, state: "api_key_set", basis: "auth_file", detail: "config.yaml 里有供应商 apiKey 键（只判存在）", next_step: null };
+          return { ...base, state: "api_key_set", basis: "auth_file", detail: localized(loc("config.yaml 里有供应商 apiKey 键（只判存在）", "config.yaml holds a provider apiKey key (existence only)")), next_step: null };
         }
       }
       if (instance.harness !== "cc-haha") {
-        return { ...base, state: "not_logged_in", basis: "auth_file", detail: "受管目录里没有登录态", next_step: "点「官方登录」，或导入已有的原生配置" };
+        return { ...base, state: "not_logged_in", basis: "auth_file", detail: localized(loc("受管目录里没有登录态", "There's no sign-in state in the managed directory")), next_step: localized(loc("点「官方登录」，或导入已有的原生配置", "Use “official sign-in”, or import an existing native configuration")) };
       }
     }
 
@@ -189,12 +191,12 @@ export class AuthService {
         const outcome = await this.runCapture(resolved.command, resolved.args, env, probeMethod.probe_timeout_ms);
         const text = `${outcome.stdout}\n${outcome.stderr}`;
         if (/Not logged in|Please sign in|none connected/i.test(text)) {
-          return { ...base, state: "not_logged_in", basis: "probe_command", detail: `官方探测（${probeMethod.probe_argv.join(" ")}）说没登录`, next_step: "点「官方登录」" };
+          return { ...base, state: "not_logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）说没登录`, `The official probe (${probeMethod.probe_argv.join(" ")}) says not signed in`)), next_step: localized(loc("点「官方登录」", "Use “official sign-in”")) };
         }
         if (outcome.code === 0) {
-          return { ...base, state: "logged_in", basis: "probe_command", detail: `官方探测（${probeMethod.probe_argv.join(" ")}）通过`, next_step: null };
+          return { ...base, state: "logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）通过`, `The official probe (${probeMethod.probe_argv.join(" ")}) passed`)), next_step: null };
         }
-        return { ...base, state: "unknown", basis: "probe_command", detail: `官方探测退出码 ${outcome.code}，形态没认出来`, next_step: "看诊断里的原始输出" };
+        return { ...base, state: "unknown", basis: "probe_command", detail: localized(loc(`官方探测退出码 ${outcome.code}，形态没认出来`, `The official probe exited ${outcome.code}, and the shape wasn't recognized`)), next_step: localized(loc("看诊断里的原始输出", "Look at the raw output in diagnostics")) };
       }
     }
     return {
@@ -203,9 +205,9 @@ export class AuthService {
       basis: "unavailable",
       detail:
         instance.harness === "antigravity"
-          ? "agy 的认证文件位置没验过，工具也没装在 PATH 上，没法判"
-          : "这家现在没法可靠判定登录态（工具不在 PATH 上，或认证位置没验过）",
-      next_step: "装好工具后用官方登录走一遍，状态就有了",
+          ? localized(loc("agy 的认证文件位置没验过，工具也没装在 PATH 上，没法判", "agy's auth file location isn't verified and the tool isn't on PATH either, so there's no way to judge"))
+          : localized(loc("这家现在没法可靠判定登录态（工具不在 PATH 上，或认证位置没验过）", "There's no reliable way to judge this executor's sign-in state right now (the tool isn't on PATH, or the auth location isn't verified)")),
+      next_step: localized(loc("装好工具后用官方登录走一遍，状态就有了", "Install the tool and run the official sign-in once; the state will exist after that")),
     };
   }
 
@@ -237,9 +239,9 @@ export class AuthService {
 
   startLogin(instanceId: string, methodId: string, timeoutSeconds = 600): LoginAttemptView {
     const instance = this.providers.getInstance(instanceId);
-    const method = authMethodsFor(instance.harness).find((item) => item.id === methodId);
+    const method = authMethodsFor(instance.harness, currentLocale()).find((item) => item.id === methodId);
     if (method === undefined) {
-      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `${instance.harness} 没有认证方式 ${methodId}`, null);
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc(`${instance.harness} 没有认证方式 ${methodId}`, `${instance.harness} has no authentication method ${methodId}`), null);
     }
     const active = this.store.db
       .prepare("SELECT id FROM auth_login_attempts WHERE instance_id = ? AND state IN ('created','launching','awaiting_user','verifying')")
@@ -264,14 +266,14 @@ export class AuthService {
       return this.transition(id, "blocked", {
         hint:
           method.kind === "api_key"
-            ? "这家走 API Key，在供应商里录入或从外部文件导入，不用拉起登录命令"
-            : `这家的官方登录命令还没验过（${method.note}）解锁条件：黑盒确认登录入口后再放行。`,
+            ? localized(loc("这家走 API Key，在供应商里录入或从外部文件导入，不用拉起登录命令", "This executor uses an API key. Enter it under the provider or import it from an external file; no sign-in command needs launching"))
+            : localized(loc(`这家的官方登录命令还没验过（${method.note}）解锁条件：黑盒确认登录入口后再放行。`, `This executor's official sign-in command isn't verified yet (${method.note}). Unlock condition: confirm the sign-in entry point as a black box, then allow it.`)),
       });
     }
     const resolved = this.resolver(instance.harness, method.login_argv);
     if (resolved === null) {
       return this.transition(id, "blocked", {
-        hint: `PATH 上找不到 ${method.login_argv[0]}。先安装这家工具，或者用导入已有的原生配置。`,
+        hint: localized(loc(`PATH 上找不到 ${method.login_argv[0]}。先安装这家工具，或者用导入已有的原生配置。`, `${method.login_argv[0]} wasn't found on PATH. Install this tool first, or import an existing native configuration.`)),
       });
     }
 
@@ -285,9 +287,9 @@ export class AuthService {
         windowsHide: true,
       });
     } catch {
-      return this.transition(id, "failed", { hint: "官方登录命令没拉起来，看诊断" });
+      return this.transition(id, "failed", { hint: localized(loc("官方登录命令没拉起来，看诊断", "The official sign-in command didn't launch; check diagnostics")) });
     }
-    this.transition(id, "awaiting_user", { hint: "官方流程已经拉起。链接和设备码出现在这里，浏览器里完成登录后这里会自动复探。" });
+    this.transition(id, "awaiting_user", { hint: localized(loc("官方流程已经拉起。链接和设备码出现在这里，浏览器里完成登录后这里会自动复探。", "The official flow is running. The link and device code appear here, and once you finish signing in in the browser this re-probes automatically.")) });
 
     let output = "";
     const onData = (chunk: Buffer): void => {
@@ -302,10 +304,10 @@ export class AuthService {
     child.stderr?.on("data", onData);
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      this.finish(id, "timed_out", null, "登录流程超时了。官方流程通常几分钟内完成，重新点一次。");
+      this.finish(id, "timed_out", null, localized(loc("登录流程超时了。官方流程通常几分钟内完成，重新点一次。", "The sign-in flow timed out. Official flows usually finish within a few minutes; try once more.")));
     }, timeoutSeconds * 1000);
     this.live.set(id, { child, timer });
-    child.once("error", () => this.finish(id, "failed", null, "官方登录进程出错，看诊断里的输出"));
+    child.once("error", () => this.finish(id, "failed", null, localized(loc("官方登录进程出错，看诊断里的输出", "The official sign-in process errored; check the output in diagnostics"))));
     child.once("exit", (code) => {
       void this.verify(id, instanceId, code);
     });
@@ -318,22 +320,22 @@ export class AuthService {
     this.transition(id, "verifying", { exit_code: code });
     const probe = await this.probe(instanceId);
     if (probe.state === "logged_in" || probe.state === "api_key_set") {
-      this.finish(id, "succeeded", code, "登录态已确认，卡片会刷新成已配置。");
+      this.finish(id, "succeeded", code, localized(loc("登录态已确认，卡片会刷新成已配置。", "Sign-in state confirmed. The card will refresh to configured.")));
     } else {
       this.finish(
         id,
         "failed",
         code,
         code === 0
-          ? "官方流程退出了，但没看到登录态。可能是在浏览器里取消了，或者这家的认证位置和我们以为的不同——看输出，别当成登上了。"
-          : "官方登录没完成。输出在下面，常见原因是取消、超时或账号问题。",
+          ? localized(loc("官方流程退出了，但没看到登录态。可能是在浏览器里取消了，或者这家的认证位置和我们以为的不同——看输出，别当成登上了。", "The official flow exited, but no sign-in state showed up. You may have cancelled in the browser, or this executor's auth location differs from what we think — look at the output rather than treating it as signed in."))
+          : localized(loc("官方登录没完成。输出在下面，常见原因是取消、超时或账号问题。", "The official sign-in didn't complete. The output is below; the usual causes are cancellation, timeout, or an account problem.")),
       );
     }
   }
 
   cancelLogin(id: string): LoginAttemptView {
     const row = this.attemptRow(id);
-    if (row === undefined) throw new HttpError(ERROR_CODES.AUTH_LOGIN_NOT_FOUND, `登录尝试不存在：${id}`, null);
+    if (row === undefined) throw new HttpError(ERROR_CODES.AUTH_LOGIN_NOT_FOUND, loc(`登录尝试不存在：${id}`, `That login attempt doesn't exist: ${id}`), null);
     if (LOGIN_TERMINAL_STATES.includes(row.state as LoginAttemptState)) return this.getAttempt(id);
     const live = this.live.get(id);
     if (live !== undefined) {
@@ -341,12 +343,12 @@ export class AuthService {
       live.child.kill("SIGKILL");
       this.live.delete(id);
     }
-    return this.finish(id, "cancelled", null, "已取消，状态干净，可以重新开始。");
+    return this.finish(id, "cancelled", null, localized(loc("已取消，状态干净，可以重新开始。", "Cancelled, with clean state. You can start over.")));
   }
 
   getAttempt(id: string): LoginAttemptView {
     const row = this.attemptRow(id);
-    if (row === undefined) throw new HttpError(ERROR_CODES.AUTH_LOGIN_NOT_FOUND, `登录尝试不存在：${id}`, null);
+    if (row === undefined) throw new HttpError(ERROR_CODES.AUTH_LOGIN_NOT_FOUND, loc(`登录尝试不存在：${id}`, `That login attempt doesn't exist: ${id}`), null);
     return {
       id: row.id,
       instance_id: row.instance_id,
@@ -386,7 +388,7 @@ export class AuthService {
     const from = row.state as LoginAttemptState;
     if (from !== state && !TRANSITIONS[from].includes(state)) {
       // 状态机不许乱跳。走到这里是我们的 bug，宁可抛也别写出假状态。
-      throw new Error(`登录状态机非法迁移 ${from} -> ${state}`);
+      throw new Error(localized(loc(`登录状态机非法迁移 ${from} -> ${state}`, `Illegal sign-in state machine transition ${from} -> ${state}`)));
     }
     this.store.db
       .prepare(
@@ -421,12 +423,12 @@ export class AuthService {
   planImport(instanceId: string, sourcePath: string): AuthImportPlan {
     const instance = this.providers.getInstance(instanceId);
     if (instance.home_path === null) {
-      throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, "这个实例没有受管 home，没地方导入", "Hermes 的依赖绑在安装 home，AG 的隔离没验过");
+      throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc("这个实例没有受管 home，没地方导入", "This instance has no managed home, so there's nowhere to import into"), loc("Hermes 的依赖绑在安装 home，AG 的隔离没验过", "Hermes dependencies are tied to its install home, and Antigravity isolation hasn't been verified"));
     }
-    if (!isAbsolute(sourcePath)) throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, "源目录要给绝对路径", null);
+    if (!isAbsolute(sourcePath)) throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc("源目录要给绝对路径", "The source directory needs an absolute path"), null);
     const known = IMPORTABLE[instance.harness] ?? [];
     if (known.length === 0) {
-      throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, `${instance.harness} 的原生文件位置没验过，不爬你的目录猜`, null);
+      throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc(`${instance.harness} 的原生文件位置没验过，不爬你的目录猜`, `${instance.harness}'s native file locations haven't been verified, and NexusCore won't crawl your directories guessing`), null);
     }
     const files = known.flatMap((item) => {
       const path = join(sourcePath, item.relative_path);
@@ -445,12 +447,12 @@ export class AuthService {
       ];
     });
     const warnings = [
-      "只搬你勾选的文件，内容不读、不进日志。原目录不会被改动。",
+      localized(loc("只搬你勾选的文件，内容不读、不进日志。原目录不会被改动。", "Only the files you tick get moved; contents aren't read and don't enter logs. The original directory won't be changed.")),
       ...(files.some((file) => file.contains_oauth_refresh)
-        ? ["里面有官方认证文件，含 OAuth 刷新令牌。它不会进备份，换机要重新登录；两个实例共用同一份登录态时，刷新可能互相打架。"]
+        ? [localized(loc("里面有官方认证文件，含 OAuth 刷新令牌。它不会进备份，换机要重新登录；两个实例共用同一份登录态时，刷新可能互相打架。", "This includes official auth files holding OAuth refresh tokens. They won't enter backups, and a new machine means signing in again; when two instances share one sign-in state, refreshes can fight each other."))]
         : []),
       ...(instance.harness === "mcode"
-        ? ["mcode 的 config.yaml 可能含你自己写的 apiKey。导入后它会成为受管配置的漂移来源，设置里三选一处理。"]
+        ? [localized(loc("mcode 的 config.yaml 可能含你自己写的 apiKey。导入后它会成为受管配置的漂移来源，设置里三选一处理。", "mcode's config.yaml may hold an apiKey you wrote yourself. After importing it becomes a drift source for the managed configuration, handled by the three-way choice in Settings."))]
         : []),
     ];
     const id = `import_${randomUUID()}`;
@@ -473,10 +475,10 @@ export class AuthService {
     const row = this.store.db.prepare("SELECT * FROM auth_import_plans WHERE id = ?").get(planId) as
       | { id: string; instance_id: string; source_path: string; files_json: string; expires_at: string; consumed_at: string | null }
       | undefined;
-    if (row === undefined) throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, "导入计划不存在", "重新预览一次");
-    if (row.consumed_at !== null) throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, "这份计划已经用过了", "重新预览");
+    if (row === undefined) throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc("导入计划不存在", "That import plan doesn't exist"), loc("重新预览一次", "Preview again"));
+    if (row.consumed_at !== null) throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc("这份计划已经用过了", "This plan has already been used"), loc("重新预览", "Preview it again"));
     if (Date.parse(row.expires_at) < Date.parse(this.now())) {
-      throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, "导入预览过期了", "重新预览，确认文件没变");
+      throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc("导入预览过期了", "The import preview has expired"), loc("重新预览，确认文件没变", "Preview again and confirm the files haven't changed"));
     }
     const instance = this.providers.getInstance(row.instance_id);
     const planned = JSON.parse(row.files_json) as AuthImportPlan["files"];
@@ -487,11 +489,11 @@ export class AuthService {
     for (const relative of relativePaths) {
       const file = allowed.get(relative);
       if (file === undefined) {
-        throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, `${relative} 不在这份预览里`, "只能搬预览列出来的文件");
+        throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc(`${relative} 不在这份预览里`, `${relative} isn't in this preview`), loc("只能搬预览列出来的文件", "Only files the preview listed can move"));
       }
       const source = join(row.source_path, relative);
       if (!existsSync(source) || statSync(source).size !== file.bytes) {
-        throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, `${relative} 在预览之后变了`, "重新预览再确认");
+        throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc(`${relative} 在预览之后变了`, `${relative} changed after the preview`), loc("重新预览再确认", "Preview again before confirming"));
       }
       if (file.conflicts_with_existing && !overwrite) skipped.push(relative);
     }

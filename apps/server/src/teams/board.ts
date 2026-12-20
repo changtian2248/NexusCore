@@ -1,13 +1,13 @@
 // 团队任务板纯域逻辑（不碰 DB / HTTP / 文件系统 / 进程；时间与 id 由调用方传入）。
 // 规格：docs/TEAM_RUNTIME_SPEC.md §3.1（任务状态）、§3.3（执行尝试与重试）。
-import { ERROR_CODES, type TeamArtifact, type TeamTask, type TeamTaskStatus } from "@nexuscore/contracts";
+import { type LocalizedText, loc, ERROR_CODES, type TeamArtifact, type TeamTask, type TeamTaskStatus } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 
-function invalidTask(message: string, hint?: string): HttpError {
+function invalidTask(message: string | LocalizedText, hint?: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.TEAM_INVALID_TASK, message, hint);
 }
 
-function invalidState(message: string, hint?: string): HttpError {
+function invalidState(message: string | LocalizedText, hint?: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.TEAM_INVALID_STATE, message, hint);
 }
 
@@ -30,12 +30,12 @@ export function normalizeDependsOn(
     out.push(raw);
   }
   if (selfId !== null && seen.has(selfId)) {
-    throw invalidTask("任务不能依赖自己", "请去掉对自身的依赖");
+    throw invalidTask(loc("任务不能依赖自己", "A task can't depend on itself"), loc("请去掉对自身的依赖", "Remove the dependency on itself"));
   }
   const known = new Set(existingTaskIds);
   const unknown = out.filter((id) => !known.has(id));
   if (unknown.length > 0) {
-    throw invalidTask(`依赖的任务不存在：${unknown.join("、")}`, "只能依赖同团队已有任务");
+    throw invalidTask(loc(`依赖的任务不存在：${unknown.join("、")}`, `Dependencies that don't exist: ${unknown.join("、")}`), loc("只能依赖同团队已有任务", "Tasks can only depend on existing tasks in the same team"));
   }
   return out;
 }
@@ -95,7 +95,7 @@ export function findDependencyCycle(edges: Readonly<Record<string, readonly stri
 export function assertAcyclic(edges: Readonly<Record<string, readonly string[]>>): void {
   const cycle = findDependencyCycle(edges);
   if (cycle !== null) {
-    throw invalidTask(`任务依赖成环：${cycle.join(" → ")}`, "任务依赖必须构成有向无环图");
+    throw invalidTask(loc(`任务依赖成环：${cycle.join(" → ")}`, `Task dependencies form a cycle: ${cycle.join(" → ")}`), loc("任务依赖必须构成有向无环图", "Task dependencies must form a directed acyclic graph"));
   }
 }
 
@@ -201,8 +201,8 @@ export function canTransition(from: TeamTaskStatus, to: TeamTaskStatus): boolean
 export function assertTransition(from: TeamTaskStatus, to: TeamTaskStatus): void {
   if (!canTransition(from, to)) {
     throw invalidState(
-      `任务状态不允许从 ${from} 迁移到 ${to}`,
-      "终态任务不可再迁移；请检查当前状态与目标状态",
+      loc(`任务状态不允许从 ${from} 迁移到 ${to}`, `A task can't move from ${from} to ${to}`),
+      loc("终态任务不可再迁移；请检查当前状态与目标状态", "Tasks in a final state can't move again; check the current and target states"),
     );
   }
 }
@@ -274,7 +274,7 @@ export function normalizeArtifacts(input: readonly TeamArtifact[] | undefined): 
     const kind = a.kind.trim();
     const ref = a.ref.trim();
     if (kind === "" || ref === "") {
-      throw invalidTask("产物的 kind 与 ref 不能为空", "请补全产物引用的类型与路径");
+      throw invalidTask(loc("产物的 kind 与 ref 不能为空", "An artifact's kind and ref can't be empty"), loc("请补全产物引用的类型与路径", "Fill in the artifact reference's type and path"));
     }
     const out: TeamArtifact = { kind, ref };
     if (a.label !== undefined) {

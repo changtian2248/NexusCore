@@ -14,6 +14,7 @@ import { ERROR_CODES, MEMORY_TOOL_DEFINITIONS, type ErrorCode } from "@nexuscore
 import { HttpError } from "../errors.js";
 import type { MemoryService } from "../memory/service.js";
 import type { ToolDefinition } from "./types.js";
+import { loc } from "@nexuscore/contracts";
 
 export const STATUS_TOOL = "nexus_status.session";
 export const MCP_SERVER_NAME = "nexuscore";
@@ -105,8 +106,8 @@ export function builtinRegistry(deps: {
         if (memory === null) {
           throw new HttpError(
             ERROR_CODES.MEMORY_NOT_FOUND,
-            "长期记忆暂不可用（记忆服务没起来）",
-            "如实告诉用户这条没写成，不要建立另一套记忆后备",
+            loc("长期记忆暂不可用（记忆服务没起来）", "Long-term memory isn't available right now (the memory service isn't up)"),
+            loc("如实告诉用户这条没写成，不要建立另一套记忆后备", "Tell the user plainly that this didn't get written; don't build another memory fallback"),
           );
         }
         // 身份只从凭据来；隐私模式和作用域授权在服务端现查、再强制一遍。

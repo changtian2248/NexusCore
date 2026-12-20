@@ -14,6 +14,7 @@ import {
 } from "@nexuscore/contracts";
 import type { NotificationOutboxRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 通知服务构造选项。 */
 export interface NotificationServiceOptions {
@@ -145,7 +146,7 @@ export class NotificationService {
   private requireRow(id: string): NotificationOutboxRow {
     const row = this.store.getNotificationOutbox(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.NOTIFICATION_NOT_FOUND, "通知不存在", "检查通知 id");
+      throw new HttpError(ERROR_CODES.NOTIFICATION_NOT_FOUND, loc("通知不存在", "That notification doesn't exist"), loc("检查通知 id", "Check the notification id"));
     }
     return row;
   }

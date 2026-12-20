@@ -28,18 +28,22 @@ import {
   ERROR_CODES,
   FULL_ACCESS_NATIVE_MODES,
   isPermissionPreset,
+  loc,
   type ApprovalChannel,
+  type LocalizedText,
   type PermissionPreset,
   type ResolvedPermission,
 } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
+import { localized } from "../locale.js";
 
 /** 一家对一个预设的声明。unsupported 非空 = 运行前拒绝，值是给用户的人话。 */
 interface PresetMapping {
   native_mode: string | null;
   approval_policy: string | null;
-  degradation: string | null;
-  unsupported?: string;
+  // 降级和不支持说明是声明本身，界面照着显示、不自己编，所以双版写在这里。
+  degradation: LocalizedText | null;
+  unsupported?: LocalizedText;
 }
 
 interface HarnessPermissionDeclaration {
@@ -52,7 +56,13 @@ interface HarnessPermissionDeclaration {
   legacy_approval_policy: (mode: string) => string | null;
 }
 
-const NO_CHANNEL = "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你";
+const NO_CHANNEL = loc(
+  "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你",
+  "This executor has no per-action approval channel, so the permission mode can only be set in advance; NexusCore won't pretend it can ask you about each action",
+);
+/** 「没通道」加这家自己的后半句，两门语言一起拼，免得各处手拼一遍。 */
+const noChannel = (zh: string, en: string): LocalizedText =>
+  loc(`${NO_CHANNEL["zh-CN"]}${zh}`, `${NO_CHANNEL.en}${en}`);
 
 const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
   "claude-code": {
@@ -96,18 +106,18 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
       read_only: {
         native_mode: "plan",
         approval_policy: null,
-        degradation: "cc-haha 的 plan 模式没黑盒验证过只读强度（写工具也没法确认能禁），只读是未验证的",
+        degradation: loc("cc-haha 的 plan 模式没黑盒验证过只读强度（写工具也没法确认能禁），只读是未验证的", "cc-haha's plan mode hasn't been black-box verified for read-only strength (and there's no way to confirm write tools can be banned), so read-only here is unverified"),
       },
       workspace: {
         native_mode: "acceptEdits",
         approval_policy: null,
-        degradation: `${NO_CHANNEL}（--permission-prompt-tool 待黑盒验证）；要询问的动作会被原生自动拒绝，不会偷偷放行`,
+        degradation: noChannel("（--permission-prompt-tool 待黑盒验证）；要询问的动作会被原生自动拒绝，不会偷偷放行", " (--permission-prompt-tool still needs black-box verification). Actions that would prompt get refused by the tool itself; nothing slips through quietly"),
       },
       ask: {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "cc-haha 的逐动作审批通道还没黑盒验证，「每个动作都问」现在表达不了。改用工作区预设，或等通道验证完",
+        unsupported: loc("cc-haha 的逐动作审批通道还没黑盒验证，「每个动作都问」现在表达不了。改用工作区预设，或等通道验证完", "cc-haha's per-action approval channel hasn't been black-box verified yet, so “ask about every action” can't be expressed right now. Use the workspace preset, or wait until the channel is verified"),
       },
       full_access: { native_mode: "bypassPermissions", approval_policy: null, degradation: null },
     },
@@ -123,18 +133,18 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
       read_only: {
         native_mode: "read-only",
         approval_policy: "never",
-        degradation: "只有带权限旗的槽位（0.2.2 起）能强制只读，旧槽位会在运行前被拒绝；只读强度没真模型验过",
+        degradation: loc("只有带权限旗的槽位（0.2.2 起）能强制只读，旧槽位会在运行前被拒绝；只读强度没真模型验过", "Only slots with permission flags (0.2.2 and up) can enforce read-only; older slots get refused before the run. The read-only strength hasn't been checked with a real model"),
       },
       workspace: {
         native_mode: "workspace-write",
         approval_policy: "never",
-        degradation: `${NO_CHANNEL}；工作区外动作会被沙箱直接拒绝，不会来问你`,
+        degradation: noChannel("；工作区外动作会被沙箱直接拒绝，不会来问你", ". Actions outside the workspace get refused by the sandbox outright; nobody comes to ask you"),
       },
       ask: {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "DSH headless 没有把审批回调给宿主的通道，「每个动作都问」表达不了。改用工作区预设（沙箱硬扛）",
+        unsupported: loc("DSH headless 没有把审批回调给宿主的通道，「每个动作都问」表达不了。改用工作区预设（沙箱硬扛）", "DSH headless has no channel to call the host back for approvals, so “ask about every action” can't be expressed. Use the workspace preset, where the sandbox holds the line"),
       },
       full_access: { native_mode: "danger-full-access", approval_policy: "never", degradation: null },
     },
@@ -150,18 +160,18 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "MiniMax Code 的 exec 没有只读档（smart/full/off 都不是只读），NexusCore 不拿 smart 冒充。只读任务换一家",
+        unsupported: loc("MiniMax Code 的 exec 没有只读档（smart/full/off 都不是只读），NexusCore 不拿 smart 冒充。只读任务换一家", "MiniMax Code's exec has no read-only mode (smart/full/off aren't read-only), and NexusCore won't pass smart off as one. Give read-only tasks to another executor"),
       },
       workspace: {
         native_mode: "smart",
         approval_policy: null,
-        degradation: `${NO_CHANNEL}；smart 是它自己的判断，工作区边界没真测过，不保证越界会被拦`,
+        degradation: noChannel("；smart 是它自己的判断，工作区边界没真测过，不保证越界会被拦", ". smart is its own judgment, and the workspace boundary hasn't been run for real, so there's no promise that crossing it gets stopped"),
       },
       ask: {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "MiniMax Code exec 的 ask 需要交互宿主、直接抛错，「每个动作都问」表达不了",
+        unsupported: loc("MiniMax Code exec 的 ask 需要交互宿主、直接抛错，「每个动作都问」表达不了", "MiniMax Code exec's ask needs an interactive host and throws immediately, so “ask about every action” can't be expressed"),
       },
       full_access: { native_mode: "full", approval_policy: null, degradation: null },
     },
@@ -174,23 +184,23 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
       read_only: {
         native_mode: "plan",
         approval_policy: null,
-        degradation: "Antigravity 的 plan 模式没真测过只读强度（没账号），只读是未验证的",
+        degradation: loc("Antigravity 的 plan 模式没真测过只读强度（没账号），只读是未验证的", "Antigravity's plan mode hasn't been checked for read-only strength with a real run (no account), so read-only here is unverified"),
       },
       workspace: {
         native_mode: "accept-edits",
         approval_policy: null,
-        degradation: `${NO_CHANNEL}；accept-edits 的工作区边界没真测过`,
+        degradation: noChannel("；accept-edits 的工作区边界没真测过", ". The workspace boundary of accept-edits hasn't been run for real"),
       },
       ask: {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "Antigravity 没有逐动作审批通道，「每个动作都问」表达不了",
+        unsupported: loc("Antigravity 没有逐动作审批通道，「每个动作都问」表达不了", "Antigravity has no per-action approval channel, so “ask about every action” can't be expressed"),
       },
       full_access: {
         native_mode: "auto",
         approval_policy: null,
-        degradation: "auto 是 Antigravity 最放任的模式，但它到底放多开没真测过",
+        degradation: loc("auto 是 Antigravity 最放任的模式，但它到底放多开没真测过", "auto is Antigravity's most permissive mode, but how far it actually opens up hasn't been run for real"),
       },
     },
     legacy_approval_policy: () => null,
@@ -207,23 +217,23 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "Hermes 没有权限模式，只读强制不了。只读任务换一家，或者明知它能写也要用就选工作区预设",
+        unsupported: loc("Hermes 没有权限模式，只读强制不了。只读任务换一家，或者明知它能写也要用就选工作区预设", "Hermes has no permission modes, so read-only can't be enforced. Give read-only tasks to another executor, or pick the workspace preset knowing full well that it can write"),
       },
       workspace: {
         native_mode: null,
         approval_policy: null,
-        degradation: "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你",
+        degradation: loc("Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你", "Hermes has neither permission modes nor an approval channel: the workspace preset is only a label for it. In practice it can write, it can run commands, and it won't ask you"),
       },
       ask: {
         native_mode: null,
         approval_policy: null,
         degradation: null,
-        unsupported: "Hermes 没有逐动作审批通道，「每个动作都问」表达不了",
+        unsupported: loc("Hermes 没有逐动作审批通道，「每个动作都问」表达不了", "Hermes has no per-action approval channel, so “ask about every action” can't be expressed"),
       },
       full_access: {
         native_mode: null,
         approval_policy: null,
-        degradation: "Hermes 本来就没有权限闸，完全放行和工作区预设对它没区别",
+        degradation: loc("Hermes 本来就没有权限闸，完全放行和工作区预设对它没区别", "Hermes never had a permission gate, so full access and the workspace preset make no difference to it"),
       },
     },
     legacy_approval_policy: () => null,
@@ -253,7 +263,7 @@ export function permissionDeclaration(harness: string): {
     presets: Object.fromEntries(
       Object.entries(declaration.presets).map(([preset, mapping]) => [
         preset,
-        { degradation: mapping.degradation, unsupported: mapping.unsupported ?? null },
+        { degradation: localized(mapping.degradation), unsupported: mapping.unsupported ? localized(mapping.unsupported) : null },
       ]),
     ) as Record<PermissionPreset, { degradation: string | null; unsupported: string | null }>,
   };
@@ -316,7 +326,7 @@ export function resolvePermission(
     throw new HttpError(
       ERROR_CODES.APPROVAL_PRESET_UNSUPPORTED,
       mapping.unsupported,
-      "换个权限预设，或者换一家能表达它的执行器",
+      loc("换个权限预设，或者换一家能表达它的执行器", "Pick a different permission preset, or an executor that can express this one"),
       { harness, preset },
     );
   }
@@ -327,7 +337,7 @@ export function resolvePermission(
     // 只读和完全放行都不问：只读问了就是留提权口，完全放行问了是骗人。
     approval_channel:
       preset === "workspace" || preset === "ask" ? declaration.channel : "none",
-    degradation: mapping.degradation,
+    degradation: localized(mapping.degradation),
     legacy_native_mode: null,
     // BUG-A7-2：dsh 的 --add-dir 只在 workspace-write 下有意义，
     // 工作区就是那个附加目录（cwd 之外的工作区也算工作区内）。

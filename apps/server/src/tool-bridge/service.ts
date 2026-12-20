@@ -36,6 +36,8 @@ import {
   type TurnAffiliation,
   type TurnCredential,
 } from "./types.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 export const TURN_CREDENTIAL_PREFIX = "nxt_";
 
@@ -316,16 +318,16 @@ export class ToolBridgeService {
       audit("error", ERROR_CODES.MEMORY_TOOL_NOT_FOUND);
       throw new HttpError(
         ERROR_CODES.MEMORY_TOOL_NOT_FOUND,
-        `未知工具: ${name}`,
-        `本轮能调的工具：${credential.tools.join(", ") || "（无）"}`,
+        loc(`未知工具: ${name}`, `Unknown tool: ${name}`),
+        loc(`本轮能调的工具：${credential.tools.join(", ") || "（无）"}`, `Tools you can call this turn: ${credential.tools.join(", ") || "(none)"}`),
       );
     }
     if (permissionPrompt === undefined && !credential.tools.includes(tool.name)) {
       audit("denied", ERROR_CODES.AUTH_FORBIDDEN);
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
-        `本会话（${credential.affiliation.kind}）没有 ${tool.name} 的授权`,
-        "工具清单在轮次开始时就按归属和隐私模式裁剪过了，清单外的工具调不了",
+        loc(`本会话（${credential.affiliation.kind}）没有 ${tool.name} 的授权`, `This session (${credential.affiliation.kind}) has no grant for ${tool.name}`),
+        loc("工具清单在轮次开始时就按归属和隐私模式裁剪过了，清单外的工具调不了", "The tool list was trimmed at the start of the turn by affiliation and privacy mode, and tools outside it can't be called"),
         { tool: tool.name, affiliation: credential.affiliation.kind },
       );
     }
@@ -341,8 +343,8 @@ export class ToolBridgeService {
       audit("denied", ERROR_CODES.BUDGET_EXCEEDED);
       throw new HttpError(
         ERROR_CODES.BUDGET_EXCEEDED,
-        decision.reason ?? `工具 ${tool.name} 被预算/审批判定拒绝`,
-        "需要用户本人在 NexusCore 里处理，智能体不能自批",
+        decision.reason ?? localized(loc(`工具 ${tool.name} 被预算/审批判定拒绝`, `Tool ${tool.name} was refused by the budget/approval check`)),
+        loc("需要用户本人在 NexusCore 里处理，智能体不能自批", "You have to handle this yourself in NexusCore; agents can't approve themselves"),
         { tool: tool.name },
       );
     }
@@ -700,7 +702,7 @@ async function readJsonBody(request: import("node:http").IncomingMessage): Promi
   for await (const chunk of request) {
     size += (chunk as Buffer).length;
     if (size > 1024 * 1024) {
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "工具调用参数太大（上限 1MB）");
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("工具调用参数太大（上限 1MB）", "The tool call parameters are too large (1MB cap)"));
     }
     chunks.push(chunk as Buffer);
   }
@@ -709,7 +711,7 @@ async function readJsonBody(request: import("node:http").IncomingMessage): Promi
   try {
     return JSON.parse(text) as unknown;
   } catch {
-    throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "请求体不是合法 JSON");
+    throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("请求体不是合法 JSON", "The request body isn't valid JSON"));
   }
 }
 

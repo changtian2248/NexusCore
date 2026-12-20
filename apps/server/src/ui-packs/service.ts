@@ -3,7 +3,7 @@
  * 负责 UI 包索引（<dataDir>/ui-packs/index.json）、ZIP/目录导入校验、
  * 激活/重载/删除、以及包内静态资源解析（防目录穿越）。
  */
-import {
+import { type LocalizedText,
   BUILTIN_UI_PACK_ENTRY_URL,
   BUILTIN_UI_PACK_ID,
   BUILTIN_UI_PACK_VERSION,
@@ -42,6 +42,7 @@ import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { HttpError } from "../errors.js";
 import { NEXUS_UI_SDK_SOURCE } from "./sdk-source.js";
 import { ZipError, extractZip, type ZipEntry } from "./zip.js";
+import { loc } from "@nexuscore/contracts";
 
 export interface UiPackLimits {
   maxEntries?: number;
@@ -137,26 +138,26 @@ const MIME_TYPES: Record<string, string> = {
   ".frag": "text/plain",
 };
 
-function invalidPack(message: string, hint?: string | null, details?: Record<string, unknown>): HttpError {
+function invalidPack(message: string | LocalizedText, hint?: string | LocalizedText | null, details?: Record<string, unknown>): HttpError {
   return new HttpError(ERROR_CODES.UI_PACK_INVALID, message, hint ?? null, details);
 }
 
 function notFoundPack(id: string): HttpError {
-  return new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, `UI 包不存在: ${id}`, null);
+  return new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, loc(`UI 包不存在: ${id}`, `UI pack doesn't exist: ${id}`), null);
 }
 
 /** 校验条目/相对路径：非绝对、无 `\`/NUL/盘符/`.`/`..`/空段。 */
-function assertSafeRelativePath(name: string, what: string): void {
-  if (name.length === 0) throw invalidPack(`${what}名称为空`);
-  if (name.startsWith("/")) throw invalidPack(`${what}不得为绝对路径: ${name}`);
-  if (name.includes("\\")) throw invalidPack(`${what}不得包含反斜杠: ${name}`);
-  if (name.includes("\0")) throw invalidPack(`${what}包含 NUL 字符`);
-  if (/^[A-Za-z]:/.test(name)) throw invalidPack(`${what}不得包含盘符: ${name}`);
+function assertSafeRelativePath(name: string, what: LocalizedText): void {
+  if (name.length === 0) throw invalidPack(loc(`${what["zh-CN"]}名称为空`, `The ${what.en} name is empty`));
+  if (name.startsWith("/")) throw invalidPack(loc(`${what["zh-CN"]}不得为绝对路径: ${name}`, `A ${what.en} can't be an absolute path: ${name}`));
+  if (name.includes("\\")) throw invalidPack(loc(`${what["zh-CN"]}不得包含反斜杠: ${name}`, `A ${what.en} can't contain backslashes: ${name}`));
+  if (name.includes("\0")) throw invalidPack(loc(`${what["zh-CN"]}包含 NUL 字符`, `A ${what.en} contains a NUL character`));
+  if (/^[A-Za-z]:/.test(name)) throw invalidPack(loc(`${what["zh-CN"]}不得包含盘符: ${name}`, `A ${what.en} can't contain a drive letter: ${name}`));
   const trimmed = name.endsWith("/") ? name.slice(0, -1) : name;
-  if (trimmed.length === 0) throw invalidPack(`${what}名称不合法: ${name}`);
+  if (trimmed.length === 0) throw invalidPack(loc(`${what["zh-CN"]}名称不合法: ${name}`, `Invalid ${what.en} name: ${name}`));
   for (const segment of trimmed.split("/")) {
     if (segment.length === 0 || segment === "." || segment === "..") {
-      throw invalidPack(`${what}路径不安全: ${name}`);
+      throw invalidPack(loc(`${what["zh-CN"]}路径不安全: ${name}`, `Unsafe ${what.en} path: ${name}`));
     }
   }
 }
@@ -378,10 +379,10 @@ export class UiPackService {
   importZip(buffer: Buffer): { pack: UiPackView; replaced: boolean } {
     const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
-      throw invalidPack("ZIP 内容为空或不合法");
+      throw invalidPack(loc("ZIP 内容为空或不合法", "The ZIP is empty or invalid"));
     }
     if (buffer.length > maxTotalBytes) {
-      throw invalidPack(`ZIP 体积超过限制（最大 ${maxTotalBytes} 字节）`);
+      throw invalidPack(loc(`ZIP 体积超过限制（最大 ${maxTotalBytes} 字节）`, `The ZIP exceeds the size limit (max ${maxTotalBytes} bytes)`));
     }
     let entries: ZipEntry[];
     try {
@@ -390,8 +391,8 @@ export class UiPackService {
       if (error instanceof ZipError) {
         throw new HttpError(
           ERROR_CODES.UI_PACK_INVALID,
-          `ZIP 不合法/不支持: ${error.code}（${error.message}）`,
-          "仅支持未加密、非 ZIP64 的 store/deflate ZIP 包",
+          loc(`ZIP 不合法/不支持: ${error.code}（${error.message}）`, `Invalid or unsupported ZIP: ${error.code} (${error.message})`),
+          loc("仅支持未加密、非 ZIP64 的 store/deflate ZIP 包", "Only unencrypted, non-ZIP64 store/deflate ZIP packs are supported"),
           { zip_code: error.code },
         );
       }
@@ -413,18 +414,18 @@ export class UiPackService {
       if (code === "ENOENT" || code === "ENOTDIR") {
         throw new HttpError(
           ERROR_CODES.UI_PACK_NOT_FOUND,
-          `目录不存在: ${resolved}`,
-          "提供本机已存在的 UI 包目录绝对路径",
+          loc(`目录不存在: ${resolved}`, `Directory doesn't exist: ${resolved}`),
+          loc("提供本机已存在的 UI 包目录绝对路径", "Provide the absolute path of a UI pack directory that exists on this machine"),
           { source_path: sourcePath },
         );
       }
-      throw invalidPack(`无法读取源目录: ${resolved}`);
+      throw invalidPack(loc(`无法读取源目录: ${resolved}`, `Couldn't read the source folder: ${resolved}`));
     }
     if (!st.isDirectory()) {
-      throw invalidPack(`不是目录: ${resolved}`, "source_path 必须指向一个文件夹");
+      throw invalidPack(loc(`不是目录: ${resolved}`, `Not a folder: ${resolved}`), loc("source_path 必须指向一个文件夹", "source_path must point at a folder"));
     }
     if (lstatSync(resolved).isSymbolicLink()) {
-      throw invalidPack(`源目录不能是符号链接: ${resolved}`);
+      throw invalidPack(loc(`源目录不能是符号链接: ${resolved}`, `The source folder can't be a symlink: ${resolved}`));
     }
 
     const maxEntries = this.limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
@@ -441,7 +442,7 @@ export class UiPackService {
         const full = join(dir, item.name);
         const lst = lstatSync(full);
         if (lst.isSymbolicLink()) {
-          throw invalidPack(`源目录包含符号链接: ${relative(resolved, full).split(sep).join("/")}`);
+          throw invalidPack(loc(`源目录包含符号链接: ${relative(resolved, full).split(sep).join("/")}`, `The source folder contains a symlink: ${relative(resolved, full).split(sep).join("/")}`));
         }
         const rel = relative(resolved, full).split(sep).join("/");
         if (lst.isDirectory()) {
@@ -450,18 +451,18 @@ export class UiPackService {
           continue;
         }
         if (!lst.isFile()) {
-          throw invalidPack(`源目录包含非普通文件: ${rel}`);
+          throw invalidPack(loc(`源目录包含非普通文件: ${rel}`, `The source folder contains something that isn't a regular file: ${rel}`));
         }
         if (isIgnoredEntry(rel)) continue;
         if (entries.length >= maxEntries) {
-          throw invalidPack(`文件条目数超过限制（最多 ${maxEntries} 个）`);
+          throw invalidPack(loc(`文件条目数超过限制（最多 ${maxEntries} 个）`, `Too many file entries (max ${maxEntries})`));
         }
         if (lst.size > maxFileBytes) {
-          throw invalidPack(`单文件超过大小限制（最大 ${maxFileBytes} 字节）: ${rel}`);
+          throw invalidPack(loc(`单文件超过大小限制（最大 ${maxFileBytes} 字节）: ${rel}`, `A file exceeds the size limit (max ${maxFileBytes} bytes): ${rel}`));
         }
         totalBytes += lst.size;
         if (totalBytes > maxTotalBytes) {
-          throw invalidPack(`UI 包总大小超过限制（最大 ${maxTotalBytes} 字节）`);
+          throw invalidPack(loc(`UI 包总大小超过限制（最大 ${maxTotalBytes} 字节）`, `The UI pack exceeds the total size limit (max ${maxTotalBytes} bytes)`));
         }
         entries.push({ name: rel, data: readFileSync(full) });
       }
@@ -471,7 +472,7 @@ export class UiPackService {
       walk(resolved);
     } catch (error) {
       if (error instanceof HttpError) throw error;
-      throw invalidPack(`读取源目录失败: ${(error as Error).message}`);
+      throw invalidPack(loc(`读取源目录失败: ${(error as Error).message}`, `Reading the source folder failed: ${(error as Error).message}`));
     }
 
     return this.importFromEntries(entries, { source: "directory", sourcePath: resolved });
@@ -485,7 +486,7 @@ export class UiPackService {
     const maxFileBytes = this.limits.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
 
-    if (!Array.isArray(entries)) throw invalidPack("UI 包条目列表不合法");
+    if (!Array.isArray(entries)) throw invalidPack(loc("UI 包条目列表不合法", "The UI pack entry list isn't valid"));
 
     const files: { name: string; data: Buffer }[] = [];
     const seen = new Set<string>();
@@ -493,35 +494,35 @@ export class UiPackService {
 
     for (const entry of entries) {
       if (entry === null || typeof entry !== "object" || typeof entry.name !== "string") {
-        throw invalidPack("UI 包条目名称不合法");
+        throw invalidPack(loc("UI 包条目名称不合法", "A UI pack entry name isn't valid"));
       }
       const name = entry.name;
-      assertSafeRelativePath(name, "UI 包条目");
+      assertSafeRelativePath(name, loc("UI 包条目", "UI pack entry"));
       // 目录条目跳过；工具生成的元数据文件忽略。
       if (name.endsWith("/")) continue;
       if (isIgnoredEntry(name)) continue;
-      if (!Buffer.isBuffer(entry.data)) throw invalidPack(`条目内容不是 Buffer: ${name}`);
-      if (seen.has(name)) throw invalidPack(`UI 包含重复条目: ${name}`);
+      if (!Buffer.isBuffer(entry.data)) throw invalidPack(loc(`条目内容不是 Buffer: ${name}`, `Entry content isn't a Buffer: ${name}`));
+      if (seen.has(name)) throw invalidPack(loc(`UI 包含重复条目: ${name}`, `The UI pack contains a duplicate entry: ${name}`));
       if (files.length >= maxEntries) {
-        throw invalidPack(`文件条目数超过限制（最多 ${maxEntries} 个）`);
+        throw invalidPack(loc(`文件条目数超过限制（最多 ${maxEntries} 个）`, `Too many file entries (max ${maxEntries})`));
       }
       const trimmed = name.replace(/[. ]+$/g, "");
       const ext = extname(trimmed).toLowerCase();
       if (FORBIDDEN_EXTENSIONS.has(ext)) {
-        throw invalidPack(`包含禁止的可执行/脚本文件: ${name}`, `移除 ${ext} 文件后重试`);
+        throw invalidPack(loc(`包含禁止的可执行/脚本文件: ${name}`, `Contains a forbidden executable/script file: ${name}`), loc(`移除 ${ext} 文件后重试`, `Remove ${ext} files and retry`));
       }
       if (entry.data.length > maxFileBytes) {
-        throw invalidPack(`单文件超过大小限制（最大 ${maxFileBytes} 字节）: ${name}`);
+        throw invalidPack(loc(`单文件超过大小限制（最大 ${maxFileBytes} 字节）: ${name}`, `A file exceeds the size limit (max ${maxFileBytes} bytes): ${name}`));
       }
       totalBytes += entry.data.length;
       if (totalBytes > maxTotalBytes) {
-        throw invalidPack(`UI 包总大小超过限制（最大 ${maxTotalBytes} 字节）`);
+        throw invalidPack(loc(`UI 包总大小超过限制（最大 ${maxTotalBytes} 字节）`, `The UI pack exceeds the total size limit (max ${maxTotalBytes} bytes)`));
       }
       seen.add(name);
       files.push({ name, data: entry.data });
     }
 
-    if (files.length === 0) throw invalidPack("UI 包为空（没有任何文件）");
+    if (files.length === 0) throw invalidPack(loc("UI 包为空（没有任何文件）", "The UI pack is empty (no files at all)"));
 
     // 定位清单：根目录 nexus-ui-pack.json，或唯一顶层目录 <top>/nexus-ui-pack.json。
     let rootPrefix = "";
@@ -536,17 +537,17 @@ export class UiPackService {
       });
       if (candidates.length === 0) {
         throw invalidPack(
-          `缺少清单文件 ${UI_PACK_MANIFEST_FILE}（必须在包根目录或唯一顶层目录下）`,
-          "按 docs/UI_PACK_SPEC.md §3.2 在包根放置 nexus-ui-pack.json",
+          loc(`缺少清单文件 ${UI_PACK_MANIFEST_FILE}（必须在包根目录或唯一顶层目录下）`, `Missing manifest ${UI_PACK_MANIFEST_FILE} (it must sit at the pack root or under a single top-level folder)`),
+          loc("按 docs/UI_PACK_SPEC.md §3.2 在包根放置 nexus-ui-pack.json", "Put nexus-ui-pack.json at the pack root per docs/UI_PACK_SPEC.md §3.2"),
         );
       }
       if (candidates.length > 1) {
-        throw invalidPack(`发现多个清单文件 ${UI_PACK_MANIFEST_FILE}，只允许一个包根`);
+        throw invalidPack(loc(`发现多个清单文件 ${UI_PACK_MANIFEST_FILE}，只允许一个包根`, `Found several manifests named ${UI_PACK_MANIFEST_FILE}; only one pack root is allowed`));
       }
       const candidate = candidates[0];
-      if (candidate === undefined) throw invalidPack(`缺少清单文件 ${UI_PACK_MANIFEST_FILE}`);
+      if (candidate === undefined) throw invalidPack(loc(`缺少清单文件 ${UI_PACK_MANIFEST_FILE}`, `Missing manifest ${UI_PACK_MANIFEST_FILE}`));
       const top = candidate.name.split("/")[0] ?? "";
-      if (top === "") throw invalidPack("清单路径不合法");
+      if (top === "") throw invalidPack(loc("清单路径不合法", "The manifest path isn't valid"));
       rootPrefix = `${top}/`;
       manifestEntry = candidate;
     }
@@ -559,10 +560,10 @@ export class UiPackService {
         continue;
       }
       if (!file.name.startsWith(rootPrefix)) {
-        throw invalidPack(`顶层包装目录 ${rootPrefix.slice(0, -1)} 之外存在文件: ${file.name}`);
+        throw invalidPack(loc(`顶层包装目录 ${rootPrefix.slice(0, -1)} 之外存在文件: ${file.name}`, `Files exist outside the top-level wrapper folder ${rootPrefix.slice(0, -1)}: ${file.name}`));
       }
       const rel = file.name.slice(rootPrefix.length);
-      if (rel === "") throw invalidPack(`条目名称不合法: ${file.name}`);
+      if (rel === "") throw invalidPack(loc(`条目名称不合法: ${file.name}`, `Invalid entry name: ${file.name}`));
       normalized.push({ name: rel, data: file.data });
     }
 
@@ -572,8 +573,8 @@ export class UiPackService {
       manifestRaw = JSON.parse(manifestEntry.data.toString("utf8").replace(/^\uFEFF/, ""));
     } catch (error) {
       throw invalidPack(
-        `清单不是合法 JSON: ${(error as Error).message}`,
-        "nexus-ui-pack.json 必须是严格 UTF-8 JSON",
+        loc(`清单不是合法 JSON: ${(error as Error).message}`, `The manifest isn't valid JSON: ${(error as Error).message}`),
+        loc("nexus-ui-pack.json 必须是严格 UTF-8 JSON", "nexus-ui-pack.json must be strict UTF-8 JSON"),
       );
     }
     const manifestParsed = uiPackManifestSchema.safeParse(manifestRaw);
@@ -582,30 +583,30 @@ export class UiPackService {
         (issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`,
       );
       throw invalidPack(
-        `清单不合法: ${issues.slice(0, 5).join("；")}`,
-        "按 docs/UI_PACK_SPEC.md §3.2 修正 nexus-ui-pack.json",
+        loc(`清单不合法: ${issues.slice(0, 5).join("；")}`, `Invalid manifest: ${issues.slice(0, 5).join("；")}`),
+        loc("按 docs/UI_PACK_SPEC.md §3.2 修正 nexus-ui-pack.json", "Fix nexus-ui-pack.json per docs/UI_PACK_SPEC.md §3.2"),
         { issues },
       );
     }
     const manifest = manifestParsed.data;
     if (manifest.id === BUILTIN_UI_PACK_ID) {
-      throw invalidPack(`id 不能使用保留的内置标识 ${BUILTIN_UI_PACK_ID}`, "请更换包 id");
+      throw invalidPack(loc(`id 不能使用保留的内置标识 ${BUILTIN_UI_PACK_ID}`, `The id can't use the reserved built-in identifier ${BUILTIN_UI_PACK_ID}`), loc("请更换包 id", "Change the pack id"));
     }
 
     const normalizedMap = new Map<string, { name: string; data: Buffer }>();
     for (const file of normalized) {
-      if (normalizedMap.has(file.name)) throw invalidPack(`UI 包含重复条目: ${file.name}`);
+      if (normalizedMap.has(file.name)) throw invalidPack(loc(`UI 包含重复条目: ${file.name}`, `The UI pack contains a duplicate entry: ${file.name}`));
       normalizedMap.set(file.name, file);
     }
     const entryFile = normalizedMap.get(manifest.entry);
     if (entryFile === undefined) {
-      throw invalidPack(`入口文件不存在: ${manifest.entry}`, "entry 必须指向包内实际存在的 .html 文件");
+      throw invalidPack(loc(`入口文件不存在: ${manifest.entry}`, `The entry file doesn't exist: ${manifest.entry}`), loc("entry 必须指向包内实际存在的 .html 文件", "entry must point at an .html file that exists in the pack"));
     }
     if (entryFile.data.length === 0) {
-      throw invalidPack(`入口文件为空: ${manifest.entry}`);
+      throw invalidPack(loc(`入口文件为空: ${manifest.entry}`, `The entry file is empty: ${manifest.entry}`));
     }
     if (manifest.icon !== undefined && !normalizedMap.has(manifest.icon)) {
-      throw invalidPack(`清单声明的 icon 文件不存在: ${manifest.icon}`);
+      throw invalidPack(loc(`清单声明的 icon 文件不存在: ${manifest.icon}`, `The icon file the manifest declares doesn't exist: ${manifest.icon}`));
     }
 
     const existing = this.index.packs.find((item) => item.id === manifest.id);
@@ -652,7 +653,7 @@ export class UiPackService {
       for (const file of normalized) {
         const target = resolve(staging, file.name);
         if (!target.startsWith(staging + sep)) {
-          throw invalidPack(`条目路径越界: ${file.name}`);
+          throw invalidPack(loc(`条目路径越界: ${file.name}`, `An entry path escapes the pack: ${file.name}`));
         }
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, file.data);
@@ -719,7 +720,7 @@ export class UiPackService {
 
   reload(id: string): UiPackReloadResponse {
     if (id === BUILTIN_UI_PACK_ID) {
-      throw invalidPack("内置界面不支持服务端重载", "内置包始终跟随 renderer 当前版本");
+      throw invalidPack(loc("内置界面不支持服务端重载", "The built-in interface doesn't support server reload"), loc("内置包始终跟随 renderer 当前版本", "The built-in pack always follows the renderer's current version"));
     }
     const record = this.index.packs.find((item) => item.id === id);
     if (record === undefined) throw notFoundPack(id);
@@ -731,13 +732,13 @@ export class UiPackService {
       } catch (error) {
         if (error instanceof HttpError && error.code === ERROR_CODES.UI_PACK_NOT_FOUND) {
           throw invalidPack(
-            `目录来源已不可用，无法重载: ${record.source_path}`,
-            "源目录被移动或删除后只能重新导入该包",
+            loc(`目录来源已不可用，无法重载: ${record.source_path}`, `The folder source is gone, so it can't reload: ${record.source_path}`),
+            loc("源目录被移动或删除后只能重新导入该包", "Once the source folder moves or goes away, the pack can only be re-imported"),
             { source_path: record.source_path },
           );
         }
         if (error instanceof HttpError) throw error;
-        throw invalidPack(`重载目录来源失败: ${(error as Error).message}`);
+        throw invalidPack(loc(`重载目录来源失败: ${(error as Error).message}`, `Reloading the folder source failed: ${(error as Error).message}`));
       }
     }
 
@@ -759,7 +760,7 @@ export class UiPackService {
 
   remove(id: string): UiPackDeleteResponse {
     if (id === BUILTIN_UI_PACK_ID) {
-      throw invalidPack("内置界面不可删除", "内置包 nexus-default 始终可用");
+      throw invalidPack(loc("内置界面不可删除", "The built-in interface can't be deleted"), loc("内置包 nexus-default 始终可用", "The built-in nexus-default pack is always available"));
     }
     const record = this.index.packs.find((item) => item.id === id);
     if (record === undefined) throw notFoundPack(id);

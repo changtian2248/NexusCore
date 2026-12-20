@@ -34,9 +34,14 @@ import type {
   WakePolicyMode,
 } from "@nexuscore/contracts";
 
+import { compactTokens } from "../../i18n/common.js";
+import { getLocale } from "../../i18n/locale.js";
+import { ct5LogicText } from "./logic.strings.js";
+import { commonText } from "../../i18n/common.js";
+
 // 展示映射统一从 strings.ts 再导出，组件与单测只依赖 logic.ts 即可。
 export {
-  AUTOMATION_POLICY_NOTE,
+  automationPolicyNote,
   BEHAVIOR_TENDENCY_LABELS,
   DECISION_AUTHORITY_LABELS,
   DECISION_KIND_LABELS,
@@ -132,7 +137,7 @@ function formatIssues(
   return issues
     .slice(0, 5)
     .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`)
-    .join("；");
+    .join(commonText.semi);
 }
 
 /** 用契约 schema 做最终校验，给出可读错误列表。 */
@@ -143,7 +148,7 @@ function validateWithSchema<T>(
 ): { readonly ok: true; readonly data: T } | { readonly ok: false; readonly errors: string[] } {
   const parsed = schema.safeParse(value);
   if (parsed.success) return { ok: true, data: parsed.data };
-  return { ok: false, errors: [`${label}：${formatIssues(parsed.error.issues)}`] };
+  return { ok: false, errors: [`${label}${commonText.colon}${formatIssues(parsed.error.issues)}`] };
 }
 
 function includesValue<T extends string>(list: readonly T[], value: unknown): value is T {
@@ -215,26 +220,26 @@ export function buildMissionBody(form: MissionFormInput, _now?: string): LogicRe
   const errors: string[] = [];
 
   const title = form.title.trim();
-  if (title.length === 0) errors.push("标题不能为空");
-  else if (title.length > MISSION_TITLE_MAX) errors.push(`标题不能超过 ${MISSION_TITLE_MAX} 字`);
+  if (title.length === 0) errors.push(ct5LogicText.theTitleCanTBe);
+  else if (title.length > MISSION_TITLE_MAX) errors.push(ct5LogicText.theTitleCanTExceed(MISSION_TITLE_MAX));
 
   const purpose = form.purpose.trim();
-  if (purpose.length === 0) errors.push("使命目的不能为空");
+  if (purpose.length === 0) errors.push(ct5LogicText.theMissionPurposeCanT);
 
   const objective = form.objective.trim();
-  if (objective.length === 0) errors.push("使命目标不能为空");
+  if (objective.length === 0) errors.push(ct5LogicText.theMissionObjectiveCanT);
 
   if (!includesValue(WAKE_POLICY_MODES, form.wakeMode)) {
-    errors.push("唤醒模式不合法（应为 agent_decides / interval / manual_only）");
+    errors.push(ct5LogicText.invalidWakeUpModeExpected);
   }
   if (!includesValue(DECISION_AUTHORITY_PRESETS, form.decisionAuthority)) {
-    errors.push("决策权限预设不合法");
+    errors.push(ct5LogicText.invalidDecisionAuthorityPreset);
   }
   if (!includesValue(BEHAVIOR_TENDENCIES, form.behaviorTendency)) {
-    errors.push("行为倾向不合法");
+    errors.push(ct5LogicText.invalidBehaviorTendency);
   }
   if (!includesValue(RESOURCE_STRATEGIES, form.resourceStrategy)) {
-    errors.push("资源策略不合法");
+    errors.push(ct5LogicText.invalidResourceStrategy);
   }
 
   let intervalSeconds: number | null = null;
@@ -242,7 +247,7 @@ export function buildMissionBody(form: MissionFormInput, _now?: string): LogicRe
     const raw = typeof form.intervalSeconds === "number" ? form.intervalSeconds : form.intervalSeconds.trim();
     const parsed = typeof raw === "number" ? raw : raw.length > 0 && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
     if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
-      errors.push("唤醒间隔秒数必须是正整数");
+      errors.push(ct5LogicText.theWakeUpIntervalIn);
     } else {
       intervalSeconds = clampPositiveInt(parsed);
     }
@@ -276,7 +281,7 @@ export function buildMissionBody(form: MissionFormInput, _now?: string): LogicRe
     behavior_tendency: form.behaviorTendency as BehaviorTendency,
     resource_strategy: form.resourceStrategy as ResourceStrategy,
   };
-  const checked = validateWithSchema(createMissionBodySchema, body, "使命契约不合法");
+  const checked = validateWithSchema(createMissionBodySchema, body, ct5LogicText.invalidMissionContract);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -346,34 +351,34 @@ export function describeBudget(view: BudgetViewInput): BudgetDescription {
   const sourceLabels: string[] = [];
   const bySource = view.usage_by_source;
   if (bySource === undefined) {
-    if (used > 0) sourceLabels.push("本地台账（来源未拆分）");
+    if (used > 0) sourceLabels.push(ct5LogicText.localLedgerSourcesNotBroken);
   } else {
-    if (bySource.provider > 0) sourceLabels.push("官方用量（provider）");
-    if (bySource.estimate > 0) sourceLabels.push("本地估算");
-    if (bySource.simulated > 0) sourceLabels.push("模拟数字（mock）");
-    if (bySource.unknown > 0) sourceLabels.push("未知（按预留保守结算）");
+    if (bySource.provider > 0) sourceLabels.push(ct5LogicText.providerReportedUsageProvider);
+    if (bySource.estimate > 0) sourceLabels.push(ct5LogicText.localEstimate);
+    if (bySource.simulated > 0) sourceLabels.push(ct5LogicText.simulatedNumbersMock);
+    if (bySource.unknown > 0) sourceLabels.push(ct5LogicText.unknownSettledConservativelyAtThe);
   }
-  if (sourceLabels.length === 0) sourceLabels.push("暂无已结算用量");
-  if (hard !== null) sourceLabels.push("手填预算");
-  if (granted > 0) sourceLabels.push("批准增额");
+  if (sourceLabels.length === 0) sourceLabels.push(ct5LogicText.noSettledUsageYet);
+  if (hard !== null) sourceLabels.push(ct5LogicText.handEnteredBudget);
+  if (granted > 0) sourceLabels.push(ct5LogicText.approvedTopUp);
 
   const flags: string[] = [];
-  if (unknown > 0) flags.push("含未知用量（按预留结算）");
-  if (bySource !== undefined && bySource.simulated > 0) flags.push("含模拟数字");
-  if (granted > 0) flags.push("含用户批准增额");
+  if (unknown > 0) flags.push(ct5LogicText.includesUnknownUsageSettledAt);
+  if (bySource !== undefined && bySource.simulated > 0) flags.push(ct5LogicText.includesSimulatedNumbers);
+  if (granted > 0) flags.push(ct5LogicText.includesATopUpYou);
 
   return { used, reserved, available, hard, unknown, granted, sourceLabels, flags };
 }
 
 /** 可用额度展示文本（null → 无上限（极限探索））。 */
 export function budgetAvailableLabel(description: BudgetDescription): string {
-  if (description.available === null) return "无上限（未设护栏）";
+  if (description.available === null) return ct5LogicText.noCapNoGuardrailSet;
   return formatTokenCount(description.available);
 }
 
 /** 硬上限展示文本。 */
 export function budgetHardLabel(description: BudgetDescription): string {
-  if (description.hard === null) return "无上限";
+  if (description.hard === null) return ct5LogicText.noCap;
   return formatTokenCount(description.hard);
 }
 
@@ -394,9 +399,7 @@ function trimFixed(value: number, digits: number): string {
 export function formatTokenCount(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n) || n < 0) return "—";
   if (n === 0) return "0";
-  if (n >= 100_000_000) return `${trimFixed(n / 100_000_000, 2)} 亿`;
-  if (n >= 10_000) return `${trimFixed(n / 10_000, 1)} 万`;
-  return Math.trunc(n).toLocaleString("en-US");
+  return compactTokens(n);
 }
 
 /**
@@ -406,6 +409,15 @@ export function formatTokenCount(n: number | null | undefined): string {
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
   const total = Math.round(ms);
+  if (getLocale() === "en") {
+    if (total === 0) return "0s";
+    if (total < 1000) return `${total}ms`;
+    if (total < 60_000) return `${trimFixed(total / 1000, 1)}s`;
+    if (total < 3_600_000) { const m = Math.floor(total / 60_000); const sec = Math.floor((total % 60_000) / 1000); return sec > 0 ? `${m}m ${sec}s` : `${m}m`; }
+    if (total < 86_400_000) { const h = Math.floor(total / 3_600_000); const m = Math.floor((total % 3_600_000) / 60_000); return m > 0 ? `${h}h ${m}m` : `${h}h`; }
+    const d = Math.floor(total / 86_400_000); const h = Math.floor((total % 86_400_000) / 3_600_000);
+    return h > 0 ? `${d}d ${h}h` : `${d}d`;
+  }
   if (total === 0) return "0 秒";
   if (total < 1000) return `${total} 毫秒`;
   if (total < 60_000) return `${trimFixed(total / 1000, 1)} 秒`;
@@ -496,14 +508,14 @@ export function buildEntryCreateBody(
 ): LogicResult<NxmCreateMemoryEntryBody> {
   const errors: string[] = [];
   const scope = scopeId.trim();
-  if (scope.length === 0) errors.push("作用域 ID 不能为空");
+  if (scope.length === 0) errors.push(ct5LogicText.theScopeIdCanT);
   if (!includesValue(MEMORY_ENTRY_TYPES, form.type)) {
-    errors.push("条目类型不合法（应为 user / feedback / project / reference）");
+    errors.push(ct5LogicText.invalidEntryTypeExpectedUser);
   }
   const title = form.title.trim();
-  if (title.length === 0) errors.push("标题不能为空");
-  else if (title.length > ENTRY_TITLE_MAX) errors.push(`标题不能超过 ${ENTRY_TITLE_MAX} 字`);
-  if (form.body_md.trim().length === 0) errors.push("正文（body_md）不能为空");
+  if (title.length === 0) errors.push(ct5LogicText.theTitleCanTBe);
+  else if (title.length > ENTRY_TITLE_MAX) errors.push(ct5LogicText.theTitleCanTExceed(ENTRY_TITLE_MAX));
+  if (form.body_md.trim().length === 0) errors.push(ct5LogicText.theBodyBodyMdCan);
 
   if (errors.length > 0) return { ok: false, errors };
 
@@ -521,7 +533,7 @@ export function buildEntryCreateBody(
   const changeReason = form.change_reason?.trim();
   if (changeReason !== undefined && changeReason.length > 0) body["change_reason"] = changeReason;
 
-  const checked = validateWithSchema(nxmCreateMemoryEntryBodySchema, body, "条目请求体不合法");
+  const checked = validateWithSchema(nxmCreateMemoryEntryBodySchema, body, ct5LogicText.invalidEntryRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -546,13 +558,13 @@ export function buildEntryPatchBody(
 ): LogicResult<UpdateMemoryEntryBody> {
   const errors: string[] = [];
   if (!includesValue(MEMORY_ENTRY_TYPES, form.type)) {
-    errors.push("条目类型不合法（应为 user / feedback / project / reference）");
+    errors.push(ct5LogicText.invalidEntryTypeExpectedUser);
   }
   const title = form.title.trim();
-  if (title.length === 0) errors.push("标题不能为空");
-  else if (title.length > ENTRY_TITLE_MAX) errors.push(`标题不能超过 ${ENTRY_TITLE_MAX} 字`);
+  if (title.length === 0) errors.push(ct5LogicText.theTitleCanTBe);
+  else if (title.length > ENTRY_TITLE_MAX) errors.push(ct5LogicText.theTitleCanTExceed(ENTRY_TITLE_MAX));
   const bodyMd = form.body_md;
-  if (bodyMd.trim().length === 0) errors.push("正文（body_md）不能为空");
+  if (bodyMd.trim().length === 0) errors.push(ct5LogicText.theBodyBodyMdCan);
   if (errors.length > 0) return { ok: false, errors };
 
   const summary = (form.summary ?? "").trim().slice(0, ENTRY_SUMMARY_MAX);
@@ -566,9 +578,9 @@ export function buildEntryPatchBody(
   if (!sameTagSet(tags, entry.tags)) patch["tags"] = tags;
 
   if (Object.keys(patch).length <= 1) {
-    return { ok: false, errors: ["没有任何改动，无需保存"] };
+    return { ok: false, errors: [ct5LogicText.nothingChangedSoThereS] };
   }
-  const checked = validateWithSchema(updateMemoryEntryBodySchema, patch, "更新请求体不合法");
+  const checked = validateWithSchema(updateMemoryEntryBodySchema, patch, ct5LogicText.invalidUpdateRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -586,11 +598,11 @@ export interface GrantFormInput {
 export function buildGrantBody(form: GrantFormInput): LogicResult<GrantMemoryScopeBody> {
   const errors: string[] = [];
   if (!includesValue(MEMORY_SCOPE_PRINCIPAL_KINDS, form.principal_kind)) {
-    errors.push("授权主体种类不合法（应为 owner / session / agent / team / mission）");
+    errors.push(ct5LogicText.invalidGrantPrincipalKindExpected);
   }
   const principalId = form.principal_id.trim();
-  if (principalId.length === 0) errors.push("授权主体 ID 不能为空");
-  else if (principalId.length > 120) errors.push("授权主体 ID 不能超过 120 字");
+  if (principalId.length === 0) errors.push(ct5LogicText.theGrantPrincipalIdCan);
+  else if (principalId.length > 120) errors.push(ct5LogicText.theGrantPrincipalIdCanTExceed);
   if (errors.length > 0) return { ok: false, errors };
 
   const body = {
@@ -600,7 +612,7 @@ export function buildGrantBody(form: GrantFormInput): LogicResult<GrantMemorySco
     can_write: form.can_write === true,
     can_forget: form.can_forget === true,
   };
-  const checked = validateWithSchema(grantMemoryScopeBodySchema, body, "授权请求体不合法");
+  const checked = validateWithSchema(grantMemoryScopeBodySchema, body, ct5LogicText.invalidGrantRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -672,9 +684,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 export function parseImportJson(text: string, targetScopeId: string): ImportParseResult {
   const errors: string[] = [];
   const target = targetScopeId.trim();
-  if (target.length === 0) errors.push("目标作用域 ID 不能为空");
+  if (target.length === 0) errors.push(ct5LogicText.theTargetScopeIdCan);
   if (text.trim().length === 0) {
-    errors.push("请粘贴要导入的 JSON 文本");
+    errors.push(ct5LogicText.pasteTheJsonTextTo);
     return { ok: false, body: null, errors };
   }
   if (errors.length > 0) return { ok: false, body: null, errors };
@@ -684,23 +696,23 @@ export function parseImportJson(text: string, targetScopeId: string): ImportPars
     root = JSON.parse(text) as unknown;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
-    return { ok: false, body: null, errors: [`JSON 解析失败：${message}`] };
+    return { ok: false, body: null, errors: [ct5LogicText.jsonParsingFailed(message)] };
   }
   if (!isPlainRecord(root)) {
-    return { ok: false, body: null, errors: ["导入 JSON 顶层必须是对象"] };
+    return { ok: false, body: null, errors: [ct5LogicText.theTopLevelOfThe] };
   }
   const rawEntries = root["entries"];
   if (!Array.isArray(rawEntries)) {
-    return { ok: false, body: null, errors: ["导入 JSON 缺少 entries 数组"] };
+    return { ok: false, body: null, errors: [ct5LogicText.theImportJsonIsMissing] };
   }
   if (rawEntries.length === 0) {
-    return { ok: false, body: null, errors: ["entries 为空，没有可导入的条目"] };
+    return { ok: false, body: null, errors: [ct5LogicText.entriesIsEmptyThereS] };
   }
   if (rawEntries.length > IMPORT_MAX_ENTRIES) {
     return {
       ok: false,
       body: null,
-      errors: [`单次最多导入 ${IMPORT_MAX_ENTRIES} 条（当前 ${rawEntries.length} 条）`],
+      errors: [ct5LogicText.atMostEntriesPerImport(IMPORT_MAX_ENTRIES, rawEntries.length)],
     };
   }
 
@@ -708,7 +720,7 @@ export function parseImportJson(text: string, targetScopeId: string): ImportPars
   for (let index = 0; index < rawEntries.length; index += 1) {
     const raw: unknown = rawEntries[index];
     if (!isPlainRecord(raw)) {
-      errors.push(`第 ${index + 1} 条不是对象`);
+      errors.push(ct5LogicText.entryIsnTAnObject(index + 1));
       continue;
     }
     const picked: Record<string, unknown> = { scope_id: target };
@@ -719,7 +731,7 @@ export function parseImportJson(text: string, targetScopeId: string): ImportPars
     }
     const checked = nxmCreateMemoryEntryBodySchema.safeParse(picked);
     if (!checked.success) {
-      errors.push(`第 ${index + 1} 条校验失败：${formatIssues(checked.error.issues)}`);
+      errors.push(ct5LogicText.entryFailedValidation(index + 1, formatIssues(checked.error.issues)));
       continue;
     }
     entries.push(checked.data);
@@ -729,7 +741,7 @@ export function parseImportJson(text: string, targetScopeId: string): ImportPars
   const bodyChecked = validateWithSchema(
     memoryImportBodySchema,
     { target_scope_id: target, entries },
-    "导入请求体不合法",
+    ct5LogicText.invalidImportRequestBody,
   );
   if (!bodyChecked.ok) return { ok: false, body: null, errors: bodyChecked.errors };
   return { ok: true, body: bodyChecked.data, errors: [] };
@@ -765,7 +777,7 @@ export function legacyCandidateToImportItem(
       .split(/\r?\n/)
       .map((line) => line.replace(/^[\s#>*-]+/, "").trim())
       .find((line) => line.length > 0) ?? "";
-  const fallbackTitle = firstLine.length > 0 ? firstLine : `旧记忆 ${candidate.candidate_id}`;
+  const fallbackTitle = firstLine.length > 0 ? firstLine : ct5LogicText.legacyMemory(candidate.candidate_id);
   const title = truncateWithEllipsis((overrides?.title ?? fallbackTitle).trim() || fallbackTitle, 80);
   const summarySource = excerpt.replace(/\s+/g, " ").trim();
   const summary = truncateWithEllipsis(overrides?.summary ?? summarySource, 280);
@@ -819,7 +831,7 @@ const DIGEST_MAX = 96;
  * 不展示记忆正文。
  */
 export function notificationDigest(payload: Record<string, unknown> | null | undefined): string {
-  if (payload === null || payload === undefined) return "（无摘要）";
+  if (payload === null || payload === undefined) return ct5LogicText.noSummary;
   const parts: string[] = [];
   const push = (value: unknown): void => {
     if (typeof value === "string" && value.trim().length > 0) parts.push(value.trim());
@@ -829,21 +841,21 @@ export function notificationDigest(payload: Record<string, unknown> | null | und
   }
   push(payload["message"]);
   if (typeof payload["amount_tokens"] === "number" && Number.isFinite(payload["amount_tokens"])) {
-    parts.push(`申请增额 ${formatTokenCount(payload["amount_tokens"])} token`);
+    parts.push(ct5LogicText.topUpRequestOfTokens(formatTokenCount(payload["amount_tokens"])));
   }
   if (typeof payload["decision_id"] === "string" && payload["decision_id"].trim().length > 0) {
-    parts.push(`决策 ${payload["decision_id"].trim()}`);
+    parts.push(ct5LogicText.decision(payload["decision_id"].trim()));
   }
   if (typeof payload["findings_count"] === "number" && Number.isFinite(payload["findings_count"])) {
-    parts.push(`${Math.trunc(payload["findings_count"])} 条审查发现`);
+    parts.push(ct5LogicText.reviewFindings(Math.trunc(payload["findings_count"])));
   }
   if (typeof payload["review_run_id"] === "string" && payload["review_run_id"].trim().length > 0) {
-    parts.push(`审查 ${payload["review_run_id"].trim()}`);
+    parts.push(ct5LogicText.review(payload["review_run_id"].trim()));
   }
   push(payload["reason"]);
   if (parts.length === 0) {
     const compact = summarizeJson(payload, DIGEST_MAX);
-    return compact.length > 0 && compact !== "{}" ? compact : "（无摘要）";
+    return compact.length > 0 && compact !== "{}" ? compact : ct5LogicText.noSummary;
   }
   return truncateWithEllipsis(parts.join(" · "), DIGEST_MAX);
 }

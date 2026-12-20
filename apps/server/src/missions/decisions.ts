@@ -18,6 +18,7 @@ import { HttpError } from "../errors.js";
 import { actorLabel, type Actor } from "../identity.js";
 import type { MissionService } from "./service.js";
 import { evaluatePolicy, latestPolicyConfig } from "./policy.js";
+import { loc } from "@nexuscore/contracts";
 
 /** DecisionService 构造参数。 */
 export interface DecisionWiringOptions {
@@ -121,8 +122,8 @@ export class DecisionService {
     if (mission.status === "archived" || mission.status === "completed") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${mission.status} 不允许创建决策`,
-        "使命归档或完成后不再接受新的决策请求",
+        loc(`使命当前状态 ${mission.status} 不允许创建决策`, `The mission's current status ${mission.status} doesn't allow creating decisions`),
+        loc("使命归档或完成后不再接受新的决策请求", "Once a mission is archived or completed, it no longer accepts new decision requests"),
       );
     }
 
@@ -171,8 +172,8 @@ export class DecisionService {
     if (row.mission_id !== missionId) {
       throw new HttpError(
         ERROR_CODES.DECISION_NOT_FOUND,
-        `决策不存在: ${decisionId}`,
-        "确认 mission_id 与 decisionId 属于同一使命",
+        loc(`决策不存在: ${decisionId}`, `Decision doesn't exist: ${decisionId}`),
+        loc("确认 mission_id 与 decisionId 属于同一使命", "Confirm that mission_id and decisionId belong to the same mission"),
       );
     }
     return decisionView(row);
@@ -189,8 +190,8 @@ export class DecisionService {
     if (actor.kind !== "owner") {
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
-        "只有用户本人能回应决策",
-        "会话/Agent 身份不能批准、拒绝或推迟决策，包括自己的预算增额申请",
+        loc("只有用户本人能回应决策", "Only you can answer a decision"),
+        loc("会话/Agent 身份不能批准、拒绝或推迟决策，包括自己的预算增额申请", "Session and agent identities can't approve, reject, or defer decisions, including their own budget top-up requests"),
         { actor: actorLabel(actor) },
       );
     }
@@ -198,15 +199,15 @@ export class DecisionService {
     if (row.mission_id !== missionId) {
       throw new HttpError(
         ERROR_CODES.DECISION_NOT_FOUND,
-        `决策不存在: ${decisionId}`,
-        "确认 mission_id 与 decisionId 属于同一使命",
+        loc(`决策不存在: ${decisionId}`, `Decision doesn't exist: ${decisionId}`),
+        loc("确认 mission_id 与 decisionId 属于同一使命", "Confirm that mission_id and decisionId belong to the same mission"),
       );
     }
     if (row.status !== "pending") {
       throw new HttpError(
         ERROR_CODES.DECISION_INVALID_STATE,
-        `决策当前状态 ${row.status} 不允许回复`,
-        "只有 pending 状态的决策可以回复",
+        loc(`决策当前状态 ${row.status} 不允许回复`, `The decision's current status ${row.status} doesn't allow a reply`),
+        loc("只有 pending 状态的决策可以回复", "Only a decision in pending status can get a reply"),
       );
     }
 
@@ -216,16 +217,16 @@ export class DecisionService {
       this.store.updateDecision(row.id, { status: "expired", updated_at: ts });
       throw new HttpError(
         ERROR_CODES.DECISION_EXPIRED,
-        "决策已过期",
-        "重新提交新的决策请求",
+        loc("决策已过期", "The decision has expired"),
+        loc("重新提交新的决策请求", "Submit a new decision request"),
       );
     }
 
     if (body.base_version !== undefined && body.base_version !== row.version) {
       throw new HttpError(
         ERROR_CODES.DECISION_INVALID_STATE,
-        `决策版本已变化：base_version=${body.base_version}，当前版本=${row.version}`,
-        "先 GET 决策取最新 version 再提交",
+        loc(`决策版本已变化：base_version=${body.base_version}，当前版本=${row.version}`, `Decision version changed: base_version=${body.base_version}, current version=${row.version}`),
+        loc("先 GET 决策取最新 version 再提交", "GET the decision for its latest version first, then submit"),
       );
     }
 
@@ -271,8 +272,8 @@ export class DecisionService {
     if (row === undefined) {
       throw new HttpError(
         ERROR_CODES.DECISION_NOT_FOUND,
-        `决策不存在: ${decisionId}`,
-        "确认 decisionId 是否正确",
+        loc(`决策不存在: ${decisionId}`, `Decision doesn't exist: ${decisionId}`),
+        loc("确认 decisionId 是否正确", "Confirm the decisionId is right"),
       );
     }
     return row;

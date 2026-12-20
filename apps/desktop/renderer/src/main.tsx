@@ -8,8 +8,10 @@ import "./styles/panels.css";
 import "./styles/team.css";
 import { App } from "./App.js";
 import { restoreAppearance } from "./features/m5/Appearance.js";
+import { restoreLocale } from "./i18n/index.js";
 
 restoreAppearance();
+restoreLocale();
 
 const container = document.getElementById("root");
 if (container === null) {

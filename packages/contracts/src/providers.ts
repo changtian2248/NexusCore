@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loc, resolveLocalized, type LocalizedText, type SupportedLocale } from "./i18n.js";
 import {
   configFieldSchema,
   evidenceGradeSchema,
@@ -50,7 +51,7 @@ export interface HarnessProviderSupport {
   /** 这个 Harness 的实例允许挂的协议（official_subscription 由种子供应商代表，不在这里重复）。 */
   protocols: ProviderProtocol[];
   /** 自定义 Base URL 能不能真生效。不能的时候带 Base URL 的实例会在运行前被拒。 */
-  custom_base_url: { state: "supported" | "unsupported" | "unknown"; note: string };
+  custom_base_url: { state: "supported" | "unsupported" | "unknown"; note: LocalizedText };
   credential_channel: "env" | "restricted_file_per_run" | "official_login" | "none";
   managed_config: {
     format: "json" | "yaml" | "none";
@@ -58,13 +59,13 @@ export interface HarnessProviderSupport {
     relative_path: string | null;
     preserves_comments: boolean;
     preserves_unknown_fields: boolean;
-    note: string;
+    note: LocalizedText;
   };
   /** 实例 home 能不能真隔离。Hermes 的依赖绑在安装 home 里（A2 实测），假装隔离是说谎。 */
   isolation: "env_home" | "install_per_home" | "data_dir" | "unsupported" | "unknown";
   evidence: "probed" | "official_docs" | "pending_real_call";
   /** 非空 = 自定义供应商注入现在明确拒绝，原因写在这，UI 直接显示。 */
-  blocked_reason: string | null;
+  blocked_reason: LocalizedText | null;
 }
 
 export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSupport>> = {
@@ -74,7 +75,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["anthropic_compat"],
     custom_base_url: {
       state: "supported",
-      note: "A2 黑盒探针：ANTHROPIC_BASE_URL 指本机 mock 拿到了结构化 401，链路形状成立。OpenAI 兼容的原生形态没黑盒验过，先不放行。",
+      note: loc("A2 黑盒探针：ANTHROPIC_BASE_URL 指本机 mock 拿到了结构化 401，链路形状成立。OpenAI 兼容的原生形态没黑盒验过，先不放行。", "A2 black-box probe: pointing ANTHROPIC_BASE_URL at a local mock returned a structured 401, so the chain's shape holds. The native OpenAI-compatible form hasn't been black-box verified, so it isn't allowed yet."),
     },
     credential_channel: "env",
     managed_config: {
@@ -82,7 +83,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: "settings.json",
       preserves_comments: false,
       preserves_unknown_fields: true,
-      note: "JSON 没有注释；带注释的 JSONC 会在解析时被明确拒绝，不会悄悄把注释洗掉。未知字段按深合并原样保留。",
+      note: loc("JSON 没有注释；带注释的 JSONC 会在解析时被明确拒绝，不会悄悄把注释洗掉。未知字段按深合并原样保留。", "JSON has no comments; JSONC with comments gets refused plainly at parse time rather than having its comments quietly washed away. Unknown fields survive a deep merge untouched."),
     },
     isolation: "env_home",
     evidence: "probed",
@@ -94,7 +95,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["anthropic_compat"],
     custom_base_url: {
       state: "supported",
-      note: "官方支持的 API Key / 网关路径（ANTHROPIC_BASE_URL），A2 探针用本机 mock 验过形状。这不是给订阅造第三方供应商：订阅仍然只走官方登录，API Key 是另一条官方路径。",
+      note: loc("官方支持的 API Key / 网关路径（ANTHROPIC_BASE_URL），A2 探针用本机 mock 验过形状。这不是给订阅造第三方供应商：订阅仍然只走官方登录，API Key 是另一条官方路径。", "The officially supported API key / gateway path (ANTHROPIC_BASE_URL), shape-verified by the A2 probe against a local mock. This doesn't invent a third-party provider for the subscription: the subscription still signs in officially, and the API key is a separate official path."),
     },
     credential_channel: "env",
     managed_config: {
@@ -102,7 +103,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: "settings.json",
       preserves_comments: false,
       preserves_unknown_fields: true,
-      note: "CLAUDE_CONFIG_DIR 下的 settings.json。JSON 无注释，JSONC 明确拒绝；未知字段保留。settings 是否被当前版本完整采纳待真实调用确认，供应商本身走 env，不依赖它。",
+      note: loc("CLAUDE_CONFIG_DIR 下的 settings.json。JSON 无注释，JSONC 明确拒绝；未知字段保留。settings 是否被当前版本完整采纳待真实调用确认，供应商本身走 env，不依赖它。", "settings.json under CLAUDE_CONFIG_DIR. JSON has no comments and JSONC is refused plainly; unknown fields stay. Whether the current version fully adopts these settings needs a real call to confirm, and the provider itself travels by env, so it doesn't depend on them."),
     },
     isolation: "env_home",
     evidence: "probed",
@@ -114,7 +115,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["openai_compat", "anthropic_compat"],
     custom_base_url: {
       state: "supported",
-      note: "config.yaml 的 provider.<slug>.options.baseURL（S1 键名实测）。自定义供应商在真实 mcode 上跑通待真实调用确认。",
+      note: loc("config.yaml 的 provider.<slug>.options.baseURL（S1 键名实测）。自定义供应商在真实 mcode 上跑通待真实调用确认。", "provider.<slug>.options.baseURL in config.yaml (key names measured in S1). A custom provider running end to end on real mcode still needs a real call to confirm."),
     },
     credential_channel: "restricted_file_per_run",
     managed_config: {
@@ -122,7 +123,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: "config.yaml",
       preserves_comments: true,
       preserves_unknown_fields: true,
-      note: "行级拼接：只替换 NexusCore 管的那几个块（provider.<slug>、defaultModel），文件其余部分逐字保留，所以注释和未知字段都在。流式映射（provider: {x: ...}）和锚点这种形态会明确拒绝，不猜。",
+      note: loc("行级拼接：只替换 NexusCore 管的那几个块（provider.<slug>、defaultModel），文件其余部分逐字保留，所以注释和未知字段都在。流式映射（provider: {x: ...}）和锚点这种形态会明确拒绝，不猜。", "Line-level splicing: only the blocks NexusCore manages get replaced (provider.<slug>, defaultModel), and the rest of the file stays character for character, comments and unknown fields included. Flow mappings (provider: {x: ...}) and anchors get refused plainly rather than guessed at."),
     },
     isolation: "data_dir",
     evidence: "official_docs",
@@ -134,7 +135,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["openai_compat"],
     custom_base_url: {
       state: "unknown",
-      note: "A2 实测 OPENAI_BASE_URL 不被 app-server 吃；自定义端点要走 config.toml 里的 model_providers，写法待真实调用验证。带 Base URL 的实例现在会被拒，不会悄悄跑到官方端点。",
+      note: loc("A2 实测 OPENAI_BASE_URL 不被 app-server 吃；自定义端点要走 config.toml 里的 model_providers，写法待真实调用验证。带 Base URL 的实例现在会被拒，不会悄悄跑到官方端点。", "A2 measured that the app-server doesn't take OPENAI_BASE_URL; custom endpoints have to go through model_providers in config.toml, and that syntax needs a real call to verify. Instances with a Base URL get refused for now rather than quietly running against the official endpoint."),
     },
     credential_channel: "env",
     managed_config: {
@@ -142,7 +143,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: null,
       preserves_comments: false,
       preserves_unknown_fields: false,
-      note: "config.toml 的受管写入还没做（TOML 保注释要真解析器，见 A4 报告）。官方端点的 API Key 走 CODEX_API_KEY env，不需要配置文件。",
+      note: loc("config.toml 的受管写入还没做（TOML 保注释要真解析器，见 A4 报告）。官方端点的 API Key 走 CODEX_API_KEY env，不需要配置文件。", "Managed writes to config.toml aren't built yet (keeping TOML comments needs a real parser; see the A4 report). The official endpoint's API key travels as CODEX_API_KEY in env, so no configuration file is needed."),
     },
     isolation: "env_home",
     evidence: "probed",
@@ -154,7 +155,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["openai_compat"],
     custom_base_url: {
       state: "unknown",
-      note: "模型/供应商走 cordis patch，写法待真实调用验证（A2）。现在只有 DEEPSEEK_API_KEY env 这条，带自定义 Base URL 会被明确拒绝。",
+      note: loc("模型/供应商走 cordis patch，写法待真实调用验证（A2）。现在只有 DEEPSEEK_API_KEY env 这条，带自定义 Base URL 会被明确拒绝。", "Models and providers go through a cordis patch, and the syntax needs a real call to verify (A2). DEEPSEEK_API_KEY in env is the only path right now; a custom Base URL gets refused plainly."),
     },
     credential_channel: "env",
     managed_config: {
@@ -162,7 +163,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: null,
       preserves_comments: false,
       preserves_unknown_fields: false,
-      note: "patch 写法没验过之前不生成配置文件，免得生成一份看起来对、实际被忽略的配置。",
+      note: loc("patch 写法没验过之前不生成配置文件，免得生成一份看起来对、实际被忽略的配置。", "No configuration file gets generated until the patch syntax is verified — a file that looks right and gets ignored would be worse."),
     },
     isolation: "env_home",
     evidence: "official_docs",
@@ -174,7 +175,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["openai_compat", "anthropic_compat"],
     custom_base_url: {
       state: "unknown",
-      note: "A2 验通的是 --provider custom --base-url --api-key，但密钥进 argv 是 C5 明令禁止的（同机任何进程列进程表就读得到）。config.yaml / .env 的等价形态还没验，验完之前自定义供应商明确拒绝。",
+      note: loc("A2 验通的是 --provider custom --base-url --api-key，但密钥进 argv 是 C5 明令禁止的（同机任何进程列进程表就读得到）。config.yaml / .env 的等价形态还没验，验完之前自定义供应商明确拒绝。", "What A2 verified was --provider custom --base-url --api-key, but C5 flatly forbids keys in argv (any process on the machine can read them from the process table). The config.yaml / .env equivalent isn't verified yet, and custom providers stay refused until it is."),
     },
     credential_channel: "env",
     managed_config: {
@@ -182,12 +183,12 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: null,
       preserves_comments: false,
       preserves_unknown_fields: false,
-      note: "原生形态待验，见 custom_base_url。",
+      note: loc("原生形态待验，见 custom_base_url。", "The native form still needs verifying; see custom_base_url."),
     },
     isolation: "install_per_home",
     evidence: "probed",
     blocked_reason:
-      "Hermes 已验通的自定义供应商路径要把密钥放进命令行参数，NexusCore 不这么干。等 config.yaml/.env 形态验完再放行；现在请用 Hermes 自己已配置好的供应商。",
+      loc("Hermes 已验通的自定义供应商路径要把密钥放进命令行参数，NexusCore 不这么干。等 config.yaml/.env 形态验完再放行；现在请用 Hermes 自己已配置好的供应商。", "The custom-provider path verified for Hermes puts the key in command-line arguments, and NexusCore won't do that. It opens once the config.yaml/.env form is verified; for now, use a provider Hermes already configured."),
   },
   antigravity: {
     harness: "antigravity",
@@ -195,7 +196,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: [],
     custom_base_url: {
       state: "unsupported",
-      note: "A2 实测 GEMINI_API_KEY / GOOGLE_API_KEY 它都不吃，只认 Google 账号 OAuth。没有 API Key 路径，也不给它造。",
+      note: loc("A2 实测 GEMINI_API_KEY / GOOGLE_API_KEY 它都不吃，只认 Google 账号 OAuth。没有 API Key 路径，也不给它造。", "A2 measured that it takes neither GEMINI_API_KEY nor GOOGLE_API_KEY — Google account OAuth only. There's no API key path, and none gets invented for it."),
     },
     credential_channel: "official_login",
     managed_config: {
@@ -203,7 +204,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: null,
       preserves_comments: false,
       preserves_unknown_fields: false,
-      note: "配置面是官方登录和模型目录，不是 Base URL。",
+      note: loc("配置面是官方登录和模型目录，不是 Base URL。", "The configuration surface is the official sign-in and the model catalog, not a Base URL."),
     },
     isolation: "unknown",
     evidence: "probed",
@@ -240,7 +241,7 @@ export interface SecretFieldDeclaration {
   secret: true;
   kind: "api_key" | "oauth_refresh" | "oauth_access" | "passphrase" | "derived_key" | "cookie";
   backup: "exclude_always" | "password_gated";
-  note: string;
+  note: LocalizedText;
 }
 
 export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
@@ -250,7 +251,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "api_key",
     backup: "password_gated",
-    note: "只出现在创建/替换的请求体里。供应商表里只有 credential_ref，响应形状里没有这个字段。",
+    note: loc("只出现在创建/替换的请求体里。供应商表里只有 credential_ref，响应形状里没有这个字段。", "It appears only in create/replace request bodies. The provider table holds a credential_ref, and the response shape has no such field."),
   },
   {
     scope: "credential",
@@ -258,7 +259,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "api_key",
     backup: "password_gated",
-    note: "凭据库里的明文。SQLite 只存引用、后端名、末四位和版本。",
+    note: loc("凭据库里的明文。SQLite 只存引用、后端名、末四位和版本。", "The plaintext inside the credential vault. SQLite stores only the reference, backend name, last four, and version."),
   },
   {
     scope: "credential",
@@ -266,7 +267,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "api_key",
     backup: "password_gated",
-    note: "末四位也是秘密的一部分，只是为了让用户认出是哪把钥匙才显示。无密码备份不该带它。",
+    note: loc("末四位也是秘密的一部分，只是为了让用户认出是哪把钥匙才显示。无密码备份不该带它。", "The last four are part of the secret too, shown only so you can recognize which key it is. A backup without a password shouldn't carry them."),
   },
   {
     scope: "vault",
@@ -274,7 +275,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "passphrase",
     backup: "exclude_always",
-    note: "本地加密库的口令，只在内存里，任何地方都不落盘。",
+    note: loc("本地加密库的口令，只在内存里，任何地方都不落盘。", "The local encrypted vault's passphrase, in memory only and never written anywhere."),
   },
   {
     scope: "vault",
@@ -282,7 +283,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "derived_key",
     backup: "exclude_always",
-    note: "scrypt 派生出的主密钥，锁定即清零。",
+    note: loc("scrypt 派生出的主密钥，锁定即清零。", "The scrypt-derived master key, zeroed on lock."),
   },
   {
     scope: "managed_config",
@@ -290,7 +291,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "api_key",
     backup: "password_gated",
-    note: "mcode 原生形态要求 Key 在 config.yaml 里。受管文件平时没有它，只在轮次运行期间以 0600 物化、轮次结束 scrub；配置历史里永远是遮盖版。",
+    note: loc("mcode 原生形态要求 Key 在 config.yaml 里。受管文件平时没有它，只在轮次运行期间以 0600 物化、轮次结束 scrub；配置历史里永远是遮盖版。", "mcode's native form wants the key in config.yaml. The managed file doesn't carry it normally; it materializes at 0600 only while a turn runs and gets scrubbed when the turn ends, and configuration history always holds the masked version."),
   },
   {
     scope: "managed_config",
@@ -298,7 +299,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "api_key",
     backup: "password_gated",
-    note: "NexusCore 自己从不往 settings.json 写密钥（走子进程 env），但用户可能手写进去，扫描时按秘密处理。",
+    note: loc("NexusCore 自己从不往 settings.json 写密钥（走子进程 env），但用户可能手写进去，扫描时按秘密处理。", "NexusCore never writes keys into settings.json itself (they travel in the child process env), but you might have written one in by hand, so scans treat it as a secret."),
   },
   {
     scope: "managed_config",
@@ -306,7 +307,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "api_key",
     backup: "password_gated",
-    note: "同上。",
+    note: loc("同上。", "Same as above."),
   },
   {
     scope: "native_config",
@@ -314,7 +315,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "oauth_refresh",
     backup: "exclude_always",
-    note: "Codex / mcode 的官方认证文件，含刷新令牌。导入时只搬文件不读内容，备份一律不带，换机重新登录。",
+    note: loc("Codex / mcode 的官方认证文件，含刷新令牌。导入时只搬文件不读内容，备份一律不带，换机重新登录。", "Codex / mcode official authentication files, refresh tokens included. Importing moves the file without reading it, backups never carry it, and a new machine means signing in again."),
   },
   {
     scope: "native_config",
@@ -322,7 +323,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "oauth_refresh",
     backup: "exclude_always",
-    note: "Claude Code 的官方凭据文件。",
+    note: loc("Claude Code 的官方凭据文件。", "Claude Code's official credential file."),
   },
   {
     scope: "native_config",
@@ -330,7 +331,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "oauth_refresh",
     backup: "exclude_always",
-    note: "cc-haha 的 Grok OAuth 文件。NexusCore 只引用路径，从不读值。",
+    note: loc("cc-haha 的 Grok OAuth 文件。NexusCore 只引用路径，从不读值。", "cc-haha's Grok OAuth file. NexusCore references the path and never reads the value."),
   },
   {
     scope: "auth_import",
@@ -338,7 +339,7 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     secret: true,
     kind: "oauth_refresh",
     backup: "exclude_always",
-    note: "导入预览只列文件名、大小和种类，内容不进 API、不进日志。",
+    note: loc("导入预览只列文件名、大小和种类，内容不进 API、不进日志。", "The import preview lists names, sizes, and kinds only; contents enter neither the API nor the logs."),
   },
 ];
 
@@ -362,17 +363,54 @@ export function isDeclaredSecretField(scope: SecretFieldDeclaration["scope"], pa
  * 驱动通用表单，保存预览靠 `applies` 说清生效时机，秘密字段靠 `secret`
  * 遮盖。三处共用一份，免得表单、预览、备份各写一套字段表再慢慢对不上。
  */
-export const PROVIDER_CONFIG_FIELDS: readonly ConfigField[] = [
-  { key: "name", label: "名字", type: "string", secret: false, required: true, default: null, applies: "next_run", description: null },
-  { key: "protocol", label: "协议", type: "enum", enum_values: [...PROVIDER_PROTOCOLS], secret: false, required: true, default: null, applies: "new_session", description: "改协议等于换一家服务，已有原生会话的对话不该接着聊。" },
-  { key: "base_url", label: "Base URL", type: "url", secret: false, required: false, default: null, applies: "next_run", description: "下一轮生效。已有原生会话仍能续，但上游换了，上下文缓存之类的东西别指望还在。" },
-  { key: "auth_type", label: "认证类型", type: "enum", enum_values: [...PROVIDER_AUTH_TYPES], secret: false, required: true, default: "api_key", applies: "next_run", description: null },
-  { key: "api_key", label: "API Key", type: "secret_ref", secret: true, required: false, default: null, applies: "next_run", description: "只写不读。界面上只能看到已设置和末四位。" },
-  { key: "default_model", label: "默认模型", type: "string", secret: false, required: false, default: null, applies: "next_run", description: null },
-  { key: "request_overrides.timeout_ms", label: "请求超时", type: "number", secret: false, required: false, default: null, applies: "next_run", description: null },
-  { key: "request_overrides.retries", label: "重试次数", type: "number", secret: false, required: false, default: null, applies: "next_run", description: null },
-  { key: "request_overrides.proxy", label: "代理", type: "url", secret: false, required: false, default: null, applies: "next_run", description: "只给这个供应商的子进程，不再七家全看见服务端的代理。" },
+/** 声明形态：label/description 是双版文案，线上形状（ConfigField）由 `providerConfigFields` 解析。 */
+export type LocalizedConfigField = Omit<ConfigField, "label" | "description"> & {
+  label: LocalizedText;
+  description: LocalizedText | null;
+};
+
+export const PROVIDER_CONFIG_FIELDS: readonly LocalizedConfigField[] = [
+  { key: "name", label: loc("名字", "Name"), type: "string", secret: false, required: true, default: null, applies: "next_run", description: null },
+  { key: "protocol", label: loc("协议", "Protocol"), type: "enum", enum_values: [...PROVIDER_PROTOCOLS], secret: false, required: true, default: null, applies: "new_session", description: loc("改协议等于换一家服务，已有原生会话的对话不该接着聊。", "Changing the protocol means changing services; conversations with an existing native session shouldn't continue.") },
+  { key: "base_url", label: loc("Base URL", "Base URL"), type: "url", secret: false, required: false, default: null, applies: "next_run", description: loc("下一轮生效。已有原生会话仍能续，但上游换了，上下文缓存之类的东西别指望还在。", "Takes effect next turn. Existing native sessions can still resume, but the upstream changed, so don't count on context caches surviving.") },
+  { key: "auth_type", label: loc("认证类型", "Authentication type"), type: "enum", enum_values: [...PROVIDER_AUTH_TYPES], secret: false, required: true, default: "api_key", applies: "next_run", description: null },
+  { key: "api_key", label: loc("API Key", "API Key"), type: "secret_ref", secret: true, required: false, default: null, applies: "next_run", description: loc("只写不读。界面上只能看到已设置和末四位。", "Write-only. The interface shows only that it's set, plus the last four.") },
+  { key: "default_model", label: loc("默认模型", "Default model"), type: "string", secret: false, required: false, default: null, applies: "next_run", description: null },
+  { key: "request_overrides.timeout_ms", label: loc("请求超时", "Request timeout"), type: "number", secret: false, required: false, default: null, applies: "next_run", description: null },
+  { key: "request_overrides.retries", label: loc("重试次数", "Retry count"), type: "number", secret: false, required: false, default: null, applies: "next_run", description: null },
+  { key: "request_overrides.proxy", label: loc("代理", "Proxy"), type: "url", secret: false, required: false, default: null, applies: "next_run", description: loc("只给这个供应商的子进程，不再七家全看见服务端的代理。", "Only this provider's child processes get it; the seven executors no longer all see the server's proxy.") },
 ];
+
+
+/* -------------------------------------------------- 线上形状（文案已解析） */
+
+/** 声明出门前的形状：文案按请求语言定下来，界面和 CLI 拿到的永远是字符串。 */
+export type HarnessProviderSupportView = Omit<HarnessProviderSupport, "custom_base_url" | "managed_config" | "blocked_reason"> & {
+  custom_base_url: { state: HarnessProviderSupport["custom_base_url"]["state"]; note: string };
+  managed_config: Omit<HarnessProviderSupport["managed_config"], "note"> & { note: string };
+  blocked_reason: string | null;
+};
+
+export function providerSupportView(support: HarnessProviderSupport, locale: SupportedLocale): HarnessProviderSupportView {
+  return {
+    ...support,
+    custom_base_url: { ...support.custom_base_url, note: resolveLocalized(support.custom_base_url.note, locale) },
+    managed_config: { ...support.managed_config, note: resolveLocalized(support.managed_config.note, locale) },
+    blocked_reason: resolveLocalized(support.blocked_reason, locale),
+  };
+}
+
+export function providerConfigFields(locale: SupportedLocale): ConfigField[] {
+  return PROVIDER_CONFIG_FIELDS.map((field) => ({
+    ...field,
+    label: resolveLocalized(field.label, locale),
+    description: resolveLocalized(field.description, locale),
+  }));
+}
+
+export function secretFieldDeclarations(locale: SupportedLocale): (Omit<SecretFieldDeclaration, "note"> & { note: string })[] {
+  return SECRET_FIELD_DECLARATIONS.map((decl) => ({ ...decl, note: resolveLocalized(decl.note, locale) }));
+}
 
 /* ------------------------------------------------------------------ 凭据 */
 

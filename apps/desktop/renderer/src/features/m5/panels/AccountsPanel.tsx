@@ -11,6 +11,9 @@ import { a5Api } from "../a5Api.js";
 import { m5ErrorMessage } from "../api.js";
 import type { M5ToastFn } from "../strings.js";
 import { EmptyHint, ErrorLine, Notice, type UiNotice } from "../ui.js";
+import { accountsText } from "./AccountsPanel.strings.js";
+import { commonText } from "../../../i18n/common.js";
+import { lazy } from "../../../i18n/locale.js";
 
 /**
  * 订阅账号、额度池和全局默认（A5）。
@@ -18,12 +21,12 @@ import { EmptyHint, ErrorLine, Notice, type UiNotice } from "../ui.js";
  * 数字哪来的必须标——官方读到的、手填的、不知道的，界面上是三种话。
  */
 
-const WINDOW_LABELS: Record<string, string> = {
-  five_hours: "五小时", day: "日", week: "周", month: "月", custom: "自定义",
-};
-const SOURCE_LABELS: Record<string, string> = {
-  official: "官方接口", user_entered: "手填", unknown: "不知道",
-};
+const WINDOW_LABELS: Record<string, string> = lazy(() => ({
+  five_hours: accountsText.fiveHours, day: accountsText.day, week: accountsText.week, month: accountsText.month, custom: accountsText.custom,
+}));
+const SOURCE_LABELS: Record<string, string> = lazy(() => ({
+  official: accountsText.officialApi, user_entered: accountsText.handEntered, unknown: accountsText.unknown,
+}));
 
 export function AccountsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: number; readonly onToast?: M5ToastFn | undefined }) {
   const [accounts, setAccounts] = useState<SubscriptionAccountView[]>([]);
@@ -54,39 +57,39 @@ export function AccountsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: nu
   };
 
   return (
-    <section className="m5-panel" aria-label="订阅账号与额度池">
+    <section className="m5-panel" aria-label={accountsText.subscriptionAccountsQuotaPools}>
       <div className="m5-panel-head"><div>
-        <h3 className="m5-panel-title">订阅账号与额度池</h3>
-        <p className="m5-hint">多个实例用同一份订阅时，挂同一个账号和池，预算闸才会统一算。官方额度接口一家都还没接（真登录没跑），所以现在窗口全是手填，界面会一直标手填。</p>
+        <h3 className="m5-panel-title">{accountsText.subscriptionAccountsQuotaPools}</h3>
+        <p className="m5-hint">{accountsText.whenSeveralInstancesShareOne}</p>
       </div></div>
       <Notice notice={notice} onDismiss={() => setNotice(null)} />
       <ErrorLine message={error} />
 
       <article className="m5-card">
-        <h4 className="m5-card-title">额度池</h4>
-        {pools.length === 0 && <EmptyHint text="还没有池。建一个，把共用额度的账号和实例挂进去。" />}
+        <h4 className="m5-card-title">{accountsText.quotaPools}</h4>
+        {pools.length === 0 && <EmptyHint text={accountsText.noPoolsYetCreateOne} />}
         <ul className="m5-list">
           {pools.map((pool) => (
             <li key={pool.id} className="m5-item">
               <div className="m5-item-head"><strong>{pool.name}</strong>
-                <span className="m5-muted">{pool.account_ids.length} 个账号 · {pool.instance_ids.length} 个实例直接挂着</span>
+                <span className="m5-muted">{pool.account_ids.length}{accountsText.accounts}{pool.instance_ids.length}{accountsText.instancesAttachedDirectly}</span>
                 <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-                  onClick={() => void act(() => a5Api.deleteQuotaPool(pool.id), "池删了。账号和实例还在，只是没池了。")}>删除</button>
+                  onClick={() => void act(() => a5Api.deleteQuotaPool(pool.id), accountsText.poolDeletedTheAccountsAnd)}>{accountsText.delete}</button>
               </div>
               {pool.note !== null && <p className="m5-hint">{pool.note}</p>}
             </li>
           ))}
         </ul>
         <div className="a5-inline a5-wrap">
-          <input className="m5-input a5-grow" value={poolName} placeholder="池名字，比如 ChatGPT Plus 共用" onChange={(e) => setPoolName(e.target.value)} />
+          <input className="m5-input a5-grow" value={poolName} placeholder={accountsText.poolNameLikeChatGPTPlus} onChange={(e) => setPoolName(e.target.value)} />
           <button type="button" className="btn btn-secondary btn-sm" disabled={busy || poolName.trim() === ""}
-            onClick={() => void act(async () => { await a5Api.createQuotaPool(poolName.trim()); setPoolName(""); }, "池建好了。")}>建池</button>
+            onClick={() => void act(async () => { await a5Api.createQuotaPool(poolName.trim()); setPoolName(""); }, accountsText.poolCreated)}>{accountsText.createPool}</button>
         </div>
       </article>
 
       <article className="m5-card">
-        <h4 className="m5-card-title">订阅账号</h4>
-        {accounts.length === 0 && <EmptyHint text="还没有账号记录。它只是记账对象，不存你的密码，登录态在官方工具自己的目录里。" />}
+        <h4 className="m5-card-title">{accountsText.subscriptionAccounts}</h4>
+        {accounts.length === 0 && <EmptyHint text={accountsText.noAccountRecordsYetA} />}
         <div className="a5-stack">
           {accounts.map((account) => {
             const w = windowDraft[account.id] ?? { kind: "five_hours", unit: "percent", limit: "", used: "", resets: "" };
@@ -96,48 +99,48 @@ export function AccountsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: nu
                 <div className="m5-card-head">
                   <strong>{account.name}</strong>
                   <span className="m5-muted">{account.harness}{account.plan ? ` · ${account.plan}` : ""}{account.account_hint ? ` · ${account.account_hint}` : ""}</span>
-                  <span className="m5-badge m5-badge-muted">{account.instance_ids.length} 个实例</span>
+                  <span className="m5-badge m5-badge-muted">{account.instance_ids.length}{accountsText.instances}</span>
                   <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-                    onClick={() => void act(() => a5Api.deleteAccount(account.id), "账号记录删了，官方登录态没动。")}>删除</button>
+                    onClick={() => void act(() => a5Api.deleteAccount(account.id), accountsText.accountRecordDeletedTheOfficial)}>{accountsText.delete}</button>
                 </div>
-                <label className="m5-field"><span className="m5-field-label">额度池</span>
+                <label className="m5-field"><span className="m5-field-label">{accountsText.quotaPools}</span>
                   <select className="m5-select" value={account.quota_pool_id ?? ""}
-                    onChange={(e) => void act(() => a5Api.patchAccount(account.id, { quota_pool_id: e.target.value === "" ? null : e.target.value }), "账号挂池更新了，预算闸下一次预留就按新池算。")}>
-                    <option value="">不挂池</option>
+                    onChange={(e) => void act(() => a5Api.patchAccount(account.id, { quota_pool_id: e.target.value === "" ? null : e.target.value }), accountsText.theAccountSPoolIs)}>
+                    <option value="">{accountsText.noPool}</option>
                     {pools.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select></label>
                 {account.windows.length === 0
-                  ? <p className="m5-hint">没记额度窗口。预算闸对这个账号只能记账，编不出上限——它不会替你猜一个。</p>
+                  ? <p className="m5-hint">{accountsText.noQuotaWindowRecordedFor}</p>
                   : (
                     <div className="m5-table-wrap"><table className="m5-table">
-                      <thead><tr><th>窗口</th><th>总量</th><th>已用观测</th><th>重置</th><th>来源</th><th /></tr></thead>
+                      <thead><tr><th>{accountsText.window}</th><th>{accountsText.total}</th><th>{accountsText.observedUse}</th><th>{accountsText.reset}</th><th>{accountsText.source}</th><th /></tr></thead>
                       <tbody>{account.windows.map((window, index) => (
                         <tr key={index}>
-                          <td>{WINDOW_LABELS[window.kind]}{window.kind === "custom" && window.custom_minutes !== null ? ` ${window.custom_minutes} 分钟` : ""}</td>
-                          <td>{window.limit === null ? "不知道" : `${window.limit} ${window.unit}`}</td>
-                          <td>{window.observed_used === null ? "—" : `${window.observed_used}${window.observed_at ? `（${new Date(window.observed_at).toLocaleString()}）` : ""}`}</td>
-                          <td>{window.resets_at === null ? "不知道" : new Date(window.resets_at).toLocaleString()}</td>
+                          <td>{WINDOW_LABELS[window.kind]}{window.kind === "custom" && window.custom_minutes !== null ? accountsText.minutes(window.custom_minutes) : ""}</td>
+                          <td>{window.limit === null ? accountsText.unknown : `${window.limit} ${window.unit}`}</td>
+                          <td>{window.observed_used === null ? "—" : `${window.observed_used}${window.observed_at ? `${commonText.openParen}${new Date(window.observed_at).toLocaleString()}${commonText.closeParen}` : ""}`}</td>
+                          <td>{window.resets_at === null ? accountsText.unknown : new Date(window.resets_at).toLocaleString()}</td>
                           <td><span className={`m5-badge ${window.source === "official" ? "m5-badge-ok" : "m5-badge-warn"}`}>{SOURCE_LABELS[window.source]}</span></td>
                           <td><button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-                            onClick={() => void act(() => a5Api.patchAccount(account.id, { windows: account.windows.filter((_, i) => i !== index) }), "窗口移除了。")}>移除</button></td>
+                            onClick={() => void act(() => a5Api.patchAccount(account.id, { windows: account.windows.filter((_, i) => i !== index) }), accountsText.windowRemoved)}>{accountsText.remove}</button></td>
                         </tr>
                       ))}</tbody>
                     </table></div>
                   )}
                 <div className="m5-form-grid">
-                  <label className="m5-field"><span className="m5-field-label">窗口</span>
+                  <label className="m5-field"><span className="m5-field-label">{accountsText.window}</span>
                     <select className="m5-select" value={w.kind} onChange={(e) => setW({ kind: e.target.value })}>
                       {Object.entries(WINDOW_LABELS).filter(([k]) => k !== "custom").map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                     </select></label>
-                  <label className="m5-field"><span className="m5-field-label">单位</span>
+                  <label className="m5-field"><span className="m5-field-label">{accountsText.unit}</span>
                     <select className="m5-select" value={w.unit} onChange={(e) => setW({ unit: e.target.value })}>
-                      <option value="percent">百分比</option><option value="tokens">token</option><option value="requests">请求数</option><option value="usd">美元</option><option value="credits">credits</option>
+                      <option value="percent">{accountsText.percent}</option><option value="tokens">token</option><option value="requests">{accountsText.requests}</option><option value="usd">{accountsText.usDollars}</option><option value="credits">credits</option>
                     </select></label>
-                  <label className="m5-field"><span className="m5-field-label">总量（不知道就空）</span>
+                  <label className="m5-field"><span className="m5-field-label">{accountsText.totalLeaveEmptyIfYou}</span>
                     <input className="m5-input" inputMode="decimal" value={w.limit} onChange={(e) => setW({ limit: e.target.value })} /></label>
-                  <label className="m5-field"><span className="m5-field-label">现在已用</span>
+                  <label className="m5-field"><span className="m5-field-label">{accountsText.usedSoFar}</span>
                     <input className="m5-input" inputMode="decimal" value={w.used} onChange={(e) => setW({ used: e.target.value })} /></label>
-                  <label className="m5-field"><span className="m5-field-label">重置时间</span>
+                  <label className="m5-field"><span className="m5-field-label">{accountsText.resetTime}</span>
                     <input className="m5-input" type="datetime-local" value={w.resets} onChange={(e) => setW({ resets: e.target.value })} /></label>
                 </div>
                 <button type="button" className="btn btn-secondary btn-sm a5-self-start" disabled={busy}
@@ -152,26 +155,26 @@ export function AccountsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: nu
                       source: "user_entered", note: null,
                     };
                     return a5Api.patchAccount(account.id, { windows: [...account.windows, window] });
-                  }, "窗口记下了，标手填。观测值会过期，账本会看它有多旧。")}>加窗口</button>
-                <p className="m5-hint">挂这个账号的实例：{account.instance_ids.length === 0 ? "还没有（去实例页挂）" : account.instance_ids.map((id) => instances.find((i) => i.id === id)?.name ?? id).join("、")}</p>
+                  }, accountsText.windowRecordedMarkedHandEntered)}>{accountsText.addWindow}</button>
+                <p className="m5-hint">{accountsText.instancesOnThisAccount}{account.instance_ids.length === 0 ? accountsText.noneYetAttachThemOn : account.instance_ids.map((id) => instances.find((i) => i.id === id)?.name ?? id).join(commonText.listSep)}</p>
               </div>
             );
           })}
         </div>
         <div className="m5-form-grid">
-          <label className="m5-field"><span className="m5-field-label">账号名字</span>
-            <input className="m5-input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="比如 我的 ChatGPT Plus" /></label>
-          <label className="m5-field"><span className="m5-field-label">执行器</span>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.accountName}</span>
+            <input className="m5-input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder={accountsText.forExampleMyChatGPTPlus} /></label>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.executor}</span>
             <select className="m5-select" value={draft.harness} onChange={(e) => setDraft({ ...draft, harness: e.target.value })}>
               {harnesses.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
             </select></label>
-          <label className="m5-field"><span className="m5-field-label">套餐（可选）</span>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.planOptional}</span>
             <input className="m5-input" value={draft.plan} onChange={(e) => setDraft({ ...draft, plan: e.target.value })} /></label>
-          <label className="m5-field"><span className="m5-field-label">你自己给的标识（可选）</span>
-            <input className="m5-input" value={draft.hint} onChange={(e) => setDraft({ ...draft, hint: e.target.value })} placeholder="邮箱前缀之类，NexusCore 不从认证文件里挖" /></label>
-          <label className="m5-field"><span className="m5-field-label">额度池</span>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.yourOwnIdentifierOptional}</span>
+            <input className="m5-input" value={draft.hint} onChange={(e) => setDraft({ ...draft, hint: e.target.value })} placeholder={accountsText.anEmailPrefixOrThe} /></label>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.quotaPools}</span>
             <select className="m5-select" value={draft.pool} onChange={(e) => setDraft({ ...draft, pool: e.target.value })}>
-              <option value="">不挂池</option>{pools.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              <option value="">{accountsText.noPool}</option>{pools.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select></label>
         </div>
         <button type="button" className="btn btn-primary btn-sm a5-self-start" disabled={busy || draft.name.trim() === "" || draft.harness === ""}
@@ -183,7 +186,7 @@ export function AccountsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: nu
               quota_pool_id: draft.pool === "" ? null : draft.pool,
             });
             setDraft({ ...draft, name: "", plan: "", hint: "" });
-          }, "账号记下了。去实例页把实例挂到它身上。")}>记一个账号</button>
+          }, accountsText.accountRecordedHeadToThe)}>{accountsText.recordAnAccount}</button>
       </article>
     </section>
   );
@@ -211,37 +214,37 @@ export function DefaultsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: nu
   };
 
   return (
-    <section className="m5-panel" aria-label="全局默认">
+    <section className="m5-panel" aria-label={accountsText.globalDefaults}>
       <div className="m5-panel-head"><div>
-        <h3 className="m5-panel-title">全局默认</h3>
-        <p className="m5-hint">这里只有真生效的项。存了没人读的设置是摆设，所以每一项下面都写清谁在读它。</p>
+        <h3 className="m5-panel-title">{accountsText.globalDefaults}</h3>
+        <p className="m5-hint">{accountsText.onlySettingsThatReallyDo}</p>
       </div></div>
       <Notice notice={notice} onDismiss={() => setNotice(null)} />
       <ErrorLine message={error} />
-      {defaults === null ? <p className="m5-muted">正在读…</p> : (
+      {defaults === null ? <p className="m5-muted">{accountsText.reading}</p> : (
         <article className="m5-card">
-          <label className="m5-field"><span className="m5-field-label">新建会话预选的实例</span>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.instancePreselectedForNewSessions}</span>
             <select className="m5-select" value={defaults.default_instance_id ?? ""} disabled={busy}
-              onChange={(e) => void save({ default_instance_id: e.target.value === "" ? null : e.target.value }, "默认实例存好了，新建会话会预选它。")}>
-              <option value="">不设（按诚实状态挑能跑的真实执行器）</option>
-              {instances.filter((i) => i.enabled).map((i) => <option key={i.id} value={i.id}>{i.name}（{i.harness}）</option>)}
+              onChange={(e) => void save({ default_instance_id: e.target.value === "" ? null : e.target.value }, accountsText.defaultInstanceSavedNewSessions)}>
+              <option value="">{accountsText.notSetPickARunnable}</option>
+              {instances.filter((i) => i.enabled).map((i) => <option key={i.id} value={i.id}>{i.name}{commonText.openParen}{i.harness}{commonText.closeParen}</option>)}
             </select>
-            <span className="m5-hint">实例被删或禁用后这里自动回到不设，不会预选一个幽灵。</span>
+            <span className="m5-hint">{accountsText.ifTheInstanceIsDeleted}</span>
           </label>
-          <label className="m5-field"><span className="m5-field-label">受管配置历史保留版数</span>
+          <label className="m5-field"><span className="m5-field-label">{accountsText.managedConfigurationHistoryToKeep}</span>
             <input className="m5-input" type="number" min={1} max={200} defaultValue={defaults.config_history_keep} disabled={busy}
               onBlur={(e) => {
                 const value = Number(e.target.value);
-                if (Number.isFinite(value) && value !== defaults.config_history_keep) void save({ config_history_keep: value }, "保留版数存好了，下次应用配置时按这个数修剪。");
+                if (Number.isFinite(value) && value !== defaults.config_history_keep) void save({ config_history_keep: value }, accountsText.retentionSavedTheNextConfiguration);
               }} />
-            <span className="m5-hint">保守默认 30 版。历史里永远是遮盖版，没有明文 Key。</span>
+            <span className="m5-hint">{accountsText.aConservativeDefaultOf30}</span>
           </label>
           <label className="m5-check">
             <input type="checkbox" checked={defaults.config_history_in_backup} disabled={busy}
-              onChange={(e) => void save({ config_history_in_backup: e.target.checked }, "声明存好了。")} />
-            配置历史进备份（不含秘密）
+              onChange={(e) => void save({ config_history_in_backup: e.target.checked }, accountsText.declarationSaved)} />
+            {accountsText.includeConfigurationHistoryInBackups}
           </label>
-          <p className="m5-hint">这一项备份侧还没接线（C18），现在只是声明。把它摆在这并写清，比让你以为备份已经带上了强。</p>
+          <p className="m5-hint">{accountsText.theBackupSideHasnT}</p>
         </article>
       )}
     </section>

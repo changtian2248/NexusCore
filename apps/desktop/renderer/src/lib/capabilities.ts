@@ -5,7 +5,8 @@ import type {
   PatchSessionBody,
   SessionView,
 } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
+import { commonText } from "../i18n/common.js";
 
 /**
  * 执行器能力驱动的纯逻辑层：
@@ -41,8 +42,8 @@ export function resolveCapabilities(descriptor: HarnessDescriptor | undefined): 
   let modelsReason: string | null = null;
   if (!modelsSupported) {
     modelsReason = capabilities === undefined
-      ? zhCN.capabilities.descriptorMissing
-      : zhCN.capabilities.modelsUnsupported;
+      ? copy.capabilities.descriptorMissing
+      : copy.capabilities.modelsUnsupported;
   }
 
   const efforts = capabilities?.efforts ?? [];
@@ -50,16 +51,16 @@ export function resolveCapabilities(descriptor: HarnessDescriptor | undefined): 
   const effortsReason = effortsSupported
     ? null
     : capabilities === undefined
-      ? zhCN.capabilities.descriptorMissing
-      : zhCN.capabilities.effortsUnsupported;
+      ? copy.capabilities.descriptorMissing
+      : copy.capabilities.effortsUnsupported;
 
   const permissionModes = capabilities?.permission_modes ?? [];
   const permissionsSupported = capabilities !== undefined && permissionModes.length > 0;
   const permissionsReason = permissionsSupported
     ? null
     : capabilities === undefined
-      ? zhCN.capabilities.descriptorMissing
-      : zhCN.capabilities.permissionsUnsupported;
+      ? copy.capabilities.descriptorMissing
+      : copy.capabilities.permissionsUnsupported;
 
   return {
     descriptor,
@@ -138,12 +139,12 @@ export interface CapabilityTag {
 }
 
 const CAPABILITY_TAG_DEFS: readonly { readonly key: CapabilityTagKey; readonly label: string }[] = [
-  { key: "streaming", label: zhCN.harnessDetail.capability.streaming },
-  { key: "resume", label: zhCN.harnessDetail.capability.resume },
-  { key: "cancel", label: zhCN.harnessDetail.capability.cancel },
-  { key: "models", label: zhCN.harnessDetail.capability.models },
-  { key: "slots", label: zhCN.harnessDetail.capability.slots },
-  { key: "profiles", label: zhCN.harnessDetail.capability.profiles },
+  { key: "streaming", label: copy.harnessDetail.capability.streaming },
+  { key: "resume", label: copy.harnessDetail.capability.resume },
+  { key: "cancel", label: copy.harnessDetail.capability.cancel },
+  { key: "models", label: copy.harnessDetail.capability.models },
+  { key: "slots", label: copy.harnessDetail.capability.slots },
+  { key: "profiles", label: copy.harnessDetail.capability.profiles },
 ];
 
 export function capabilityTags(descriptor: HarnessDescriptor): CapabilityTag[] {
@@ -157,25 +158,25 @@ export function capabilityTags(descriptor: HarnessDescriptor): CapabilityTag[] {
 export function authStateLabel(state: AuthState): string {
   switch (state) {
     case "configured":
-      return zhCN.harnessDetail.auth.configured;
+      return copy.harnessDetail.auth.configured;
     case "missing":
-      return zhCN.harnessDetail.auth.missing;
+      return copy.harnessDetail.auth.missing;
     case "blocked":
-      return zhCN.harnessDetail.auth.blocked;
+      return copy.harnessDetail.auth.blocked;
     case "unknown":
     default:
-      return zhCN.harnessDetail.auth.unknown;
+      return copy.harnessDetail.auth.unknown;
   }
 }
 
 /** 版本展示：null（或空白）时明确提示未探测（规范禁跑 --version），不伪装成已知版本。 */
 export function versionLabel(version: string | null): string {
-  if (version === null || version.trim().length === 0) return zhCN.harnessDetail.versionUnknown;
+  if (version === null || version.trim().length === 0) return copy.harnessDetail.versionUnknown;
   return version;
 }
 
 /** 字符串列表展示：空列表给出明确说明，非空用顿号连接。 */
 export function formatValueList(values: readonly string[]): string {
-  if (values.length === 0) return zhCN.harnessDetail.listEmpty;
-  return values.join("、");
+  if (values.length === 0) return copy.harnessDetail.listEmpty;
+  return values.join(commonText.listSep);
 }

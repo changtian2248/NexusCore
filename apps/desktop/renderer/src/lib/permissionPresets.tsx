@@ -10,9 +10,28 @@
 import { useEffect, useState } from "react";
 import { isPermissionPreset } from "@nexuscore/contracts";
 import { api, type PermissionPresetsInfo } from "./api.js";
+import { localized, useLocale } from "../i18n/locale.js";
+
+// 预设自己的 label / unsupported / degradation 是服务端声明，服务端按
+// Accept-Language 出双版；这里只管界面自己的话。
+const t = localized("permissions", {
+  fullAccessConfirm: "完全放行：模型能写任何文件、跑任何命令，NexusCore 不会再逐个问你。确定？",
+  mappingMissing: "统一预设；这家的映射声明没拉到，服务端建会话时还会再验一遍。",
+  mapped: "统一预设，runtime 每轮映射成这家的原生旗。",
+  mappedWithChannel: (channel: string) => `统一预设，runtime 每轮映射成这家的原生旗；要问人的动作进审批收件箱（通道 ${channel}）。`,
+  presets: "统一预设", native: "这家的原生档", cannotExpress: "（这家表达不了）", limited: "（有限）",
+}, {
+  fullAccessConfirm: "Full access: the model can write any file and run any command, and NexusCore won't ask you each time. Are you sure?",
+  mappingMissing: "A unified preset. This executor's mapping declaration didn't load; the service checks again when the session is created.",
+  mapped: "A unified preset. The runtime maps it to this executor's native flags on every turn.",
+  mappedWithChannel: (channel: string) => `A unified preset. The runtime maps it to this executor's native flags on every turn; actions that need a human go to the approval inbox (channel ${channel}).`,
+  presets: "Unified presets", native: "This executor's native modes", cannotExpress: " (this executor can't express it)", limited: " (limited)",
+});
 
 export function usePermissionPresets(harness: string | null): PermissionPresetsInfo | null {
   const [info, setInfo] = useState<PermissionPresetsInfo | null>(null);
+  // 服务端文案是请求时定语言的，界面切语言后手里这份还是旧语言，得重拉。
+  const { locale } = useLocale();
   useEffect(() => {
     if (harness === null || harness === "") {
       setInfo(null);
@@ -24,7 +43,7 @@ export function usePermissionPresets(harness: string | null): PermissionPresetsI
       () => { if (alive) setInfo(null); },
     );
     return () => { alive = false; };
-  }, [harness]);
+  }, [harness, locale]);
   return info;
 }
 
@@ -36,21 +55,19 @@ export function isFullAccessChoice(value: string | null | undefined): boolean {
 /** 选到完全放行先确认；返回 false = 用户反悔，调用方别改值。 */
 export function confirmFullAccess(value: string): boolean {
   if (!isFullAccessChoice(value)) return true;
-  return window.confirm(
-    "完全放行：模型能写任何文件、跑任何命令，NexusCore 不会再逐个问你。确定？",
-  );
+  return window.confirm(t.fullAccessConfirm);
 }
 
 /** 当前选择的一句话说明：预设认服务端声明，原生档交给调用方的旧文案。 */
 export function presetNote(info: PermissionPresetsInfo | null, value: string): string | null {
   if (!isPermissionPreset(value)) return null;
   const preset = info?.presets.find((p) => p.preset === value);
-  if (preset === undefined) return "统一预设；这家的映射声明没拉到，服务端建会话时还会再验一遍。";
+  if (preset === undefined) return t.mappingMissing;
   if (preset.unsupported !== null) return preset.unsupported;
   if (preset.degradation !== null) return preset.degradation;
   return info?.approval_channel === "none"
-    ? "统一预设，runtime 每轮映射成这家的原生旗。"
-    : `统一预设，runtime 每轮映射成这家的原生旗；要问人的动作进审批收件箱（通道 ${info?.approval_channel}）。`;
+    ? t.mapped
+    : t.mappedWithChannel(String(info?.approval_channel));
 }
 
 /** <select> 里的预设 + 原生档两组选项。 */
@@ -64,16 +81,16 @@ export function PermissionOptions({
   return (
     <>
       {info !== null && info.presets.length > 0 && (
-        <optgroup label="统一预设">
+        <optgroup label={t.presets}>
           {info.presets.map((preset) => (
             <option key={preset.preset} value={preset.preset} disabled={preset.unsupported !== null}>
-              {preset.label}{preset.unsupported !== null ? "（这家表达不了）" : preset.degradation !== null ? "（有限）" : ""}
+              {preset.label}{preset.unsupported !== null ? t.cannotExpress : preset.degradation !== null ? t.limited : ""}
             </option>
           ))}
         </optgroup>
       )}
       {nativeModes.length > 0 && (
-        <optgroup label="这家的原生档">
+        <optgroup label={t.native}>
           {nativeModes.map((mode) => (
             <option key={mode} value={mode}>{mode}</option>
           ))}

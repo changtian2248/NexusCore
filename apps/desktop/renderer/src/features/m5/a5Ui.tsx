@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { ModelCatalogView } from "@nexuscore/contracts";
 import { credentialLabel, modelEntryLabel, modelVerification, timeAgo } from "./a5Logic.js";
+import { a5UiText } from "./a5Ui.strings.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * A5 共用小组件。两个纪律写在组件里，不靠每个调用方自觉：
@@ -14,9 +16,9 @@ export function ModelPicker({
   catalog,
   value,
   onChange,
-  label = "模型",
+  label = a5UiText.model,
   allowNone = true,
-  noneLabel = "不设（工具自己的默认）",
+  noneLabel = a5UiText.notSetTheToolS,
   disabled = false,
   testId,
 }: {
@@ -47,9 +49,9 @@ export function ModelPicker({
     <div className="m5-field m5-field-full">
       <span className="m5-field-label">
         {label}
-        {verification === "handfilled" && <span className="m5-badge m5-badge-warn">手填 · 未验证</span>}
+        {verification === "handfilled" && <span className="m5-badge m5-badge-warn">{a5UiText.handEnteredUnverified}</span>}
         {catalog?.fetched_at != null && (
-          <span className="m5-muted"> 目录拉取于 {timeAgo(catalog.fetched_at)}</span>
+          <span className="m5-muted">{a5UiText.catalogFetched}{timeAgo(catalog.fetched_at)}</span>
         )}
       </span>
       <select
@@ -70,18 +72,18 @@ export function ModelPicker({
         {allowNone && <option value="">{noneLabel}</option>}
         {entries.map((entry) => (
           <option key={entry.id} value={entry.id}>
-            {entry.label === entry.id ? entry.id : `${entry.label}（${entry.id}）`} — {modelEntryLabel(entry)}
-            {entry.is_default === true ? " · 目录默认" : ""}
+            {entry.label === entry.id ? entry.id : `${entry.label}${commonText.openParen}${entry.id}${commonText.closeParen}`} — {modelEntryLabel(entry)}
+            {entry.is_default === true ? a5UiText.catalogDefault : ""}
           </option>
         ))}
-        <option value={CUSTOM}>手填模型 ID…</option>
+        <option value={CUSTOM}>{a5UiText.enterAModelIdBy}</option>
       </select>
       {showCustom && (
         <input
           className="m5-input"
           data-testid={testId === undefined ? undefined : `${testId}-custom`}
           value={value ?? ""}
-          placeholder="比如 MiniMax-M3.1-Flash"
+          placeholder={a5UiText.forExampleMiniMaxM3}
           autoComplete="off"
           spellCheck={false}
           disabled={disabled}
@@ -90,7 +92,7 @@ export function ModelPicker({
       )}
       {catalog?.unavailable_reason != null && <p className="m5-hint" role="note">{catalog.unavailable_reason}</p>}
       {showCustom && catalog !== null && <p className="m5-hint">{catalog.handfill_note}</p>}
-      {catalog === null && <p className="m5-hint">正在读模型目录…</p>}
+      {catalog === null && <p className="m5-hint">{a5UiText.readingTheModelCatalog}</p>}
     </div>
   );
 }
@@ -118,20 +120,20 @@ export function CredentialField({
   const [variable, setVariable] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   if (authType === "none") {
-    return <p className="m5-hint">{label}：不需要（本地/无认证）。</p>;
+    return <p className="m5-hint">{label}{a5UiText.notNeededLocalNoAuth}</p>;
   }
   return (
     <div className="m5-field m5-field-full">
       <span className="m5-field-label">
         {label} <span className={`m5-badge ${credential?.set ? "m5-badge-ok" : "m5-badge-warn"}`}>{credentialLabel(credential)}</span>
-        {credential?.set === true && credential.version !== undefined && <span className="m5-muted"> 第 {credential.version} 版</span>}
+        {credential?.set === true && credential.version !== undefined && <span className="m5-muted">{a5UiText.version}{credential.version}{a5UiText.text}</span>}
       </span>
       <div className="a5-inline">
         <input
           className="m5-input a5-grow"
           type="password"
           value={secret}
-          placeholder={credential?.set ? "粘贴新 Key 替换（旧的不会显示）" : "粘贴 Key"}
+          placeholder={credential?.set ? a5UiText.pasteANewKeyTo : a5UiText.pasteAKey}
           autoComplete="off"
           spellCheck={false}
           disabled={busy}
@@ -147,30 +149,30 @@ export function CredentialField({
             await onSave(value);
           })()}
         >
-          {credential?.set ? "替换" : "保存 Key"}
+          {credential?.set ? a5UiText.replace : a5UiText.saveKey}
         </button>
         {credential?.set === true && !confirmClear && (
-          <button type="button" className="btn btn-sm m5-btn-danger" disabled={busy} onClick={() => setConfirmClear(true)}>清除</button>
+          <button type="button" className="btn btn-sm m5-btn-danger" disabled={busy} onClick={() => setConfirmClear(true)}>{a5UiText.clear}</button>
         )}
         {confirmClear && (
           <>
-            <button type="button" className="btn btn-sm m5-btn-danger" disabled={busy} onClick={() => void (async () => { setConfirmClear(false); await onClear(); })()}>真清除</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>算了</button>
+            <button type="button" className="btn btn-sm m5-btn-danger" disabled={busy} onClick={() => void (async () => { setConfirmClear(false); await onClear(); })()}>{a5UiText.reallyClearIt}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmClear(false)}>{a5UiText.neverMind}</button>
           </>
         )}
       </div>
-      <p className="m5-hint">只写不读：保存后界面只剩末四位，接口和日志里也查不到明文。轮换对下一轮生效，正在跑的轮次用旧钥匙跑完。</p>
+      <p className="m5-hint">{a5UiText.writeOnlyAfterSavingThe}</p>
       {onImport !== undefined && (
         <>
           <button type="button" className="btn btn-ghost btn-sm a5-self-start" onClick={() => setImportOpen((v) => !v)}>
-            {importOpen ? "收起" : "从本机文件导入（Key 不经过界面）"}
+            {importOpen ? a5UiText.collapse : a5UiText.importFromALocalFile}
           </button>
           {importOpen && (
             <div className="a5-inline a5-wrap">
-              <input className="m5-input a5-grow" value={path} placeholder="服务端机器上的 env 文件路径" autoComplete="off" spellCheck={false} onChange={(e) => setPath(e.target.value)} />
-              <input className="m5-input" value={variable} placeholder="变量名" autoComplete="off" spellCheck={false} onChange={(e) => setVariable(e.target.value)} />
+              <input className="m5-input a5-grow" value={path} placeholder={a5UiText.pathToAnEnvFile} autoComplete="off" spellCheck={false} onChange={(e) => setPath(e.target.value)} />
+              <input className="m5-input" value={variable} placeholder={a5UiText.variableName} autoComplete="off" spellCheck={false} onChange={(e) => setVariable(e.target.value)} />
               <button type="button" className="btn btn-secondary btn-sm" disabled={busy || path.trim() === "" || variable.trim() === ""}
-                onClick={() => void onImport(path.trim(), variable.trim())}>导入</button>
+                onClick={() => void onImport(path.trim(), variable.trim())}>{a5UiText.import}</button>
             </div>
           )}
         </>
@@ -184,7 +186,7 @@ export function UnsavedBar({
   busy,
   onSave,
   onDiscard,
-  saveLabel = "保存",
+  saveLabel = a5UiText.save,
 }: {
   readonly dirty: boolean;
   readonly busy: boolean;
@@ -195,10 +197,10 @@ export function UnsavedBar({
   if (!dirty) return null;
   return (
     <div className="a5-unsaved" role="status">
-      <span>有未保存的改动</span>
+      <span>{a5UiText.unsavedChanges}</span>
       <div className="a5-inline">
-        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onDiscard}>丢弃</button>
-        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onSave}>{busy ? "保存中…" : saveLabel}</button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={onDiscard}>{a5UiText.discard}</button>
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onSave}>{busy ? a5UiText.saving : saveLabel}</button>
       </div>
     </div>
   );
@@ -211,14 +213,14 @@ export function CheckRow({ state, label, detail, nextStep }: {
   readonly nextStep: string | null;
 }) {
   const badge = { pass: "m5-badge-ok", fail: "m5-badge-bad", warn: "m5-badge-warn", unknown: "m5-badge-muted", skipped: "m5-badge-muted" }[state];
-  const text = { pass: "通过", fail: "没过", warn: "注意", unknown: "不知道", skipped: "跳过" }[state];
+  const text = { pass: a5UiText.passed, fail: a5UiText.failed, warn: a5UiText.headsUp, unknown: a5UiText.unknown, skipped: a5UiText.skipped }[state];
   return (
     <li className="a5-check">
       <span className={`m5-badge ${badge}`}>{text}</span>
       <div>
         <strong>{label}</strong>
         <p className="m5-hint">{detail}</p>
-        {nextStep !== null && <p className="m5-hint a5-next">下一步：{nextStep}</p>}
+        {nextStep !== null && <p className="m5-hint a5-next">{a5UiText.nextStep}{nextStep}</p>}
       </div>
     </li>
   );

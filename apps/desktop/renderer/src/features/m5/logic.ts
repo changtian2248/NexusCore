@@ -54,33 +54,27 @@ import {
   slotStatusLabel,
   verificationLabel,
 } from "./strings.js";
+import { m5LogicText } from "./logic.strings.js";
+import { commonText } from "../../i18n/common.js";
+import { lazy } from "../../i18n/locale.js";
 
 export {
-  ABOUT_DATA_DIR_NOTE,
-  ABOUT_KNOWN_LIMITS,
   ABOUT_SHORTCUTS,
-  ABOUT_THEME_NOTE,
   ABOUT_VERSION,
   AUTH_STATE_LABELS,
   AVAILABILITY_LABELS,
   BACKUP_CATEGORY_LABELS,
   BACKUP_JOB_KIND_LABELS,
   BACKUP_JOB_STATUS_LABELS,
-  BACKUP_PASSWORD_WARNING,
   BACKUP_PRESET_LABELS,
-  BACKUP_RESTORE_CONFIRM_PREFIX,
-  BACKUP_SECRETS_NOTE,
-  BACKUP_SESSIONS_NOTE,
-  BUDGET_NOTICE,
   DETECTED_VIA_LABELS,
   INSTALLABLE_LABELS,
   INSTALL_JOB_PHASE_LABELS,
   INSTALL_JOB_STATUS_LABELS,
-  INSTALL_NOTICE,
   M5_SETTINGS_TABS,
+  m5Notes,
   PROFILE_SOURCE_LABELS,
   RESERVATION_STATUS_LABELS,
-  SLOT_ISOLATION_NOTE,
   SLOT_STATUS_LABELS,
   authStateLabel,
   availabilityLabel,
@@ -130,7 +124,7 @@ function formatIssues(
   return issues
     .slice(0, 5)
     .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`)
-    .join("；");
+    .join(commonText.semi);
 }
 
 /** 用契约 schema 做最终校验，给出可读错误列表。 */
@@ -141,7 +135,7 @@ function validateWithSchema<T>(
 ): { readonly ok: true; readonly data: T } | { readonly ok: false; readonly errors: string[] } {
   const parsed = schema.safeParse(value);
   if (parsed.success) return { ok: true, data: parsed.data };
-  return { ok: false, errors: [`${label}：${formatIssues(parsed.error.issues)}`] };
+  return { ok: false, errors: [`${label}${commonText.colon}${formatIssues(parsed.error.issues)}`] };
 }
 
 function includesValue<T extends string>(list: readonly T[], value: unknown): value is T {
@@ -238,9 +232,9 @@ export function describeInstallJob(
     job.phase !== null
       ? installJobPhaseLabel(job.phase)
       : job.status === "queued"
-        ? "排队中"
+        ? m5LogicText.queued
         : job.status === "succeeded"
-          ? "完成"
+          ? m5LogicText.done
           : "—";
   let percent: number;
   if (job.status === "queued") {
@@ -251,18 +245,18 @@ export function describeInstallJob(
     percent = job.status === "succeeded" ? 100 : 0;
   }
   const canCancel = job.status === "queued" || job.status === "running";
-  const slotLabel = job.slot_id.trim().length > 0 ? job.slot_id : "自动分配";
+  const slotLabel = job.slot_id.trim().length > 0 ? job.slot_id : m5LogicText.assignedAutomatically;
   const parts: string[] = [
     `${job.harness_id}@${job.version}`,
-    `槽位 ${slotLabel}`,
-    `${phaseLabel}（${percent}%）`,
+    m5LogicText.slot(slotLabel),
+    `${phaseLabel}${commonText.openParen}${percent}%${commonText.closeParen}`,
   ];
   if (job.status === "failed") {
-    parts.push(job.error !== null ? `${job.error.code}: ${job.error.message}` : "安装失败");
+    parts.push(job.error !== null ? `${job.error.code}: ${job.error.message}` : m5LogicText.installFailed);
   } else if (job.status === "cancelled") {
-    parts.push("已取消");
+    parts.push(m5LogicText.canceled);
   } else if (job.status === "succeeded") {
-    parts.push("安装完成");
+    parts.push(m5LogicText.installComplete);
   } else if (job.progress_message !== null && job.progress_message.trim().length > 0) {
     parts.push(job.progress_message.trim());
   }
@@ -285,13 +279,13 @@ export function buildInstallJobBody(
   const errors: string[] = [];
   const harnessId = harness.trim();
   const versionText = version.trim();
-  if (harnessId.length === 0) errors.push("执行器（harness）不能为空");
-  if (versionText.length === 0) errors.push("版本号不能为空");
+  if (harnessId.length === 0) errors.push(m5LogicText.theExecutorHarnessCanT);
+  if (versionText.length === 0) errors.push(m5LogicText.theVersionCanTBe);
   if (errors.length > 0) return { ok: false, errors };
   const body: Record<string, unknown> = { harness: harnessId, version: versionText };
   const slot = slotId === undefined ? "" : slotId.trim();
   if (slot.length > 0) body["slot_id"] = slot;
-  const checked = validateWithSchema(createInstallJobBodySchema, body, "安装任务请求体不合法");
+  const checked = validateWithSchema(createInstallJobBodySchema, body, m5LogicText.invalidInstallJobRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -358,25 +352,25 @@ export function selectInstallVersions(
     });
     const isLatest = latest !== undefined && version === latest;
     const isPreferred = preferredVersion !== undefined && version === preferredVersion;
-    const label = tags.length > 0 ? `${version}（${tags.join(" / ")}）` : version;
+    const label = tags.length > 0 ? `${version}${commonText.openParen}${tags.join(" / ")}${commonText.closeParen}` : version;
     return { value: version, label, tags, isLatest, isPreferred };
   });
 }
 
 /** 槽位来源中文标签：npm → `npm: <package>@<spec>`；manual → 手动登记；local → 本地目录。 */
 export function describeSlotSource(source: SlotSource | null | undefined): string {
-  if (source === null || source === undefined) return "未知来源";
+  if (source === null || source === undefined) return m5LogicText.unknownSource;
   if (source.kind === "npm") {
     const pkg = source.package !== null && source.package !== undefined && source.package.length > 0
       ? source.package
-      : "未知包";
+      : m5LogicText.unknownPackage;
     const spec = source.spec !== null && source.spec !== undefined && source.spec.length > 0
       ? source.spec
       : "latest";
     return `npm: ${pkg}@${spec}`;
   }
-  if (source.kind === "manual") return "手动登记";
-  return "本地目录";
+  if (source.kind === "manual") return m5LogicText.registeredByHand;
+  return m5LogicText.localDirectory;
 }
 
 export type BadgeTone = "ok" | "warn" | "bad" | "muted";
@@ -501,13 +495,13 @@ function validateRatings(
   errors: string[],
 ): void {
   const pairs: readonly (readonly [string, number])[] = [
-    ["质量", quality],
-    ["速度", speed],
-    ["成本", cost],
+    [m5LogicText.quality, quality],
+    [m5LogicText.speed, speed],
+    [m5LogicText.cost, cost],
   ];
   for (const [label, value] of pairs) {
     if (!Number.isInteger(value) || value < 1 || value > 5) {
-      errors.push(`${label}评分必须为 1..5 的整数`);
+      errors.push(m5LogicText.theRatingMustBeAn(label));
     }
   }
 }
@@ -516,10 +510,10 @@ function validateRatings(
 export function buildCreateProfileBody(form: ProfileFormInput): LogicResult<CreateProfileBody> {
   const errors: string[] = [];
   const harnessId = form.harness_id.trim();
-  if (harnessId.length === 0) errors.push("执行器不能为空");
+  if (harnessId.length === 0) errors.push(m5LogicText.theExecutorCanTBe);
   const label = form.label.trim();
-  if (label.length === 0) errors.push("画像名称不能为空");
-  else if (label.length > 80) errors.push("画像名称不能超过 80 字");
+  if (label.length === 0) errors.push(m5LogicText.theProfileNameCanT);
+  else if (label.length > 80) errors.push(m5LogicText.theProfileNameCanTExceed80);
   validateRatings(form.quality, form.speed, form.cost, errors);
   if (errors.length > 0) return { ok: false, errors };
 
@@ -541,7 +535,7 @@ export function buildCreateProfileBody(form: ProfileFormInput): LogicResult<Crea
     const value = raw === undefined ? "" : raw.trim();
     if (value.length > 0) body[key] = value;
   }
-  const checked = validateWithSchema(createProfileBodySchema, body, "画像请求体不合法");
+  const checked = validateWithSchema(createProfileBodySchema, body, m5LogicText.invalidProfileRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -559,8 +553,8 @@ export function buildPatchProfileBody(
 ): LogicResult<PatchProfileBody> {
   const errors: string[] = [];
   const label = form.label.trim();
-  if (label.length === 0) errors.push("画像名称不能为空");
-  else if (label.length > 80) errors.push("画像名称不能超过 80 字");
+  if (label.length === 0) errors.push(m5LogicText.theProfileNameCanT);
+  else if (label.length > 80) errors.push(m5LogicText.theProfileNameCanTExceed80);
   validateRatings(form.quality, form.speed, form.cost, errors);
   if (errors.length > 0) return { ok: false, errors };
 
@@ -590,8 +584,8 @@ export function buildPatchProfileBody(
   const flagship = form.flagship === true;
   if (flagship !== current.flagship) patch["flagship"] = flagship;
 
-  if (Object.keys(patch).length === 0) return { ok: false, errors: ["没有任何变更可保存"] };
-  const checked = validateWithSchema(patchProfileBodySchema, patch, "画像修改请求体不合法");
+  if (Object.keys(patch).length === 0) return { ok: false, errors: [m5LogicText.thereAreNoChangesTo] };
+  const checked = validateWithSchema(patchProfileBodySchema, patch, m5LogicText.invalidProfileUpdateRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -665,22 +659,22 @@ export function buildBackupBody(form: BackupFormInput): LogicResult<CreateBackup
       const id = raw.trim();
       if (id.length > 0 && !list.includes(id)) list.push(id);
     }
-    if (list.length === 0) errors.push("指定执行器范围时至少选择 1 个执行器");
+    if (list.length === 0) errors.push(m5LogicText.pickAtLeastOneExecutor);
     else scope = { mode: "harnesses", harnesses: list };
   } else {
-    errors.push("备份范围不合法（应为 all 或 harnesses）");
+    errors.push(m5LogicText.invalidBackupScopeExpectedAll);
   }
 
   // 预设
   const presetRaw = form.preset;
   let preset: BackupPresetId | null = null;
   if (includesValue(BACKUP_PRESET_IDS, presetRaw)) preset = presetRaw;
-  else errors.push("备份预设不合法（应为 settings / standard / full / custom）");
+  else errors.push(m5LogicText.invalidBackupPresetExpectedSettings);
 
   const userIdRaw = form.userPresetId;
   const userId = userIdRaw === undefined || userIdRaw === null ? "" : userIdRaw.trim();
   if (userId.length > 0 && preset !== null && preset !== "custom") {
-    errors.push("选择我的预设时 preset 必须为 custom");
+    errors.push(m5LogicText.presetMustBeCustomWhen);
   }
 
   let customCategories: BackupCategory[] | null = null;
@@ -694,8 +688,8 @@ export function buildBackupBody(form: BackupFormInput): LogicResult<CreateBackup
         invalid.push(String(raw));
       }
     }
-    if (invalid.length > 0) errors.push(`自定义类别不合法：${invalid.join("、")}`);
-    if (cats.length === 0) errors.push("自定义备份至少勾选 1 个内容类别");
+    if (invalid.length > 0) errors.push(m5LogicText.invalidCustomCategories(invalid.join(commonText.listSep)));
+    if (cats.length === 0) errors.push(m5LogicText.selectAtLeastOneContent);
     customCategories = cats;
   }
 
@@ -706,12 +700,12 @@ export function buildBackupBody(form: BackupFormInput): LogicResult<CreateBackup
   const passwordConfirm = form.passwordConfirm;
   const hasPassword = password.length > 0;
   if (containsSecrets && !hasPassword) {
-    errors.push("该备份包含密钥，必须设置密码（至少 8 个字符）");
+    errors.push(m5LogicText.thisBackupContainsSecretsSo);
   }
   if (hasPassword) {
-    if (Array.from(password).length < 8) errors.push("密码至少 8 个字符");
+    if (Array.from(password).length < 8) errors.push(m5LogicText.thePasswordNeedsAtLeast);
     if (passwordConfirm !== undefined && passwordConfirm !== password) {
-      errors.push("两次输入的密码不一致");
+      errors.push(m5LogicText.theTwoPasswordsDonT);
     }
   }
 
@@ -728,7 +722,7 @@ export function buildBackupBody(form: BackupFormInput): LogicResult<CreateBackup
   if (userId.length > 0) body["user_preset_id"] = userId;
   if (hasPassword) body["password"] = password;
 
-  const checked = validateWithSchema(createBackupBodySchema, body, "备份请求体不合法");
+  const checked = validateWithSchema(createBackupBodySchema, body, m5LogicText.invalidBackupRequestBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -749,7 +743,7 @@ export interface BackupDescription {
 
 /** 描述一条备份摘要：时间 / 大小 / 预设 / 范围 / 是否含密钥 / 是否含会话 / 加密 / 导入标记。 */
 export function describeBackup(backup: BackupSummary, index?: number): BackupDescription {
-  const title = index === undefined ? `备份 ${backup.id.slice(0, 8)}` : `备份 #${index + 1}`;
+  const title = index === undefined ? m5LogicText.backup(backup.id.slice(0, 8)) : m5LogicText.backup2(index + 1);
   const timeLabel = formatDateTime(backup.created_at);
   const sizeLabel = formatBytes(backup.size_bytes);
   let presetLabel: string;
@@ -758,29 +752,29 @@ export function describeBackup(backup: BackupSummary, index?: number): BackupDes
   } else if (backup.preset_id !== null) {
     presetLabel = backupPresetLabel(backup.preset_id);
   } else {
-    presetLabel = backup.imported ? "导入的备份" : "未知预设";
+    presetLabel = backup.imported ? m5LogicText.importedBackup : m5LogicText.unknownPreset;
   }
   let scopeLabel: string;
   if (backup.scope === null) {
-    scopeLabel = "范围未知";
+    scopeLabel = m5LogicText.scopeUnknown;
   } else if (backup.scope.mode === "all") {
-    scopeLabel = "全量";
+    scopeLabel = m5LogicText.everything;
   } else {
-    scopeLabel = `指定执行器：${backup.scope.harnesses.join("、")}`;
+    scopeLabel = m5LogicText.namedExecutors(backup.scope.harnesses.join(commonText.listSep));
   }
   const secretsLabel =
-    backup.contains_secrets === true ? "含密钥" : backup.contains_secrets === false ? "不含密钥" : "密钥未知";
+    backup.contains_secrets === true ? m5LogicText.containsSecrets : backup.contains_secrets === false ? m5LogicText.noSecrets : m5LogicText.secretsUnknown;
   const sessionsLabel =
-    backup.include_sessions === true ? "含会话" : backup.include_sessions === false ? "不含会话" : "会话未知";
-  const encryptedLabel = backup.encrypted ? "已加密" : "未加密";
-  const importedLabel = backup.imported ? "导入" : "";
+    backup.include_sessions === true ? m5LogicText.containsSessions : backup.include_sessions === false ? m5LogicText.noSessions : m5LogicText.sessionsUnknown;
+  const encryptedLabel = backup.encrypted ? m5LogicText.encrypted : m5LogicText.notEncrypted;
+  const importedLabel = backup.imported ? m5LogicText.import : "";
 
   const tags: string[] = [];
-  if (backup.imported) tags.push("导入");
-  if (backup.encrypted) tags.push("已加密");
-  if (backup.contains_secrets === true) tags.push("含密钥");
-  if (backup.include_sessions === true) tags.push("含会话");
-  if (backup.auto !== null) tags.push("恢复前预备份");
+  if (backup.imported) tags.push(m5LogicText.import);
+  if (backup.encrypted) tags.push(m5LogicText.encrypted);
+  if (backup.contains_secrets === true) tags.push(m5LogicText.containsSecrets);
+  if (backup.include_sessions === true) tags.push(m5LogicText.containsSessions);
+  if (backup.auto !== null) tags.push(m5LogicText.safetyBackupTakenBeforeA);
 
   const summaryParts: string[] = [
     timeLabel,
@@ -791,7 +785,7 @@ export function describeBackup(backup: BackupSummary, index?: number): BackupDes
     sessionsLabel,
     encryptedLabel,
   ];
-  if (backup.imported) summaryParts.push("导入");
+  if (backup.imported) summaryParts.push(m5LogicText.import);
 
   return {
     title,
@@ -848,8 +842,8 @@ export function describeBudgetLedger(
     const hard = team.hard_cap_tokens;
     const soft = team.soft_cap_tokens;
     const flags: string[] = [];
-    if (team.soft_limit_reached) flags.push("已达软上限");
-    if (team.hard_limit_reached) flags.push("已达硬上限");
+    if (team.soft_limit_reached) flags.push(m5LogicText.softCapReached);
+    if (team.hard_limit_reached) flags.push(m5LogicText.hardCapReached);
     return {
       kind,
       hard,
@@ -859,17 +853,17 @@ export function describeBudgetLedger(
       available: team.available_tokens,
       unknown: 0,
       granted: 0,
-      hardLabel: hard === null ? "无上限" : formatTokenCount(hard),
-      softLabel: soft === null ? "未设置" : formatTokenCount(soft),
+      hardLabel: hard === null ? m5LogicText.noCap : formatTokenCount(hard),
+      softLabel: soft === null ? m5LogicText.notSet : formatTokenCount(soft),
       usedLabel: formatTokenCount(team.used_tokens),
       reservedLabel: formatTokenCount(team.reserved_tokens),
-      availableLabel: team.available_tokens === null ? "无上限" : formatTokenCount(team.available_tokens),
+      availableLabel: team.available_tokens === null ? m5LogicText.noCap : formatTokenCount(team.available_tokens),
       hardReached: team.hard_limit_reached,
       softReached: team.soft_limit_reached,
       // A1：团队台账还没按来源拆分，就老实说未拆分；没上限不标手填预算。
       sourceLabels: [
-        team.used_tokens > 0 ? "本地台账（来源未拆分）" : "暂无已结算用量",
-        ...(hard === null ? [] : ["手填预算"]),
+        team.used_tokens > 0 ? m5LogicText.localLedgerSourcesNotBroken : m5LogicText.noSettledUsageYet,
+        ...(hard === null ? [] : [m5LogicText.handEnteredBudget]),
       ],
       flags,
     };
@@ -878,8 +872,8 @@ export function describeBudgetLedger(
   const mission = view as MissionBudgetView;
   const desc = describeBudget(mission);
   const flags: string[] = [...desc.flags];
-  if (mission.soft_limit_reached) flags.push("已达软上限");
-  if (mission.hard_limit_reached) flags.push("已达硬上限");
+  if (mission.soft_limit_reached) flags.push(m5LogicText.softCapReached);
+  if (mission.hard_limit_reached) flags.push(m5LogicText.hardCapReached);
   return {
     kind,
     hard: desc.hard,
@@ -890,7 +884,7 @@ export function describeBudgetLedger(
     unknown: desc.unknown,
     granted: desc.granted,
     hardLabel: budgetHardLabel(desc),
-    softLabel: mission.soft_limit_tokens === null ? "未设置" : formatTokenCount(mission.soft_limit_tokens),
+    softLabel: mission.soft_limit_tokens === null ? m5LogicText.notSet : formatTokenCount(mission.soft_limit_tokens),
     usedLabel: formatTokenCount(desc.used),
     reservedLabel: formatTokenCount(desc.reserved),
     availableLabel: budgetAvailableLabel(desc),
@@ -941,15 +935,15 @@ export function buildTeamBudgetPatch(
   } = {};
 
   const hard = parseNullablePositiveInt(form.hardCap);
-  if (hard === "invalid") errors.push("硬上限必须为空（不设上限）或正整数");
+  if (hard === "invalid") errors.push(m5LogicText.theHardCapMustBe);
   else if (hard !== current.hard_cap_tokens) patch.hard_cap_tokens = hard;
 
   const soft = parseNullablePositiveInt(form.softCap);
-  if (soft === "invalid") errors.push("软上限必须为空（不设上限）或正整数");
+  if (soft === "invalid") errors.push(m5LogicText.theSoftCapMustBe);
   else if (soft !== current.soft_cap_tokens) patch.soft_cap_tokens = soft;
 
   const reserve = parsePositiveInt(form.unknownReserve);
-  if (reserve === "invalid") errors.push("未知用量预留必须为正整数");
+  if (reserve === "invalid") errors.push(m5LogicText.theUnknownUsageReserveMust);
   else if (reserve !== current.unknown_reserve_tokens) patch.unknown_reserve_tokens = reserve;
 
   const memberPatch: Record<string, number | null> = {};
@@ -957,7 +951,7 @@ export function buildTeamBudgetPatch(
     if (!(member.member_id in form.memberCaps)) continue;
     const parsed = parseNullablePositiveInt(form.memberCaps[member.member_id] ?? "");
     if (parsed === "invalid") {
-      errors.push(`成员 ${member.member_id} 的预算必须为空（无上限）或正整数`);
+      errors.push(m5LogicText.memberSBudgetMustBe(member.member_id));
     } else if (parsed !== member.hard_cap_tokens) {
       memberPatch[member.member_id] = parsed;
     }
@@ -965,8 +959,8 @@ export function buildTeamBudgetPatch(
   if (Object.keys(memberPatch).length > 0) patch.member_caps = memberPatch;
 
   if (errors.length > 0) return { ok: false, errors };
-  if (Object.keys(patch).length === 0) return { ok: false, errors: ["没有任何变更可保存"] };
-  const checked = validateWithSchema(patchTeamBudgetBodySchema, patch, "团队预算修改请求体不合法");
+  if (Object.keys(patch).length === 0) return { ok: false, errors: [m5LogicText.thereAreNoChangesTo] };
+  const checked = validateWithSchema(patchTeamBudgetBodySchema, patch, m5LogicText.invalidTeamBudgetUpdateBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -1000,20 +994,20 @@ export function buildMissionBudgetPatch(
   } else {
     parsedHard = "invalid";
   }
-  if (parsedHard === "invalid") errors.push("硬上限必须为空（取消上限）或非负整数");
+  if (parsedHard === "invalid") errors.push(m5LogicText.theHardCapMustBeEmptyCap);
   else if (parsedHard !== current.hard_limit_tokens) patch.hard_limit_tokens = parsedHard;
 
   if (form.period !== "") {
     if (form.period !== "weekly" && form.period !== "mission_total" && form.period !== "none") {
-      errors.push("预算周期不合法（应为 weekly / mission_total / none）");
+      errors.push(m5LogicText.invalidBudgetPeriodExpectedWeekly);
     } else if (form.period !== current.pool?.period) {
       patch.period = form.period;
     }
   }
 
   if (errors.length > 0) return { ok: false, errors };
-  if (Object.keys(patch).length === 0) return { ok: false, errors: ["没有任何变更可保存"] };
-  const checked = validateWithSchema(patchMissionBudgetBodySchema, patch, "使命预算修改请求体不合法");
+  if (Object.keys(patch).length === 0) return { ok: false, errors: [m5LogicText.thereAreNoChangesTo] };
+  const checked = validateWithSchema(patchMissionBudgetBodySchema, patch, m5LogicText.invalidMissionBudgetUpdateBody);
   if (!checked.ok) return { ok: false, errors: checked.errors };
   return { ok: true, body: checked.data, errors: [] };
 }
@@ -1065,20 +1059,20 @@ export interface OnboardingPlan {
 }
 
 function onboardingStatus(item: InstallOverviewItem): { status: OnboardingStatusKey; statusLabel: string } {
-  if (item.installed) return { status: "installed", statusLabel: "已安装" };
-  if (item.installable === "builtin") return { status: "builtin", statusLabel: "内置" };
-  if (item.installable === "one_click") return { status: "one_click", statusLabel: "可一键安装" };
-  if (item.installable === "manual") return { status: "manual", statusLabel: "需手动安装" };
-  return { status: "blocked", statusLabel: "暂不可用" };
+  if (item.installed) return { status: "installed", statusLabel: m5LogicText.installed };
+  if (item.installable === "builtin") return { status: "builtin", statusLabel: m5LogicText.builtIn };
+  if (item.installable === "one_click") return { status: "one_click", statusLabel: m5LogicText.oneClickInstallable };
+  if (item.installable === "manual") return { status: "manual", statusLabel: m5LogicText.needsAManualInstall };
+  return { status: "blocked", statusLabel: m5LogicText.unavailableForNow };
 }
 
 /** 推荐的固定上手步骤（无网络请求）。 */
-export const ONBOARDING_STEPS: readonly string[] = [
-  "在「会话」工作空间新建会话。标「未验证」的执行器可以直接试，但真实调用还没验收过，第一次跑请盯着结果。",
-  "在侧栏「团队」区新建团队，按需邀请成员并分配任务。",
-  "在「设置 → 执行器」检查版本或安装其他 harness；在「设置 → 模型画像」调整主观评分与派单偏好。",
-  "在「设置 → 额度与预算」设置团队/使命预算上限；所有额度仅来自本地台账与手填配置。",
-];
+export const ONBOARDING_STEPS: readonly string[] = lazy(() => ([
+  m5LogicText.createASessionInThe,
+  m5LogicText.createATeamInThe,
+  m5LogicText.inSettingsExecutorsCheckVersions,
+  m5LogicText.inSettingsQuotaBudgetSet,
+]));
 
 /**
  * 从 `InstallOverview` 生成首次向导条目：

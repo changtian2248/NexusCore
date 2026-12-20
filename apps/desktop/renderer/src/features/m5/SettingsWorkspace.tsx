@@ -18,6 +18,8 @@ import { ProvidersPanel } from "./panels/ProvidersPanel.js";
 import { a5Api } from "./a5Api.js";
 import { dynamicSearchEntries, searchSettings, type SettingsSearchEntry } from "./a5Logic.js";
 import "./a5.css";
+import { settingsChrome as sc } from "./chromeStrings.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface SettingsWorkspaceProps {
   readonly theme: ThemeState;
@@ -40,8 +42,8 @@ function SystemInfoCard({ connectionLabel }: { readonly connectionLabel: string 
       setInfo({ loading: true, runtime: null, health: null, error: null });
       try {
         const [runtimeResponse, healthResponse] = await Promise.all([
-          fetch("/api/v1/runtime", { method: "GET" }),
-          fetch("/health", { method: "GET" }),
+          fetchWithLocale("/api/v1/runtime", { method: "GET" }),
+          fetchWithLocale("/health", { method: "GET" }),
         ]);
         if (!runtimeResponse.ok || !healthResponse.ok) throw new Error(`HTTP ${runtimeResponse.status}/${healthResponse.status}`);
         const [runtime, health] = await Promise.all([runtimeResponse.json(), healthResponse.json()]);
@@ -59,11 +61,11 @@ function SystemInfoCard({ connectionLabel }: { readonly connectionLabel: string 
     try { return JSON.stringify(value) ?? "—"; } catch { return String(value); }
   };
   return <article className="m5-card">
-    <div className="m5-card-head"><h4 className="m5-card-title">系统信息</h4><span className="m5-tag">{connectionLabel}</span></div>
-    {info.loading && <p className="m5-muted" role="status">正在读取本机运行状态…</p>}
-    {info.error !== null && <p className="m5-error" role="alert">读取运行状态失败：{info.error}</p>}
-    {!info.loading && info.error === null && <dl className="m5-kv"><div><dt>运行时</dt><dd>{display(info.runtime)}</dd></div><div><dt>健康检查</dt><dd>{display(info.health)}</dd></div></dl>}
-    <p className="m5-hint">只读取同源本机服务状态；请求不携带 Authorization。</p>
+    <div className="m5-card-head"><h4 className="m5-card-title">{sc.systemInfo}</h4><span className="m5-tag">{connectionLabel}</span></div>
+    {info.loading && <p className="m5-muted" role="status">{sc.systemReading}</p>}
+    {info.error !== null && <p className="m5-error" role="alert">{sc.systemFailed(info.error)}</p>}
+    {!info.loading && info.error === null && <dl className="m5-kv"><div><dt>{sc.runtime}</dt><dd>{display(info.runtime)}</dd></div><div><dt>{sc.health}</dt><dd>{display(info.health)}</dd></div></dl>}
+    <p className="m5-hint">{sc.systemHint}</p>
   </article>;
 }
 
@@ -86,19 +88,19 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
   const refreshCurrent = (): void => setRefreshNonce((value) => value + 1);
   const tabs: readonly { readonly id: WorkspaceTabId; readonly label: string }[] = [
     ...M5_SETTINGS_TABS,
-    { id: "ui-pack", label: "界面与 UI 包" },
+    { id: "ui-pack", label: sc.uiPackTab },
   ];
   return (
     <div className="m5-workspace" data-testid="m5-settings-workspace">
       <header className="m5-ws-header">
-        <div className="m5-ws-header-main"><span className="m5-eyebrow">NEXUSCORE · PREFERENCES</span><h2 className="m5-ws-title">设置</h2><p className="m5-ws-subtitle">管理本机执行器、模型资源、预算、安全备份与界面偏好。</p></div>
+        <div className="m5-ws-header-main"><span className="m5-eyebrow">NEXUSCORE · PREFERENCES</span><h2 className="m5-ws-title">{sc.title}</h2><p className="m5-ws-subtitle">{sc.subtitle}</p></div>
         <div className="a5-search">
-          <input className="m5-input" value={query} placeholder="搜设置：模型、Key、登录、skills…" aria-label="搜设置"
+          <input className="m5-input" value={query} placeholder={sc.searchPlaceholder} aria-label={sc.searchLabel}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
           {query.trim() !== "" && (
-            <div className="a5-search-results" role="listbox" aria-label="设置搜索结果">
-              {results.length === 0 && <span className="m5-hint">没搜到。试试「模型」「登录」「备份」。</span>}
+            <div className="a5-search-results" role="listbox" aria-label={sc.searchResults}>
+              {results.length === 0 && <span className="m5-hint">{sc.searchEmpty}</span>}
               {results.map((entry) => (
                 <button key={`${entry.tab}-${entry.title}`} type="button" role="option" aria-selected="false"
                   onClick={() => { setTab(entry.tab as WorkspaceTabId); setFocus(entry.anchor ? { tab: entry.tab, id: entry.anchor } : null); setQuery(""); }}>
@@ -108,9 +110,9 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
             </div>
           )}
         </div>
-        <div className="m5-ws-header-actions"><span className="m5-connection"><i aria-hidden="true" />{connectionLabel}</span><button type="button" className="btn btn-secondary btn-sm" onClick={refreshCurrent}>刷新当前页</button></div>
+        <div className="m5-ws-header-actions"><span className="m5-connection"><i aria-hidden="true" />{connectionLabel}</span><button type="button" className="btn btn-secondary btn-sm" onClick={refreshCurrent}>{sc.refreshCurrent}</button></div>
       </header>
-      <nav className="m5-tabs" role="tablist" aria-label="设置分类" onKeyDown={(event) => {
+      <nav className="m5-tabs" role="tablist" aria-label={sc.tabsLabel} onKeyDown={(event) => {
         const index = tabs.findIndex((item) => item.id === tab);
         const next = event.key === "ArrowRight" ? (index + 1) % tabs.length
           : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
@@ -134,7 +136,7 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
         {tab === "budget" && <BudgetPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "backup" && <BackupPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "about" && <AboutPanel />}
-        {tab === "ui-pack" && <><section className="m5-panel" aria-label="界面与 UI 包"><div className="m5-panel-head"><div><h3 className="m5-panel-title">界面与 UI 包</h3><p className="m5-hint">探索并管理可用的界面扩展包。</p></div></div><UiPackCenter /></section><AppearanceSettings appearance={appearance} theme={theme} /><SystemInfoCard connectionLabel={connectionLabel} /></>}
+        {tab === "ui-pack" && <><section className="m5-panel" aria-label={sc.uiPackTab}><div className="m5-panel-head"><div><h3 className="m5-panel-title">{sc.uiPackTab}</h3><p className="m5-hint">{sc.uiPackHint}</p></div></div><UiPackCenter /></section><AppearanceSettings appearance={appearance} theme={theme} /><SystemInfoCard connectionLabel={connectionLabel} /></>}
       </div>
     </div>
   );

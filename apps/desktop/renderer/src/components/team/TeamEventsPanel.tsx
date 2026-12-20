@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { TeamEvent } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { dateLocale, fmt, copy  } from "../../i18n/index.js";
 import { excerpt } from "../../lib/teamFormat.js";
 
 /**
@@ -94,7 +94,7 @@ function summarize(event: TeamEvent): string {
   try {
     return JSON.stringify(data) ?? "";
   } catch {
-    return zhCN.team.events.unknown;
+    return copy.team.events.unknown;
   }
 }
 
@@ -116,8 +116,8 @@ export function TeamEventsPanel({ events, onRefresh }: TeamEventsPanelProps) {
   return (
     <div className="team-panel" data-testid="team-tab-panel-events">
       <div className="team-events-head">
-        <h3 className="field-label">{zhCN.team.events.title}</h3>
-        <span className="team-events-total">{fmt(zhCN.team.events.total, { count: events.length })}</span>
+        <h3 className="field-label">{copy.team.events.title}</h3>
+        <span className="team-events-total">{fmt(copy.team.events.total, { count: events.length })}</span>
         <button
           type="button"
           className="btn btn-secondary btn-sm"
@@ -125,13 +125,13 @@ export function TeamEventsPanel({ events, onRefresh }: TeamEventsPanelProps) {
           onClick={() => void handleRefresh()}
           data-testid="team-events-refresh"
         >
-          {refreshing ? zhCN.team.events.refreshing : zhCN.team.events.refresh}
+          {refreshing ? copy.team.events.refreshing : copy.team.events.refresh}
         </button>
       </div>
 
       {ordered.length === 0 ? (
         <p className="team-empty" data-testid="team-events-empty">
-          {zhCN.team.events.empty}
+          {copy.team.events.empty}
         </p>
       ) : (
         <div className="team-events-list" data-testid="team-events-list">
@@ -139,7 +139,7 @@ export function TeamEventsPanel({ events, onRefresh }: TeamEventsPanelProps) {
             <article key={event.seq} className="team-event-item">
               <span className="team-event-seq">#{event.seq}</span>
               <span className="team-event-time" title={event.ts}>
-                {new Date(event.ts).toLocaleTimeString("zh-CN", { hour12: false })}
+                {new Date(event.ts).toLocaleTimeString(dateLocale(), { hour12: false })}
               </span>
               <span className="team-badge team-badge-muted">{event.type}</span>
               <span className="team-event-summary">{excerpt(summarize(event), 140)}</span>

@@ -6,6 +6,8 @@ import {
 import { ERROR_CODES } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 import { spliceYamlBlock, yamlKey, yamlProblems, yamlScalar, YamlShapeError } from "./yaml-lite.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * 逐家原生形态生成（A4）。
@@ -107,8 +109,8 @@ function anthropicSettings(
     } catch {
       throw new HttpError(
         ERROR_CODES.CONFIG_INVALID,
-        "受管 settings.json 不是合法 JSON",
-        "带注释的 JSONC 这里不收——注释会被洗掉，所以干脆拒绝。请把注释挪走，或在漂移处理里选手动合并。",
+        loc("受管 settings.json 不是合法 JSON", "The managed settings.json isn't valid JSON"),
+        loc("带注释的 JSONC 这里不收——注释会被洗掉，所以干脆拒绝。请把注释挪走，或在漂移处理里选手动合并。", "JSONC with comments isn't accepted here — the comments would get washed away, so it's refused outright. Move the comments out, or pick manual merge in the drift handling."),
       );
     }
   }
@@ -133,9 +135,9 @@ function anthropicSettings(
     format: "json",
     content: `${JSON.stringify(deepMerge(base, managed), null, 2)}\n`,
     limitations: [
-      "JSON 没有注释，保注释无从谈起；带注释的 JSONC 会被拒绝而不是洗掉。",
-      "未知字段按深合并原样保留，NexusCore 管的那几个键以设置里的值为准。",
-      "凭据不写进这个文件，拉起子进程时经 env 注入。",
+      localized(loc("JSON 没有注释，保注释无从谈起；带注释的 JSONC 会被拒绝而不是洗掉。", "JSON has no comments, so preserving them isn't on the table; JSONC with comments gets refused rather than washed clean.")),
+      localized(loc("未知字段按深合并原样保留，NexusCore 管的那几个键以设置里的值为准。", "Unknown fields survive a deep merge untouched, and the keys NexusCore manages follow the values in Settings.")),
+      localized(loc("凭据不写进这个文件，拉起子进程时经 env 注入。", "Credentials never go into this file; they go in through env when the child process starts.")),
     ],
   };
 }
@@ -193,7 +195,7 @@ function mcodeConfig(
     }
   } catch (error) {
     if (error instanceof YamlShapeError) {
-      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "config.yaml 的写法受管配置下不了手", error.message);
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("config.yaml 的写法受管配置下不了手", "The way config.yaml is written leaves managed configuration nowhere to start"), error.message);
     }
     throw error;
   }
@@ -201,7 +203,7 @@ function mcodeConfig(
   if (problems.length > 0) {
     throw new HttpError(
       ERROR_CODES.CONFIG_INVALID,
-      "生成的 config.yaml 没过校验",
+      loc("生成的 config.yaml 没过校验", "The generated config.yaml didn't pass validation"),
       problems.join("；"),
     );
   }
@@ -210,10 +212,10 @@ function mcodeConfig(
     format: "yaml",
     content: text,
     limitations: [
-      "注释和未知字段逐字保留（只替换 provider.<slug> 块和 defaultModel 那一行）。",
-      "defaultModel 那一行原有的行尾注释保不住，因为整行归 NexusCore 管。",
-      "流式映射、锚点、tab 缩进、非 2 格缩进会明确拒绝，不猜。",
-      "模型条目的字段形状来自 S1 的键名实测，自定义供应商在真实 mcode 上跑通待真实调用确认。",
+      localized(loc("注释和未知字段逐字保留（只替换 provider.<slug> 块和 defaultModel 那一行）。", "Comments and unknown fields stay character for character (only the provider.<slug> block and the defaultModel line get replaced).")),
+      localized(loc("defaultModel 那一行原有的行尾注释保不住，因为整行归 NexusCore 管。", "A trailing comment on the defaultModel line can't survive, because NexusCore manages that whole line.")),
+      localized(loc("流式映射、锚点、tab 缩进、非 2 格缩进会明确拒绝，不猜。", "Flow mappings, anchors, tab indentation, and indentation that isn't two spaces get refused plainly rather than guessed at.")),
+      localized(loc("模型条目的字段形状来自 S1 的键名实测，自定义供应商在真实 mcode 上跑通待真实调用确认。", "The model entry's field shape comes from S1's measured key names; a custom provider running end to end on real mcode still needs a real call to confirm.")),
     ],
   };
 }
@@ -230,17 +232,17 @@ export function generateNativeConfig(
 ): NativeConfigResult {
   const support = HARNESS_PROVIDER_SUPPORT[instance.harness];
   if (support === undefined) {
-    return { state: "no_managed_config", reason: `不认识的执行器 ${instance.harness}`, files: [] };
+    return { state: "no_managed_config", reason: localized(loc(`不认识的执行器 ${instance.harness}`, `Unknown executor ${instance.harness}`)), files: [] };
   }
   if (support.blocked_reason !== null && !provider.official) {
-    return { state: "blocked", reason: support.blocked_reason, files: [] };
+    return { state: "blocked", reason: localized(support.blocked_reason), files: [] };
   }
   if (provider.official) {
     return {
       state: "no_managed_config",
       reason:
-        "官方订阅的配置面是登录和模型目录。NexusCore 不往官方工具的目录里写供应商配置，" +
-        "模型在运行时经它自己的参数传。",
+        localized(loc("官方订阅的配置面是登录和模型目录。NexusCore 不往官方工具的目录里写供应商配置，", "The official subscription's configuration surface is the sign-in and the model catalog. NexusCore doesn't write provider configuration into the official tool's directory, and ")) +
+        localized(loc("模型在运行时经它自己的参数传。", "the model travels through its own flags at runtime.")),
       files: [],
     };
   }
@@ -259,7 +261,7 @@ export function generateNativeConfig(
         files: [mcodeConfig(instance, provider, existing["config.yaml"] ?? null, options.apiKey ?? null)],
       };
     default:
-      return { state: "no_managed_config", reason: support.managed_config.note, files: [] };
+      return { state: "no_managed_config", reason: localized(support.managed_config.note), files: [] };
   }
 }
 
@@ -283,12 +285,12 @@ export function extractExternalChanges(
           : {};
       const model = typeof parsed["model"] === "string" ? parsed["model"] : null;
       const baseUrl = typeof env["ANTHROPIC_BASE_URL"] === "string" ? env["ANTHROPIC_BASE_URL"] : null;
-      if (model !== null) notes.push(`模型按外部文件更新为 ${model}`);
-      if (baseUrl !== null) notes.push(`Base URL 按外部文件更新为 ${baseUrl}`);
-      notes.push("其余字段留在文件里并成为新基线，设置界面里看不到它们");
+      if (model !== null) notes.push(localized(loc(`模型按外部文件更新为 ${model}`, `Model updated from the external file to ${model}`)));
+      if (baseUrl !== null) notes.push(localized(loc(`Base URL 按外部文件更新为 ${baseUrl}`, `Base URL updated from the external file to ${baseUrl}`)));
+      notes.push(localized(loc("其余字段留在文件里并成为新基线，设置界面里看不到它们", "The other fields stay in the file and become the new baseline; the settings interface can't see them")));
       return { model, base_url: baseUrl, notes };
     } catch {
-      return { model: null, base_url: null, notes: ["外部文件不是合法 JSON，什么都没同步回设置"] };
+      return { model: null, base_url: null, notes: [localized(loc("外部文件不是合法 JSON，什么都没同步回设置", "The external file isn't valid JSON, so nothing synced back into Settings"))] };
     }
   }
   const match = /^defaultModel:[ ]+(.+)$/m.exec(content);
@@ -296,8 +298,8 @@ export function extractExternalChanges(
   if (match !== null && harness === "mcode") {
     const raw = match[1]!.trim().replace(/^"|"$/g, "");
     model = raw.includes("/") ? raw.slice(raw.indexOf("/") + 1) : raw;
-    notes.push(`模型按外部文件更新为 ${model}`);
+    notes.push(localized(loc(`模型按外部文件更新为 ${model}`, `Model updated from the external file to ${model}`)));
   }
-  notes.push("YAML 里其余改动留在文件里并成为新基线；供应商的 Base URL 没从文件反推，怕认错 slug");
+  notes.push(localized(loc("YAML 里其余改动留在文件里并成为新基线；供应商的 Base URL 没从文件反推，怕认错 slug", "The other YAML changes stay in the file and become the new baseline; the provider's Base URL wasn't inferred back from the file, for fear of picking the wrong slug")));
   return { model, base_url: null, notes };
 }
