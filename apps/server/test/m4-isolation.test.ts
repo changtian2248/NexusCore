@@ -126,6 +126,8 @@ async function makeTeam(b: Booted, main: string): Promise<Fixture> {
   const leadRow = b.app.store.getTeamMember(leadId);
   assert.ok(leadRow, "lead 成员应存在");
   b.app.store.updateSession(leadRow.session_id, { workspace_path: main });
+  // B6/B7：默认不自动合并了（验收过的等批准）；这组老测试验引擎本身，明着开。
+  b.app.dispatch.patchPolicy(created.json.team.id as string, { auto_merge: true });
   return { teamId: created.json.team.id as string, leadId, leadSession: leadRow.session_id };
 }
 
@@ -193,7 +195,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "改名任务",
         description: "普通可写任务",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
 
       const prepared = await b.app.isolation.prepare({
@@ -244,7 +245,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "冲突任务",
         description: "会与主工作区冲突",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const prepared = await b.app.isolation.prepare({
         teamId: f.teamId,
@@ -285,7 +285,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "副本任务",
         description: "非 git 工作区",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const prepared = await b.app.isolation.prepare({
         teamId: f.teamId,
@@ -323,7 +322,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "副本冲突",
         description: "非 git 工作区",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const prepared = await b.app.isolation.prepare({
         teamId: f.teamId,
@@ -348,7 +346,7 @@ describe("M4-BE-05 并发写入隔离", () => {
     });
   });
 
-  it("5. write-lock 互斥与只读 shared", { timeout: 120_000 }, async () => {
+  it("5. write-lock 互斥与只读快照", { timeout: 120_000 }, async () => {
     await withApp(async (b) => {
       const main = join(b.root, "main");
       makeNonGitDir(main);
@@ -362,13 +360,11 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "写任务 A",
         description: "持锁",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const taskB = await makeTask(b, f.teamId, {
         title: "写任务 B",
         description: "等锁",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const a = await b.app.isolation.prepare({ teamId: f.teamId, taskId: taskA, memberId: f.leadId, attemptNo: 1 });
       assert.equal(a.ok, true);
@@ -394,7 +390,7 @@ describe("M4-BE-05 并发写入隔离", () => {
       });
       assert.equal(b2.ok, true);
 
-      // 只读任务（writable_scope 显式空数组）→ shared，不取锁。
+      // B6：只读任务拿固定快照，不再是正在变化的主工作区。
       const readOnlyTask = await makeTask(b, f.teamId, {
         title: "只读任务",
         description: "只读",
@@ -409,9 +405,9 @@ describe("M4-BE-05 并发写入隔离", () => {
       });
       assert.equal(ro.ok, true);
       if (!ro.ok) return;
-      assert.equal(ro.isolation.mode, "shared");
-      assert.equal(ro.workspacePath, main);
-      assert.equal(sessionWorkspace(b, f.leadSession), main);
+      assert.equal(ro.isolation.mode, "snapshot");
+      assert.notEqual(ro.workspacePath, main);
+      assert.equal(sessionWorkspace(b, f.leadSession), ro.workspacePath);
     });
   });
 
@@ -428,7 +424,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "worktree 任务",
         description: "非 git",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const res = await b.app.isolation.prepare({
         teamId: f.teamId,
@@ -452,7 +447,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "回滚任务",
         description: "合并后回滚",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const prepared = await b.app.isolation.prepare({
         teamId: f.teamId,
@@ -491,7 +485,8 @@ describe("M4-BE-05 并发写入隔离", () => {
         body: { isolation_id: prepared.isolation.id },
       });
       assert.equal(again.status, 409);
-      assert.equal(codeOf(again.json), ERROR_CODES.ISOLATION_CONFLICT);
+      // B6：回滚过的就是 rolled_back，不再装成 merged 让它被回滚第二次。
+      assert.equal(codeOf(again.json), ERROR_CODES.ISOLATION_INVALID_STATE);
       assert.equal(readFileSync(join(main, "a.txt"), "utf8").trim(), "user edit");
       assert.equal(readFileSync(join(main, "new.txt"), "utf8").trim(), "user new");
     });
@@ -506,7 +501,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "worker 任务",
         description: "普通任务描述",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
 
       await b.app.worker.tick();
@@ -544,7 +538,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "空任务",
         description: "无隔离",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
 
       const ghostTeam = await api(b, "GET", `/api/v1/teams/ghost/tasks/${taskId}/isolations`);
@@ -568,7 +561,7 @@ describe("M4-BE-05 并发写入隔离", () => {
     });
   });
 
-  it("10. 无工作区团队回退 shared（prepare → finalize）", { timeout: 120_000 }, async () => {
+  it("10. 无工作区团队：讨论记 none，文件任务拦下", { timeout: 120_000 }, async () => {
     await withApp(async (b) => {
       const f = await makeTeamNoWorkspace(b);
       const policy = await api(b, "GET", `/api/v1/teams/${f.teamId}/policy`);
@@ -579,7 +572,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "老团队任务",
         description: "M3 兼容：没有工作区也能跑",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
 
       const prepared = await b.app.isolation.prepare({
@@ -591,7 +583,7 @@ describe("M4-BE-05 并发写入隔离", () => {
       assert.equal(prepared.ok, true);
       assert.ok(prepared.ok);
       const isolation = prepared.isolation;
-      assert.equal(isolation.mode, "shared");
+      assert.equal(isolation.mode, "none", "B6：明着没有隔离，不拿 shared 冒充");
       assert.equal(isolation.main_workspace, "");
       assert.equal(isolation.isolated_workspace, null);
       assert.equal(isolation.branch, null);
@@ -620,12 +612,18 @@ describe("M4-BE-05 并发写入隔离", () => {
       assert.equal(remerge.status, 409);
       assert.equal(codeOf(remerge.json), ERROR_CODES.ISOLATION_INVALID_STATE);
 
+      // B6：声明了文件工作的任务直接拦下。
+      const fileTask = await makeTask(b, f.teamId, {
+        title: "改文件", description: "改 src", assignee_member_id: f.leadId, writable_scope: ["src"],
+      });
+      const blocked = await b.app.isolation.prepare({ teamId: f.teamId, taskId: fileTask, memberId: f.leadId, attemptNo: 1 });
+      assert.equal(blocked.ok, false);
+
       // 失败路径：另一任务 prepare → finalize(failed) → discarded。
       const taskId2 = await makeTask(b, f.teamId, {
         title: "老团队失败任务",
         description: "失败收尾",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
       const prepared2 = await b.app.isolation.prepare({
         teamId: f.teamId,
@@ -649,7 +647,6 @@ describe("M4-BE-05 并发写入隔离", () => {
         title: "worker 老团队任务",
         description: "M3 兼容：无工作区直接跑",
         assignee_member_id: f.leadId,
-        writable_scope: ["src"],
       });
 
       await b.app.worker.tick();
@@ -662,7 +659,7 @@ describe("M4-BE-05 并发写入隔离", () => {
       const isolationId = attempt.isolation_id as string;
       assert.ok(isolationId, "attempt 应带 isolation_id");
       const isolation = b.app.store.getTaskIsolation(isolationId);
-      assert.equal(isolation?.mode, "shared");
+      assert.equal(isolation?.mode, "none");
       assert.equal(isolation?.status, "active");
       assert.equal(b.app.store.getTeamTask(taskId)?.status, "running");
       assert.ok(!(await teamEvents(b, f.teamId)).some((e) => e.type === "dispatch.blocked"));
@@ -671,7 +668,7 @@ describe("M4-BE-05 并发写入隔离", () => {
       await b.app.worker.tick();
       const task = b.app.store.getTeamTask(taskId);
       assert.equal(task?.status, "succeeded");
-      assert.ok(task?.result_summary, "result_summary 应非空");
+      assert.ok(task?.gate_json, "B7：过了验收门才算成功");
       assert.equal(b.app.store.getTaskIsolation(isolationId)?.status, "merged");
       assert.equal(sessionWorkspace(b, f.leadSession), null);
       const types = (await teamEvents(b, f.teamId)).map((e) => e.type as string);

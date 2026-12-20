@@ -407,7 +407,7 @@ export interface RunLineChildOptions {
   isAborted: () => boolean;
   /** 取消时 reject 的 promise；没有就靠 isAborted 轮询。 */
   abortWait?: Promise<never> | undefined;
-  /** 总时限。null/缺省 = 不设总时限（长任务靠用户取消和预算闸）。 */
+  /** 总时限。B6-4：null/缺省走默认上限（普通会话也不许无限长跑），0 = 明着不限。 */
   totalTimeoutMs?: number | null | undefined;
   /** 静默这么久发一条「仍在运行」。0 = 不发。默认 60 秒。 */
   silenceNoticeMs?: number | undefined;
@@ -425,6 +425,8 @@ export interface RunLineChildOptions {
 export type LineHandler = (line: string) => { events: AdapterEvent[]; fatal?: NxcError | null } | AdapterEvent[];
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const DEFAULT_TURN_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 
 /**
  * 跑一个 NDJSON/行协议的子进程到结束，事件边到边 yield。
@@ -520,7 +522,13 @@ export async function* runLineChild(
     durationMs: Date.now() - startedAt,
   });
 
-  let deadline = opts.totalTimeoutMs ? startedAt + opts.totalTimeoutMs : null;
+  // B6-4：普通会话以前没设实例超时就是无限长跑，挂死的进程能挂到
+  // 天亮。默认四小时——长任务够用，挂死有界；实例里设了就听实例的，
+  // 明写 0 才不限。等审批的时间照样暂停计时。
+  const totalTimeoutMs = opts.totalTimeoutMs === undefined || opts.totalTimeoutMs === null
+    ? DEFAULT_TURN_TIMEOUT_MS
+    : opts.totalTimeoutMs;
+  let deadline = totalTimeoutMs > 0 ? startedAt + totalTimeoutMs : null;
   let lastTickAt = startedAt;
   const silenceMs = opts.silenceNoticeMs ?? 60_000;
 

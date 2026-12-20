@@ -7,6 +7,7 @@
  * 原生上下文」——交接就是交接，不伪造续接。
  */
 import type { Store } from "./db.js";
+import { latestHandoff, renderHandoff } from "./teams/handoff.js";
 
 export function buildNativeReplacementHandoff(
   store: Store,
@@ -43,6 +44,12 @@ export function buildNativeReplacementHandoff(
     }
     // 只带它本来就该看见的：广播、它发的、发给它的。别人之间的私信
     // 进交接，等于续接一失败私信就串了——暗号剧本里那正是要防的事。
+    // B6：自己的任务带标准交接信封，续不上也不用从摘要猜进度。
+    for (const task of store.listTeamTasks(member.team_id)) {
+      if (task.assignee_member_id !== member.id) continue;
+      const envelope = latestHandoff(store, task.id);
+      if (envelope !== null) lines.push("", ...renderHandoff(envelope));
+    }
     const recent = store
       .listTeamMessages(member.team_id)
       .filter(

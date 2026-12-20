@@ -5,7 +5,10 @@ export const ISOLATION_MODES = ["auto", "worktree", "copy", "write-lock", "share
 export type IsolationMode = (typeof ISOLATION_MODES)[number];
 
 /** 隔离记录实际落地的模式（不含 auto）。 */
-export const ISOLATION_EFFECTIVE_MODES = ["worktree", "copy", "write-lock", "shared"] as const;
+// B6：snapshot = 只读任务的固定快照（git 分离 worktree / 非 git 副本），
+ // 主工作区怎么变审查基线都不动；none = 团队没选项目目录、任务也没
+ // 声明文件工作——明着写没有隔离，不再拿 shared 冒充有保护。
+export const ISOLATION_EFFECTIVE_MODES = ["worktree", "copy", "write-lock", "shared", "snapshot", "none"] as const;
 export type IsolationEffectiveMode = (typeof ISOLATION_EFFECTIVE_MODES)[number];
 
 /** 隔离记录状态。 */
@@ -16,6 +19,7 @@ export const ISOLATION_STATUSES = [
   "conflict",
   "discarded",
   "failed",
+  "rolled_back",
 ] as const;
 export type IsolationStatus = (typeof ISOLATION_STATUSES)[number];
 
@@ -36,6 +40,14 @@ export const taskIsolationSchema = z
     status: z.enum(ISOLATION_STATUSES),
     conflict_files: z.array(z.string()),
     merge_error: z.string().nullable(),
+    // B6 追加（可选向后兼容）：运行前基线、生效可写范围、程序数出来的
+    // 变更文件、冲突双方版本、合并提交、是否已带入用户未提交修改。
+    baseline: z.record(z.unknown()).nullable().optional(),
+    effective_scope: z.array(z.string()).nullable().optional(),
+    changed_files: z.array(z.string()).optional(),
+    conflict_detail: z.array(z.record(z.unknown())).optional(),
+    merge_commit_sha: z.string().nullable().optional(),
+    include_dirty: z.boolean().optional(),
     created_at: z.string(),
     updated_at: z.string(),
   })

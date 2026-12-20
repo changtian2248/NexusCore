@@ -160,7 +160,7 @@ describe("TASK_TRANSITIONS / canTransition / assertTransition", () => {
     waiting: ["ready", "running", "succeeded", "review", "failed", "cancelled"],
     paused: ["running", "ready", "cancelled"],
     review: ["succeeded", "failed", "ready", "blocked", "cancelled"],
-    succeeded: [],
+    succeeded: ["review"], // B6：回滚合并后任务回 review
     // B4：failed 不是死胡同，裁决能送回 ready/blocked 或放弃。
     failed: ["ready", "blocked", "cancelled"],
     cancelled: [],
@@ -185,11 +185,8 @@ describe("TASK_TRANSITIONS / canTransition / assertTransition", () => {
     }
     assert.equal(canTransition("running", "ready"), true);
     assert.equal(canTransition("blocked", "running"), false);
-    for (const terminal of ["succeeded", "cancelled"] as TeamTaskStatus[]) {
-      for (const to of all) {
-        assert.equal(canTransition(terminal, to), false);
-      }
-    }
+    for (const to of all) assert.equal(canTransition("cancelled", to), false);
+    assert.equal(canTransition("succeeded", "review"), true, "只有回滚能把成功送回 review");
   });
 
   it("合法迁移不抛，非法迁移抛 TEAM_INVALID_STATE", () => {

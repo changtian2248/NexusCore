@@ -221,6 +221,7 @@ async function createAppInner(
   let freshEyesRef: FreshEyesService | null = null;
   let teamsRef: TeamService | null = null;
   let teamBudgetRef: BudgetServiceType | null = null;
+  let isolationRef: IsolationService | null = null;
   // A8：工具桥用记忆服务的延迟引用（runtime 先于 MemoryService 构造）。
   // 接缝3：required 工具过 B 线唯一闸的真判定（preview 同一池链同一本账）。
   const toolBridge = new ToolBridgeService(store, {
@@ -335,6 +336,7 @@ async function createAppInner(
     runtime,
     instances: providers,
     budget: () => teamBudgetRef,
+    isolation: () => isolationRef,
     ...(options?.teams?.service ?? {}),
   });
   teamsRef = teams;
@@ -361,6 +363,7 @@ async function createAppInner(
     service: teams,
     ...(options?.m4?.isolation ?? {}),
   });
+  isolationRef = isolation;
   const missions = new MissionService({
     store,
     dataDir: config.dataDir,

@@ -235,7 +235,11 @@ describe("TeamWorker 05", () => {
       assert.equal(done.status, "succeeded");
       const finalTask = store.getTeamTask(taskB.id)!;
       assert.equal(finalTask.status, "succeeded");
-      assert.ok(finalTask.result_summary !== null && finalTask.result_summary.length > 0);
+      // B7：没结构化提交就没有摘要，程序不拿轮次文本截一段冒充结论；
+      // 验收结论和交接包才是这单的账。
+      assert.equal(finalTask.result_summary, null);
+      assert.ok(finalTask.gate_json && JSON.parse(finalTask.gate_json).verdict === "passed");
+      assert.ok(finalTask.handoff_id);
       assert.ok(finalTask.ended_at !== null);
       assert.equal(memberStatus(store, boot.jiaId), "idle");
 
@@ -524,10 +528,13 @@ describe("TeamWorker 05", () => {
         assignee_member_id: boot.jiaId,
       });
       const turnB = insertTurn(boot.jiaSession, "succeeded", "turn-b");
+      store.appendEvent({ session_id: boot.jiaSession, turn_id: turnB, ts: old, type: "item.text.delta", data_json: JSON.stringify({ delta: "崩溃前真做完了" }) });
       store.updateTeamTask(taskB.id, { status: "running", attempt_count: 1 });
       store.insertTeamAttempt(makeAttempt(taskB.id, turnB, "attempt-b"));
       worker.recover();
       assert.equal(store.getTeamAttempt("attempt-b")!.status, "succeeded");
+      assert.notEqual(store.getTeamTask(taskB.id)!.status, "succeeded", "B7：恢复不许跳过验收门");
+      await worker.tick();
       assert.equal(store.getTeamTask(taskB.id)!.status, "succeeded");
 
       // 场景 C：turn 不存在 → attempt unknown、任务 review。
@@ -766,10 +773,12 @@ describe("TeamWorker 05", () => {
         ended_at: null,
       });
 
+      store.appendEvent({ session_id: boot.jiaSession, turn_id: "turn-recover-ok", ts: old, type: "item.text.delta", data_json: JSON.stringify({ delta: "崩溃前真做完了" }) });
       worker.recover();
-
+      assert.notEqual(store.getTeamTask(taskA.id)!.status, "succeeded", "B7：先过门");
+      await worker.tick();
       assert.equal(store.getTeamTask(taskA.id)!.status, "succeeded");
-      assert.equal(store.getTeamTask(taskB.id)!.status, "ready");
+      assert.ok(["ready", "running"].includes(store.getTeamTask(taskB.id)!.status), "解锁了，可能同一 tick 就开工");
       assert.ok(
         eventsOf(store, teamId).some(
           (e) =>

@@ -13,6 +13,7 @@ import type { TeamDetail } from "../../lib/teamState.js";
 import { attemptStatusLabel, excerpt, shortId, taskStatusLabel } from "../../lib/teamFormat.js";
 import type { TeamWorkspaceHook } from "../../lib/useTeamWorkspace.js";
 import { commonText } from "../../i18n/common.js";
+import { TaskGateView } from "./TaskGateView.js";
 
 /**
  * 任务面板（M3-FE-02b）：状态概览 + 新建任务表单 + 任务卡片列表（尝试记录可展开）。
@@ -106,6 +107,12 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
   const [dependsOn, setDependsOn] = useState<readonly string[]>([]);
   const [maxAttempts, setMaxAttempts] = useState("3");
   const [autoDispatch, setAutoDispatch] = useState(false);
+  const [scopeText, setScopeText] = useState("");
+  const [checksText, setChecksText] = useState("");
+  const [artifactText, setArtifactText] = useState("");
+  const [readOnlyTask, setReadOnlyTask] = useState(false);
+  const [exploration, setExploration] = useState(false);
+  const [includeDirty, setIncludeDirty] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -167,6 +174,20 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
       depends_on: dependsOn.slice(),
       max_attempts: parsedMax,
       auto_dispatch: autoDispatch,
+      // B6/B7：范围、验收命令和产物都是真强制的，表单里就得给得出来。
+      ...(readOnlyTask
+        ? { writable_scope: [] }
+        : scopeText.trim() !== ""
+          ? { writable_scope: scopeText.split("\n").map((v) => v.trim()).filter(Boolean) }
+          : {}),
+      ...(exploration ? { task_kind: "exploration" as const } : {}),
+      ...(includeDirty ? { include_dirty_workspace: true } : {}),
+      acceptance_checks: [
+        ...checksText.split("\n").map((v) => v.trim()).filter(Boolean)
+          .map((command) => ({ kind: "command" as const, command })),
+        ...artifactText.split("\n").map((v) => v.trim()).filter(Boolean)
+          .map((path) => ({ kind: "artifact" as const, path })),
+      ],
     };
     setFormError(null);
     setCreating(true);
@@ -184,6 +205,8 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
     setDependsOn([]);
     setMaxAttempts("3");
     setAutoDispatch(false);
+    setScopeText(""); setChecksText(""); setArtifactText("");
+    setReadOnlyTask(false); setExploration(false); setIncludeDirty(false);
     void notify; // 保留统一通知入口（当前创建路径由 applyAction 提示）
   };
 
@@ -381,6 +404,44 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
           />
         </label>
 
+        {(team.workspace_path ?? null) === null && (
+          <p className="team-error-text" data-testid="team-no-workspace">{copy.team.tasks.noWorkspace}</p>
+        )}
+        <label className="field">
+          <span className="field-label">{copy.team.tasks.writableScopeLabel}</span>
+          <textarea className="text-input" value={scopeText} disabled={readOnly || creating || readOnlyTask}
+            onChange={(e) => setScopeText(e.target.value)} data-testid="team-task-scope" rows={2} />
+          <span className="form-note">{copy.team.tasks.scopeHint}</span>
+        </label>
+        <label className="team-check">
+          <input type="checkbox" checked={readOnlyTask} disabled={readOnly || creating}
+            onChange={(e) => setReadOnlyTask(e.target.checked)} data-testid="team-task-readonly" />
+          <span>{copy.team.tasks.readOnlyTask}</span>
+        </label>
+        <label className="team-check">
+          <input type="checkbox" checked={exploration} disabled={readOnly || creating}
+            onChange={(e) => setExploration(e.target.checked)} />
+          <span>{copy.team.tasks.explorationTask}</span>
+        </label>
+        <label className="team-check">
+          <input type="checkbox" checked={includeDirty} disabled={readOnly || creating}
+            onChange={(e) => setIncludeDirty(e.target.checked)} />
+          <span>{copy.team.tasks.includeDirty}</span>
+        </label>
+        <label className="field">
+          <span className="field-label">{copy.team.tasks.checksLabel}</span>
+          <textarea className="text-input" value={checksText} disabled={readOnly || creating}
+            onChange={(e) => setChecksText(e.target.value)} data-testid="team-task-checks" rows={2}
+            placeholder="pnpm test" />
+          <span className="form-note">{copy.team.tasks.checksHint}</span>
+        </label>
+        <label className="field">
+          <span className="field-label">{copy.team.tasks.artifactLabel}</span>
+          <textarea className="text-input" value={artifactText} disabled={readOnly || creating}
+            onChange={(e) => setArtifactText(e.target.value)} rows={2} />
+          <span className="form-note">{copy.team.tasks.artifactHint}</span>
+        </label>
+
         <fieldset className="team-dep-fieldset" disabled={readOnly || creating}>
           <legend className="field-label">{copy.team.tasks.dependsLabel}</legend>
           {tasks.length === 0 ? (
@@ -470,10 +531,18 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                   </p>
                 )}
 
-                {task.writable_scope !== null && task.writable_scope.length > 0 && (
+                {task.writable_scope !== null && (
                   <p className="team-task-meta">
-                    {copy.team.tasks.writableScopeLabel}{commonText.colon}{task.writable_scope.join(", ")}
+                    {copy.team.tasks.writableScopeLabel}{commonText.colon}
+                    {task.writable_scope.length === 0 ? copy.team.tasks.readOnlyTask : task.writable_scope.join(", ")}
+                    {(task.acceptance_checks ?? []).length > 0
+                      ? fmt(copy.team.tasks.gateCount, { title: copy.team.tasks.gateTitle, count: (task.acceptance_checks ?? []).length })
+                      : ""}
+                    {(task.rework_count ?? 0) > 0 ? fmt(copy.team.tasks.reworkCount, { count: task.rework_count ?? 0 }) : ""}
                   </p>
+                )}
+                {task.status_reason && (
+                  <p className="team-task-meta" data-testid="team-task-status-reason">{task.status_reason}</p>
                 )}
 
                 {task.result_summary !== null && excerpt(task.result_summary, 160).length > 0 && (
@@ -610,6 +679,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                   </div>
                 )}
 
+                {isExpanded && <TaskGateView teamId={teamId} task={task} />}
                 {isExpanded && (
                   <div className="m4-task-isolations" data-testid="team-task-isolations">
                     <div className="m4-task-isolations-head">

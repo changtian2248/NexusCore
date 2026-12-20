@@ -106,8 +106,35 @@ export const TEAM_EVENT_TYPES = [
   "approval.requested",
   "approval.resolved",
   "worker.error",
+  "acceptance.passed",
+  "acceptance.failed",
+  "handoff.created",
 ] as const;
 export type TeamEventType = (typeof TEAM_EVENT_TYPES)[number];
+
+
+/**
+ * B7 程序验收检查。成员说做完不算完：命令由程序在隔离区真跑，
+ * 文件/产物/diff 范围由程序真看。命令是任意执行面——用户在主人面
+ * 写下的、或项目里以前批准记住的才直接生效，模型提议的新命令先
+ * 进审批收件箱，批了才启动任务。
+ */
+export const acceptanceCheckSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("command"),
+    command: z.string().min(1).max(2000),
+    timeout_seconds: z.number().int().min(5).max(3600).optional(),
+    label: z.string().max(120).optional(),
+  }).strict(),
+  z.object({ kind: z.literal("file_exists"), path: z.string().min(1).max(1000), label: z.string().max(120).optional() }).strict(),
+  // 产物 = 存在、非空、而且是这次任务真改出来的（在程序变更清单里）。
+  z.object({ kind: z.literal("artifact"), path: z.string().min(1).max(1000), label: z.string().max(120).optional() }).strict(),
+]);
+export type AcceptanceCheck = z.infer<typeof acceptanceCheckSchema>;
+
+/** work = 交付活；exploration = 探索性，走轻门（轻门也是门：非空结论+范围）。 */
+export const TEAM_TASK_KINDS = ["work", "exploration"] as const;
+export type TeamTaskKind = (typeof TEAM_TASK_KINDS)[number];
 
 export const teamSchema = z.object({
   id: z.string(),
@@ -122,6 +149,8 @@ export const teamSchema = z.object({
   discussion_turns_used: z.number().int().optional(),
   broadcast_cooldown_seconds: z.number().int().optional(),
   closeout: z.record(z.unknown()).nullable().optional(),
+  // B6：项目目录（默认继承父会话）；null = 没选项目，文件任务会被拦下，界面明说。
+  workspace_path: z.string().nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -143,6 +172,7 @@ export const teamMemberSchema = z.object({
   status: z.enum(TEAM_MEMBER_STATUSES),
   session_id: z.string(),
   instance_id: z.string().nullable().optional(),
+  workspace_path: z.string().nullable().optional(),
   removed_at: z.string().nullable().optional(),
   last_seen_at: z.string().nullable().optional(),
   last_error: turnErrorSchema.nullable(),
@@ -188,6 +218,14 @@ export const teamTaskSchema = z.object({
   // B4：状态原因（阻塞因谁失败/在等谁/为什么进 review）与结构化提交结果。
   status_reason: z.string().nullable().optional(),
   result: z.record(z.unknown()).nullable().optional(),
+  // B6/B7：任务分型、程序验收、返工账、等合并/等验收的事实。
+  task_kind: z.enum(TEAM_TASK_KINDS).optional(),
+  acceptance_checks: z.array(acceptanceCheckSchema).optional(),
+  acceptance_commands_approved: z.boolean().optional(),
+  include_dirty_workspace: z.boolean().optional(),
+  rework_count: z.number().int().optional(),
+  gate: z.record(z.unknown()).nullable().optional(),
+  handoff_id: z.string().nullable().optional(),
 });
 
 export type TeamTask = z.infer<typeof teamTaskSchema>;
@@ -207,6 +245,8 @@ export const teamAttemptSchema = z.object({
   created_at: z.string(),
   started_at: z.string().nullable(),
   ended_at: z.string().nullable(),
+  isolation_id: z.string().nullable().optional(),
+  acceptance: z.record(z.unknown()).nullable().optional(),
 });
 
 export type TeamAttempt = z.infer<typeof teamAttemptSchema>;
@@ -272,6 +312,8 @@ export const teamMemberSpecSchema = z
     writable_scope: z.array(z.string().min(1)).nullable().optional(),
     // B5：供应商经执行器实例进来（A4），不另设一套供应商字段。
     instance_id: z.string().min(1).optional(),
+    // B6：成员自己的项目目录；不写继承团队（团队继承父会话）。
+    workspace_path: z.string().min(1).nullable().optional(),
   })
   .strict();
 
@@ -286,6 +328,7 @@ export const createTeamBodySchema = z
     max_messages: z.number().int().min(1).max(100000).optional(),
     max_members: z.number().int().min(1).max(64).optional(),
     discussion_turn_budget: z.number().int().min(1).max(10000).optional(),
+    workspace_path: z.string().min(1).nullable().optional(),
   })
   .strict();
 
@@ -306,6 +349,7 @@ export const patchTeamMemberBodySchema = z
     effort: z.string().min(1).nullable().optional(),
     permission_mode: z.string().min(1).nullable().optional(),
     writable_scope: z.array(z.string().min(1)).nullable().optional(),
+    workspace_path: z.string().min(1).nullable().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
@@ -324,6 +368,9 @@ export const createTeamTaskBodySchema = z
     max_attempts: z.number().int().min(1).max(10).optional(),
     artifacts: z.array(teamArtifactSchema).max(64).optional(),
     auto_dispatch: z.boolean().optional(),
+    task_kind: z.enum(TEAM_TASK_KINDS).optional(),
+    acceptance_checks: z.array(acceptanceCheckSchema).max(32).optional(),
+    include_dirty_workspace: z.boolean().optional(),
   })
   .strict();
 
@@ -340,6 +387,9 @@ export const patchTeamTaskBodySchema = z
     writable_scope: z.array(z.string().min(1)).nullable().optional(),
     max_attempts: z.number().int().min(1).max(10).optional(),
     auto_dispatch: z.boolean().optional(),
+    task_kind: z.enum(TEAM_TASK_KINDS).optional(),
+    acceptance_checks: z.array(acceptanceCheckSchema).max(32).optional(),
+    include_dirty_workspace: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
@@ -394,6 +444,7 @@ export const patchTeamBodySchema = z
     broadcast_cooldown_seconds: z.number().int().min(0).max(3600).optional(),
     /** 人工放行：把本段讨论轮次计数清零，pending 投递下一 tick 继续。 */
     release_discussion: z.boolean().optional(),
+    workspace_path: z.string().min(1).nullable().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
@@ -425,3 +476,16 @@ export const replaceTeamMemberBodySchema = z
   })
   .strict();
 export type ReplaceTeamMemberBody = z.infer<typeof replaceTeamMemberBodySchema>;
+
+/** B6 交接信封的判断部分可编辑（事实部分程序填，改不动）。 */
+export const patchHandoffBodySchema = z
+  .object({
+    summary: z.string().max(20000).nullable().optional(),
+    open_questions: z.array(z.string().max(2000)).max(64).optional(),
+    next_steps: z.array(z.string().max(2000)).max(64).optional(),
+    constraints: z.array(z.string().max(2000)).max(64).optional(),
+    archived: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
+export type PatchHandoffBody = z.infer<typeof patchHandoffBodySchema>;

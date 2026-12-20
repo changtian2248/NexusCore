@@ -25,7 +25,7 @@ const memberSpec = { name: "lead", harness_id: "mock" };
 
 describe("team contracts", () => {
   it("freezes the team constant sets", () => {
-    assert.equal(TEAM_EVENT_TYPES.length, 40);
+    assert.equal(TEAM_EVENT_TYPES.length, 43);
     assert.ok(TEAM_EVENT_TYPES.includes("delivery.failed"));
     assert.ok(TEAM_EVENT_TYPES.includes("team.budget"));
     assert.ok(TEAM_EVENT_TYPES.includes("isolation.merged"));
@@ -43,7 +43,7 @@ describe("team contracts", () => {
 
   it("maps every team error code to a status", () => {
     const teamCodes = Object.entries(ERROR_CODES).filter(([key]) => key.startsWith("TEAM_"));
-    assert.equal(teamCodes.length, 10);
+    assert.equal(teamCodes.length, 12);
     for (const [, code] of teamCodes) {
       assert.ok(code in ERROR_HTTP_STATUS);
     }

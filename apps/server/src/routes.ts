@@ -41,6 +41,7 @@ import {
   patchGlobalBudgetBodySchema,
   mergeIsolationBodySchema,
   rollbackIsolationBodySchema,
+  patchHandoffBodySchema,
   missionActionBodySchema,
   missionEventsQuerySchema,
   missionListQuerySchema,
@@ -697,6 +698,30 @@ function registerIsolationRoutes(app: FastifyInstance, isolation: IsolationServi
       return isolation.rollbackIsolation(request.params.id, request.params.tid, body);
     },
   );
+  // B6 diff 查看器：审查成员改动不用跳去外部 Git 工具。
+  app.get<{ Params: { id: string; tid: string }; Querystring: { isolation_id?: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/diff",
+    async (request) => isolation.diffOf(request.params.id, request.params.tid, request.query.isolation_id),
+  );
+  // B7 验收账本：每条检查的真退出码和输出。
+  app.get<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/acceptance",
+    async (request) => ({ runs: isolation.acceptanceRuns(request.params.id, request.params.tid) }),
+  );
+  // B6 交接信封：可预览、判断部分可编辑、可存档。
+  app.get<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/handoffs",
+    async (request) => ({ handoffs: isolation.handoffs(request.params.id, request.params.tid) }),
+  );
+  app.patch<{ Params: { id: string; tid: string; hid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/handoffs/:hid",
+    async (request) => ({
+      handoff: isolation.patchHandoffById(
+        request.params.id, request.params.tid, request.params.hid,
+        parseBody(patchHandoffBodySchema, request.body) as Record<string, unknown>,
+      ),
+    }),
+  );
 }
 
 /** M4 预算端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_MEMBER_NOT_FOUND → 404）。 */
@@ -1005,6 +1030,9 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
 
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/approvals", async (request) => ({
     approvals: teams.listApprovals(request.params.id),
+  }));
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/acceptance-commands", async (request) => ({
+    commands: teams.listAcceptanceCommands(request.params.id),
   }));
 
   app.post<{ Params: { id: string; aid: string } }>(

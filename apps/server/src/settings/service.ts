@@ -390,7 +390,7 @@ export class SettingsService {
       source: overrideSource("timeout_ms"),
       source_label: overrides.timeout_ms === null ? localized(loc("未设", "Not set")) : overrideSource("timeout_ms") === "instance" ? localized(loc("实例", "Instance")) : localized(loc("供应商", "Provider")),
       applies: "next_run",
-      note: overrides.timeout_ms === null ? localized(loc("没设就用各家自己的默认（多数不设总时限）。", "Unset means each executor's own default (most set no overall limit).")) : localized(loc("整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。", "A whole-turn ceiling the common runtime really enforces; time spent waiting for your approval doesn't count. Adapters are processes, not HTTP requests, so this isn't a single-request timeout.")),
+      note: overrides.timeout_ms === null ? localized(loc("没设也有界：公共运行时默认四小时，Codex 和 Hermes 还留着各自三十分钟的更紧上限，设了就听你设的。", "Unset still has a bound: the common runtime defaults to four hours, and Codex and Hermes keep their own tighter thirty-minute ceilings. Set one and yours wins.")) : localized(loc("整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。", "A whole-turn ceiling the common runtime really enforces; time spent waiting for your approval doesn't count. Adapters are processes, not HTTP requests, so this isn't a single-request timeout.")),
     });
     push({
       key: "retries", label: localized(loc("重试次数", "Retry count")), value: overrides.retries === null ? null : String(overrides.retries),

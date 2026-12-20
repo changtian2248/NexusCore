@@ -204,6 +204,8 @@ export const patchTeamPolicyBodySchema = z
     default_auto_dispatch: z.boolean().optional(),
     isolation_mode: z.enum(ISOLATION_MODES).optional(),
     auto_merge: z.boolean().optional(),
+    // B6：shared 是「所有人直接写主工作区」，选它必须明着确认无隔离。
+    no_isolation_ack: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });

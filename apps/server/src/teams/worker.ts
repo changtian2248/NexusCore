@@ -12,7 +12,10 @@ import {
 import {
   ERROR_CODES,
   NxcError,
+  type AcceptanceCheck,
   type SessionView,
+  type TeamArtifact,
+  type TeamTaskStatus,
   type TurnError,
 } from "@nexuscore/contracts";
 import type {
@@ -32,6 +35,9 @@ import { usageTotalTokens, type BudgetService } from "../budget/service.js";
 import { HttpError } from "../errors.js";
 import { consumedAttempts, pickNextReadyTask } from "./board.js";
 import { readDelivery } from "./mailbox.js";
+import { runAcceptanceGate } from "./acceptance.js";
+import { buildAndStoreHandoff, latestHandoff, renderHandoff } from "./handoff.js";
+import { describeScope } from "../isolation/scope.js";
 import {
   deliveryView,
   memberView,
@@ -320,6 +326,8 @@ export class TeamWorker {
     // 是 cancelled 但带 retry_after，照样等到点，别每 tick 白建 attempt。
     if (latest.error_json === null) return true;
     const error = parseTurnError(latest.error_json);
+    // 验收返工不退避：代码坏不是瞬时故障，attempt 上限才是刹车。
+    if (error.code === ERROR_CODES.TEAM_ACCEPTANCE_FAILED) return true;
     const wait = backoffMsOf(latest.attempt_no, this.backoffBaseMs, this.backoffMaxMs, error.retry_after_ms);
     return Date.parse(this.now()) >= Date.parse(latest.ended_at) + wait;
   }
@@ -386,8 +394,10 @@ export class TeamWorker {
             ended_at: this.now(),
           });
           this.emitAttemptStatus(teamId, attempt, "succeeded");
-          if (task !== undefined) {
-            this.moveTask(teamId, task, "succeeded", { result_summary: text.slice(0, 2000) });
+          if (task !== undefined && ["running", "waiting"].includes(task.status)) {
+            // B7：重启前轮次跑完了也不等于验收过了。挂待验收，
+            // 第一个 tick 真跑门——恢复路径不许是后门。
+            this.store.updateTeamTask(task.id, { gate_pending: 1, updated_at: this.now() });
           }
           continue;
         }
@@ -396,6 +406,7 @@ export class TeamWorker {
           this.store.updateTeamAttempt(attempt.id, {
             status: "failed",
             error_json: JSON.stringify(error),
+            usage_json: turn.usage_json,
             ended_at: this.now(),
           });
           this.emitAttemptStatus(teamId, attempt, "failed");
@@ -453,7 +464,7 @@ export class TeamWorker {
       for (const [turnId, deliveries] of byTurn) {
         const turn = this.store.getTurn(turnId);
         const member = this.store.getTeamMember(deliveries[0]!.recipient_member_id);
-        if (turn === undefined || member === undefined || turn.status === "running") continue;
+        if (turn === undefined || member === undefined || turn.status === "running" || turn.status === "waiting_approval") continue;
         if (turn.status === "succeeded") {
           for (const d of deliveries) {
             this.store.updateTeamDelivery(d.id, {
@@ -475,7 +486,7 @@ export class TeamWorker {
           .map((a) => a.task_id),
       );
       for (const task of this.store.listTeamTasks(teamId)) {
-        if (task.status === "running" && !stillActive.has(task.id)) {
+        if (task.status === "running" && !stillActive.has(task.id) && task.gate_pending !== 1) {
           this.moveTask(teamId, task, "review", {
             status_reason: "重启后任务标着 running 却没有活动 attempt，结果未知，等裁决",
           });
@@ -545,11 +556,19 @@ export class TeamWorker {
           await this.checkTimeout(team, member, turn, skipMembers);
           continue;
         }
+        // B67 真测撞出来的：等工具审批不是轮次结束。以前这里直接
+        // finalize，attempt 变 unknown、任务进 review，lead 还被
+        // 唤醒去查一单根本没结束的活。审批暂停计时，也不算超时。
+        if (turn.status === "waiting_approval") continue;
         await this.finalizeTurn(team, member, turn);
       } catch (error) {
         this.noteWorkerError(teamId, "finalize", error, { member_id: member.id });
       }
     }
+
+    // 2. 待验收（等回复后提交的、重启挂下的）。在投递和派新活之前，
+    //    下游解锁和返工都靠它。
+    await this.processPendingGates(team);
 
     // 4. 收件箱投递。
     for (const member of this.store.listTeamMembers(teamId)) {
@@ -631,6 +650,7 @@ export class TeamWorker {
       this.store.updateTeamAttempt(attempt.id, {
         status: "failed",
         error_json: JSON.stringify(error),
+        usage_json: turn.usage_json,
         ended_at: now,
       });
       this.emitAttemptStatus(team.id, attempt, "failed");
@@ -642,11 +662,7 @@ export class TeamWorker {
         );
       }
       this.requeueTask(team.id, this.store.getTeamTask(attempt.task_id), retryActionOf(error).action);
-      await this.finalizeIsolation(
-        attempt.isolation_id,
-        "failed",
-        this.store.getTeamTask(attempt.task_id)?.title ?? null,
-      );
+      await this.finalizeIsolation(attempt.isolation_id, "keep", this.store.getTeamTask(attempt.task_id)?.title ?? null);
     }
 
     this.setMemberStatus(team.id, this.store.getTeamMember(member.id) ?? member, "idle");
@@ -656,16 +672,219 @@ export class TeamWorker {
   /** 隔离收尾：返回是否发生合并冲突；失败不拖垮 worker。 */
   private async finalizeIsolation(
     isolationId: string | null | undefined,
-    outcome: "succeeded" | "failed" | "cancelled" | "interrupted" | "unknown",
+    outcome: "succeeded" | "failed" | "cancelled" | "interrupted" | "unknown" | "keep",
     taskTitle?: string | null,
   ): Promise<boolean> {
     if (this.isolationService === null || isolationId === null || isolationId === undefined) return false;
     try {
       const res = await this.isolationService.finalize({ isolationId, outcome, taskTitle: taskTitle ?? null });
       return res.isolation.status === "conflict";
-    } catch {
-      // 隔离收尾失败不阻断任务流转。
+    } catch (error) {
+      console.error(`[team-worker] isolation finalize ${isolationId}: ${error instanceof Error ? error.message : String(error)}`);
       return false;
+    }
+  }
+
+
+  /**
+   * B7 验收门编排：交付到完成之间唯一的一条路。
+   *
+   * 轮次成功、等回复后提交、重启恢复，全汇到这里。顺序是故意的：
+   * 先在隔离区真跑验收（成员的文件还没碰主工作区），过了才谈合并，
+   * 合并真进了主工作区（或压根没文件要合）任务才 succeeded 并解锁
+   * 下游。auto_merge 关着就停 review 等用户批准，下游不解锁；
+   * 验收没过带真输出返工，同一个隔离区继续修；越界和空结果进
+   * review 喊 lead，不自动返工也不部分合并。
+   */
+  private async runGateForTask(
+    team: TeamRow,
+    taskId: string,
+    opts: { attemptId?: string | null; isolationId?: string | null; modelText?: string; memberId?: string | null },
+  ): Promise<void> {
+    const teamId = team.id;
+    const task = this.store.getTeamTask(taskId);
+    if (task === undefined || !["running", "waiting", "ready", "review"].includes(task.status)) return;
+    const attempts = this.store.listTeamAttempts(taskId);
+    const attempt = opts.attemptId
+      ? this.store.getTeamAttempt(opts.attemptId)
+      : attempts[attempts.length - 1];
+    const isolationId = opts.isolationId ?? attempt?.isolation_id
+      ?? this.isolationService?.activeIsolation(taskId)?.id ?? null;
+    const inspected = this.isolationService?.inspect(isolationId)
+      ?? { row: null, cwd: null, changedFiles: [], effectiveScope: null };
+    const result = task.result_json ? (JSON.parse(task.result_json) as Record<string, unknown>) : null;
+    const checks = (task.acceptance_checks_json ? JSON.parse(task.acceptance_checks_json) : []) as AcceptanceCheck[];
+    const gate = await runAcceptanceGate({
+      store: this.store, teamId, taskId,
+      attemptId: attempt?.id ?? null, isolationId,
+      cwd: inspected.cwd, checks, taskKind: task.task_kind ?? "work",
+      effectiveScope: inspected.effectiveScope, changedFiles: inspected.changedFiles,
+      submittedSummary: typeof result?.["summary"] === "string" ? (result["summary"] as string) : null,
+      modelText: opts.modelText ?? attempt?.result_text ?? "",
+      now: this.now,
+    });
+    const gateJson = JSON.stringify({
+      verdict: gate.verdict, tier: gate.tier, reason: gate.reason,
+      changed_files: gate.changed_files, out_of_scope_files: gate.out_of_scope_files,
+      checked_at: gate.checked_at, duration_ms: gate.duration_ms,
+      runs: gate.runs.map((r) => ({ id: r.id, kind: r.check_kind, label: r.label, status: r.status, exit_code: r.exit_code })),
+    });
+    this.store.updateTeamTask(taskId, { gate_json: gateJson, gate_pending: 0, updated_at: this.now() });
+    if (attempt !== undefined) {
+      this.store.updateTeamAttempt(attempt.id, { acceptance_json: gateJson });
+    }
+    this.service.emitEvent(teamId, gate.verdict === "passed" ? "acceptance.passed" : "acceptance.failed", {
+      task_id: taskId, attempt_id: attempt?.id ?? null, verdict: gate.verdict,
+      tier: gate.tier, reason: gate.reason, changed_files: gate.changed_files,
+      duration_ms: gate.duration_ms,
+    });
+    const memberId = opts.memberId ?? task.assignee_member_id;
+    const finishAttempt = (status: "succeeded" | "failed", error?: TurnError): void => {
+      if (attempt === undefined || !(["starting", "running"].includes(attempt.status) || (attempt.status === "succeeded" && status === "failed"))) return;
+      this.store.updateTeamAttempt(attempt.id, {
+        status, ended_at: this.now(),
+        ...(error ? { error_json: JSON.stringify(error) } : {}),
+      });
+      this.emitAttemptStatus(teamId, attempt, status);
+    };
+    const move = (to: TeamTaskStatus, reason: string | null): TeamTaskRow | null => {
+      const freshTask = this.store.getTeamTask(taskId);
+      if (freshTask === undefined) return null;
+      return this.service.transitionTask(teamId, taskId, to, {
+        ended_at: to === "succeeded" ? this.now() : null,
+        status_reason: reason,
+        attempt_count: consumedAttempts(this.store.listTeamAttempts(taskId)),
+      }, { from: [freshTask.status as TeamTaskStatus] });
+    };
+
+    if (gate.verdict === "review") {
+      finishAttempt("failed", { code: ERROR_CODES.TEAM_ACCEPTANCE_FAILED, message: gate.reason, hint: "等用户或 lead 裁决" });
+      if (isolationId) await this.finalizeIsolation(isolationId, "keep", task.title);
+      this.store.updateTeamTask(taskId, { rework_count: (task.rework_count ?? 0) + 1 });
+      const envelope = buildAndStoreHandoff({
+        store: this.store, teamId, task: this.store.getTeamTask(taskId) ?? task,
+        reason: "acceptance_rework", attemptId: attempt?.id ?? null,
+        fromMemberId: memberId, gate, modelText: opts.modelText ?? "", now: this.now,
+      });
+      this.service.emitEvent(teamId, "handoff.created", { task_id: taskId, handoff_id: envelope.id, reason: envelope.reason });
+      const moved = move("review", gate.reason);
+      if (moved !== null) this.service.notifyTaskDone(teamId, moved);
+      return;
+    }
+
+    if (gate.verdict === "failed") {
+      // 返工账先记（B8 画像消费），attempt 判失败但 usage 留着——
+      // 画像均值只算成功样本的话，爱谎报的执行器看起来反而最好。
+      finishAttempt("failed", {
+        code: ERROR_CODES.TEAM_ACCEPTANCE_FAILED,
+        message: gate.reason,
+        hint: "看返工提示词里的真输出，修好再交；隔离区还是同一个",
+      });
+      this.store.updateTeamTask(taskId, { rework_count: (task.rework_count ?? 0) + 1 });
+      if (isolationId) await this.finalizeIsolation(isolationId, "keep", task.title);
+      const envelope = buildAndStoreHandoff({
+        store: this.store, teamId, task: this.store.getTeamTask(taskId) ?? task,
+        reason: "acceptance_rework", attemptId: attempt?.id ?? null,
+        fromMemberId: memberId, toMemberId: memberId, gate, modelText: opts.modelText ?? "", now: this.now,
+      });
+      this.service.emitEvent(teamId, "handoff.created", { task_id: taskId, handoff_id: envelope.id, reason: envelope.reason });
+      const consumed = consumedAttempts(this.store.listTeamAttempts(taskId));
+      const freshTask = this.store.getTeamTask(taskId) ?? task;
+      if (consumed < freshTask.max_attempts) {
+        // 回 ready 返工。下一轮提示词带真输出；退避不适用——代码坏
+        // 不是瞬时故障，等五秒它也不会自己好，attempt 上限才是刹车。
+        if (attempt !== undefined) this.store.updateTeamAttempt(attempt.id, { ended_at: attempt.ended_at ?? this.now() });
+        move("ready", `验收没过，已打回返工（第 ${(freshTask.rework_count ?? 0)} 次）：${gate.reason}`);
+      } else {
+        const moved = move("review", `验收没过且尝试用尽，等裁决：${gate.reason}`);
+        if (moved !== null) this.service.notifyTaskDone(teamId, moved);
+      }
+      return;
+    }
+
+    // 过了。先处理合并，再谈完成。
+    finishAttempt("succeeded");
+    let merged = true;
+    let awaitingMerge = false;
+    let conflict = false;
+    let isolationView: { branch: string | null; commit_sha: string | null; merge_commit_sha?: string | null | undefined; mode: string; merge_error: string | null } | null = null;
+    if (isolationId && this.isolationService !== null) {
+      try {
+        const done = await this.isolationService.finalize({
+          isolationId, outcome: "succeeded", taskTitle: task.title,
+        });
+        merged = done.merged;
+        awaitingMerge = done.awaitingMerge;
+        conflict = done.isolation.status === "conflict";
+        isolationView = done.isolation;
+      } catch (error) {
+        this.noteWorkerError(teamId, "isolation-finalize", error, { task_id: taskId });
+        merged = false;
+        conflict = true;
+      }
+    }
+
+    // B6-5：产物程序真回填。成员声明的保留并标来源，程序数出来的
+    // 变更文件、分支、commit、验收运行才是账。
+    const declared = Array.isArray(result?.["artifacts"]) ? (result["artifacts"] as TeamArtifact[]) : [];
+    const artifacts: TeamArtifact[] = [
+      ...gate.changed_files.map((rel) => ({ kind: "file", ref: rel, label: "程序核实的变更文件" })),
+      ...(isolationView?.branch ? [{ kind: "branch", ref: isolationView.branch }] : []),
+      ...(isolationView?.commit_sha ? [{ kind: "commit", ref: isolationView.commit_sha }] : []),
+      ...(isolationView?.merge_commit_sha ? [{ kind: "merge_commit", ref: isolationView.merge_commit_sha }] : []),
+      ...gate.runs.filter((r) => r.check_kind === "command").map((r) => ({
+        kind: "acceptance_run", ref: r.id, label: `${r.label}（${r.status}）`,
+      })),
+      ...declared.filter((a) => !gate.changed_files.includes(a.ref)),
+    ];
+    this.store.updateTeamTask(taskId, { artifacts_json: JSON.stringify(artifacts), updated_at: this.now() });
+
+    const envelope = buildAndStoreHandoff({
+      store: this.store, teamId, task: this.store.getTeamTask(taskId) ?? task,
+      reason: "task_completed", attemptId: attempt?.id ?? null,
+      fromMemberId: memberId, gate, modelText: opts.modelText ?? "", now: this.now,
+    });
+    this.service.emitEvent(teamId, "handoff.created", { task_id: taskId, handoff_id: envelope.id, reason: envelope.reason });
+
+    if (conflict) {
+      const moved = move("review", isolationView?.merge_error ?? "隔离合并冲突，等裁决");
+      if (moved !== null) this.service.notifyTaskDone(teamId, moved);
+      return;
+    }
+    if (awaitingMerge || !merged) {
+      // B7-3：验收过了但没合并，下游不解锁。批准走统一收件箱，
+      // diff 在任务页看得到，用户批的是真东西。
+      const moved = move("review", `验收过了（${gate.reason}），等你批准合并。变更：${gate.changed_files.join("、") || "无"}。没合并之前下游不会开工。`);
+      const pending = this.store.db
+        .prepare("SELECT id FROM team_approvals WHERE team_id = ? AND kind = 'merge_isolation' AND status = 'pending' AND payload_json LIKE ?")
+        .get(teamId, `%"task_id":"${taskId}"%`);
+      if (pending === undefined) {
+        this.service.requestApproval(teamId, "merge_isolation", memberId,
+          { task_id: taskId, isolation_id: isolationId, changed_files: gate.changed_files, branch: isolationView?.branch ?? null },
+          `任务「${task.title}」验收过了：${gate.reason}。要合并 ${gate.changed_files.length} 个文件${isolationView?.branch ? `（分支 ${isolationView.branch}）` : ""}进主工作区：${gate.changed_files.join("、")}。批准前下游任务不会开工。`);
+      }
+      if (moved !== null) this.service.notifyTaskDone(teamId, moved);
+      return;
+    }
+    const moved = move("succeeded", null);
+    if (moved !== null) this.service.notifyTaskDone(teamId, moved);
+  }
+
+  /** 等回复后提交、重启恢复挂下的待验收任务。成员还忙着就等它空下来。 */
+  private async processPendingGates(team: TeamRow): Promise<void> {
+    for (const task of this.store.listTeamTasks(team.id)) {
+      if ((task.gate_pending ?? 0) !== 1) continue;
+      if (!["running", "waiting", "ready", "review"].includes(task.status)) continue;
+      const assignee = task.assignee_member_id ? this.store.getTeamMember(task.assignee_member_id) : undefined;
+      if (assignee !== undefined && (assignee.status === "running" || this.sessionRunning(assignee.session_id))) continue;
+      const active = this.store.listTeamAttemptsByStatus(team.id, ["starting", "running"])
+        .some((a) => a.task_id === task.id);
+      if (active) continue;
+      try {
+        await this.runGateForTask(team, task.id, { memberId: task.assignee_member_id });
+      } catch (error) {
+        this.noteWorkerError(team.id, "acceptance-gate", error, { task_id: task.id });
+      }
     }
   }
 
@@ -682,30 +901,21 @@ export class TeamWorker {
       const reservationId = attempt.reservation_id ?? null;
       if (turn.status === "succeeded") {
         const text = this.resultTextOf(turn.id, member.session_id);
-        this.store.updateTeamAttempt(attempt.id, {
-          status: "succeeded",
-          result_text: text,
-          usage_json: turn.usage_json,
-          ended_at: now,
-        });
-        this.emitAttemptStatus(teamId, attempt, "succeeded");
-        // M4 隔离：合并成功 → succeeded；冲突 → review 等用户处理。
-        const conflict = await this.finalizeIsolation(attempt.isolation_id, "succeeded", task?.title ?? null);
+        this.store.updateTeamAttempt(attempt.id, { result_text: text, usage_json: turn.usage_json });
         const freshTask = task === undefined ? undefined : this.store.getTeamTask(task.id);
-        if (freshTask !== undefined && freshTask.status === "waiting") {
-          // B5：成员把问题发出去等回复了。这一轮结束不等于任务完成——
-          // 以前这里无条件判成功，讨论根本长不出来。隔离先按检查点
-          // 合并（继续干活的隔离语义归 B6，半截记在文档里）。
-          if (conflict) {
-            this.service.transitionTask(teamId, freshTask.id, "review", {
-              status_reason: "等回复期间隔离合并冲突，先处理冲突",
-            }, { from: ["waiting"] });
-          }
+        if (freshTask !== undefined && freshTask.status === "waiting" && (freshTask.gate_pending ?? 0) !== 1) {
+          // 成员把问题发出去等回复了。这一轮结束不等于任务完成，
+          // 隔离区也原样活着（B6 以前这里按检查点合并，成员回来
+          // 脚下的地换了）——回复到了它在同一个 worktree 继续。
+          this.store.updateTeamAttempt(attempt.id, { status: "succeeded", ended_at: now });
+          this.emitAttemptStatus(teamId, attempt, "succeeded");
+          await this.finalizeIsolation(attempt.isolation_id, "keep", freshTask.title);
         } else if (freshTask !== undefined) {
-          this.moveTask(teamId, freshTask, conflict ? "review" : "succeeded", {
-            // 成员结构化提交过的，别拿整轮文本盖掉它。
-            ...(freshTask.result_json ? {} : { result_summary: text.slice(0, 2000) }),
-            status_reason: conflict ? "隔离合并冲突，等裁决" : null,
+          // B7：exit 成功只是轮次结束。验收门真跑检查、核对范围、
+          // 处理合并，attempt 和任务的终态都由它定。
+          await this.runGateForTask(team, freshTask.id, {
+            attemptId: attempt.id, isolationId: attempt.isolation_id ?? null,
+            modelText: text, memberId: member.id,
           });
         }
       } else if (turn.status === "failed") {
@@ -713,10 +923,12 @@ export class TeamWorker {
         this.store.updateTeamAttempt(attempt.id, {
           status: "failed",
           error_json: JSON.stringify(error),
+          // B7-2：失败的 usage 也写进 attempt，画像均值不许只算成功样本。
+          usage_json: turn.usage_json,
           ended_at: now,
         });
         this.emitAttemptStatus(teamId, attempt, "failed");
-        await this.finalizeIsolation(attempt.isolation_id, "failed", task?.title ?? null);
+        await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
         if (task !== undefined && this.degradedToFreshSession(member.session_id, error)) {
           // 续接连败到上限，runtime 刚清了旧 ID 排好交接。任务的
           // attempt 上限要是正好也在这轮用尽，交接就永远投不出去；
@@ -734,18 +946,14 @@ export class TeamWorker {
         }
         this.requeueTask(teamId, task, retryActionOf(error).action);
       } else if (turn.status === "cancelled" || turn.status === "interrupted") {
-        this.store.updateTeamAttempt(attempt.id, { status: turn.status, ended_at: now });
+        this.store.updateTeamAttempt(attempt.id, { status: turn.status, usage_json: turn.usage_json, ended_at: now });
         this.emitAttemptStatus(teamId, attempt, turn.status);
-        await this.finalizeIsolation(
-          attempt.isolation_id,
-          turn.status === "cancelled" ? "cancelled" : "interrupted",
-          task?.title ?? null,
-        );
+        await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
         this.requeueTask(teamId, task);
       } else {
-        this.store.updateTeamAttempt(attempt.id, { status: "unknown", ended_at: now });
+        this.store.updateTeamAttempt(attempt.id, { status: "unknown", usage_json: turn.usage_json, ended_at: now });
         this.emitAttemptStatus(teamId, attempt, "unknown");
-        await this.finalizeIsolation(attempt.isolation_id, "unknown", task?.title ?? null);
+        await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
         if (task !== undefined) this.moveTask(teamId, task, "review");
       }
       // 预算结算：每个 attempt 只结算一次（状态已转终态，下轮不再匹配）。
@@ -1210,6 +1418,15 @@ export class TeamWorker {
     const latest = attempts.length > 0 ? attempts[attempts.length - 1] : undefined;
     if (!this.backoffElapsed(latest)) return;
 
+    if ((this.store.getTeamTask(task.id)?.acceptance_commands_approved ?? 1) !== 1) {
+      // 验收命令还没批：任务不启动。让成员先干完再发现命令不许跑，
+      // 是拿 token 换一句「等批准」。
+      const reason = "验收命令等你在审批收件箱里批准，批了自动开工";
+      if (this.store.getTeamTask(task.id)?.status_reason !== reason) {
+        this.store.updateTeamTask(task.id, { status_reason: reason, updated_at: this.now() });
+      }
+      return;
+    }
     const attemptNo = Math.max(0, ...attempts.map((a) => a.attempt_no)) + 1;
     const attemptId = this.newId();
     const now = this.now();
@@ -1217,6 +1434,11 @@ export class TeamWorker {
 
     // M4 隔离：先准备隔离工作区（失败不泄漏预算预留），再预留预算。
     let isolationId: string | null = null;
+    let isolationReused = false;
+    let isolationNotes: string[] = [];
+    let effectiveScope: string[] | null = task.writable_scope;
+    let isolationMode = "none";
+    let workspacePath = "";
     if (this.isolationService !== null) {
       const prepared = await this.isolationService.prepare({
         teamId,
@@ -1224,6 +1446,7 @@ export class TeamWorker {
         memberId: fresh.id,
         attemptNo,
         sessionId: fresh.session_id,
+        attemptId,
       });
       if (!prepared.ok) {
         if (prepared.code === "write_locked") {
@@ -1256,7 +1479,16 @@ export class TeamWorker {
         return;
       }
       isolationId = prepared.isolation.id;
+      isolationReused = prepared.reused;
+      isolationNotes = prepared.notes;
+      effectiveScope = prepared.effectiveScope;
+      isolationMode = prepared.isolation.mode;
+      workspacePath = prepared.workspacePath;
     }
+    // 启动前失败时：新建的隔离区丢弃，复用的（里面有半截工作）必须留着。
+    const abandonIsolation = async (): Promise<void> => {
+      await this.finalizeIsolation(isolationId, isolationReused ? "keep" : "cancelled", task.title);
+    };
 
     // M4 预算：启动前原子预留；超硬上限则不启动、任务保持 ready、写 blocker 并暂停团队。
     let reservationId: string | null = null;
@@ -1304,7 +1536,7 @@ export class TeamWorker {
           // 团队可能已非 active。
         }
         // 已建隔离但未启动：还原会话并丢弃隔离。
-        await this.finalizeIsolation(isolationId, "cancelled", task.title);
+        await abandonIsolation();
         return;
       }
       reservationId = res.reservation.id;
@@ -1339,7 +1571,7 @@ export class TeamWorker {
       // 准备隔离/预算期间任务被取消或改走了：收掉 attempt 和预留，别硬跑。
       this.store.updateTeamAttempt(attemptId, { status: "cancelled", ended_at: this.now() });
       if (reservationId !== null) this.budgetService?.releaseReservation(reservationId);
-      await this.finalizeIsolation(isolationId, "cancelled", task.title);
+      await abandonIsolation();
       return;
     }
     this.service.emitEvent(teamId, "attempt.created", {
@@ -1357,44 +1589,80 @@ export class TeamWorker {
       });
     }
 
-    const scope = task.writable_scope;
+    const checks = task.acceptance_checks ?? [];
+    const checkLines = checks.map((c) =>
+      c.kind === "command"
+        ? `- 命令 \`${c.command}\`（程序会在你交活后在隔离区真跑，退出码不是 0 就打回返工，你说过没过不算）`
+        : c.kind === "artifact"
+          ? `- 产物 ${c.path}（要存在、非空、而且是这次任务真改出来的）`
+          : `- 文件 ${c.path} 存在`,
+    );
+    // B6：下游带前置的完整交接信封，不再只有一句截断摘要。
     const depLines = task.depends_on.flatMap((depId) => {
       const dep = this.store.getTeamTask(depId);
       if (dep === undefined) return [];
-      return [
-        `- 前置「${dep.title}」已${dep.status}${dep.result_summary ? `，结果：${dep.result_summary.slice(0, 1200)}` : ""}`,
-      ];
+      const envelope = latestHandoff(this.store, depId);
+      if (envelope !== null) return renderHandoff(envelope, { heading: `前置「${dep.title}」的交接包（产物已经在主工作区，你的隔离区从它之后切的）：` });
+      return [`- 前置「${dep.title}」已${dep.status}${dep.result_summary ? `，结果：${dep.result_summary.slice(0, 1200)}` : ""}（老任务没有交接包）`];
     });
     const promptLines = [
       `你被指派了团队「${team.name}」的任务（第 ${attemptNo} 次尝试，你是 ${fresh.name}）：`,
       `标题：${task.title}`,
       `描述：${task.description}`,
-      `验收标准：${task.acceptance ?? "（未填写）"}`,
-      `可写范围：${scope && scope.length > 0 ? scope.join(", ") : "（未限定）"}`,
+      `验收标准（文字）：${task.acceptance ?? "（未填写）"}`,
+      ...(checkLines.length > 0
+        ? ["程序验收（这才是判卷的）：", ...checkLines, "交活之前自己先跑一遍命令，省一轮返工。"]
+        : [`程序验收：这个任务没定义命令检查，走${task.task_kind === "exploration" ? "探索性" : ""}轻门——程序核对变更范围和非空结论。所以结论要写实，别空交。`]),
+      `可写范围：${describeScope(effectiveScope)}`,
+      ...(workspacePath
+        ? [`你的工作目录：${workspacePath}（隔离方式 ${isolationMode}${isolationMode === "worktree" ? "，你的分支，写坏了不影响主工作区" : isolationMode === "snapshot" ? "，固定快照" : ""}）。只在这个目录里干活，别去改主工作区。`]
+        : []),
+      ...isolationNotes,
       `任务 id：${task.id}`,
       "团队名单：",
       ...this.rosterLines(teamId, fresh.id),
-      ...(depLines.length > 0 ? ["前置任务的结论（不用蒙着眼接力）：", ...depLines] : []),
+      ...(depLines.length > 0 ? ["", ...depLines] : []),
       this.toolGuidance(),
     ];
-    // 重试/交接：带上一次的成员、状态与结果/错误摘要；首次尝试保持原 prompt。
+    // 返工/重试/换人：交接信封 + 上次验收的真输出。
     if (attempts.length > 0 && latest !== undefined) {
+      const prevError = latest.error_json ? (JSON.parse(latest.error_json) as { message?: string }).message : null;
+      promptLines.push("", `上次尝试（第 ${latest.attempt_no} 次，${latest.status}）${prevError ? `：${prevError}` : ""}${latest.result_text ? `。上次原文要点：${latest.result_text.slice(0, 1200)}` : ""}`);
+      const envelope = latestHandoff(this.store, task.id);
+      if (envelope !== null) {
+        promptLines.push("", ...renderHandoff(envelope));
+      }
+      const gateRaw = this.store.getTeamTask(task.id)?.gate_json;
+      const runs = this.store.db
+        .prepare("SELECT check_kind, label, command, status, exit_code, output_tail FROM task_acceptance_runs WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 12")
+        .all(task.id) as unknown as Array<Record<string, unknown>>;
+      const lastGate = gateRaw ? (JSON.parse(gateRaw) as { verdict?: string; reason?: string; checked_at?: string }) : null;
+      if (lastGate !== null && lastGate.verdict !== "passed") {
+        const batch = runs.filter((r) => r["status"] !== "passed").slice(0, 6).reverse();
+        promptLines.push(
+          "",
+          `上次验收没过：${lastGate.reason ?? ""}。真输出在下面，修这些，别重做已经过的部分：`,
+          ...batch.flatMap((r) => [
+            `- [没过] ${String(r["label"])}${r["command"] ? `（\`${String(r["command"])}\`，退出码 ${String(r["exit_code"] ?? "?")}）` : ""}`,
+            "```",
+            String(r["output_tail"] ?? "").slice(-4000),
+            "```",
+          ]),
+        );
+      }
       const prevMemberName = this.store.getTeamMember(latest.member_id)?.name ?? latest.member_id;
-      const summary =
-        latest.status === "succeeded"
-          ? (latest.result_text ?? "").slice(0, 400) || "（无）"
-          : parseTurnError(latest.error_json).message.slice(0, 400) || "（无）";
       promptLines.push(
-        `上次尝试：成员 ${prevMemberName} / 状态 ${latest.status} / ${latest.status === "succeeded" ? "结果摘要" : "错误"}：${summary}`,
-        // B4-4：同成员重试就是同一个原生会话，别谎称独立会话。
         latest.member_id === fresh.id
-          ? "说明：上次也是你干的，这是你自己的原生会话续上，你记得上次干到哪。别重做已经完成的部分。"
-          : "说明：上次是别的成员，你没有它的原生上下文；请结合上面的摘要、工作区现有产物与任务说明继续，拿不准就发消息问它。",
+          ? "说明：上次也是你干的，这是你自己的原生会话续上，隔离区也是同一个。你记得上次干到哪，别重做已经完成的部分。"
+          : `说明：上次是 ${prevMemberName}，你没有它的原生上下文——上面的交接包就是全部家当，隔离区里是它干到一半的状态。拿不准就发消息问它，别装记得。`,
       );
     }
     promptLines.push(
-      "做完用 nexus_team_submit_result 交结果（有工具的话），再简短总结。缺关键信息不要编：发消息问知道的人，然后 nexus_team_wait_for_reply 挂起任务。",
+      "做完用 nexus_team_submit_result 交结构化结果（结论、未决问题、给下游的下一步和约束都写），再简短总结。提交不等于完成：程序会真跑验收。缺关键信息不要编：发消息问知道的人，然后 nexus_team_wait_for_reply 挂起任务。",
     );
+    // 上一轮的提交已经进交接包了，这一轮从干净的结论开始——
+    // 不然返工轮空输出也会被上一轮的摘要救活。
+    this.store.updateTeamTask(task.id, { result_json: null, result_summary: null, gate_pending: 0 });
     const prompt = promptLines.join("\n");
 
     let posted: { turn_id: string };
@@ -1431,7 +1699,7 @@ export class TeamWorker {
         this.emitAttemptStatus(teamId, { id: attemptId, task_id: task.id, member_id: fresh.id }, "cancelled");
         this.requeueTask(teamId, this.store.getTeamTask(task.id), "wait_reset");
         if (reservationId !== null) this.budgetService?.releaseReservation(reservationId);
-        await this.finalizeIsolation(isolationId, "cancelled", task.title);
+        await abandonIsolation();
         return;
       }
       this.store.updateTeamAttempt(attemptId, {
@@ -1446,7 +1714,7 @@ export class TeamWorker {
       }
       // 轮次未启动：预留释放，不计量；隔离丢弃并还原会话。
       if (reservationId !== null) this.budgetService?.releaseReservation(reservationId);
-      await this.finalizeIsolation(isolationId, "cancelled", task.title);
+      await abandonIsolation();
       return;
     }
 
@@ -1468,7 +1736,7 @@ export class TeamWorker {
       }
       // 状态已失效：预留释放，不计量；隔离丢弃并还原会话。
       if (reservationId !== null) this.budgetService?.releaseReservation(reservationId);
-      await this.finalizeIsolation(isolationId, "cancelled", task.title);
+      await abandonIsolation();
       return;
     }
 

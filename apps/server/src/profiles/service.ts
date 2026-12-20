@@ -49,6 +49,8 @@ interface ObservedAccumulator {
   tokens: number[];
   durations: number[];
   retries: number;
+  acceptanceFailures: number;
+  gated: number;
   lastUsedAt: string | null;
 }
 
@@ -328,6 +330,8 @@ export class ProfileService {
               tokens: [],
               durations: [],
               retries: 0,
+              acceptanceFailures: 0,
+              gated: 0,
               lastUsedAt: null,
             };
             accs.set(key, acc);
@@ -336,6 +340,15 @@ export class ProfileService {
           if (attempt.status === "succeeded") acc.success += 1;
           else acc.failure += 1;
           if (attempt.attempt_no > 1) acc.retries += 1;
+          // B7：返工率。分母是真过过验收门的 attempt，没过门的
+          // 老样本不进分母——不然老数据会把返工率稀释成假好看。
+          if (attempt.acceptance_json) {
+            try {
+              const gate = JSON.parse(attempt.acceptance_json) as { verdict?: string };
+              acc.gated += 1;
+              if (gate.verdict !== "passed") acc.acceptanceFailures += 1;
+            } catch { /* 坏 JSON 不算样本 */ }
+          }
           const tokens = this.parseTotalTokens(attempt.usage_json);
           if (tokens !== null) acc.tokens.push(tokens);
           if (attempt.started_at && attempt.ended_at) {
@@ -373,6 +386,8 @@ export class ProfileService {
         // 当前无数据源，不伪造。
         avg_tool_calls: null,
         retries: acc.retries,
+        acceptance_failures: acc.acceptanceFailures,
+        rework_rate: acc.gated > 0 ? acc.acceptanceFailures / acc.gated : null,
         last_used_at: acc.lastUsedAt,
         versions: [],
         updated_at: now,

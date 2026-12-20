@@ -1,7 +1,7 @@
 import { inline } from "../../i18n/inline.js";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { HarnessDescriptor, SessionView, Team, TeamMember } from "@nexuscore/contracts";
-import { copy } from "../../i18n/index.js";
+import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import { harnessOptionLabel, isRunnable, isSimulated, pickDefaultRealHarness } from "../../lib/honestState.js";
 import { shortId } from "../../lib/teamFormat.js";
@@ -68,6 +68,8 @@ export function TeamCreatePanel({
     return sessions[0]?.id ?? "";
   });
   const [leadName, setLeadName] = useState("lead");
+  const [workspacePath, setWorkspacePath] = useState("");
+  const parentWorkspace = sessions.find((x) => x.id === parentSessionId)?.workspace_path ?? null;
   // B5：lead 就是父会话本人，执行器只能跟着父会话走，界面不给选。
   const leadHarnessId = sessions.find((s) => s.id === parentSessionId)?.harness ?? "";
   const [rows, setRows] = useState<readonly MemberRow[]>(() => [newRow("row-0", defaultHarness)]);
@@ -138,6 +140,7 @@ export function TeamCreatePanel({
         name: name.trim(),
         parent_session_id: parentSessionId,
         lead: { name: leadName.trim(), harness_id: leadHarnessId },
+        ...(workspacePath.trim() ? { workspace_path: workspacePath.trim() } : {}),
         members: rows.map((row) => ({
           name: row.name.trim(), harness_id: row.harnessId,
           ...(row.model.trim() ? { model: row.model.trim() } : {}),
@@ -232,6 +235,19 @@ export function TeamCreatePanel({
                   <ChevronDownIcon size={14} className="select-chevron" />
                 </span>
               )}
+            </label>
+
+            <label className="field field-full">
+              <span className="field-label">{copy.team.create.workspaceLabel}</span>
+              <input className="text-input" value={workspacePath}
+                onChange={(e) => setWorkspacePath(e.target.value)} disabled={submitting}
+                placeholder={parentWorkspace ?? copy.team.create.workspacePlaceholder}
+                data-testid="team-create-workspace" />
+              <span className="form-note">
+                {parentWorkspace
+                  ? fmt(copy.team.create.workspaceInherit, { path: parentWorkspace })
+                  : copy.team.create.workspaceNone}
+              </span>
             </label>
 
             <label className="field">

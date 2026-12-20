@@ -12,7 +12,9 @@
  * 语义来源（独立设计，没读 cc-haha 源码）见 docs/TEAM_TOOLS_B45.md：
  * Claude Code 官方 agent teams 文档、S1 §6/§18.3 必须语义、任务书 B5。
  */
-import { type LocalizedText, ERROR_CODES, type AddTeamMemberBody, type TeamArtifact } from "@nexuscore/contracts";
+import { ERROR_CODES, acceptanceCheckSchema, type LocalizedText, type AcceptanceCheck, type AddTeamMemberBody, type TeamArtifact } from "@nexuscore/contracts";
+import { listAcceptanceRuns } from "./acceptance.js";
+import { latestHandoff } from "./handoff.js";
 import type { Store, TeamMemberRow, TeamRow } from "../db.js";
 import { isFullAccessChoice } from "../approvals/permissions.js";
 import { HttpError } from "../errors.js";
@@ -121,6 +123,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           lead_name: { type: "string", description: "你在队里的名字，默认 lead" },
           max_members: { type: "integer", description: "成员上限（含你），默认 8；超了要用户审批" },
           discussion_turn_budget: { type: "integer", description: "消息讨论轮次上限，默认 40" },
+          workspace_path: { type: "string", description: "项目目录；不写继承当前会话。没项目目录的团队只能做纯讨论，声明了文件工作的任务会被拦下" },
         },
         required: ["name"],
         additionalProperties: false,
@@ -148,6 +151,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           ...(num(args, "discussion_turn_budget") !== undefined
             ? { discussion_turn_budget: num(args, "discussion_turn_budget") }
             : {}),
+          ...(str(args, "workspace_path") ? { workspace_path: str(args, "workspace_path") } : {}),
         });
         return {
           ...created,
@@ -176,7 +180,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           model: { type: "string" },
           effort: { type: "string" },
           permission_mode: { type: "string" },
-          writable_scope: { type: "array", items: { type: "string" } },
+          writable_scope: { type: "array", items: { type: "string" }, description: "成员级可写范围（相对路径/glob）；和任务级取交集，程序合并前核对。空数组=只读成员" },
+          workspace_path: { type: "string", description: "成员自己的项目目录，不写继承团队" },
         },
         required: ["name"],
         additionalProperties: false,
@@ -198,7 +203,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           ...(str(args, "model") ? { model: str(args, "model") } : {}),
           ...(str(args, "effort") ? { effort: str(args, "effort") } : {}),
           ...(str(args, "permission_mode") ? { permission_mode: str(args, "permission_mode") } : {}),
-          ...(strList(args, "writable_scope") ? { writable_scope: strList(args, "writable_scope") } : {}),
+          ...(Array.isArray(args["writable_scope"]) ? { writable_scope: strList(args, "writable_scope") ?? [] } : {}),
+          ...(str(args, "workspace_path") ? { workspace_path: str(args, "workspace_path") } : {}),
         };
         const active = deps.store.listTeamMembers(actor.team.id).filter((m) => !m.removed_at);
         // A7 接缝：完全放行要用户显式确认，lead 用工具加人是模型发起的，
@@ -237,7 +243,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     {
       name: "nexus_team.create_task",
       description:
-        "建任务并指派。depends_on 写前置任务 id，下游会等前置完成并收到它的结论。描述要自包含：成员看不到你的对话，验收标准写清怎么算做完。关键信息只在某个成员那儿时，在描述里明说去问谁，别把答案也抄进去又让它假装讨论。",
+        "建任务并指派。depends_on 写前置任务 id，下游会等前置验收通过并合并后才开工，并收到它的完整交接包。描述要自包含：成员看不到你的对话。写代码的任务尽量给 acceptance_checks——程序会在隔离区真跑命令判卷，成员口头说测试过了不算；你提的新命令要用户在审批收件箱批一次（项目记住的不用重复批），批之前任务不启动。writable_scope 是真强制的：范围外变更整单进 review。空数组=只读快照任务。关键信息只在某个成员那儿时，明说去问谁。",
       input_schema: {
         type: "object",
         properties: {
@@ -247,8 +253,25 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           assignee: { type: "string", description: "成员名字或 member_id；不写就是未指派" },
           depends_on: { type: "array", items: { type: "string" } },
           priority: { type: "integer" },
-          writable_scope: { type: "array", items: { type: "string" } },
+          writable_scope: { type: "array", items: { type: "string" }, description: "相对路径/glob，如 src、src/*.ts；空数组=只读快照；不写=整个项目" },
           max_attempts: { type: "integer" },
+          task_kind: { type: "string", enum: ["work", "exploration"], description: "exploration 走轻门，但轻门也是门" },
+          include_dirty_workspace: { type: "boolean", description: "把用户未提交的修改带进 worktree（默认不带，成员视野里没有它们，提示词会明说）" },
+          acceptance_checks: {
+            type: "array",
+            description: "程序验收：{kind:'command',command:'pnpm test'} / {kind:'file_exists',path} / {kind:'artifact',path}",
+            items: {
+              type: "object",
+              properties: {
+                kind: { type: "string", enum: ["command", "file_exists", "artifact"] },
+                command: { type: "string" },
+                path: { type: "string" },
+                label: { type: "string" },
+                timeout_seconds: { type: "integer" },
+              },
+              required: ["kind"],
+            },
+          },
         },
         required: ["title", "description"],
         additionalProperties: false,
@@ -261,6 +284,11 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         if (!actor.isLead && assignee !== null && assignee.id !== actor.member.id) {
           throw forbidden(loc("成员只能给自己建任务或建未指派的", "Members can only create tasks for themselves or leave them unassigned"), loc("想让别人干就发消息给 lead 派", "To get someone else on it, message the lead to assign it"));
         }
+        const checks: AcceptanceCheck[] = (Array.isArray(args["acceptance_checks"]) ? args["acceptance_checks"] : []).map((raw) => {
+          const parsed = acceptanceCheckSchema.safeParse(raw);
+          if (!parsed.success) throw invalid(`acceptance_checks 有一条不合法：${parsed.error.issues.map((i) => i.message).join("；")}`);
+          return parsed.data;
+        });
         const task = service().createTask(
           actor.team.id,
           {
@@ -270,12 +298,20 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
             assignee_member_id: assignee?.id ?? null,
             ...(strList(args, "depends_on") ? { depends_on: strList(args, "depends_on") } : {}),
             ...(num(args, "priority") !== undefined ? { priority: num(args, "priority") } : {}),
-            ...(strList(args, "writable_scope") ? { writable_scope: strList(args, "writable_scope") } : {}),
+            ...(Array.isArray(args["writable_scope"]) ? { writable_scope: strList(args, "writable_scope") ?? [] } : {}),
             ...(num(args, "max_attempts") !== undefined ? { max_attempts: num(args, "max_attempts") } : {}),
+            ...(str(args, "task_kind") === "exploration" ? { task_kind: "exploration" as const } : {}),
+            ...(args["include_dirty_workspace"] === true ? { include_dirty_workspace: true } : {}),
+            ...(checks.length > 0 ? { acceptance_checks: checks } : {}),
           },
-          { createdByMemberId: actor.member.id },
+          { createdByMemberId: actor.member.id, checksSource: "model" },
         );
-        return { task };
+        return {
+          task,
+          ...(task.acceptance_commands_approved === false
+            ? { note: "验收命令是这个项目没批过的新命令，已经进用户审批收件箱。批了任务自动开工，你批不了自己，也别跟用户说已经在跑了。" }
+            : {}),
+        };
       },
     },
     {
@@ -356,7 +392,19 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         if (task === undefined || task.team_id !== actor.team.id) {
           throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), loc("先 list_tasks", "Run list_tasks first"));
         }
-        return { task: taskView(task), attempts: service().listAttempts(actor.team.id, taskId) };
+        return {
+          task: taskView(task),
+          attempts: service().listAttempts(actor.team.id, taskId),
+          acceptance_runs: listAcceptanceRuns(deps.store, taskId).slice(-12),
+          handoff: latestHandoff(deps.store, taskId),
+          isolations: deps.store.listTaskIsolations(taskId).map((r) => ({
+            id: r.id, mode: r.mode, status: r.status, branch: r.branch,
+            commit_sha: r.commit_sha, merge_commit_sha: r.merge_commit_sha ?? null,
+            changed_files: r.changed_files_json ? JSON.parse(r.changed_files_json) : [],
+            conflict_files: JSON.parse(r.conflict_files_json),
+            merge_error: r.merge_error,
+          })),
+        };
       },
     },
     {
@@ -438,8 +486,10 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         if (task === undefined || task.team_id !== actor.team.id) {
           throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), null);
         }
-        if (!actor.isLead && task.assignee_member_id !== actor.member.id) {
-          throw forbidden(loc("只能挂起自己的任务", "You can only park your own tasks"), loc("看任务指派", "Check the task assignment"));
+        if (task.assignee_member_id !== actor.member.id) {
+          // B67 真测：lead 等下游结果时把成员正在跑的任务挂成了 waiting。
+          // lead 自己等消息不用挂别人的任务，终态通知会唤醒它。
+          throw forbidden(loc("只能挂起指派给自己的任务", "You can only park tasks assigned to you"), loc("等成员结果就直接结束这一轮，终态通知会唤醒你", "If you're waiting on a member, just end this turn — the terminal notification will wake you"));
         }
         return {
           task: service().markTaskWaiting(actor.team.id, taskId, `等回复：${reqStr(args, "waiting_for")}`),
@@ -450,7 +500,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     {
       name: "nexus_team.submit_result",
       description:
-        "结构化交任务：摘要、证据、产物、未决问题。running 时交完这轮正常收尾就行；等回复的任务收到答案继续做完后也用它交，系统会解锁下游并通知 lead。别只在回复文本里说做完了。",
+        "结构化交任务：摘要、证据、未决问题、给下游的下一步和约束。提交不等于完成——这一轮结束后程序会在隔离区真跑验收命令、核对变更范围，过了才合并并解锁下游，没过带着真输出打回来。交之前自己先跑一遍测试。别只在回复文本里说做完了。",
       input_schema: {
         type: "object",
         properties: {
@@ -467,6 +517,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
             },
           },
           open_questions: { type: "array", items: { type: "string" } },
+          next_steps: { type: "array", items: { type: "string" }, description: "给下游的下一步，进交接包" },
+          constraints: { type: "array", items: { type: "string" }, description: "下游要守的约束，进交接包" },
         },
         required: ["task_id", "summary"],
         additionalProperties: false,
@@ -491,6 +543,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           ...(evidence ? { evidence } : {}),
           ...(Array.isArray(args["artifacts"]) ? { artifacts: args["artifacts"] as TeamArtifact[] } : {}),
           ...(openQuestions ? { open_questions: openQuestions } : {}),
+          ...(strList(args, "next_steps") ? { next_steps: strList(args, "next_steps") as string[] } : {}),
+          ...(strList(args, "constraints") ? { constraints: strList(args, "constraints") as string[] } : {}),
           submittedByMemberId: actor.member.id,
         });
       },
