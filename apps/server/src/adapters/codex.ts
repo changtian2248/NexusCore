@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { delimiter, join } from "node:path";
@@ -22,12 +22,27 @@ import {
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RpcChannel,
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  isAbort,
+  isCmdShim,
+  killTree,
+  quoteCmdLine,
+  realSpawn,
+  resolveWorkspace,
+  finalizeRun,
+  spawnFailureFor,
+  trackRpcChild,
+  type RpcMessage,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { CumulativeUsage, mapUsage } from "./common/usage.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 300;
-const STDERR_LIMIT = 300;
 const RPC_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 30 * 60_000;
 
@@ -134,28 +149,6 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   efforts: [...EFFORTS],
 };
 
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
-
 function fileStat(path: string): Stats | null {
   try {
     return statSync(path);
@@ -172,21 +165,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
-}
-
-function isCmdShim(exePath: string): boolean {
-  return /\.(cmd|bat)$/i.test(exePath);
-}
-
-function quoteCmdArg(value: string): string {
-  const escaped = value.replace(/[\r\n]/g, " ").replace(/([()%!^"<>&|])/g, "^$1");
-  if (escaped === "") return '""';
-  if (/[\s^&|<>()%!"]/.test(escaped)) return `"${escaped}"`;
-  return escaped;
-}
-
-function quoteCmdLine(args: readonly string[]): string {
-  return args.map(quoteCmdArg).join(" ");
 }
 
 /** 目录里找严格文件名。codex-haha.cmd 不是它。 */
@@ -206,179 +184,7 @@ function findNamed(dir: string, names: readonly string[]): string | null {
   return null;
 }
 
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
 
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
-
-interface RpcMessage {
-  id?: unknown;
-  method?: string;
-  params?: Record<string, unknown>;
-  result?: unknown;
-  error?: { code?: number; message?: string };
-}
-
-/** 换行分隔 JSON-RPC 2.0。与旧客户端一致：一行一个对象，不带 Content-Length。 */
-class RpcChannel {
-  private readonly lines = new LineBuffer();
-  private readonly queue: RpcMessage[] = [];
-  private readonly gate = new Gate();
-  private closed = false;
-
-  constructor(stdout: Readable) {
-    stdout.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      for (const line of this.lines.push(chunk)) this.accept(line);
-      this.gate.open();
-    });
-    stdout.on("end", () => {
-      for (const line of this.lines.flush()) this.accept(line);
-      this.closed = true;
-      this.gate.open();
-    });
-  }
-
-  markClosed(): void {
-    this.closed = true;
-    this.gate.open();
-  }
-
-  /** stdout 已结束或被标记关闭：主循环据此区分「静默」与「轮次结束」。 */
-  get isClosed(): boolean {
-    return this.closed;
-  }
-
-  private accept(line: string): void {
-    const trimmed = line.trim();
-    if (trimmed === "") return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      this.queue.push({ method: "non-json", params: { raw: clip(trimmed, RAW_LINE_LIMIT) } });
-      return;
-    }
-    const record = asRecord(parsed);
-    if (!record) return;
-    const message: RpcMessage = {};
-    if ("id" in record) message.id = record["id"];
-    if (typeof record["method"] === "string") message.method = record["method"];
-    const params = asRecord(record["params"]);
-    if (params) message.params = params;
-    if ("result" in record) message.result = record["result"];
-    const error = asRecord(record["error"]);
-    if (error) {
-      const code = numberOrNull(error["code"]);
-      message.error = {
-        ...(code === null ? {} : { code }),
-        message: String(error["message"] ?? ""),
-      };
-    }
-    this.queue.push(message);
-  }
-
-  async next(timeoutMs: number, aborted: () => boolean): Promise<RpcMessage | null> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      if (aborted()) throw abortError();
-      const message = this.queue.shift();
-      if (message) return message;
-      if (this.closed) return null;
-      const left = deadline - Date.now();
-      if (left <= 0) return null;
-      await Promise.race([
-        this.gate.wait(),
-        new Promise((resolve) => setTimeout(resolve, Math.min(left, 250))),
-      ]);
-    }
-  }
-}
-
-function killTree(
-  child: CodexSpawned,
-  platform: NodeJS.Platform,
-  killProcess: (pid: number, signal: NodeJS.Signals | number) => void,
-  taskkillSpawn: NonNullable<CodexOptions["taskkillSpawn"]>,
-): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    const fallback = (): void => {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    };
-    try {
-      const killer = taskkillSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      // spawn 失败（如 taskkill 不在 PATH）是异步 'error' 事件，try/catch 接不住；
-      // 没监听器就会变成 uncaughtException 崩掉整个 server。
-      killer.on("error", fallback);
-    } catch {
-      fallback();
-    }
-    return;
-  }
-  try {
-    // POSIX：子进程是独立进程组组长（pgid=pid），向负 pid 发信号可连带杀掉 app-server 派生的命令进程。
-    killProcess(-pid, "SIGKILL");
-  } catch {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-  }
-}
 
 export class CodexAdapter implements HarnessAdapter {
   readonly id = "codex";
@@ -394,24 +200,18 @@ export class CodexAdapter implements HarnessAdapter {
   private readonly env: NodeJS.ProcessEnv;
   private readonly dataDirOf: () => string;
   private readonly rpcTimeoutMs: number;
-  private readonly killProcess: (pid: number, signal: NodeJS.Signals | number) => void;
-  private readonly taskkillSpawn: NonNullable<CodexOptions["taskkillSpawn"]>;
+  private readonly killProcess: ((pid: number, signal: NodeJS.Signals | number) => void) | undefined;
+  private readonly taskkillSpawn: CodexOptions["taskkillSpawn"];
   private readonly isolatedHome: string | undefined;
 
   constructor(options: CodexOptions = {}) {
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? RPC_TIMEOUT_MS;
-    this.killProcess =
-      options.killProcess ??
-      ((pid, signal) => {
-        process.kill(pid, signal);
-      });
-    this.taskkillSpawn =
-      options.taskkillSpawn ??
-      ((command, args, spawnOptions) => nodeSpawn(command, [...args], spawnOptions));
+    this.killProcess = options.killProcess;
+    this.taskkillSpawn = options.taskkillSpawn;
     this.homeDir = options.homeDir ?? homedir();
     this.platform = options.platform ?? osPlatform();
     this.spawnImpl =
-      options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions) as unknown as CodexSpawned);
+      options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as CodexSpawned);
     this.nodePath = options.nodePath ?? process.execPath;
     this.exePath = options.exePath;
     this.envPath = options.envPath;
@@ -482,7 +282,7 @@ export class CodexAdapter implements HarnessAdapter {
         return;
       }
       state.aborted = true;
-      if (state.child) killTree(state.child, this.platform, this.killProcess, this.taskkillSpawn);
+      if (state.child) killTree(state.child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
       state.finishAbort?.();
     };
 
@@ -673,38 +473,18 @@ export class CodexAdapter implements HarnessAdapter {
       }
     }
 
-    const rawTail: string[] = [];
-    let stderr = "";
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let exited = false;
+    const diagnostics = new RunDiagnostics();
+    const tracked = trackRpcChild(child, diagnostics);
+    const channel = tracked.channel;
+    const usage = new CumulativeUsage(input.turn_id);
+    let sawText = false;
+    let lastNoticeAt = Date.now();
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const channel = new RpcChannel(stdout);
-    stderrStream.setEncoding("utf8");
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      channel.markClosed();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      channel.markClosed();
-    });
-
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
+    void abortWait.catch(() => undefined);
 
     const deadline = Date.now() + RUN_TIMEOUT_MS;
     let nextId = 1;
@@ -731,41 +511,34 @@ export class CodexAdapter implements HarnessAdapter {
       for (;;) {
         if (state.aborted) throw abortError();
         if (Date.now() > deadline) {
-          throw new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "codex 轮次超时", "检查 codex 登录态与配置");
+          throw classifiedError({ harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, "codex 轮次超时（总时限到点）");
         }
         const left = waitUntil - Date.now();
         if (left <= 0) {
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            `codex ${method} 超时`,
-            "检查 codex 登录态与配置",
+          throw classifiedError(
+            { harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true },
+            `codex ${method} 超时（握手阶段，${this.rpcTimeoutMs}ms 没响应）`,
           );
         }
         const message = await Promise.race([channel.next(left, () => state.aborted), abortWait]);
         if (message === null) {
-          if (spawnError) throw this.spawnFailure(spawnError);
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            `codex ${method} 未返回响应`,
-            "检查 codex 登录态与配置",
+          if (tracked.spawnError()) throw this.spawnFailure(tracked.spawnError());
+          throw classifiedError(
+            { harness: "codex", exit_code: tracked.exitCode(), signal: tracked.signal(), stdout: diagnostics.rawTail.join("\n"), stderr: tracked.stderr() },
+            `codex ${method} 未返回响应：${redact(clip(tracked.stderr(), MESSAGE_LIMIT))}`,
           );
         }
-        if (message.method === "non-json") {
-          rawTail.push(String(message.params?.["raw"] ?? ""));
-          if (rawTail.length > RAW_TAIL) rawTail.shift();
-          continue;
-        }
+        if (message.method === "non-json") continue; // 已进诊断
         if (message.id === id && (message.result !== undefined || message.error)) {
           if (message.error) {
-            throw new NxcError(
-              ERROR_CODES.HARNESS_EXEC_FAILED,
+            throw classifiedError(
+              { harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), message: message.error.message ?? "" },
               redact(clip(message.error.message || `codex ${method} 失败`, MESSAGE_LIMIT)),
-              "检查 codex 登录态与配置",
             );
           }
           return message.result;
         }
-        const produced = this.consume(message, input.turn_id, state, seenTools, send);
+        const produced = this.consume(message, input.turn_id, state, seenTools, send, diagnostics, usage);
         early.push(...produced.events);
         if (produced.fatal) throw produced.fatal;
       }
@@ -827,16 +600,19 @@ export class CodexAdapter implements HarnessAdapter {
         ]);
         if (message === null) {
           // 单次等待超时 ≠ 轮次结束：子进程还活着就继续等（真实 codex 传输回退可能静默 2 分钟以上）。
-          if (channel.isClosed || exited) break;
+          if (channel.isClosed || tracked.exited()) break;
+          if (Date.now() - lastNoticeAt >= 60_000) {
+            lastNoticeAt = Date.now();
+            yield { type: "adapter.warning", data: { code: "HARNESS_STILL_RUNNING", message: "codex 长时间没输出，进程还活着，继续等（传输回退静默两分钟以上都见过）" } };
+          }
           continue;
         }
-        if (message.method === "non-json") {
-          rawTail.push(String(message.params?.["raw"] ?? ""));
-          if (rawTail.length > RAW_TAIL) rawTail.shift();
-          continue;
+        if (message.method === "non-json") continue; // 已进诊断
+        const produced = this.consume(message, input.turn_id, state, seenTools, send, diagnostics, usage);
+        for (const event of produced.events) {
+          if (event.type === "item.text.delta") sawText = true;
+          yield event;
         }
-        const produced = this.consume(message, input.turn_id, state, seenTools, send);
-        for (const event of produced.events) yield event;
         if (produced.fatal) {
           failure = produced.fatal;
           break;
@@ -846,26 +622,27 @@ export class CodexAdapter implements HarnessAdapter {
           break;
         }
       }
-      if (!sawSuccess && !failure && Date.now() >= deadline) {
-        failure = new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "codex 轮次超时", "检查 codex 登录态与配置");
-      }
-
-      if (failure) throw failure;
+      const timedOut = !sawSuccess && !failure && Date.now() >= deadline;
+      if (usage.degradedNote) diagnostics.degraded(usage.degradedNote);
+      const finalUsage = usage.final();
+      if (finalUsage && sawSuccess) yield { type: "usage", data: { usage: finalUsage } };
+      const warning = diagnostics.warning("codex");
+      if (warning) yield warning;
       if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (!sawSuccess && exited) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : `退出码 ${exitCode ?? "null"}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          tail === "" ? `codex ${codeText}` : `codex ${codeText}：${tail}`,
-          "检查 codex 登录态与配置",
-        );
-      }
+      // 以前 stdout 关了但进程没退会直接落到成功（!sawSuccess && exited
+      // 才报错）。现在走公共判定：没终局就是没终局。
+      const failed = finalizeRun({
+        harness: "codex",
+        outcome: tracked.outcome({ fatal: failure, timedOut, sawText }),
+        diagnostics,
+        sawTerminal: sawSuccess,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } catch (error) {
       if (isAbort(error) || state.aborted) {
         this.interrupt(state, send);
-        if (state.child) killTree(state.child, this.platform, this.killProcess, this.taskkillSpawn);
+        if (state.child) killTree(state.child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
         throw abortError();
       }
       throw error;
@@ -877,6 +654,8 @@ export class CodexAdapter implements HarnessAdapter {
       } catch {
         // 管道可能已经断了
       }
+      // app-server 是常驻进程，轮次结束不杀就会一轮漏一个。
+      if (!tracked.exited()) killTree(child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
     }
   }
 
@@ -902,6 +681,8 @@ export class CodexAdapter implements HarnessAdapter {
     state: RunState,
     seenTools: Set<string>,
     send: (payload: Record<string, unknown>) => void,
+    diagnostics: RunDiagnostics,
+    cumulative: CumulativeUsage,
   ): { events: AdapterEvent[]; fatal: NxcError | null; done: boolean; success: boolean } {
     const events: AdapterEvent[] = [];
     const method = message.method;
@@ -987,9 +768,35 @@ export class CodexAdapter implements HarnessAdapter {
       return { events, fatal: null, done: false, success: false };
     }
 
+    if (method === "error") {
+      // A2 实测：无凭据时握手全成功，然后 error 通知 willRetry:true
+      // （Reconnecting...）。会重试的记降级继续等，不重试的直接分类失败，
+      // 不许把「握手成功」当健康信号。
+      const err = asRecord(params["error"]) ?? params;
+      const message = String(err["message"] ?? params["message"] ?? "codex 报错");
+      if (params["willRetry"] === true || err["willRetry"] === true) {
+        diagnostics.degraded(`codex 上游重试中：${clip(message, 120)}`);
+        return { events, fatal: null, done: false, success: false };
+      }
+      return {
+        events,
+        fatal: classifiedError(
+          { harness: "codex", exit_code: null, stdout: JSON.stringify(params).slice(0, 800), stderr: "", message },
+          redact(clip(message, MESSAGE_LIMIT)),
+        ),
+        done: true,
+        success: false,
+      };
+    }
+
     if (method === "thread/tokenUsage/updated") {
-      const usage = usageFrom(params);
-      if (usage) events.push({ type: "usage", data: { usage } });
+      const tokenUsage = asRecord(params["tokenUsage"]);
+      const total = usageFrom(asRecord(tokenUsage?.["total"]));
+      const last = usageFrom(asRecord(tokenUsage?.["last"]));
+      // BUG-A9-4：total 是线程累计，记本轮差值；只取 last 会让工具
+      // 调用越多的轮次少记得越厉害。没有 total 才退回 last 增量。
+      const snapshot = total ? cumulative.push(total, last) : last;
+      if (snapshot) events.push({ type: "usage", data: { usage: snapshot } });
       return { events, fatal: null, done: false, success: false };
     }
 
@@ -1001,16 +808,21 @@ export class CodexAdapter implements HarnessAdapter {
       const errText = typeof errObj?.["message"] === "string" ? errObj["message"] : `codex 轮次状态 ${status}`;
       return {
         events,
-        fatal: new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        fatal: classifiedError(
+          { harness: "codex", exit_code: null, stdout: JSON.stringify(params).slice(0, 800), stderr: "", message: errText },
           redact(clip(errText, MESSAGE_LIMIT)),
-          "检查 codex 登录态与配置",
         ),
         done: true,
         success: false,
       };
     }
 
+    const benign = [
+      "thread/started", "turn/started", "thread/status/changed", "remoteControl/status/changed",
+      "item/started", "thread/name/updated", "mcpServer/startupStatus/updated", "account/rateLimits/updated",
+      "item/commandExecution/outputDelta", "turn/diff/updated", "turn/plan/updated",
+    ];
+    if (!benign.includes(method)) diagnostics.unknown(method);
     return { events, fatal: null, done: false, success: false };
   }
 
@@ -1057,14 +869,7 @@ export class CodexAdapter implements HarnessAdapter {
       base: this.env,
       injected: { ...(input?.instance_run?.env ?? {}), ...(home ? { CODEX_HOME: home } : {}) },
     });
-    const base: SpawnOptions = {
-      cwd,
-      env,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-      // POSIX 下让 app-server 成为新进程组组长，取消时才能整组终止；win32 保持现状（走 taskkill /T）。
-      detached: this.platform !== "win32",
-    };
+    const base: SpawnOptions = childSpawnOptions(this.platform, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     if (!isCmdShim(entry.command)) {
       return { command: entry.command, args: logical, options: base };
     }
@@ -1121,37 +926,15 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 codex 可执行文件",
-        "安装 @openai/codex 或在配置里填写 exe 路径",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 codex";
-    return new NxcError(
-      ERROR_CODES.HARNESS_EXEC_FAILED,
-      redact(clip(message, MESSAGE_LIMIT)),
-      "检查 codex 登录态与配置",
-    );
+    return spawnFailureFor("codex", error, "检查 codex 登录态与配置");
   }
 }
 
@@ -1219,27 +1002,19 @@ function asStrings(value: unknown): string[] {
   return value.filter((part): part is string => typeof part === "string" && part !== "");
 }
 
-/** thread/tokenUsage/updated 的 tokenUsage.last。字段名按旧客户端核实。 */
-function usageFrom(params: Record<string, unknown>): Usage | null {
-  const tokenUsage = asRecord(params["tokenUsage"]);
-  const last = asRecord(tokenUsage?.["last"]);
-  if (!last) return null;
-  const input = numberOrNull(last["inputTokens"]);
-  const output = numberOrNull(last["outputTokens"]);
-  const cacheRead = numberOrNull(last["cachedInputTokens"]);
-  const reasoning = numberOrNull(last["reasoningOutputTokens"]);
-  const total = numberOrNull(last["totalTokens"]);
-  if (input === null && output === null && cacheRead === null && reasoning === null && total === null) return null;
-  return {
-    input_tokens: input,
-    output_tokens: output,
-    cache_read_tokens: cacheRead,
-    cache_write_tokens: null,
-    reasoning_tokens: reasoning,
-    total_tokens: total,
-    source: "provider",
-    final: true,
-  };
+/** tokenUsage.total / .last 的字段映射。cache_write 这家不报，保持 null。 */
+function usageFrom(raw: Record<string, unknown> | null): Usage | null {
+  return mapUsage(
+    raw,
+    {
+      input: ["inputTokens"],
+      output: ["outputTokens"],
+      cacheRead: ["cachedInputTokens"],
+      reasoning: ["reasoningOutputTokens"],
+      total: ["totalTokens"],
+    },
+    { final: false },
+  );
 }
 
 /** 测试用假 app-server。按收到的 JSON-RPC 请求应答，并按脚本推送通知。 */

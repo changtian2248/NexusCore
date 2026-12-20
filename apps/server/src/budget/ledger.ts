@@ -52,6 +52,7 @@ export interface ReceiptRow {
   tool_calls: number | null;
   outcome: string | null;
   denial_json: string | null;
+  diagnostics_json: string | null;
   created_at: string;
   updated_at: string;
   settled_at: string | null;
@@ -65,7 +66,7 @@ const RECEIPT_COLUMNS = [
   "reserved_tokens", "settled_tokens", "input_tokens", "cache_read_tokens",
   "cache_write_tokens", "output_tokens", "reasoning_tokens", "total_tokens",
   "total_source", "usage_source", "partial", "cost_micros", "cost_currency",
-  "pricing_version", "tool_calls", "outcome", "denial_json", "created_at", "updated_at",
+  "pricing_version", "tool_calls", "outcome", "denial_json", "diagnostics_json", "created_at", "updated_at",
   "settled_at",
 ] as const;
 

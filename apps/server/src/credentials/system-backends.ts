@@ -53,8 +53,10 @@ export class SecretServiceBackend implements SecretBackend {
   private readonly hasSessionBus: boolean;
   private probed: { ok: boolean; reason: string | null } | null = null;
   private roundTripOk = false;
+  private readonly platform: NodeJS.Platform;
 
-  constructor(options: { env?: NodeJS.ProcessEnv; runner?: CommandRunner; binary?: string } = {}) {
+  constructor(options: { env?: NodeJS.ProcessEnv; runner?: CommandRunner; binary?: string; platform?: NodeJS.Platform } = {}) {
+    this.platform = options.platform ?? process.platform;
     const env = options.env ?? process.env;
     this.runner = options.runner ?? defaultRunner;
     this.binary = options.binary ?? which("secret-tool", env);
@@ -63,7 +65,7 @@ export class SecretServiceBackend implements SecretBackend {
 
   private probe(): { ok: boolean; reason: string | null } {
     if (this.probed !== null) return this.probed;
-    if (process.platform !== "linux") {
+    if (this.platform !== "linux") {
       this.probed = { ok: false, reason: "只有 Linux 上有 Secret Service" };
       return this.probed;
     }

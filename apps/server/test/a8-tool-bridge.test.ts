@@ -577,19 +577,20 @@ describe("A8 运行时接线与注入", () => {
     mkdirSync(bin, { recursive: true });
     const exe = join(bin, "claude.exe");
     writeFileSync(exe, "exe");
-    const calls: { args: readonly string[] }[] = [];
+    const calls: { args: readonly string[]; proc: ReturnType<typeof fakeProcess> }[] = [];
     const adapter = new ClaudeCodeAdapter({
       homeDir: root,
       dataDir: root,
       exePath: exe,
       spawnImpl: (_command, args) => {
-        calls.push({ args });
-        return fakeProcess({
+        const proc = fakeProcess({
           stdout: [
             `${JSON.stringify({ type: "system", subtype: "init", session_id: "s1" })}\n`,
             `${JSON.stringify({ type: "result", subtype: "success", result: "好", session_id: "s1" })}\n`,
           ],
         });
+        calls.push({ args, proc });
+        return proc;
       },
     });
     const injection: MemoryInjection = {
@@ -644,7 +645,8 @@ describe("A8 运行时接线与注入", () => {
     for await (const _ of adapter.run({ ...base, turn_id: "t2", harness_session_id: "s1", injection_delivery: "delta" }).events) { /* 收完 */ }
     const args2 = calls[1]!.args;
     assert.ok(!args2.includes("--append-system-prompt-file"));
-    assert.ok(String(args2[1]).includes("记忆指令"));
+    assert.equal(args2.join(" ").includes("记忆指令"), false, "注入不许进 argv");
+    assert.ok(calls[1]!.proc.stdinText.includes("记忆指令"), "增量该走 stdin 的消息前缀");
   });
 
   it("桥配置权限 0600，目录 0700（POSIX）", async () => {

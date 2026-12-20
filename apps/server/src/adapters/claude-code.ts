@@ -1,9 +1,7 @@
-import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { Readable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
@@ -19,19 +17,35 @@ import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js
 import { composeMemoryInjectionText } from "../memory/harness-control.js";
 import type { SpawnImpl, SpawnedProcess } from "./cc-haha.js";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  finalizeRun,
+  isAbort,
+  isCmdShim,
+  killTree,
+  quoteCmdLine,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  writeStdin,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 
 const CLAUDE_PKG = "@anthropic-ai/claude-code";
-const PROMPT_INLINE_LIMIT = 16_000;
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const RESULT_MESSAGE_LIMIT = 500;
-const STDERR_LIMIT = 300;
 const MODEL_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
 const SESSION_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
-const EFFORTS = ["low", "medium", "high", "max", "auto"] as const;
-const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] as const;
+// A2 实测（2.1.353 --help + 探针）：effort 没有 auto，传 auto 只在 stderr
+// 警告一句然后静默用默认值；权限模式官方列 acceptEdits/auto/
+// bypassPermissions/manual/dontAsk/plan，default 是能用的别名。
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto", "manual"] as const;
 
 export interface ClaudeCodeOptions {
   /** NexusCore 数据目录：配置、超长 prompt、默认工作目录都放这里。 */
@@ -55,7 +69,6 @@ export interface ClaudeCodeOptions {
 
 interface RunState {
   child: SpawnedProcess | null;
-  promptFile: string | null;
   /** A8：首轮 --append-system-prompt-file 的临时文件（0600，轮次结束删）。 */
   systemPromptFile: string | null;
   aborted: boolean;
@@ -73,28 +86,6 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   permission_modes: [...PERMISSION_MODES],
   efforts: [...EFFORTS],
 };
-
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
 
 function fileStat(path: string): Stats | null {
   try {
@@ -125,100 +116,6 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-
-function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
-
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
-
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
-
-/** 入口是 .cmd / .bat 时必须走 cmd.exe，不能直接 spawn，也不能走 stdin。 */
-function isCmdShim(exePath: string): boolean {
-  return /\.(cmd|bat)$/i.test(exePath);
-}
-
-/**
- * Windows 命令行引用。参数先过白名单，prompt 只经 @文件传入。
- * cmd 元字符用 ^ 转义，避免 /c 字符串被二次解释。
- */
-function quoteCmdArg(value: string): string {
-  const escaped = value.replace(/[\r\n]/g, " ").replace(/([()%!^"<>&|])/g, "^$1");
-  if (escaped === "") return '""';
-  if (/[\s^&|<>()%!"]/.test(escaped)) return `"${escaped}"`;
-  return escaped;
-}
-
-function quoteCmdLine(args: readonly string[]): string {
-  return args.map(quoteCmdArg).join(" ");
-}
 
 /** 目录里找严格文件名 claude + 扩展名。cc-haha.cmd / claude-haha.cmd 不是它。 */
 function findNamed(dir: string, names: readonly string[]): string | null {
@@ -256,7 +153,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     this.isolatedConfigDir = options.isolatedConfigDir;
     this.homeDir = options.homeDir ?? homedir();
     this.platform = options.platform ?? osPlatform();
-    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.exePath = options.exePath;
     this.envPath = options.envPath;
     this.nodePath = options.nodePath ?? process.execPath;
@@ -314,7 +211,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
-      promptFile: null, systemPromptFile: null,
+      systemPromptFile: null,
       aborted: input.signal.aborted,
       settled: false,
       finishAbort: null,
@@ -433,8 +330,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
     const promptText =
       injectionText === "" || viaSystem ? input.text : `${injectionText}\n\n---\n\n${input.text}`;
-    const promptArg = this.placePrompt(input, exe, state, promptText);
-    const logical = this.logicalArgs(input, promptArg, state.systemPromptFile);
+    // A9：prompt 一律走 stdin。短 prompt 进 argv 本机进程列表能读到；
+    // 长 prompt 以前靠 `-p @文件`，A2 实测 @文件根本不展开，模型收到
+    // 的只是一个路径字符串。-p 不带参数时官方从 stdin 读（--help
+    // 明说 useful for pipes），.cmd 经 cmd.exe 也继承同一个管道。
+    const logical = this.logicalArgs(input, state.systemPromptFile);
     const launched = this.launchSpec(exe, logical, input);
 
     // D-042/A4：受管目录必须在 spawn 前就绪（实例 home 优先）。
@@ -449,137 +349,85 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
+    writeStdin(child, promptText);
 
-    const gate = new Gate();
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    const stopOnAbort = (): Promise<never> => abortWait;
-    const rawTail: string[] = [];
-    let stderr = "";
+    const diagnostics = new RunDiagnostics();
     let sawSession: string | null = input.harness_session_id;
     let sawSuccessResult = false;
     let sawStreamDelta = false;
     const seenToolCalls = new Set<string>();
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let stdoutDone = false;
-    let exited = false;
+    // BUG-A9-5：content_block_start 时 input 还是空的，入参在后续
+    // input_json_delta 里分片来。先攒着，content_block_stop（或
+    // assistant 整段）到了才发卡片，去重不再把完整版挡掉。
+    const pendingTools = new Map<number, { callId: string; name: string; json: string; initial: Record<string, unknown> }>();
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const lines = new LineBuffer();
-    const queue: AdapterEvent[] = [];
-    const pending: string[] = [];
-    let failure: NxcError | null = null;
-
-    const noteRaw = (line: string): void => {
-      const clipped = line.length > RAW_LINE_LIMIT ? line.slice(0, RAW_LINE_LIMIT) : line;
-      rawTail.push(clipped);
-      if (rawTail.length > RAW_TAIL) rawTail.shift();
-    };
-
-    const pushSession = (id: string): void => {
-      if (id === "" || id === sawSession) return;
-      sawSession = id;
-      queue.push({ type: "harness.session", data: { harness_session_id: id } });
-    };
-
-    const handleLine = (line: string): void => {
-      const trimmed = line.trim();
-      if (trimmed === "") return;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(trimmed);
-      } catch {
-        noteRaw(trimmed);
-        return;
-      }
-      const record = asRecord(parsed);
-      if (!record || typeof record["type"] !== "string") {
-        noteRaw(trimmed);
-        return;
-      }
-      const produced = this.mapRecord(record, input.turn_id, {
-        sawStreamDelta: () => sawStreamDelta,
-        markStreamDelta: () => {
-          sawStreamDelta = true;
-        },
-        seenTool: (id) => seenToolCalls.has(id),
-        markTool: (id) => seenToolCalls.add(id),
-      });
-      if (produced.sessionId) pushSession(produced.sessionId);
-      queue.push(...produced.events);
-      if (produced.usage) queue.push({ type: "usage", data: { usage: produced.usage } });
-      if (produced.fatal) failure = produced.fatal;
-      if (produced.success) sawSuccessResult = true;
-    };
-
-    stdout.setEncoding("utf8");
-    stderrStream.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      pending.push(...lines.push(chunk));
-      gate.open();
-    });
-    stdout.on("end", () => {
-      pending.push(...lines.flush());
-      stdoutDone = true;
-      gate.open();
-    });
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      stdoutDone = true;
-      gate.open();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      gate.open();
-    });
-
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
+    void abortWait.catch(() => undefined);
 
     try {
-      for (;;) {
-        while (pending.length > 0) {
-          if (state.aborted) throw abortError();
-          handleLine(pending.shift()!);
-          while (queue.length > 0) yield queue.shift()!;
-          if (failure) throw failure;
-        }
-        if (stdoutDone) break;
-        await Promise.race([gate.wait(), stopOnAbort()]);
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "claude-code",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+        },
+        (line) => {
+          const queue: AdapterEvent[] = [];
+          const trimmed = line.trim();
+          if (trimmed === "") return queue;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(trimmed);
+          } catch {
+            diagnostics.invalid(trimmed);
+            return queue;
+          }
+          const record = asRecord(parsed);
+          if (!record || typeof record["type"] !== "string") {
+            diagnostics.invalid(trimmed);
+            return queue;
+          }
+          const produced = this.mapRecord(record, input.turn_id, {
+            sawStreamDelta: () => sawStreamDelta,
+            markStreamDelta: () => { sawStreamDelta = true; },
+            seenTool: (id) => seenToolCalls.has(id),
+            markTool: (id) => seenToolCalls.add(id),
+            pendingTools,
+            diagnostics,
+            rawLine: trimmed,
+          });
+          if (produced.sessionId && produced.sessionId !== sawSession) {
+            sawSession = produced.sessionId;
+            queue.push({ type: "harness.session", data: { harness_session_id: produced.sessionId } });
+          }
+          queue.push(...produced.events);
+          if (produced.usage) queue.push({ type: "usage", data: { usage: produced.usage } });
+          if (produced.success) sawSuccessResult = true;
+          return { events: queue, fatal: produced.fatal };
+        },
+      );
+      // 没等到 stop 的工具卡片也不能丢：按已攒到的入参发，并记降级。
+      for (const pending of pendingTools.values()) {
+        if (seenToolCalls.has(pending.callId)) continue;
+        diagnostics.degraded("工具调用没等到 content_block_stop，入参可能是半截");
+        yield toolCallEvent(input.turn_id, pending.callId, { name: pending.name, input: parsedToolInput(pending) });
       }
-      while (queue.length > 0) yield queue.shift()!;
+      const warning = diagnostics.warning("claude-code");
+      if (warning) yield warning;
+      const failure = finalizeRun({
+        harness: "claude-code",
+        outcome,
+        diagnostics,
+        sawTerminal: sawSuccessResult,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
       if (failure) throw failure;
-      if (state.aborted) throw abortError();
-
-      if (!exited) await Promise.race([gate.wait(), stopOnAbort()]);
-      if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (!sawSuccessResult && (exitCode !== 0 || exitSignal !== null)) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : `退出码 ${exitCode ?? "null"}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          tail === "" ? `claude-code ${codeText}` : `claude-code ${codeText}：${tail}`,
-          "检查 claude-code 登录态与供应商配置",
-        );
-      }
-    } catch (error) {
-      if (isAbort(error) || state.aborted) {
-        if (state.child) killTree(state.child, this.platform);
-        throw abortError();
-      }
-      throw error;
     } finally {
       state.settled = true;
       state.finishAbort = null;
@@ -599,7 +447,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
         `effort「${input.effort}」不在 claude-code 支持列表内`,
-        "改用 low / medium / high / max / auto",
+        "改用 low / medium / high / xhigh / max（官方没有 auto，传了会静默降级）",
       );
     }
     if (
@@ -610,7 +458,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
         `permission_mode「${input.permission_mode}」不在 claude-code 支持列表内`,
-        "改用 default / acceptEdits / plan / dontAsk / bypassPermissions",
+        "改用 default / acceptEdits / plan / dontAsk / bypassPermissions / auto / manual",
       );
     }
     if (input.harness_session_id !== null && input.harness_session_id !== "" && !SESSION_RE.test(input.harness_session_id)) {
@@ -622,15 +470,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
   }
 
-  private logicalArgs(
-    input: AdapterRunInput,
-    promptArg: string,
-    systemPromptFile: string | null,
-  ): string[] {
+  private logicalArgs(input: AdapterRunInput, systemPromptFile: string | null): string[] {
     const channel = input.tool_channel ?? null;
     return [
       "-p",
-      promptArg,
       "--verbose",
       "--output-format",
       "stream-json",
@@ -686,12 +529,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     logical: string[],
     input?: AdapterRunInput,
   ): { command: string; args: string[]; options: (cwd: string) => SpawnOptions } {
-    const base = (cwd: string): SpawnOptions => ({
-      cwd,
-      env: this.spawnEnv(input),
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    const base = (cwd: string): SpawnOptions =>
+      childSpawnOptions(this.platform, { cwd, env: this.spawnEnv(input), stdio: ["pipe", "pipe", "pipe"] });
     if (!isCmdShim(exe)) {
       // 槽位的 npm 包 bin 多是 JS 入口，直接用 node 起，不走 cmd。
       if (/\.(?:c|m)?js$/i.test(exe)) {
@@ -716,6 +555,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       markStreamDelta: () => void;
       seenTool: (id: string) => boolean;
       markTool: (id: string) => void;
+      pendingTools: Map<number, { callId: string; name: string; json: string; initial: Record<string, unknown> }>;
+      diagnostics: RunDiagnostics;
+      rawLine: string;
     },
   ): {
     events: AdapterEvent[];
@@ -733,6 +575,27 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     if (type === "system" && record["subtype"] === "init") {
       if (typeof record["session_id"] === "string") sessionId = record["session_id"];
+      return { events, sessionId, usage, fatal, success };
+    }
+
+    if (type === "system") {
+      // A2 实测：401 和网络错误靠 api_retry 的 error_status 分，而且它对
+      // 401 也会重试满 10 次退避到 36 秒。不可重试的状态第一条就杀，
+      // 不陪它退避；429/5xx/网络让它自己重试，终局 result 再分类。
+      if (record["subtype"] === "api_retry") {
+        const status = typeof record["error_status"] === "number" ? record["error_status"] : null;
+        if (status !== null && [400, 401, 403, 404].includes(status)) {
+          fatal = classifiedError(
+            { harness: "claude-code", exit_code: null, stdout: stream.rawLine, stderr: "", http_status: status },
+            `claude-code 上游回了 HTTP ${status}，重试也不会变，已提前结束这一轮`,
+          );
+        } else {
+          stream.diagnostics.degraded(`上游重试中（api_retry${status ? ` HTTP ${status}` : "，网络"}）`);
+        }
+        return { events, sessionId, usage, fatal, success };
+      }
+      // system/status 是 A9 真调用见到的良性进度帧（requesting），不算未知。
+      if (record["subtype"] !== "init" && record["subtype"] !== "status") stream.diagnostics.unknown(`system/${String(record["subtype"] ?? "?")}`, stream.rawLine);
       return { events, sessionId, usage, fatal, success };
     }
 
@@ -758,16 +621,36 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
             });
           }
         }
+        if (delta["type"] === "input_json_delta" && typeof delta["partial_json"] === "string") {
+          const pending = stream.pendingTools.get(typeof event["index"] === "number" ? event["index"] : -1);
+          if (pending) pending.json += delta["partial_json"];
+        }
+        return { events, sessionId, usage, fatal, success };
+      }
+      if (event["type"] === "content_block_stop") {
+        const index = typeof event["index"] === "number" ? event["index"] : -1;
+        const pending = stream.pendingTools.get(index);
+        if (pending) {
+          stream.pendingTools.delete(index);
+          if (!stream.seenTool(pending.callId)) {
+            stream.markTool(pending.callId);
+            events.push(toolCallEvent(turnId, pending.callId, { name: pending.name, input: parsedToolInput(pending) }));
+          }
+        }
         return { events, sessionId, usage, fatal, success };
       }
       if (event["type"] === "content_block_start") {
         const block = asRecord(event["content_block"]);
         if (block && block["type"] === "tool_use") {
           const callId = typeof block["id"] === "string" && block["id"] !== "" ? block["id"] : "unknown";
-          if (!stream.seenTool(callId)) {
-            stream.markTool(callId);
-            events.push(toolCallEvent(turnId, callId, block));
-          }
+          // BUG-A9-5：这时候 input 还是空的。先攒 input_json_delta，
+          // stop 时才发带完整入参的卡片。
+          stream.pendingTools.set(typeof event["index"] === "number" ? event["index"] : -1, {
+            callId,
+            name: typeof block["name"] === "string" ? block["name"] : "unknown",
+            json: "",
+            initial: asRecord(block["input"]) ?? {},
+          });
         }
       }
       return { events, sessionId, usage, fatal, success };
@@ -802,6 +685,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
             const callId = typeof item["id"] === "string" && item["id"] !== "" ? item["id"] : "unknown";
             if (stream.seenTool(callId)) continue;
             stream.markTool(callId);
+            for (const [index, pending] of stream.pendingTools) {
+              if (pending.callId === callId) stream.pendingTools.delete(index);
+            }
             events.push(toolCallEvent(turnId, callId, item));
           }
         }
@@ -849,12 +735,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
           final: true,
         };
       }
+      // A2：未登录时 subtype 是 "success" 但 is_error:true，只看 subtype 会把失败当成功。
       if (record["is_error"] === true) {
         const text = typeof record["result"] === "string" ? record["result"] : "claude-code 返回错误";
-        fatal = new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        fatal = classifiedError(
+          { harness: "claude-code", exit_code: 1, stdout: stream.rawLine, stderr: "", message: text },
           redact(clip(text, RESULT_MESSAGE_LIMIT)) || "claude-code 返回错误",
-          "检查 claude-code 登录态与供应商配置",
         );
       } else {
         success = true;
@@ -862,60 +748,25 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       return { events, sessionId, usage, fatal, success };
     }
 
+    stream.diagnostics.unknown(String(type), stream.rawLine);
     return { events, sessionId, usage, fatal, success };
   }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
-  }
-
-  /**
-   * .cmd / .bat 一律写临时文件（stdin 不可靠，prompt 也不能进命令行）。
-   * .exe（或无扩展名）短 prompt 直接 -p，超过 16000 字符同样走 @文件。
-   */
-  private placePrompt(input: AdapterRunInput, exe: string, state: RunState, text: string): string {
-    if (!isCmdShim(exe) && text.length <= PROMPT_INLINE_LIMIT) return text;
-    // A4 受限临时文件（0600+删不掉排队重试），内容是 A8 拼好的注入+正文。
-    const file = resolve(writeRestrictedTemp(this.dataDirOf(), "prompt.txt", text));
-    state.promptFile = file;
-    return `@${file}`;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private cleanup(state: RunState): void {
-    if (state.promptFile) removeTempFile(this.dataDirOf(), state.promptFile, "claude-code prompt");
-    state.promptFile = null;
     if (state.systemPromptFile) removeTempFile(this.dataDirOf(), state.systemPromptFile, "claude-code system prompt");
     state.systemPromptFile = null;
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 claude-code 可执行文件",
-        "安装 claude-code 或在配置里填写 exe 路径",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 claude-code";
-    return new NxcError(
-      ERROR_CODES.HARNESS_EXEC_FAILED,
-      redact(clip(message, RESULT_MESSAGE_LIMIT)),
-      "检查 claude-code 登录态与供应商配置",
-    );
+    return spawnFailureFor("claude-code", error, "安装 claude-code 或在配置里填写 exe 路径");
   }
 }
 
@@ -934,43 +785,17 @@ function toolCallEvent(turnId: string, callId: string, block: Record<string, unk
   };
 }
 
-/** 测试用假子进程。stdout/stderr 按块推，exit 在流结束之后。 */
-export function fakeProcess(options: {
-  stdout?: string[];
-  stderr?: string[];
-  exitCode?: number;
-  hang?: boolean;
-  spawnError?: NodeJS.ErrnoException;
-}): SpawnedProcess & { killed: boolean } {
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
-  const emitter = new EventEmitter();
-  const proc: SpawnedProcess & { killed: boolean } = {
-    stdout,
-    stderr,
-    pid: 4343,
-    killed: false,
-    kill() {
-      proc.killed = true;
-      queueMicrotask(() => emitter.emit("exit", null, "SIGKILL"));
-      return true;
-    },
-    once(event: "error" | "exit", listener: (...args: never[]) => void) {
-      emitter.once(event, listener as (...args: unknown[]) => void);
-      return proc;
-    },
-  };
-  queueMicrotask(() => {
-    if (options.spawnError) {
-      emitter.emit("error", options.spawnError);
-      return;
-    }
-    for (const chunk of options.stderr ?? []) stderr.push(chunk);
-    stderr.push(null);
-    if (options.hang) return;
-    for (const chunk of options.stdout ?? []) stdout.push(chunk);
-    stdout.push(null);
-    queueMicrotask(() => emitter.emit("exit", options.exitCode ?? 0, null));
-  });
-  return proc;
+function parsedToolInput(pending: { json: string; initial: Record<string, unknown> }): unknown {
+  if (pending.json.trim() === "") return pending.initial;
+  try {
+    return JSON.parse(pending.json) as unknown;
+  } catch {
+    // 半截 JSON 不编结构：原文交出去，卡片上看得见它没攒完。
+    return { _partial_json: pending.json };
+  }
+}
+
+/** 测试用假子进程（A9 公共实现）。 */
+export function fakeProcess(options: Parameters<typeof fakeChild>[0]): ReturnType<typeof fakeChild> {
+  return fakeChild({ pid: 4343, ...options });
 }

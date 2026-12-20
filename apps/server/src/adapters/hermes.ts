@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { delimiter, join } from "node:path";
@@ -16,11 +16,24 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  finalizeRun,
+  killTree,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  trackRpcChild,
+  type RpcMessage,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
+import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 300;
-const STDERR_LIMIT = 300;
 const READY_TIMEOUT_MS = 30_000;
 const RPC_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 30 * 60_000;
@@ -41,8 +54,10 @@ const GATEWAY_CAPABILITIES: HarnessDescriptor["capabilities"] = {
 
 const CHAT_CAPABILITIES: HarnessDescriptor["capabilities"] = {
   ...GATEWAY_CAPABILITIES,
-  streaming: false,
-  resume: false,
+  // A9：chat 走 --format stream-json，result 带 session_id，--resume
+  // 在 chat 旗表里（A2 实测）。工具卡片仍待真实调用，不冒充。
+  streaming: true,
+  resume: true,
 };
 
 export interface HermesSpawned {
@@ -72,6 +87,9 @@ export interface HermesOptions {
   spawnImpl?: HermesSpawnImpl;
   /** 直接指定 python，跳过 config.python 与 <root>/python/python.exe。测试用。 */
   pythonPath?: string;
+  /** 单次 RPC 等待上限（测试用短值验长静默不判死）。总时限另算。 */
+  rpcTimeoutMs?: number;
+  runTimeoutMs?: number;
 }
 
 interface HermesConfig {
@@ -100,24 +118,6 @@ interface RunState {
   finishAbort: (() => void) | null;
   handshakeDone: boolean;
   sessionId: string | null;
-}
-
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
 }
 
 function fileStat(path: string): Stats | null {
@@ -161,153 +161,6 @@ function textOf(value: unknown): string {
   }
 }
 
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
-
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
-
-interface RpcMessage {
-  id?: unknown;
-  method?: string;
-  params?: Record<string, unknown>;
-  result?: unknown;
-  error?: { code?: number; message?: string };
-}
-
-/** 换行分隔 JSON-RPC 2.0。一行一个对象，不带 Content-Length（transport.py 的 StdioTransport）。 */
-class RpcChannel {
-  private readonly lines = new LineBuffer();
-  private readonly queue: RpcMessage[] = [];
-  private readonly gate = new Gate();
-  private closed = false;
-
-  constructor(stdout: Readable) {
-    stdout.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      for (const line of this.lines.push(chunk)) this.accept(line);
-      this.gate.open();
-    });
-    stdout.on("end", () => {
-      for (const line of this.lines.flush()) this.accept(line);
-      this.closed = true;
-      this.gate.open();
-    });
-  }
-
-  markClosed(): void {
-    this.closed = true;
-    this.gate.open();
-  }
-
-  private accept(line: string): void {
-    const trimmed = line.trim();
-    if (trimmed === "") return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      this.queue.push({ method: "non-json", params: { raw: clip(trimmed, RAW_LINE_LIMIT) } });
-      return;
-    }
-    const record = asRecord(parsed);
-    if (!record) return;
-    const message: RpcMessage = {};
-    if ("id" in record) message.id = record["id"];
-    if (typeof record["method"] === "string") message.method = record["method"];
-    const params = asRecord(record["params"]);
-    if (params) message.params = params;
-    if ("result" in record) message.result = record["result"];
-    const error = asRecord(record["error"]);
-    if (error) {
-      const code = numberOrNull(error["code"]);
-      message.error = {
-        ...(code === null ? {} : { code }),
-        message: String(error["message"] ?? ""),
-      };
-    }
-    this.queue.push(message);
-  }
-
-  async next(timeoutMs: number, aborted: () => boolean): Promise<RpcMessage | null> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      if (aborted()) throw abortError();
-      const message = this.queue.shift();
-      if (message) return message;
-      if (this.closed) return null;
-      const left = deadline - Date.now();
-      if (left <= 0) return null;
-      await withTimeout(this.gate.wait(), Math.min(left, 250), () => undefined);
-    }
-  }
-}
-
-function killTree(child: HermesSpawned, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
-
 /** message.complete 失败态。源码里失败帧用 status:"error"（server.py _run_prompt_submit）。 */
 function failedStatus(status: string): boolean {
   return status === "error" || status === "failed" || status === "failure";
@@ -322,12 +175,16 @@ export class HermesAdapter implements HarnessAdapter {
   private readonly pythonPath: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly dataDirOf: () => string;
+  private readonly rpcTimeoutMs: number;
+  private readonly runTimeoutMs: number;
 
   constructor(options: HermesOptions = {}) {
     this.platform = options.platform ?? osPlatform();
+    this.rpcTimeoutMs = options.rpcTimeoutMs ?? RPC_TIMEOUT_MS;
+    this.runTimeoutMs = options.runTimeoutMs ?? RUN_TIMEOUT_MS;
     this.spawnImpl =
       options.spawnImpl ??
-      ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions) as unknown as HermesSpawned);
+      ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as HermesSpawned);
     this.pythonPath = options.pythonPath;
     this.env = options.env ?? process.env;
     const injected = options.dataDir;
@@ -391,7 +248,7 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   private descriptionOf(probe: Probe): string {
-    const channel = probe.channel === "chat" ? "chat（无流式、无工具卡片）" : "gateway（stdio JSON-RPC）";
+    const channel = probe.channel === "chat" ? "chat（stream-json，工具卡片待真实调用）" : "gateway（stdio JSON-RPC）";
     const where = probe.root && probe.home ? `root=${probe.root}，home=${probe.home}` : "未配置 root/home";
     return `Hermes ${channel} 驱动；${where}。协议按旧 runtime 源码只读核实，真实进程未拉起【待真测】。`;
   }
@@ -495,20 +352,11 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在：${input.workspace_path}`,
-          "检查会话的工作目录",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private childEnv(home: string, root: string, input?: AdapterRunInput): NodeJS.ProcessEnv {
@@ -571,7 +419,7 @@ export class HermesAdapter implements HarnessAdapter {
   ): HermesSpawned {
     let child: HermesSpawned;
     try {
-      child = this.spawnImpl(command, args, options);
+      child = this.spawnImpl(command, args, childSpawnOptions(this.platform, options));
     } catch (error) {
       throw this.spawnFailure(error);
     }
@@ -580,16 +428,7 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const errno = (error as NodeJS.ErrnoException | null)?.code;
-    if (errno === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "hermes 的 python 不存在",
-        `检查 ${this.configPath()} 的 python`,
-      );
-    }
-    const message = error instanceof Error ? error.message : "启动失败";
-    return new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, redact(clip(message, MESSAGE_LIMIT)), "检查 hermes 配置");
+    return spawnFailureFor("hermes 的 python", error, `检查 ${this.configPath()} 的 python`);
   }
 
   private async *produceGateway(
@@ -610,37 +449,19 @@ export class HermesAdapter implements HarnessAdapter {
       state,
     );
 
-    const rawTail: string[] = [];
-    let stderr = "";
-    let exitCode: number | null = null;
-    let spawnError: Error | null = null;
-    let exited = false;
-
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const channel = new RpcChannel(stdout);
-    stderrStream.setEncoding("utf8");
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      channel.markClosed();
-    });
-    child.once("exit", (code) => {
-      exitCode = code;
-      exited = true;
-      channel.markClosed();
-    });
+    const diagnostics = new RunDiagnostics();
+    const tracked = trackRpcChild(child, diagnostics);
+    const channel = tracked.channel;
+    let sawText = false;
+    let lastNoticeAt = Date.now();
 
     const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
+    void abortWait.catch(() => undefined);
 
-    const deadline = Date.now() + RUN_TIMEOUT_MS;
+    const deadline = Date.now() + this.runTimeoutMs;
     let nextId = 1;
     let completed = false;
     let failure: NxcError | null = null;
@@ -672,53 +493,35 @@ export class HermesAdapter implements HarnessAdapter {
       const id = nextId;
       nextId += 1;
       send({ jsonrpc: "2.0", id, method, params });
-      const waitUntil = Math.min(Date.now() + RPC_TIMEOUT_MS, deadline);
+      const waitUntil = Math.min(Date.now() + this.rpcTimeoutMs, deadline);
       for (;;) {
         if (state.aborted) throw abortError();
         if (Date.now() > deadline) {
-          throw new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "hermes 轮次超时", "检查 HERMES_HOME 配置与供应商连接");
+          throw classifiedError({ harness: "hermes", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, "hermes 轮次超时（总时限到点）");
         }
         const left = waitUntil - Date.now();
         if (left <= 0) {
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            `hermes ${method} 超时`,
-            "检查 HERMES_HOME 配置与供应商连接",
-          );
+          throw classifiedError({ harness: "hermes", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, `hermes ${method} 超时（握手阶段）`);
         }
         const message = await take(left);
         if (message === null) {
-          if (spawnError) throw this.spawnFailure(spawnError);
-          if (exited) {
-            const tail = redact(clip(stderr || rawTail.join("\n"), MESSAGE_LIMIT));
-            throw new NxcError(
-              ERROR_CODES.HARNESS_EXEC_FAILED,
-              `hermes 退出码 ${exitCode ?? "null"}：${tail || `${method} 未返回响应`}`,
-              "检查 HERMES_HOME 配置与供应商连接",
-            );
-          }
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            `hermes ${method} 未返回响应`,
-            "检查 HERMES_HOME 配置与供应商连接",
+          if (tracked.spawnError()) throw this.spawnFailure(tracked.spawnError());
+          throw classifiedError(
+            { harness: "hermes", exit_code: tracked.exitCode(), signal: tracked.signal(), stdout: diagnostics.rawTail.join("\n"), stderr: tracked.stderr() },
+            `hermes ${method} 未返回响应（退出码 ${tracked.exitCode() ?? "null"}）：${redact(clip(tracked.stderr(), MESSAGE_LIMIT))}`,
           );
         }
-        if (message.method === "non-json") {
-          rawTail.push(String(message.params?.["raw"] ?? ""));
-          if (rawTail.length > RAW_TAIL) rawTail.shift();
-          continue;
-        }
+        if (message.method === "non-json") continue; // 已进诊断
         if (message.id === id && (message.result !== undefined || message.error)) {
           if (message.error) {
-            throw new NxcError(
-              ERROR_CODES.HARNESS_EXEC_FAILED,
+            throw classifiedError(
+              { harness: "hermes", exit_code: null, stdout: "", stderr: tracked.stderr(), message: message.error.message ?? "" },
               redact(clip(message.error.message || `hermes ${method} 失败`, MESSAGE_LIMIT)),
-              "检查 HERMES_HOME 配置与供应商连接",
             );
           }
           return asRecord(message.result) ?? {};
         }
-        const produced = this.consume(message, input.turn_id, state.sessionId);
+        const produced = this.consume(message, input.turn_id, state.sessionId, diagnostics);
         queued.push(...produced.events);
         if (produced.completed) completed = true;
         if (produced.fatal) failure = produced.fatal;
@@ -733,7 +536,7 @@ export class HermesAdapter implements HarnessAdapter {
       } catch {
         // 管道可能已经断了
       }
-      if (!exited) killTree(child, this.platform);
+      if (!tracked.exited()) killTree(child, this.platform);
     };
 
     try {
@@ -742,19 +545,14 @@ export class HermesAdapter implements HarnessAdapter {
         if (state.aborted) throw abortError();
         const left = readyUntil - Date.now();
         if (left <= 0) {
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            "hermes gateway.ready 超时",
-            "检查 python、PYTHONPATH 与 HERMES_HOME",
-          );
+          throw classifiedError({ harness: "hermes", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, "hermes gateway.ready 超时（检查 python、PYTHONPATH 与 HERMES_HOME）");
         }
         const message = await take(left);
         if (message === null) {
-          if (spawnError) throw this.spawnFailure(spawnError);
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            exited ? `hermes 在 gateway.ready 前退出（退出码 ${exitCode ?? "null"}）` : "hermes gateway.ready 超时",
-            "检查 python、PYTHONPATH 与 HERMES_HOME",
+          if (tracked.spawnError()) throw this.spawnFailure(tracked.spawnError());
+          throw classifiedError(
+            { harness: "hermes", exit_code: tracked.exitCode(), signal: tracked.signal(), stdout: diagnostics.rawTail.join("\n"), stderr: tracked.stderr(), timed_out: !tracked.exited() },
+            tracked.exited() ? `hermes 在 gateway.ready 前退出（退出码 ${tracked.exitCode() ?? "null"}）：${redact(clip(tracked.stderr(), MESSAGE_LIMIT))}` : "hermes gateway.ready 超时",
           );
         }
         if (this.eventType(message) === "gateway.ready") {
@@ -806,33 +604,39 @@ export class HermesAdapter implements HarnessAdapter {
       while (!completed && !failure) {
         if (state.aborted) throw abortError();
         if (Date.now() > deadline) {
-          throw new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "hermes 轮次超时", "检查 HERMES_HOME 配置与供应商连接");
+          throw classifiedError({ harness: "hermes", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, "hermes 轮次超时（总时限到点）");
         }
-        const message = await take(Math.min(RPC_TIMEOUT_MS, deadline - Date.now()));
+        const message = await take(Math.min(this.rpcTimeoutMs, deadline - Date.now()));
         if (message === null) {
-          if (spawnError) throw this.spawnFailure(spawnError);
-          break;
-        }
-        if (message.method === "non-json") {
-          rawTail.push(String(message.params?.["raw"] ?? ""));
-          if (rawTail.length > RAW_TAIL) rawTail.shift();
+          if (tracked.spawnError()) throw this.spawnFailure(tracked.spawnError());
+          // BUG-A9-2：单次等待超时不是轮次结束。长思考、长工具都很
+          // 常见，进程还活着就继续等，总时限才判失败。
+          if (channel.isClosed || tracked.exited() || Date.now() > deadline) break;
+          if (Date.now() - lastNoticeAt >= 60_000) {
+            lastNoticeAt = Date.now();
+            yield { type: "adapter.warning", data: { code: "HARNESS_STILL_RUNNING", message: "hermes 长时间没输出，进程还活着，继续等" } };
+          }
           continue;
         }
-        const produced = this.consume(message, input.turn_id, state.sessionId);
-        for (const event of produced.events) yield event;
+        if (message.method === "non-json") continue; // 已进诊断
+        const produced = this.consume(message, input.turn_id, state.sessionId, diagnostics);
+        for (const event of produced.events) {
+          if (event.type === "item.text.delta") sawText = true;
+          yield event;
+        }
         if (produced.completed) completed = true;
         if (produced.fatal) failure = produced.fatal;
       }
-      if (failure) throw failure;
-
-      if (!completed) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), MESSAGE_LIMIT));
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `hermes 退出码 ${exitCode ?? "null"}：${tail || "没有 message.complete"}`,
-          "检查 HERMES_HOME 配置与供应商连接",
-        );
-      }
+      const warning = diagnostics.warning("hermes");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "hermes",
+        outcome: tracked.outcome({ fatal: failure, timedOut: !completed && !failure && Date.now() > deadline, sawText }),
+        diagnostics,
+        sawTerminal: completed,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } catch (error) {
       stop();
       if (state.aborted || (error instanceof Error && error.name === "AbortError")) throw abortError();
@@ -870,6 +674,7 @@ export class HermesAdapter implements HarnessAdapter {
     message: RpcMessage,
     turnId: string,
     sessionId: string | null,
+    diagnostics: RunDiagnostics,
   ): { events: AdapterEvent[]; completed: boolean; fatal: NxcError | null } {
     const events: AdapterEvent[] = [];
     if (message.method !== "event" || !message.params) return { events, completed: false, fatal: null };
@@ -932,10 +737,9 @@ export class HermesAdapter implements HarnessAdapter {
         return {
           events,
           completed: false,
-          fatal: new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
+          fatal: classifiedError(
+            { harness: "hermes", exit_code: 1, stdout: JSON.stringify(payload).slice(0, 800), stderr: "", message },
             redact(clip(message, MESSAGE_LIMIT)),
-            "检查 HERMES_HOME 配置与供应商连接",
           ),
         };
       }
@@ -947,14 +751,14 @@ export class HermesAdapter implements HarnessAdapter {
       return {
         events,
         completed: false,
-        fatal: new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        fatal: classifiedError(
+          { harness: "hermes", exit_code: 1, stdout: JSON.stringify(payload).slice(0, 800), stderr: "", message: detail },
           redact(clip(detail, MESSAGE_LIMIT)),
-          "检查 HERMES_HOME 配置与供应商连接",
         ),
       };
     }
 
+    if (!["gateway.ready", "session.info", "message.start", "status.update"].includes(type)) diagnostics.unknown(type || message.method || "?");
     return { events, completed: false, fatal: null };
   }
 
@@ -964,91 +768,133 @@ export class HermesAdapter implements HarnessAdapter {
     probe: Probe,
     cwd: string,
   ): AsyncGenerator<AdapterEvent> {
-    if (input.harness_session_id !== null && input.harness_session_id !== "") {
-      throw new NxcError(
-        ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        "hermes chat 通道不支持续接",
-        "改用 channel:\"gateway\"",
-      );
+    // A2 实测把这条路搞清了：`chat --query-file <文件> --format stream-json`
+    // 发 NDJSON 的 system/init 和带 session_id/tokens/error 的 result。
+    // 以前 prompt 全进 argv（进程列表能读到）、输出是纯文本、退出码 0
+    // 空输出也算成功。现在 prompt 走受限临时文件，事件走公共运行时。
+    const promptFile = writeRestrictedTemp(this.dataDirOf(), "hermes-query.txt", input.text);
+    const args = [
+      join(probe.root!, "entry.py"),
+      "chat",
+      "--oneshot",
+      "--query-file",
+      promptFile,
+      "--format",
+      "stream-json",
+      ...(input.harness_session_id ? ["--resume", input.harness_session_id] : []),
+      ...(input.model ? ["--model", input.model] : []),
+      ...(input.effort ? ["--reasoning", input.effort] : []),
+    ];
+    let child: HermesSpawned;
+    try {
+      child = this.launch(probe.python!, args, {
+        cwd,
+        env: this.childEnv(probe.home!, probe.root!, input),
+        stdio: ["ignore", "pipe", "pipe"],
+      }, state);
+    } catch (error) {
+      removeTempFile(this.dataDirOf(), promptFile, "hermes query");
+      throw error;
     }
-    // entry.py 把参数原样交给 hermes_cli.main。旗来自 hermes_cli/_parser.py 的 chat 子命令。
-    const args = [join(probe.root!, "entry.py"), "chat", "--oneshot", "-q", input.text];
-    if (input.model) args.push("--model", input.model);
-    if (input.effort) args.push("--reasoning", input.effort);
-
-    const child = this.launch(probe.python!, args, {
-      cwd,
-      env: this.childEnv(probe.home!, probe.root!, input),
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-    }, state);
-
-    let stdout = "";
-    let stderr = "";
-    let exitCode: number | null = null;
-    let spawnError: Error | null = null;
-
-    const out = child.stdout ?? Readable.from([]);
-    const err = child.stderr ?? Readable.from([]);
-    out.setEncoding("utf8");
-    err.setEncoding("utf8");
-    const stdoutDone = new Promise<void>((resolve) => {
-      out.on("data", (chunk: string) => {
-        stdout += chunk;
-      });
-      out.on("end", resolve);
-    });
-    const stderrDone = new Promise<void>((resolve) => {
-      err.on("data", (chunk: string) => {
-        stderr += chunk;
-        if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-      });
-      err.on("end", resolve);
-    });
-
-    const done = (async (): Promise<void> => {
-      await new Promise<void>((resolve) => {
-        child.once("error", (error) => {
-          spawnError = error;
-          resolve();
-        });
-        child.once("exit", (code) => {
-          exitCode = code;
-          resolve();
-        });
-      });
-      // exit 可能先于最后一块 stdout 到达，等流关闭再读，最多等 1 秒。
-      await withTimeout(Promise.all([stdoutDone, stderrDone]), 1000, () => undefined);
-    })();
-
+    const diagnostics = new RunDiagnostics();
+    let sawResult = false;
+    let sawSession: string | null = input.harness_session_id;
     const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
-
+    void abortWait.catch(() => undefined);
     try {
-      await withTimeout(Promise.race([done, abortWait]), RUN_TIMEOUT_MS, () => {
-        throw new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "hermes 轮次超时", "检查 HERMES_HOME 配置");
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "hermes",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+          totalTimeoutMs: this.runTimeoutMs,
+        },
+        (line) => {
+          const queue: AdapterEvent[] = [];
+          const trimmed = line.trim();
+          if (trimmed === "") return queue;
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(trimmed);
+          } catch {
+            diagnostics.invalid(trimmed);
+            return queue;
+          }
+          const record = asRecord(parsed);
+          if (!record || typeof record["type"] !== "string") {
+            diagnostics.invalid(trimmed);
+            return queue;
+          }
+          if (record["type"] === "system") {
+            if (typeof record["session_id"] === "string" && record["session_id"] !== "" && record["session_id"] !== sawSession) {
+              sawSession = record["session_id"];
+              queue.push({ type: "harness.session", data: { harness_session_id: record["session_id"] } });
+            }
+            return queue;
+          }
+          if (record["type"] === "result") {
+            if (typeof record["session_id"] === "string" && record["session_id"] !== "" && record["session_id"] !== sawSession) {
+              sawSession = record["session_id"];
+              queue.push({ type: "harness.session", data: { harness_session_id: record["session_id"] } });
+            }
+            const tokens = asRecord(record["tokens"]);
+            if (tokens) {
+              const usage: Usage = {
+                input_tokens: numberOrNull(tokens["input"]),
+                output_tokens: numberOrNull(tokens["output"]),
+                cache_read_tokens: numberOrNull(tokens["cache_read"]),
+                cache_write_tokens: numberOrNull(tokens["cache_write"]),
+                reasoning_tokens: null,
+                total_tokens: numberOrNull(tokens["total"]),
+                source: "provider",
+                final: true,
+              };
+              if ([usage.input_tokens, usage.output_tokens, usage.total_tokens].some((v) => v !== null && v > 0)) {
+                queue.push({ type: "usage", data: { usage } });
+              }
+            }
+            const errorText = typeof record["error"] === "string" ? record["error"] : "";
+            const exitCode = typeof record["exit_code"] === "number" ? record["exit_code"] : null;
+            if (errorText !== "" || (exitCode !== null && exitCode !== 0)) {
+              return {
+                events: queue,
+                fatal: classifiedError(
+                  { harness: "hermes", exit_code: exitCode ?? 1, stdout: trimmed, stderr: "", message: errorText },
+                  redact(clip(errorText || `hermes exit_code ${exitCode}`, MESSAGE_LIMIT)),
+                ),
+              };
+            }
+            sawResult = true;
+            if (typeof record["text"] === "string" && record["text"].trim() !== "") {
+              queue.push({ type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: record["text"] } });
+            }
+            return queue;
+          }
+          // 工具/增量事件的真实形状待真实调用；认不出的先计数，不编映射。
+          diagnostics.unknown(record["type"], trimmed);
+          return queue;
+        },
+      );
+      const warning = diagnostics.warning("hermes");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "hermes",
+        outcome,
+        diagnostics,
+        sawTerminal: sawResult,
+        spawnFailure: (e) => this.spawnFailure(e),
       });
-    } catch (error) {
-      if (!state.settled && state.child) killTree(state.child, this.platform);
-      if (state.aborted || (error instanceof Error && error.name === "AbortError")) throw abortError();
-      throw error;
+      if (failed) throw failed;
     } finally {
       state.settled = true;
-    }
-
-    if (spawnError) throw this.spawnFailure(spawnError);
-    if (exitCode !== 0 && exitCode !== null) {
-      throw new NxcError(
-        ERROR_CODES.HARNESS_EXEC_FAILED,
-        `hermes 退出码 ${exitCode}：${redact(clip(stderr || stdout, MESSAGE_LIMIT))}`,
-        "检查 HERMES_HOME 配置与供应商连接",
-      );
-    }
-    const text = stdout.trim();
-    if (text !== "") {
-      yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: text } };
+      state.finishAbort = null;
+      removeTempFile(this.dataDirOf(), promptFile, "hermes query");
     }
   }
 }

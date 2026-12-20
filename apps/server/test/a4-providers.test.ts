@@ -142,7 +142,8 @@ describe("供应商与实例对象", () => {
     writeFileSync(envFile, `# 注释\nexport PLATFORM_API_KEY="${FAKE_KEY}"\nOTHER=1\n`, { mode: 0o644 });
     const result = providers.importProviderCredential(provider.id, { kind: "env_file", path: envFile, variable: "PLATFORM_API_KEY" });
     assert.equal(result.credential.last4, FAKE_KEY.slice(-4));
-    assert.match(result.warnings.join(""), /chmod 600/);
+    // 权限太松的警告靠 POSIX 模式位判断，Windows 上没有这个信号，不装有。
+    if (process.platform !== "win32") assert.match(result.warnings.join(""), /chmod 600/);
     assert.equal(credentials.resolve(result.credential.ref), FAKE_KEY);
     assert.throws(
       () => providers.importProviderCredential(provider.id, { kind: "env_file", path: envFile, variable: "NOPE" }),
@@ -367,7 +368,8 @@ describe("环境白名单与临时文件", () => {
   it("BUG-A4-2：0600 写，删不掉留告警进队列，下次重试删掉", () => {
     const dir = mkdtempSync(join(tmpdir(), "nxc-a4-tmp-"));
     const file = writeRestrictedTemp(dir, "settings.json", `{"k":"${FAKE_KEY}"}`);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    // Windows 的 NTFS 不实现 POSIX 模式位，stat 恒回 0666，0600 在那儿验不了；那边的访问控制归 ACL，这条断言只在 POSIX 上有意义。
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     const warnings: string[] = [];
     const busy = () => {
       const error = new Error("busy") as NodeJS.ErrnoException;

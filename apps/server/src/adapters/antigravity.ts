@@ -1,9 +1,8 @@
-import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
@@ -15,12 +14,22 @@ import {
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  finalizeRun,
+  killTree,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  writeStdin,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 500;
-const STDERR_LIMIT = 300;
-const PROMPT_LIMIT = 16000;
 const PRINT_TIMEOUT = "840s";
 const PERMISSION_MODES = ["accept-edits", "plan", "auto"];
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
@@ -92,28 +101,6 @@ const CAPABILITIES = {
 const DESCRIPTION =
   "Antigravity（agy）。模型目录未接入，真实调用未验证；账号受限时走官方申诉，不绕过限制。";
 
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
-
 function fileStat(path: string): Stats | null {
   try {
     return statSync(path);
@@ -132,84 +119,9 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-function looksBlocked(text: string): boolean {
-  return /403|forbidden|tos|banned/i.test(text);
-}
 
-function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
 
-/** 把「有新数据」收成一个可等待的门，避免漏掉 await 之前发生的事件。 */
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
 
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
 
 export class AntigravityAdapter implements HarnessAdapter {
   readonly id = "antigravity";
@@ -223,7 +135,7 @@ export class AntigravityAdapter implements HarnessAdapter {
 
   constructor(options: AntigravityOptions = {}) {
     this.platform = options.platform ?? osPlatform();
-    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.homeDir = options.homeDir ?? homedir();
     this.exePath = options.exePath;
     const injected = options.dataDir;
@@ -365,17 +277,17 @@ export class AntigravityAdapter implements HarnessAdapter {
         "改用 none / low / medium / high / xhigh / max，或清空 effort",
       );
     }
-    if (input.text.length > PROMPT_LIMIT) {
-      throw new NxcError(
-        ERROR_CODES.HARNESS_EXEC_FAILED,
-        "提示词过长（>16000 字符），antigravity 适配器暂不支持",
-        "缩短消息或拆分任务",
-      );
-    }
 
     const cwd = this.resolveCwd(input);
-    // 所有旗必须在 -p 之前，prompt 永远放最后。--model / --effort 放在 -p 后面会被吞掉。【读码】
+    // A9：prompt 走 stdin 的 stream-json（官方 headless 文档：一行一个
+    // {"event":"user","message":{"content":...}}，关 stdin 结束会话，
+    // 最终 result 照样先送到）。以前全部进 argv，超 16000 字直接拒绝，
+    // 等于 AG 进不了团队；进程列表还能读到整条 prompt。成功轮次的
+    // 形状仍待真账号验证（无 API key 路径），终局按 A2 实测的
+    // {"event":"result","result":{...}} 解析。
     const args = [
+      "--input-format",
+      "stream-json",
       "--output-format",
       "stream-json",
       "--mode",
@@ -385,29 +297,22 @@ export class AntigravityAdapter implements HarnessAdapter {
       PRINT_TIMEOUT,
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.harness_session_id ? ["--conversation", input.harness_session_id] : []),
-      "-p",
-      input.text,
     ];
 
     let child: SpawnedProcess;
     try {
-      child = this.spawnImpl(exe, args, {
+      child = this.spawnImpl(exe, args, childSpawnOptions(this.platform, {
         cwd,
         // A4：白名单组装。AG 没有已验的隔离方式，所以只有实例声明变量，没有 home 注入。
         env: assembleChildEnv({ injected: { ...(input.instance_run?.env ?? {}) } }),
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      });
+        stdio: ["pipe", "pipe", "pipe"],
+      }));
     } catch (error) {
       throw this.spawnFailure(error);
     }
     state.child = child;
+    writeStdin(child, `${JSON.stringify({ event: "user", message: { content: input.text } })}\n`);
 
-    const gate = new Gate();
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    const stopOnAbort = (): Promise<never> => abortWait;
-    const rawTail: string[] = [];
-    let stderr = "";
     let sawSession: string | null = input.harness_session_id;
     let textN = 0;
     let reasoningN = 0;
@@ -421,24 +326,14 @@ export class AntigravityAdapter implements HarnessAdapter {
       total_tokens: null,
     };
     let sawUsage = false;
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let stdoutDone = false;
-    let exited = false;
+    let sawResult = false;
+    let sawTextDelta = false;
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const lines = new LineBuffer();
     const queue: AdapterEvent[] = [];
-    const pending: string[] = [];
     let failure: NxcError | null = null;
 
-    const noteRaw = (line: string): void => {
-      const clipped = line.length > RAW_LINE_LIMIT ? line.slice(0, RAW_LINE_LIMIT) : line;
-      rawTail.push(clipped);
-      if (rawTail.length > RAW_TAIL) rawTail.shift();
-    };
+    const diagnostics = new RunDiagnostics();
+    const noteRaw = (line: string): void => diagnostics.invalid(line);
 
     const pushSession = (id: string): void => {
       if (id === "" || id === sawSession) return;
@@ -507,7 +402,8 @@ export class AntigravityAdapter implements HarnessAdapter {
     const handleStep = (record: Record<string, unknown>): void => {
       const step = stepOf(record);
       const stepType = step["step_type"] ?? step["type"];
-      if (stepType === "agent_response" && typeof step["text_delta"] === "string") {
+      if (stepType === "agent_response" && typeof step["text_delta"] === "string" && step["text_delta"] !== "") {
+        sawTextDelta = true;
         queue.push({
           type: "item.text.delta",
           data: { item_id: `${input.turn_id}:text:${textN++}`, delta: step["text_delta"] },
@@ -593,113 +489,97 @@ export class AntigravityAdapter implements HarnessAdapter {
       }
       if (event === "error" || event === "failed") {
         const message = errorText(record["error"]) || errorText(record["message"]) || "antigravity 执行失败";
-        failure = new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, redact(clip(message, MESSAGE_LIMIT)), "检查 agy 登录态与网络");
+        failure = classifiedError(
+          { harness: "antigravity", exit_code: 1, stdout: trimmed, stderr: "", message },
+          redact(clip(message, MESSAGE_LIMIT)),
+        );
         return;
       }
-      // finish 类终止事件：成功不额外发；带 error 才算失败。【待真测】真实事件名。
+      // A2 实测的终局：{"event":"result","result":{"status":"ERROR",
+      // "error":"authentication failed or timed out",...}}。官方文档的
+      // 成功形状带 conversation_id/status:SUCCESS/response/usage。
+      // 旧代码只认 finish/finished/done，真实终局从来没人处理。
+      if (event === "result") {
+        const result = asRecord(record["result"]) ?? record;
+        if (typeof result["conversation_id"] === "string") pushSession(result["conversation_id"]);
+        const status = String(result["status"] ?? "").toUpperCase();
+        const message = errorText(result["error"]);
+        if (status === "SUCCESS" || (status === "" && message === "")) {
+          sawResult = true;
+          if (!sawTextDelta && typeof result["response"] === "string" && result["response"] !== "") {
+            queue.push({ type: "item.text.delta", data: { item_id: `${input.turn_id}:text:${textN++}`, delta: result["response"] } });
+          }
+          const rawUsage = asRecord(result["usage"]);
+          if (rawUsage && !sawUsage) {
+            // result.usage 是会话累计。续接时拿它当本轮会重复计数，
+            // 只在新会话且没有逐步用量时用，并记降级。
+            if (input.harness_session_id === null) addUsage(rawUsage);
+            else diagnostics.degraded("只有会话累计用量、没有逐步用量，续接轮次不拿累计冒充本轮");
+          }
+        } else {
+          failure = classifiedError(
+            { harness: "antigravity", exit_code: 1, stdout: trimmed, stderr: "", message: message || status },
+            redact(clip(message || `agy result ${status}`, MESSAGE_LIMIT)),
+          );
+        }
+        return;
+      }
       if (event === "finish" || event === "finished" || event === "done") {
         const message = errorText(record["error"]);
         if (message !== "") {
-          failure = new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
+          failure = classifiedError(
+            { harness: "antigravity", exit_code: 1, stdout: trimmed, stderr: "", message },
             redact(clip(message, MESSAGE_LIMIT)),
-            "检查 agy 登录态与网络",
           );
-        }
+        } else sawResult = true;
+        return;
       }
+      diagnostics.unknown(event, trimmed);
     };
 
-    stdout.setEncoding("utf8");
-    stderrStream.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      pending.push(...lines.push(chunk));
-      gate.open();
-    });
-    stdout.on("end", () => {
-      pending.push(...lines.flush());
-      stdoutDone = true;
-      gate.open();
-    });
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      stdoutDone = true;
-      gate.open();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      gate.open();
-    });
-
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
-
+    void abortWait.catch(() => undefined);
     try {
-      for (;;) {
-        while (pending.length > 0) {
-          if (state.aborted) throw abortError();
-          handleLine(pending.shift()!);
-          while (queue.length > 0) yield queue.shift()!;
-          if (failure) throw failure;
-        }
-        if (stdoutDone) break;
-        await Promise.race([gate.wait(), stopOnAbort()]);
-      }
-      while (queue.length > 0) yield queue.shift()!;
-      if (failure) throw failure;
-      if (state.aborted) throw abortError();
-
-      if (!exited) await Promise.race([gate.wait(), stopOnAbort()]);
-      if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (exitCode !== 0 || exitSignal !== null) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        if (looksBlocked(`${stderr}\n${rawTail.join("\n")}`)) {
-          throw new NxcError(
-            ERROR_CODES.HARNESS_BLOCKED,
-            `Antigravity 返回 403/被限制：${tail}`,
-            APPEAL,
-          );
-        }
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : String(exitCode ?? "null");
-        const detail = tail === "" ? "" : `：${tail}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `agy 退出码 ${codeText}${detail}`,
-          "检查 agy 登录态与网络",
-        );
-      }
-      if (sawUsage) {
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "antigravity",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+          // A2：没登录时 print 模式照样弹 OAuth 链接等满 60 秒。
+          // 一看见特征串就杀并报未登录，不陪它等那一分钟。
+          stderrWatch: [
+            { pattern: /Authentication required|Waiting for authentication/i, reason: "没登录，正在等 OAuth（已提前结束，没等满 60 秒）" },
+          ],
+          isDone: () => sawResult,
+        },
+        (line) => {
+          handleLine(line);
+          const events = queue.splice(0);
+          return { events, fatal: failure };
+        },
+      );
+      if (sawUsage && !outcome.fatal) {
         yield {
           type: "usage",
-          data: {
-            usage: {
-              input_tokens: usage.input_tokens,
-              output_tokens: usage.output_tokens,
-              cache_read_tokens: usage.cache_read_tokens,
-              cache_write_tokens: usage.cache_write_tokens,
-              reasoning_tokens: usage.reasoning_tokens,
-              total_tokens: usage.total_tokens,
-              source: "provider",
-              final: true,
-            },
-          },
+          data: { usage: { ...usage, source: "provider" as const, final: true } },
         };
       }
-    } catch (error) {
-      if (isAbort(error) || state.aborted) {
-        if (state.child) killTree(state.child, this.platform);
-        throw abortError();
-      }
-      throw error;
+      const warning = diagnostics.warning("antigravity");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "antigravity",
+        outcome,
+        diagnostics,
+        sawTerminal: sawResult,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } finally {
       state.settled = true;
       state.finishAbort = null;
@@ -707,81 +587,19 @@ export class AntigravityAdapter implements HarnessAdapter {
   }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 agy.exe",
-        "安装 agy 或在 config.json 填写 exe",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 agy";
-    return new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, redact(clip(message, MESSAGE_LIMIT)), "检查 agy 配置");
+    return spawnFailureFor("agy", error, "安装 agy 或在 config.json 填写 exe");
   }
 }
 
-/** 测试用假子进程。stdout/stderr 按块推，exit 在流结束之后。 */
-export function fakeProcess(options: {
-  stdout?: string[];
-  stderr?: string[];
-  exitCode?: number;
-  /** 卡住：不结束 stdout，直到 kill。 */
-  hang?: boolean;
-  /** spawn 阶段直接失败。 */
-  spawnError?: NodeJS.ErrnoException;
-}): SpawnedProcess & { killed: boolean } {
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
-  const emitter = new EventEmitter();
-  const stdin = new Writable({
-    write(_chunk, _encoding, callback) {
-      callback();
-    },
-  });
-  const proc: SpawnedProcess & { killed: boolean } = {
-    stdout,
-    stderr,
-    stdin,
-    pid: 4242,
-    killed: false,
-    kill() {
-      proc.killed = true;
-      queueMicrotask(() => emitter.emit("exit", null, "SIGKILL"));
-      return true;
-    },
-    once(event: "error" | "exit", listener: (...args: never[]) => void) {
-      emitter.once(event, listener as (...args: unknown[]) => void);
-      return proc;
-    },
-  };
-  queueMicrotask(() => {
-    if (options.spawnError) {
-      emitter.emit("error", options.spawnError);
-      return;
-    }
-    for (const chunk of options.stderr ?? []) stderr.push(chunk);
-    stderr.push(null);
-    if (options.hang) return;
-    for (const chunk of options.stdout ?? []) stdout.push(chunk);
-    stdout.push(null);
-    queueMicrotask(() => emitter.emit("exit", options.exitCode ?? 0, null));
-  });
-  return proc;
+/** 测试用假子进程（A9 公共实现）。 */
+export function fakeProcess(options: Parameters<typeof fakeChild>[0]): ReturnType<typeof fakeChild> {
+  return fakeChild(options);
 }

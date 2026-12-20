@@ -2,6 +2,7 @@
 // 重启恢复 → 成员答复的自动回复（带防环与配额规则）。
 // 规格：docs/TEAM_RUNTIME_SPEC.md §3.3–§3.5。本单不含路由 / WS / 前端接线。
 import { randomUUID } from "node:crypto";
+import { isRetryableCode } from "../adapters/common/errors.js";
 import {
   ERROR_CODES,
   NxcError,
@@ -66,16 +67,13 @@ export interface TeamWorkerOptions {
 type TaskPatch = Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at">>;
 
 /** 不可重试的错误码集合；其它（含 EXEC_FAILED / SESSION_BUSY / TEAM_TIMEOUT）一律可重试。 */
-const NON_RETRYABLE_CODES = new Set<string>([
-  ERROR_CODES.HARNESS_NOT_INSTALLED,
-  ERROR_CODES.HARNESS_NOT_LOGGED_IN,
-  ERROR_CODES.HARNESS_BLOCKED,
-  ERROR_CODES.HARNESS_NOT_SUPPORTED,
-  ERROR_CODES.ADAPTER_INCOMPATIBLE,
-]);
-
+/**
+ * A9：重试白名单只有一份，在 adapters/common/errors。以前这里是黑名单
+ * （不在表里就重试），401、坏工作目录这类重试一百次也一样；现在只有
+ * 限流、网络、超时、被杀和未知执行失败进重试。
+ */
 export function isRetryableError(code: string): boolean {
-  return !NON_RETRYABLE_CODES.has(code);
+  return isRetryableCode(code);
 }
 
 function defaultTurnError(): TurnError {

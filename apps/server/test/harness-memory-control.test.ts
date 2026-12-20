@@ -181,6 +181,7 @@ interface CcCall {
   env: NodeJS.ProcessEnv | undefined;
   settings: Record<string, unknown> | null;
   settingsPath: string;
+  proc: ReturnType<typeof fakeProcess>;
 }
 
 function ccAdapter(
@@ -194,8 +195,9 @@ function ccAdapter(
     const index = args.indexOf("--settings");
     const settingsPath = args[index + 1]!;
     const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
-    calls.push({ args: [...args], env: options.env as NodeJS.ProcessEnv | undefined, settings, settingsPath });
-    return fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
+    const proc = fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
+    calls.push({ args: [...args], env: options.env as NodeJS.ProcessEnv | undefined, settings, settingsPath, proc });
+    return proc;
   };
   const adapter = new CcHahaAdapter({
     homeDir: dir.home,
@@ -226,7 +228,7 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(env["CC_HAHA_GROK_OAUTH_PROVIDER"], "1");
     assert.equal(env["GROK_OAUTH_FILE"], join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
 
-    const prompt = call.args[call.args.indexOf("-p") + 1]!;
+    const prompt = call.proc.stdinText;
     assert.ok(prompt.startsWith(inj.instruction_template.trim()));
     assert.ok(prompt.includes(inj.index_text.trim()));
     assert.ok(prompt.includes("你好"));
@@ -252,7 +254,7 @@ describe("cc-haha 受管注入与隔离", () => {
     await collect(adapter.run(input({ workspace_path: dir.data, memory_injection: inj })).events);
 
     const call = calls[0]!;
-    const prompt = call.args[call.args.indexOf("-p") + 1]!;
+    const prompt = call.proc.stdinText;
     assert.equal(prompt, "你好");
     const settings = call.settings!;
     const env = settings["env"] as Record<string, string>;
@@ -281,7 +283,7 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(call.env?.["CLAUDE_CONFIG_DIR"], undefined);
     assert.equal(call.env?.["NEXUSCORE_AUTH_TOKEN"], undefined);
     assert.equal(call.env?.["PATH"], process.env["PATH"]);
-    assert.equal(call.args[call.args.indexOf("-p") + 1], "你好");
+    assert.equal(call.proc.stdinText, "你好");
     assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.json")), false);
   });
 
@@ -301,7 +303,7 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(settings["autoMemoryEnabled"], undefined);
     assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);
     assert.equal(env["CLAUDE_CONFIG_DIR"], undefined);
-    assert.equal(call.args[call.args.indexOf("-p") + 1], "你好");
+    assert.equal(call.proc.stdinText, "你好");
 
     const entry = readInjectionManifest(dir.data).entries[0]!;
     assert.equal(entry.adapter, "cc-haha");

@@ -33,7 +33,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { basename, resolve, sep } from "node:path";
 import {
   ERROR_CODES,
@@ -84,6 +84,15 @@ function clampScopeName(name: string): string {
  */
 export function workspaceKeyOf(workspacePath: string): string {
   let key = resolve(workspacePath);
+  // Windows 上同一目录有好几个写法：8.3 短名（RUNNER~1）、长名、
+  // git 回的正斜杠。主工作区按用户给的路径进、worktree 按 git 回的
+  // common dir 进，不落到真实路径就认不了亲（4088991 的 Windows CI
+  // 真挂了这一条）。目录不存在就退回字面归一。
+  try {
+    key = realpathSync.native(key);
+  } catch {
+    // 不存在的路径没有真实形态
+  }
   while (key.length > 1 && key.endsWith(sep)) key = key.slice(0, -1);
   if (process.platform === "win32") key = key.toLowerCase();
   return key;

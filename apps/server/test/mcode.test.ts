@@ -337,7 +337,7 @@ describe("mcode run", () => {
     const events = await collect(adapter.run(input()).events);
     assert.deepEqual(
       events.map((event) => event.type),
-      ["harness.session", "usage"],
+      ["harness.session", "usage", "adapter.warning"],
     );
     const usage = (events[1]!.data as { usage: Usage }).usage;
     assert.equal(usage.input_tokens, 7);
@@ -360,7 +360,7 @@ describe("mcode run", () => {
         })(),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_QUOTA_EXHAUSTED);
         assert.match(error.message, /额度不足/);
         return true;
       },
@@ -409,7 +409,7 @@ describe("mcode run", () => {
 
     await assert.rejects(
       () => collect(adapter.run(input({ workspace_path: join(dir.root, "missing") })).events),
-      (error: unknown) => error instanceof NxcError && error.code === ERROR_CODES.HARNESS_EXEC_FAILED,
+      (error: unknown) => error instanceof NxcError && error.code === ERROR_CODES.HARNESS_BAD_WORKSPACE,
     );
     assert.equal(recorded.calls.length, 0);
   });
@@ -482,7 +482,7 @@ describe("mcode integration", () => {
     assert.ok(events.some((event) => event.type === "item.text.delta"));
     const completed = events.find((event) => event.type === "turn.completed");
     assert.equal(completed!.data.status, "failed");
-    assert.equal(completed!.data.error!.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+    assert.equal(completed!.data.error!.code, ERROR_CODES.HARNESS_QUOTA_EXHAUSTED);
     assert.equal((await api(app, "GET", "/api/v1/health")).status, 200);
   });
 

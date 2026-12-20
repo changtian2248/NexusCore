@@ -40,7 +40,8 @@ describe("口令加密本地库（Linux 无 Secret Service 时的退路，真跑
     const raw = readFileSync(join(dir, "credentials", "vault.json"), "utf8");
     assert.equal(raw.includes(FAKE), false);
     assert.equal(raw.includes("correct horse"), false);
-    assert.equal(statSync(join(dir, "credentials", "vault.json")).mode & 0o777, 0o600);
+    // Windows 的 NTFS 不实现 POSIX 模式位，stat 恒回 0666，0600 在那儿验不了；那边的访问控制归 ACL，这条断言只在 POSIX 上有意义。
+    if (process.platform !== "win32") assert.equal(statSync(join(dir, "credentials", "vault.json")).mode & 0o777, 0o600);
     assert.match(vault.info().strength, /退路，不是系统凭据库/);
     assert.match(vault.info().strength, /找不回来/);
 

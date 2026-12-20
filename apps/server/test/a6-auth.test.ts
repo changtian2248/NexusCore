@@ -171,7 +171,8 @@ describe("已有原生配置导入", () => {
     const result = await auth.confirmImport(plan.id, ["auth.json", "config.toml"]);
     assert.deepEqual(result.imported, ["auth.json"]);
     assert.deepEqual(result.skipped, ["config.toml"], "冲突默认不覆盖");
-    assert.equal(statSync(join(instance.home_path!, "auth.json")).mode & 0o777, 0o600);
+    // Windows 的 NTFS 不实现 POSIX 模式位，stat 恒回 0666，0600 在那儿验不了；那边的访问控制归 ACL，这条断言只在 POSIX 上有意义。
+    if (process.platform !== "win32") assert.equal(statSync(join(instance.home_path!, "auth.json")).mode & 0o777, 0o600);
     assert.equal(result.probe.state, "logged_in");
     assert.equal(readFileSync(join(source, "auth.json"), "utf8").includes("FAKE"), true, "原目录不动");
     await assert.rejects(() => auth.confirmImport(plan.id, []), /已经用过了/);

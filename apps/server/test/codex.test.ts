@@ -411,7 +411,7 @@ describe("codex events", () => {
     assert.equal(usage.reasoning_tokens, 2);
     assert.equal(usage.total_tokens, 23);
     assert.equal(usage.source, "provider");
-    assert.equal(usage.final, true);
+    assert.equal(usage.final, false); // 累计快照，取最新不求和
   });
 
   it("fails the turn but keeps the events emitted before the failure", async () => {
@@ -456,7 +456,7 @@ describe("codex events", () => {
       () => collect(adapter.run(input({ workspace_path: dir.work })).events),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_PROTOCOL_MISMATCH);
         assert.match(error.message, /退出码 0/);
         return true;
       },

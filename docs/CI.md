@@ -105,3 +105,26 @@ skip 数；只写一个「全仓 N 条全绿」的，直接打回。
   但 Windows 那边要等下一次 GitHub CI 才是最终证据，本地 Linux 绿不算数。
   顺带修了快照守卫 CLI 的入口判断：`file://${process.argv[1]}` 在 Windows 上
   永远对不上 import.meta.url，CLI 在那边静默什么都不做还退 0。
+
+## 4088991 的真跑结果（2026-12-20，run 50622939959）
+
+Ubuntu 22.04 全绿：contracts 157、server 868、gateway 12、探针 20、
+renderer 23 个文件，smoke 含无头浏览器也过了。Windows 红，server 868
+条里挂 7 条，smoke 因此没跑到。七条的定性：
+
+- 五条是测试把 POSIX 语义写死了。NTFS 不实现模式位，0600 在 Windows
+  上 stat 恒回 0666（三处）；`chmod 600` 的权限警告同理不产生；
+  Secret Service 的后端读 `process.platform` 而不是注入的平台，
+  Windows 上注入 linux 也说「只有 Linux 上有」。前四条改成只在
+  POSIX 上断言并写清原因，最后一条是真接线问题，平台现在真注入。
+- 一条是 a4-run-chain 先 `JSON.stringify` 再正则拆报告，Windows 路径
+  的反斜杠被转义两层。改成直接拿 delta 原文。
+- 一条是真 bug：C7 的 Git worktree 认亲在 Windows 上把同一仓库的
+  worktree 分进两个项目。同一目录在那边有 8.3 短名、长名和 git 回
+  的正斜杠三种写法，路径键现在先落 `realpathSync.native`。
+
+这七条的修复在 `stage3-a9`，还没推，所以 Windows 绿没绿没有证据。
+分支保护也还没开：`main` 和 `nexuscore-real-product` 都没有保护、
+没有 rulesets（2026-12-20 查 GitHub API）。顺序不能反——先推修复、
+看 Windows check 真绿，再按上面的设置开保护并开一个故意红的 PR
+验收。在红着的时候硬开，只会把合并堵死在一个没人验证过的 check 上。
