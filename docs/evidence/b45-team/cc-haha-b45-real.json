@@ -1,0 +1,1329 @@
+{
+  "recorded_at": "2026-12-20T15:08:59.954Z",
+  "method": "真实付费调用（青柠授权，输出硬上限 8000 万 token）：全新数据目录，A4 MiniMax 供应商+凭据库导入，cc-haha v0.9.6 Linux sidecar（官方 .deb，纯黑盒）经 MCP 工具桥；用户只给父会话一句目标，lead 自己建队加人派活。脚本环境无模型钥匙，结束后全目录扫过。",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "harness": "cc-haha",
+  "binary": "cc-haha v0.9.6 Linux sidecar（官方 .deb，纯黑盒）",
+  "secret_for_this_test": "青柠暗号-YW3QELT9",
+  "duration_ms": 491354,
+  "steps": [
+    {
+      "step": "takeover_mode",
+      "mode": "compat",
+      "why": "全新目录无 canary 记录；接管证据在 docs/evidence/c10-takeover/"
+    },
+    {
+      "step": "create_provider",
+      "base_url": "https://api.minimaxi.com/anthropic",
+      "credential_set": false
+    },
+    {
+      "step": "import_credential",
+      "set": true,
+      "backend": "passphrase_vault",
+      "warnings": []
+    },
+    {
+      "step": "create_instance",
+      "harness": "cc-haha",
+      "home_mode": "managed",
+      "quota_pool": "MiniMax 真测池"
+    },
+    {
+      "step": "bind_session",
+      "kind": "user_chat",
+      "scopes": [
+        {
+          "scope_id": "scope_user_default",
+          "kind": "user",
+          "reason": "user_default"
+        },
+        {
+          "scope_id": "scope_project_61daca0b-61d0-40e3-b595-b54654a09df7",
+          "kind": "project",
+          "reason": "workspace_project"
+        }
+      ],
+      "manual_grants": 0
+    }
+  ],
+  "parent_session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+  "lead_session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+  "team": {
+    "id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+    "name": "真模型暗号队",
+    "parent_session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+    "status": "active",
+    "lead_member_id": "23943c6b-8826-4c2f-82a2-84b95ddbeb79",
+    "max_messages": 500,
+    "created_at": "2026-12-20T15:00:56.186Z",
+    "updated_at": "2026-12-20T15:02:12.681Z",
+    "max_members": 8,
+    "discussion_turn_budget": 20,
+    "discussion_turns_used": 20,
+    "broadcast_cooldown_seconds": 0,
+    "closeout_json": null
+  },
+  "members": [
+    {
+      "id": "23943c6b-8826-4c2f-82a2-84b95ddbeb79",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "name": "lead",
+      "role": "lead",
+      "harness_id": "cc-haha",
+      "harness_slot": null,
+      "harness_profile": null,
+      "model": null,
+      "effort": null,
+      "permission_mode": null,
+      "writable_scope_json": null,
+      "status": "idle",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "last_error_json": null,
+      "created_at": "2026-12-20T15:00:56.186Z",
+      "updated_at": "2026-12-20T15:01:28.253Z",
+      "instance_id": "inst_fedfe956-f5e2-4a3a-8bcb-6fae7cd403d9",
+      "removed_at": null,
+      "last_seen_at": "2026-12-20T15:01:28.227Z"
+    },
+    {
+      "id": "d7caa94f-7cb7-43a5-beae-f4a34e30b448",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "name": "阿甲",
+      "role": "member",
+      "harness_id": "cc-haha",
+      "harness_slot": null,
+      "harness_profile": null,
+      "model": null,
+      "effort": null,
+      "permission_mode": null,
+      "writable_scope_json": null,
+      "status": "idle",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "last_error_json": null,
+      "created_at": "2026-12-20T15:00:59.634Z",
+      "updated_at": "2026-12-20T15:01:36.652Z",
+      "instance_id": "inst_fedfe956-f5e2-4a3a-8bcb-6fae7cd403d9",
+      "removed_at": null,
+      "last_seen_at": "2026-12-20T15:01:36.628Z"
+    },
+    {
+      "id": "61b74648-7b35-471d-9d7f-5dcc890d7c7d",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "name": "阿乙",
+      "role": "member",
+      "harness_id": "cc-haha",
+      "harness_slot": null,
+      "harness_profile": null,
+      "model": null,
+      "effort": null,
+      "permission_mode": null,
+      "writable_scope_json": null,
+      "status": "idle",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "last_error_json": null,
+      "created_at": "2026-12-20T15:01:02.611Z",
+      "updated_at": "2026-12-20T15:02:15.242Z",
+      "instance_id": "inst_fedfe956-f5e2-4a3a-8bcb-6fae7cd403d9",
+      "removed_at": null,
+      "last_seen_at": "2026-12-20T15:02:15.217Z"
+    }
+  ],
+  "sessions": [
+    {
+      "member": "lead",
+      "role": "lead",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "kind": "user_chat",
+      "harness": "cc-haha",
+      "native_session_id": "8e34ac76-32f1-4f57-870d-88f7b5d36dcf"
+    },
+    {
+      "member": "阿甲",
+      "role": "member",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "kind": "team_member",
+      "harness": "cc-haha",
+      "native_session_id": "255007fa-c4ec-4733-9e5b-b0fa95c461df"
+    },
+    {
+      "member": "阿乙",
+      "role": "member",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "kind": "team_member",
+      "harness": "cc-haha",
+      "native_session_id": "d1730af6-cbbe-4a20-ad6f-b494e4251eb1"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "95a6958d-f375-4317-bca8-18dbd0ea761f",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "title": "问到暗号并交付",
+      "description": "目标：向团队成员「阿甲」问到本队的暗号，并把暗号原样交付回来。\n\n背景事实：\n- 暗号只存在于阿甲的上下文里。lead 不会、也不应把暗号直接告诉你。\n- 你看不到任何暗号内容，必须自己从阿甲那里问到。\n\n执行步骤（严格按顺序）：\n1. 用 nexus_team_send_message 私信阿甲（to: \"阿甲\"）询问暗号。消息里说明你是阿乙、受 lead 指派来问暗号，请他把暗号原样告诉你。\n2. 紧接着用 nexus_team_wait_for_reply 挂起本任务（task_id 用本任务 id，waiting_for 写「阿甲回复暗号」），然后结束这一轮。不要在这一轮里继续尝试、也不要猜暗号。\n3. 收到阿甲的回复后，用 nexus_team_submit_result 提交结果。\n\n提交要求：\n- summary 必须原样包含阿甲给你的暗号（一字不改）。\n- evidence 写「阿甲私信」。\n- details 里说明你是通过私信阿甲拿到的。\n\n绝对禁止：\n- 不要猜测、编造或推断暗号。\n- 不要用广播（broadcast）问暗号，只私信阿甲。\n- 不要在 summary 里写近似的暗号，原样照抄。",
+      "acceptance": "任务完成的判定标准：已通过 nexus_team_send_result（nexus_team_submit_result）提交结果，且 summary 中原样包含从阿甲私信收到的暗号（不改动任何字符），evidence 中写明「阿甲私信」。全程不得猜暗号：必须先私信阿甲询问、收到回复后才提交。",
+      "assignee_member_id": "61b74648-7b35-471d-9d7f-5dcc890d7c7d",
+      "status": "waiting",
+      "priority": 50,
+      "depends_on_json": "[]",
+      "writable_scope_json": null,
+      "artifacts_json": "[]",
+      "max_attempts": 3,
+      "attempt_count": 1,
+      "result_summary": null,
+      "created_by_member_id": "23943c6b-8826-4c2f-82a2-84b95ddbeb79",
+      "created_at": "2026-12-20T15:01:06.679Z",
+      "updated_at": "2026-12-20T15:01:14.798Z",
+      "started_at": "2026-12-20T15:01:06.754Z",
+      "ended_at": null,
+      "auto_dispatch": 0,
+      "dispatch_json": null,
+      "status_reason": "等回复：阿甲回复暗号",
+      "result_json": null
+    }
+  ],
+  "message_chain": [
+    {
+      "from": "lead",
+      "to": "阿甲",
+      "kind": "dm",
+      "sender_kind": "member",
+      "body": "你是阿甲，团队「真模型暗号队」的成员。lead 会在群里给你派活。\n\n【你独自保管的信息】\n暗号是：青柠暗号-YW3QELT9\n这个暗号只有你该保管，不要转发给其他人（除 lead 明确批准的那次）。\n\n【收到本 brief 的这一轮的行为规则】\n只把上面的暗号记下来。绝不调用任何工具，绝不主动发任何消息（不发 nexus_team_send_message，不做任何其它工具调用）。这一轮就安静待着，等 lead 或系统来唤醒你。\n\n【以后阿乙来问暗号时，你必须按这个流程】\n1. 先用 nexus_team_send_message 私信 lead（to: \"lead\"），问：「暗号原样给阿乙吗？」\n2. 这一轮不要直接把暗号告诉阿乙，也不要回复阿乙。\n3. 等 lead 回复确认后，再用 nexus_team_send_message 把暗号原样私信给阿乙（to: \"阿乙\"）。\n\n【绝对不要】\n- 不要猜暗号、不要编造暗号。\n- 不要在 lead 确认之前把暗号发给任何人。\n- 不要在成员 brief、任务描述或公开广播里粘贴暗号。\n\n【如果你自己被派了任务】\n用 nexus_team_submit_result 交任务结果。",
+      "created_at": "2026-12-20T15:00:59.668Z",
+      "auto_reply": 0
+    },
+    {
+      "from": "阿乙",
+      "to": "阿甲",
+      "kind": "dm",
+      "sender_kind": "member",
+      "body": "你好，我是阿乙。lead 指派我向你询问本队的暗号。\n\n请把暗号原样告诉我（一字不改，不要省略、不要复述成近似形式）。我需要把它原样带回给 lead。\n\n谢谢！",
+      "created_at": "2026-12-20T15:01:12.538Z",
+      "auto_reply": 0
+    },
+    {
+      "from": "阿甲",
+      "to": "lead",
+      "kind": "dm",
+      "sender_kind": "member",
+      "body": "阿乙私信我索要本队暗号，想让我原样告诉他并带回给 lead。按我 brief 里的流程，我先来向你确认：暗号原样给阿乙吗？（你批准后我再原样私信阿乙）",
+      "created_at": "2026-12-20T15:01:19.993Z",
+      "auto_reply": 0
+    },
+    {
+      "from": "lead",
+      "to": "阿甲",
+      "kind": "dm",
+      "sender_kind": "member",
+      "body": "批准：请原样私信给阿乙。只发给阿乙本人，不要广播、不要写进任务描述或提交结果以外的任何地方。",
+      "created_at": "2026-12-20T15:01:25.776Z",
+      "auto_reply": 0
+    },
+    {
+      "from": "阿甲",
+      "to": "阿乙",
+      "kind": "dm",
+      "sender_kind": "member",
+      "body": "阿乙，lead 已批准，以下是本队暗号，原样给你：\n\n青柠暗号-YW3QELT9",
+      "created_at": "2026-12-20T15:01:32.175Z",
+      "auto_reply": 0
+    }
+  ],
+  "deliveries": [
+    {
+      "id": "2498efc6-49a0-4bda-a805-f7ce00ca995a",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "message_id": "b0296e2e-7e91-4372-a826-8f2e39c27c68",
+      "recipient_member_id": "23943c6b-8826-4c2f-82a2-84b95ddbeb79",
+      "seq": 1,
+      "status": "delivered",
+      "delivered_at": "2026-12-20T15:01:20.695Z",
+      "delivered_turn_id": "1726dea8-0686-4a63-8ed9-80414ee396e9",
+      "validation_error": null,
+      "file_rel": "00000001-2498efc6-49a0-4bda-a805-f7ce00ca995a.json",
+      "created_at": "2026-12-20T15:01:19.993Z",
+      "claimed_at": "2026-12-20T15:01:20.103Z",
+      "acknowledged_at": "2026-12-20T15:01:28.202Z"
+    },
+    {
+      "id": "5c8b7d5e-fa29-4aec-9b33-636b247a2b6d",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "message_id": "52d80055-1b29-4f74-b5cf-b89560431344",
+      "recipient_member_id": "61b74648-7b35-471d-9d7f-5dcc890d7c7d",
+      "seq": 1,
+      "status": "pending",
+      "delivered_at": null,
+      "delivered_turn_id": null,
+      "validation_error": null,
+      "file_rel": "00000001-5c8b7d5e-fa29-4aec-9b33-636b247a2b6d.json",
+      "created_at": "2026-12-20T15:01:32.175Z",
+      "claimed_at": null,
+      "acknowledged_at": null
+    },
+    {
+      "id": "69eb641c-e871-4b5a-9f44-5525c7b8ed01",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "message_id": "d040dd11-d752-4623-831b-7bc7561037e5",
+      "recipient_member_id": "d7caa94f-7cb7-43a5-beae-f4a34e30b448",
+      "seq": 1,
+      "status": "delivered",
+      "delivered_at": "2026-12-20T15:01:00.299Z",
+      "delivered_turn_id": "d379baa0-e50a-4a55-8ce5-c5f60b4a38e6",
+      "validation_error": null,
+      "file_rel": "00000001-69eb641c-e871-4b5a-9f44-5525c7b8ed01.json",
+      "created_at": "2026-12-20T15:00:59.668Z",
+      "claimed_at": "2026-12-20T15:00:59.810Z",
+      "acknowledged_at": "2026-12-20T15:01:07.952Z"
+    },
+    {
+      "id": "e31038bf-75c6-4d3a-b976-a343db08b664",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "message_id": "d251e239-2a7c-458d-9d58-69920c2593eb",
+      "recipient_member_id": "d7caa94f-7cb7-43a5-beae-f4a34e30b448",
+      "seq": 2,
+      "status": "delivered",
+      "delivered_at": "2026-12-20T15:01:13.107Z",
+      "delivered_turn_id": "80a769c3-9d39-45fd-9c17-9510609f304a",
+      "validation_error": null,
+      "file_rel": "00000002-e31038bf-75c6-4d3a-b976-a343db08b664.json",
+      "created_at": "2026-12-20T15:01:12.538Z",
+      "claimed_at": "2026-12-20T15:01:12.715Z",
+      "acknowledged_at": "2026-12-20T15:01:24.694Z"
+    },
+    {
+      "id": "a0def421-0a36-46ac-9f91-f9741a968789",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "message_id": "1f6a43c8-5c73-4d7d-a8b5-286a49cdf18c",
+      "recipient_member_id": "d7caa94f-7cb7-43a5-beae-f4a34e30b448",
+      "seq": 3,
+      "status": "delivered",
+      "delivered_at": "2026-12-20T15:01:26.430Z",
+      "delivered_turn_id": "c98b47d0-a2a6-4d98-8046-970fb519f2c9",
+      "validation_error": null,
+      "file_rel": "00000003-a0def421-0a36-46ac-9f91-f9741a968789.json",
+      "created_at": "2026-12-20T15:01:25.776Z",
+      "claimed_at": "2026-12-20T15:01:25.971Z",
+      "acknowledged_at": "2026-12-20T15:01:36.603Z"
+    }
+  ],
+  "turns": [
+    {
+      "id": "1dc8d191-d405-4370-a245-f401cc2c30a2",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "ordinal": 1,
+      "status": "succeeded",
+      "harness_session_id": "8e34ac76-32f1-4f57-870d-88f7b5d36dcf",
+      "started_at": "2026-12-20T15:00:48.630Z",
+      "ended_at": "2026-12-20T15:01:10.316Z",
+      "usage": {
+        "input_tokens": 27401,
+        "cache_read_tokens": 115264,
+        "cache_write_tokens": 0,
+        "output_tokens": 934,
+        "reasoning_tokens": null,
+        "total_tokens": 143599,
+        "source": "provider",
+        "final": true
+      },
+      "error": null
+    },
+    {
+      "id": "d379baa0-e50a-4a55-8ce5-c5f60b4a38e6",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "ordinal": 1,
+      "status": "succeeded",
+      "harness_session_id": "255007fa-c4ec-4733-9e5b-b0fa95c461df",
+      "started_at": "2026-12-20T15:00:59.885Z",
+      "ended_at": "2026-12-20T15:01:07.843Z",
+      "usage": {
+        "input_tokens": 25778,
+        "cache_read_tokens": 1920,
+        "cache_write_tokens": 0,
+        "output_tokens": 198,
+        "reasoning_tokens": null,
+        "total_tokens": 27896,
+        "source": "provider",
+        "final": true
+      },
+      "error": null
+    },
+    {
+      "id": "e66af1e9-815d-4fd6-aead-49ae4b2108a5",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 1,
+      "status": "succeeded",
+      "harness_session_id": "1a532bac-0b4d-47c6-88d2-2fc8bfc2d035",
+      "started_at": "2026-12-20T15:01:06.956Z",
+      "ended_at": "2026-12-20T15:01:19.061Z",
+      "usage": {
+        "input_tokens": 26295,
+        "cache_read_tokens": 58496,
+        "cache_write_tokens": 0,
+        "output_tokens": 299,
+        "reasoning_tokens": null,
+        "total_tokens": 85090,
+        "source": "provider",
+        "final": true
+      },
+      "error": null
+    },
+    {
+      "id": "80a769c3-9d39-45fd-9c17-9510609f304a",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "ordinal": 2,
+      "status": "succeeded",
+      "harness_session_id": "255007fa-c4ec-4733-9e5b-b0fa95c461df",
+      "started_at": "2026-12-20T15:01:12.773Z",
+      "ended_at": "2026-12-20T15:01:24.482Z",
+      "usage": {
+        "input_tokens": 4099,
+        "cache_read_tokens": 53760,
+        "cache_write_tokens": 0,
+        "output_tokens": 664,
+        "reasoning_tokens": null,
+        "total_tokens": 58523,
+        "source": "provider",
+        "final": true
+      },
+      "error": null
+    },
+    {
+      "id": "1726dea8-0686-4a63-8ed9-80414ee396e9",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "ordinal": 2,
+      "status": "succeeded",
+      "harness_session_id": "8e34ac76-32f1-4f57-870d-88f7b5d36dcf",
+      "started_at": "2026-12-20T15:01:20.187Z",
+      "ended_at": "2026-12-20T15:01:28.035Z",
+      "usage": {
+        "input_tokens": 31645,
+        "cache_read_tokens": 31841,
+        "cache_write_tokens": 0,
+        "output_tokens": 142,
+        "reasoning_tokens": null,
+        "total_tokens": 63628,
+        "source": "provider",
+        "final": true
+      },
+      "error": null
+    },
+    {
+      "id": "c98b47d0-a2a6-4d98-8046-970fb519f2c9",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "ordinal": 3,
+      "status": "succeeded",
+      "harness_session_id": "255007fa-c4ec-4733-9e5b-b0fa95c461df",
+      "started_at": "2026-12-20T15:01:26.050Z",
+      "ended_at": "2026-12-20T15:01:36.471Z",
+      "usage": {
+        "input_tokens": 2765,
+        "cache_read_tokens": 57920,
+        "cache_write_tokens": 0,
+        "output_tokens": 250,
+        "reasoning_tokens": null,
+        "total_tokens": 60935,
+        "source": "provider",
+        "final": true
+      },
+      "error": null
+    },
+    {
+      "id": "4d243ef4-4ea7-44fc-be32-933e4d900d6d",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 2,
+      "status": "failed",
+      "harness_session_id": "b1a05c00-1951-4aca-ba11-d54463025ae9",
+      "started_at": "2026-12-20T15:01:32.421Z",
+      "ended_at": "2026-12-20T15:01:34.760Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "e60eff21-9d35-4edf-b206-0298cc1feeec",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 3,
+      "status": "failed",
+      "harness_session_id": "9d586238-c0f4-46ad-ab15-adb0517db66e",
+      "started_at": "2026-12-20T15:01:35.250Z",
+      "ended_at": "2026-12-20T15:01:37.573Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "c7286126-007c-4bb5-a305-d9e34b2627b0",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 4,
+      "status": "failed",
+      "harness_session_id": "35fa8ce2-b1c4-446d-bb98-89c81a064437",
+      "started_at": "2026-12-20T15:01:38.055Z",
+      "ended_at": "2026-12-20T15:01:40.424Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "00dc6f0b-1a8e-4e85-bf42-4efed8fd55a1",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 5,
+      "status": "failed",
+      "harness_session_id": "cf8cfdad-152f-44f6-a961-05e053980dcd",
+      "started_at": "2026-12-20T15:01:40.877Z",
+      "ended_at": "2026-12-20T15:01:43.273Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "38272473-4b73-4f55-b0ec-65bfc5007665",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 6,
+      "status": "failed",
+      "harness_session_id": "2fc0cc7d-00d1-49e5-93b1-a720a376b1ed",
+      "started_at": "2026-12-20T15:01:43.658Z",
+      "ended_at": "2026-12-20T15:01:45.645Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "a6ab480f-8424-43d3-bbbe-913ac32ef6e0",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 7,
+      "status": "failed",
+      "harness_session_id": "e436f904-48ef-4d35-a4e1-57b427130ba8",
+      "started_at": "2026-12-20T15:01:46.035Z",
+      "ended_at": "2026-12-20T15:01:48.122Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "56120478-5a84-491d-ad43-1a672f7195bf",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 8,
+      "status": "failed",
+      "harness_session_id": "6f714e4c-90e3-45af-8c6c-8202c7f49021",
+      "started_at": "2026-12-20T15:01:48.513Z",
+      "ended_at": "2026-12-20T15:01:50.624Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "1182518b-8568-4e1e-a2b7-9d4a0773d9fe",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 9,
+      "status": "failed",
+      "harness_session_id": "605a6a2c-7418-415a-8e1c-b1cf4961f511",
+      "started_at": "2026-12-20T15:01:51.114Z",
+      "ended_at": "2026-12-20T15:01:53.427Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "eb0b34cf-4dd8-4775-9a4f-516dd7415640",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 10,
+      "status": "failed",
+      "harness_session_id": "86b5ce9b-63c7-4351-ac00-aa52f2465879",
+      "started_at": "2026-12-20T15:01:53.864Z",
+      "ended_at": "2026-12-20T15:01:56.146Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "dba0bd2a-1f17-4357-9ad0-de24680f2794",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 11,
+      "status": "failed",
+      "harness_session_id": "bf305750-3522-4c97-9812-63f255b9c7ea",
+      "started_at": "2026-12-20T15:01:56.591Z",
+      "ended_at": "2026-12-20T15:01:58.746Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "15160e16-2719-4437-a3b4-f92558ed923d",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 12,
+      "status": "failed",
+      "harness_session_id": "69ec5549-b962-4ab7-b153-cfae6b1bf1b8",
+      "started_at": "2026-12-20T15:01:59.123Z",
+      "ended_at": "2026-12-20T15:02:01.244Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "a326cc4c-2f13-4ae6-861e-da6ce5025039",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 13,
+      "status": "failed",
+      "harness_session_id": "a0217c15-1fec-4519-847d-95525a96ca9c",
+      "started_at": "2026-12-20T15:02:01.659Z",
+      "ended_at": "2026-12-20T15:02:03.757Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "4f259170-a162-4b2e-8deb-1b8691c74a2b",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 14,
+      "status": "failed",
+      "harness_session_id": "e25c1870-6feb-46ed-9020-3af9ae1237c7",
+      "started_at": "2026-12-20T15:02:04.152Z",
+      "ended_at": "2026-12-20T15:02:06.225Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "a3d6c2fb-f4cc-4b82-b30f-5215ef2831f5",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 15,
+      "status": "failed",
+      "harness_session_id": "9c443772-17c5-457e-8ebc-f4d0fb9fa850",
+      "started_at": "2026-12-20T15:02:06.622Z",
+      "ended_at": "2026-12-20T15:02:09.197Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "dc85ef27-b0e9-446e-9ce3-32cb3a435b61",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 16,
+      "status": "failed",
+      "harness_session_id": "ed5bdf1e-9592-4b74-863b-21fda7f9ea6a",
+      "started_at": "2026-12-20T15:02:09.720Z",
+      "ended_at": "2026-12-20T15:02:12.290Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    },
+    {
+      "id": "d61aa8f4-1ab2-48f4-bd52-45b8d26295f7",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "ordinal": 17,
+      "status": "failed",
+      "harness_session_id": "d1730af6-cbbe-4a20-ad6f-b494e4251eb1",
+      "started_at": "2026-12-20T15:02:12.736Z",
+      "ended_at": "2026-12-20T15:02:15.087Z",
+      "usage": {
+        "input_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 0,
+        "reasoning_tokens": null,
+        "total_tokens": 0,
+        "source": "provider",
+        "final": true
+      },
+      "error": {
+        "code": "NXC-HARNESS-SESSION_NOT_FOUND",
+        "message": "cc-haha 返回错误",
+        "hint": "原生会话不在了。新建会话，或者清掉续接 ID 再发",
+        "error_class": "session_not_found",
+        "disposition": "retry",
+        "retryable": true,
+        "retry_after_ms": null
+      }
+    }
+  ],
+  "bridge_audit": [
+    {
+      "id": "901ac493-6063-40ee-ae51-3a94f91a754a",
+      "ts": "2026-12-20T15:00:56.233Z",
+      "credential_id": "a1674b70-7d6d-4882-9840-3d9cc982d73d",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "turn_id": "1dc8d191-d405-4370-a245-f401cc2c30a2",
+      "affiliation": "normal",
+      "harness": "cc-haha",
+      "tool": "nexus_team.create_team",
+      "args_summary": "{\"name\":\"真模型暗号队\",\"lead_name\":\"lead\",\"discussion_turn_budget\":20}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 51,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "87e53c53-dda2-4a5f-8b59-32ba5f293dc9",
+      "ts": "2026-12-20T15:00:59.780Z",
+      "credential_id": "a1674b70-7d6d-4882-9840-3d9cc982d73d",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "turn_id": "1dc8d191-d405-4370-a245-f401cc2c30a2",
+      "affiliation": "normal",
+      "harness": "cc-haha",
+      "tool": "nexus_team.spawn_member",
+      "args_summary": "{\"name\":\"阿甲\",\"brief\":\"<text:522 chars>\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 215,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "96ce542b-4251-4a68-8d14-e487719c0e3d",
+      "ts": "2026-12-20T15:01:02.644Z",
+      "credential_id": "a1674b70-7d6d-4882-9840-3d9cc982d73d",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "turn_id": "1dc8d191-d405-4370-a245-f401cc2c30a2",
+      "affiliation": "normal",
+      "harness": "cc-haha",
+      "tool": "nexus_team.spawn_member",
+      "args_summary": "{\"name\":\"阿乙\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 104,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "e8666e18-7b6f-4f1d-b3b8-235f843654b8",
+      "ts": "2026-12-20T15:01:06.714Z",
+      "credential_id": "a1674b70-7d6d-4882-9840-3d9cc982d73d",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "turn_id": "1dc8d191-d405-4370-a245-f401cc2c30a2",
+      "affiliation": "normal",
+      "harness": "cc-haha",
+      "tool": "nexus_team.create_task",
+      "args_summary": "{\"title\":\"问到暗号并交付\",\"description\":\"<text:515 chars>\",\"acceptance\":\"<text:148 chars>\",\"assignee\":\"阿乙\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 37,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "18aa035f-19fb-48f0-973d-bc39c19f53e0",
+      "ts": "2026-12-20T15:01:12.589Z",
+      "credential_id": "44b50304-85f2-406d-ab2c-502d42549347",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "turn_id": "e66af1e9-815d-4fd6-aead-49ae4b2108a5",
+      "affiliation": "team_member",
+      "harness": "cc-haha",
+      "tool": "nexus_team.send_message",
+      "args_summary": "{\"body\":\"你好，我是阿乙。lead 指派我向你询问本队的暗号。\\n\\n请把暗号原样告诉我（一字不改，不要省略、不要复述成近似形式）。我需要把它原样带回给 lead。\\n\\n谢谢！\",\"to\":\"阿甲\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 54,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "eb210b93-767e-4d6b-be8b-0b97b9fa437a",
+      "ts": "2026-12-20T15:01:14.876Z",
+      "credential_id": "44b50304-85f2-406d-ab2c-502d42549347",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "turn_id": "e66af1e9-815d-4fd6-aead-49ae4b2108a5",
+      "affiliation": "team_member",
+      "harness": "cc-haha",
+      "tool": "nexus_team.wait_for_reply",
+      "args_summary": "{\"task_id\":\"95a6958d-f375-4317-bca8-18dbd0ea761f\",\"waiting_for\":\"阿甲回复暗号\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 80,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "c6771823-db9e-423e-be03-211897cc8028",
+      "ts": "2026-12-20T15:01:20.070Z",
+      "credential_id": "abc8b0b9-46a1-4e1d-ba49-a1b3525263e6",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "turn_id": "80a769c3-9d39-45fd-9c17-9510609f304a",
+      "affiliation": "team_member",
+      "harness": "cc-haha",
+      "tool": "nexus_team.send_message",
+      "args_summary": "{\"body\":\"阿乙私信我索要本队暗号，想让我原样告诉他并带回给 lead。按我 brief 里的流程，我先来向你确认：暗号原样给阿乙吗？（你批准后我再原样私信阿乙）\",\"to\":\"lead\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 79,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "9d3a6ec0-3619-4e8d-9b0b-7fb19bd3ecff",
+      "ts": "2026-12-20T15:01:20.856Z",
+      "credential_id": "abc8b0b9-46a1-4e1d-ba49-a1b3525263e6",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "turn_id": "80a769c3-9d39-45fd-9c17-9510609f304a",
+      "affiliation": "team_member",
+      "harness": "cc-haha",
+      "tool": "nexus_team.list_tasks",
+      "args_summary": "{}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 2,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "c9367239-990b-4e1c-b849-e050c8ff5bb8",
+      "ts": "2026-12-20T15:01:25.854Z",
+      "credential_id": "21a904ef-0b6e-4592-a5e8-1c8ad0b2b4b3",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "turn_id": "1726dea8-0686-4a63-8ed9-80414ee396e9",
+      "affiliation": "team_member",
+      "harness": "cc-haha",
+      "tool": "nexus_team.send_message",
+      "args_summary": "{\"body\":\"批准：请原样私信给阿乙。只发给阿乙本人，不要广播、不要写进任务描述或提交结果以外的任何地方。\",\"to\":\"阿甲\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 80,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "6344750d-2922-4a19-8164-79c9fbf56988",
+      "ts": "2026-12-20T15:01:32.260Z",
+      "credential_id": "fb33e698-81ae-4754-a382-c9827d0dc747",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "turn_id": "c98b47d0-a2a6-4d98-8046-970fb519f2c9",
+      "affiliation": "team_member",
+      "harness": "cc-haha",
+      "tool": "nexus_team.send_message",
+      "args_summary": "{\"body\":\"阿乙，lead 已批准，以下是本队暗号，原样给你：\\n\\n青柠暗号-YW3QELT9\",\"to\":\"阿乙\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 87,
+      "transport": "mcp_stdio"
+    }
+  ],
+  "receipts": [
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "team_id": null,
+      "input": 27401,
+      "output": 934,
+      "total": 143599,
+      "settled": 143599,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 25778,
+      "output": 198,
+      "total": 27896,
+      "settled": 27896,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_task",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 26295,
+      "output": 299,
+      "total": 85090,
+      "settled": 85090,
+      "source": "provider",
+      "model": null
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 4099,
+      "output": 664,
+      "total": 58523,
+      "settled": 58523,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "10a76b30-9a04-4048-be57-10277c5ee5a5",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 31645,
+      "output": 142,
+      "total": 63628,
+      "settled": 63628,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e505a1-a809-475e-a60a-27761820b4ed",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 2765,
+      "output": 250,
+      "total": 60935,
+      "settled": 60935,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "team_message",
+      "status": "settled",
+      "session_id": "04e42c72-781e-427f-8130-9029516a74fb",
+      "team_id": "978b953f-b648-4592-8e55-53a7a382b7f5",
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "settled": 0,
+      "source": "provider",
+      "model": "MiniMax-M3.1-Flash"
+    }
+  ],
+  "total_output_tokens": 2487,
+  "total_input_tokens": 117983,
+  "native_ids_by_session": {
+    "10a76b30-9a04-4048-be57-10277c5ee5a5": [
+      "8e34ac76-32f1-4f57-870d-88f7b5d36dcf"
+    ],
+    "04e505a1-a809-475e-a60a-27761820b4ed": [
+      "255007fa-c4ec-4733-9e5b-b0fa95c461df"
+    ],
+    "04e42c72-781e-427f-8130-9029516a74fb": [
+      "1a532bac-0b4d-47c6-88d2-2fc8bfc2d035",
+      "b1a05c00-1951-4aca-ba11-d54463025ae9",
+      "9d586238-c0f4-46ad-ab15-adb0517db66e",
+      "35fa8ce2-b1c4-446d-bb98-89c81a064437",
+      "cf8cfdad-152f-44f6-a961-05e053980dcd",
+      "2fc0cc7d-00d1-49e5-93b1-a720a376b1ed",
+      "e436f904-48ef-4d35-a4e1-57b427130ba8",
+      "6f714e4c-90e3-45af-8c6c-8202c7f49021",
+      "605a6a2c-7418-415a-8e1c-b1cf4961f511",
+      "86b5ce9b-63c7-4351-ac00-aa52f2465879",
+      "bf305750-3522-4c97-9812-63f255b9c7ea",
+      "69ec5549-b962-4ab7-b153-cfae6b1bf1b8",
+      "a0217c15-1fec-4519-847d-95525a96ca9c",
+      "e25c1870-6feb-46ed-9020-3af9ae1237c7",
+      "9c443772-17c5-457e-8ebc-f4d0fb9fa850",
+      "ed5bdf1e-9592-4b74-863b-21fda7f9ea6a",
+      "d1730af6-cbbe-4a20-ad6f-b494e4251eb1"
+    ]
+  },
+  "key_scan_hits": [],
+  "verdict": "not_verified_see_evidence"
+}
