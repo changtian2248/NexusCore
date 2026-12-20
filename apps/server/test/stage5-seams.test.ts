@@ -17,6 +17,7 @@ import { CredentialService } from "../src/credentials/service.js";
 import { Store } from "../src/db.js";
 import { runWithLocale } from "../src/locale.js";
 import { tokenEstimateNote } from "../src/memory/content.js";
+import { classifyLegacyBlock } from "../src/memory/legacy.js";
 import { parseCcHahaProviders } from "../src/providers/cc-haha-import.js";
 import { ProviderService } from "../src/providers/service.js";
 
@@ -269,5 +270,14 @@ describe("主库 v15 老库升 v16", () => {
     // 新表真能写，幂等账的主键真挡重复应用。
     upgraded.db.exec("INSERT INTO mission_plan_applications (cycle_id, kind, key, created_at) VALUES ('c1','task','k1','2026-12-21')");
     assert.throws(() => upgraded.db.exec("INSERT INTO mission_plan_applications (cycle_id, kind, key, created_at) VALUES ('c1','task','k1','2026-12-21')"));
+  });
+});
+
+describe("旧记忆分类认两边分隔符", () => {
+  it("Windows 反斜杠路径下的 AGENTS.md 也是规则文件", () => {
+    const text = "所有提交必须先跑完整测试，禁止直接推 main，每次发布务必写变更记录。";
+    assert.equal(classifyLegacyBlock("C:\\Users\\x\\proj\\AGENTS.md", text).kind, "rule");
+    assert.equal(classifyLegacyBlock("/home/x/proj/AGENTS.md", text).kind, "rule");
+    assert.equal(classifyLegacyBlock("C:\\Users\\x\\notes.md", text).kind, "unsure");
   });
 });

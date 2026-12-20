@@ -123,8 +123,12 @@ function suggestScopeKind(
   return { kind: "project", matched: false };
 }
 
-/** 规则文件：这些文件里的强制约束是规则，不是可被整理合并掉的记忆。 */
-const RULE_FILE = /(?:^|\/)(?:AGENTS|CLAUDE|GEMINI|CONVENTIONS|RULES)\.md$|\.cursorrules$|\.mdc$|muse-instructions\.md$/i;
+/**
+ * 规则文件：这些文件里的强制约束是规则，不是可被整理合并掉的记忆。
+ * 分隔符两边都认：Windows 上 sourcePath 是 C:\...\AGENTS.md，只认
+ * 正斜杠会把规则文件整类判成「待判断」（CI run 50686205996 实测）。
+ */
+const RULE_FILE = /(?:^|[/\\])(?:AGENTS|CLAUDE|GEMINI|CONVENTIONS|RULES)\.md$|\.cursorrules$|\.mdc$|muse-instructions\.md$/i;
 
 /**
  * C15 规则还是记忆。判据就两条：出自规则文件吗、措辞是强制约束吗。
