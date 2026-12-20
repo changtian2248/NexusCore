@@ -144,16 +144,38 @@ for (const file of files) console.log(`  ${file}`);
 // 步级超时会把这一片判红并指名。
 const child = spawn(process.execPath, ["--test", ...files.map((file) => join(TEST_DIR, file))], {
   cwd: join(ROOT, "apps", "server"),
-  stdio: "inherit",
+  stdio: ["inherit", "pipe", "pipe"],
 });
+// 边透传边留一份：红了的时候把失败的测试名和断言摘要打成 GitHub
+// annotation，状态 API 就能读到，不用为了知道哪条红去拉完整日志。
+let captured = "";
+for (const [stream, out] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
+  stream.on("data", (chunk) => { out.write(chunk); captured = (captured + chunk).slice(-2_000_000); });
+}
+function annotateFailures() {
+  if (!process.env.GITHUB_ACTIONS) return;
+  const clean = captured.replace(/\x1b\[[0-9;]*m/g, "");
+  const lines = clean.split(/\r?\n/);
+  const picks = [];
+  for (let i = 0; i < lines.length && picks.length < 12; i += 1) {
+    if (/^\s*(✖|not ok)/.test(lines[i]) && !/failing tests/i.test(lines[i])) {
+      picks.push(lines.slice(i, i + 14).join(" | ").slice(0, 900));
+    }
+  }
+  if (picks.length === 0) picks.push(lines.slice(-20).join(" | ").slice(0, 900));
+  for (const pick of picks) {
+    console.log(`::error title=${arg} 失败::${pick.replace(/%/g, "%25").replace(/\r/g, " ").replace(/\n/g, " ")}`);
+  }
+}
 child.once("error", (error) => {
   console.error(`[FAIL] 起不了 node --test：${error.message}`);
   process.exit(1);
 });
-child.once("exit", (code, signal) => {
+child.once("close", (code, signal) => {
   if (signal) {
     console.error(`[FAIL] 分片 ${arg} 被信号 ${signal} 结束。`);
     process.exit(1);
   }
+  if (code !== 0) annotateFailures();
   process.exit(code ?? 1);
 });
