@@ -22,7 +22,12 @@ for (const key of Object.keys(env)) if (key.startsWith("NEXUSCORE_")) delete env
 
 let failed = 0;
 function run(label, args, { expect = 0, contains } = {}) {
-  const result = spawnSync("nexuscore", args, {
+  // shell:true 时 Node 不替参数加引号，「clean install」会被 cmd 拆成两个
+  // 参数（2026-12-21 Windows 真装首跑就是这么红的，装和 PATH 本身都对）。
+  const quoted = process.platform === "win32"
+    ? args.map((arg) => (/[\s"]/.test(arg) ? `"${arg.replaceAll('"', '\\"')}"` : arg))
+    : args;
+  const result = spawnSync("nexuscore", quoted, {
     env,
     encoding: "utf8",
     // Windows 的 nexuscore 是 .cmd，Node 不带 shell 找不到它。
