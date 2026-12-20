@@ -45,7 +45,7 @@ import type {
   TeamTaskRow,
 } from "../db.js";
 import { HttpError, unavailableError } from "../errors.js";
-import type { CreateSessionInput, PatchSessionInput } from "../runtime.js";
+import type { CreateSessionInput, InternalSessionOrigin, PatchSessionInput } from "../runtime.js";
 import {
   assertAcyclic,
   canRetry,
@@ -60,7 +60,7 @@ import { mailboxDir, repairMailbox, writeDelivery, type MailboxFile } from "./ma
 export interface TeamSessionPort {
   listHarnesses(): Promise<HarnessDescriptor[]>;
   getSession(id: string): SessionView;
-  createSession(input: CreateSessionInput): Promise<SessionView>;
+  createSession(input: CreateSessionInput, internal?: InternalSessionOrigin): Promise<SessionView>;
   patchSession(id: string, patch: PatchSessionInput): Promise<SessionView>;
   cancel(id: string): Promise<{ turn_id: string }>;
 }
@@ -384,20 +384,29 @@ export class TeamService {
         await this.requireHarness(spec.harness_id);
       }
 
-      // 5. 逐个建会话。
+      // 5. 逐个建会话。C7：成员继承父会话的使命归属和工作区——以前
+      // mission_id 没带，使命团队成员漏进普通列表、提取还写进用户作用域。
+      const parent = this.store.getSession(body.parent_session_id);
+      const missionId = parent?.mission_id ?? null;
       const teamId = this.newId();
       const now = this.now();
       const sessions: SessionView[] = [];
       for (const spec of specs) {
-        const session = await this.runtime.createSession({
-          harness: spec.harness_id,
-          title: `${body.name} · ${spec.name}`,
-          harness_slot: spec.harness_slot,
-          harness_profile: spec.harness_profile,
-          model: spec.model,
-          effort: spec.effort,
-          permission_mode: spec.permission_mode,
-        });
+        const session = await this.runtime.createSession(
+          {
+            harness: spec.harness_id,
+            title: `${body.name} · ${spec.name}`,
+            harness_slot: spec.harness_slot,
+            harness_profile: spec.harness_profile,
+            model: spec.model,
+            effort: spec.effort,
+            permission_mode: spec.permission_mode,
+            workspace_path: parent?.workspace_path ?? null,
+          },
+          missionId !== null
+            ? { missionId, kind: "mission_member" }
+            : { kind: "team_member" },
+        );
         createdSessionIds.push(session.id);
         sessions.push(session);
       }
@@ -497,15 +506,26 @@ export class TeamService {
 
     await this.requireHarness(spec.harness_id);
 
-    const session = await this.runtime.createSession({
-      harness: spec.harness_id,
-      title: `${team.name} · ${spec.name}`,
-      harness_slot: spec.harness_slot,
-      harness_profile: spec.harness_profile,
-      model: spec.model,
-      effort: spec.effort,
-      permission_mode: spec.permission_mode,
-    });
+    // C7：这个团队是某个使命的团队时，新成员一出生就带使命归属；
+    // 工作区跟父会话走，项目绑定才认得准。
+    const missionRow = this.store.db
+      .prepare("SELECT id FROM missions WHERE team_id = ? ORDER BY created_at ASC LIMIT 1")
+      .get(teamId) as { id: string } | undefined;
+    const parent = this.store.getSession(team.parent_session_id);
+    const missionId = missionRow?.id ?? parent?.mission_id ?? null;
+    const session = await this.runtime.createSession(
+      {
+        harness: spec.harness_id,
+        title: `${team.name} · ${spec.name}`,
+        harness_slot: spec.harness_slot,
+        harness_profile: spec.harness_profile,
+        model: spec.model,
+        effort: spec.effort,
+        permission_mode: spec.permission_mode,
+        workspace_path: parent?.workspace_path ?? null,
+      },
+      missionId !== null ? { missionId, kind: "mission_member" } : { kind: "team_member" },
+    );
 
     try {
       const now = this.now();

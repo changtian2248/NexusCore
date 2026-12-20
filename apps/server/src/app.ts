@@ -34,6 +34,7 @@ import {
   type MemoryModelRunner,
 } from "./memory/model-runner.js";
 import { buildInjection } from "./memory/injection.js";
+import { SessionScopeBinder } from "./memory/scope-binding.js";
 import { FreshEyesService, type FreshEyesWiringOptions } from "./missions/fresh-eyes.js";
 import { NotificationService } from "./notifications/service.js";
 import { ProfileService, type ProfileWiringOptions } from "./profiles/service.js";
@@ -74,6 +75,8 @@ export interface AppHandle {
   decisions: DecisionService;
   missionBudget: MissionBudgetService;
   memory: MemoryService;
+  /** C7 作用域绑定器：种子/项目/团队/使命的 auto 授权都由它对账。 */
+  memoryScopeBinder: SessionScopeBinder;
   freshEyes: FreshEyesService;
   agents: AgentService;
   memoryProvisioner: MemoryProvisioner;
@@ -169,8 +172,13 @@ async function createAppInner(
   }
   // CT3-BE-06：运行时记忆注入 provider 用延迟引用，避免 runtime 构造时 TDZ。
   let memoryRef: MemoryService | null = null;
+  let binderRef: SessionScopeBinder | null = null;
   let freshEyesRef: FreshEyesService | null = null;
   const runtime = new SessionRuntime(store, registry, {
+    // C7：会话一出生就绑作用域（绑定器建好之后；之前建的访问时对账补）。
+    onSessionCreated: (session) => {
+      binderRef?.bindSession(session.id);
+    },
     memoryInjection: (session) => {
       if (memoryRef === null) return null;
       const review = store.findReviewRunByReviewerSession(session.id);
@@ -178,8 +186,9 @@ async function createAppInner(
         // 审查员零记忆：模板非空、索引恒为空。
         return buildInjection(memoryRef, { kind: "reviewer", id: review.reviewer_agent_id ?? "" }, { sessionId: session.id });
       }
-      if (session.title.startsWith("NexusMemory ")) {
-        // CT4-BE-04：自动化内部会话不注入记忆模板/索引，避免递归提取。
+      if ((session.kind ?? "user_chat") === "internal") {
+        // C7/S3-11：内部会话不注入记忆模板/索引。看字段不看标题——
+        // 用户起名「NexusMemory 笔记」的普通会话照常有记忆。
         return memoryInjectionSchema.parse({
           session_id: session.id,
           scopes: [],
@@ -211,6 +220,12 @@ async function createAppInner(
     dataDir: config.dataDir,
     ...(options?.nxm?.memory ?? {}),
   });
+  // C7：绑定器接上之后，每次会话记忆访问都先对账。启动先把存量会话的
+  // 归属修复一遍，使命成员别等有人碰记忆才从普通列表里消失。
+  const memoryScopeBinder = new SessionScopeBinder(store, memory);
+  memory.setSessionScopeBinder((sessionId) => memoryScopeBinder.bindSession(sessionId));
+  binderRef = memoryScopeBinder;
+  memoryScopeBinder.repairAllSessions();
   const backup = new BackupCenter(store, {
     dataDir: config.dataDir,
     // C9：备份每次现查私有/关记忆会话；测试注入的同名 dep 可以覆盖。
@@ -505,7 +520,7 @@ async function createAppInner(
     m4: { profiles, dispatch, budget, isolation },
     missions,
     ct2: { decisions, budget: missionBudget },
-    nxm: { memory, freshEyes, automation: memoryAutomation },
+    nxm: { memory, freshEyes, automation: memoryAutomation, scopeBinder: memoryScopeBinder },
     ct4: { agents },
     uiPacks,
     ct5: { notifications },
@@ -534,6 +549,7 @@ async function createAppInner(
     decisions,
     missionBudget,
     memory,
+    memoryScopeBinder,
     freshEyes,
     agents,
     memoryProvisioner,

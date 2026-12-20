@@ -15,6 +15,7 @@ import type { MissionService } from "./missions/service.js";
 import type { DecisionService } from "./missions/decisions.js";
 import type { MissionBudgetService } from "./missions/budget.js";
 import type { MemoryService } from "./memory/service.js";
+import type { SessionScopeBinder } from "./memory/scope-binding.js";
 import type { MemoryAutomationService } from "./memory/automation.js";
 import type { FreshEyesService } from "./missions/fresh-eyes.js";
 import type { AgentService } from "./missions/agents.js";
@@ -53,7 +54,7 @@ export async function startServer(
     m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService };
     missions?: MissionService;
     ct2?: { decisions?: DecisionService; budget?: MissionBudgetService };
-    nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService };
+    nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService; scopeBinder?: SessionScopeBinder };
     ct4?: { agents?: AgentService };
     /** D-045：可替换 UI 包服务。 */
     uiPacks?: UiPackService;

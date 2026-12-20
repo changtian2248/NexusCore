@@ -6,9 +6,11 @@
  */
 import {
   memoryInjectionSchema,
+  memoryToolsForAccess,
   sessionMemoryAccess,
   type MemoryInjection,
   type MemoryScope,
+  type NexusMemoryTool,
   type SessionMemoryMode,
 } from "@nexuscore/contracts";
 import {
@@ -27,6 +29,13 @@ export interface InjectionOptions {
   readOnly?: boolean;
   memoryEnabled?: boolean;
   sessionId?: string | null;
+  /**
+   * C8：本轮通道里真注册了的工具（A8 工具桥传）。给了就和隐私模式取交集，
+   * 模板只列真能调的；传 null/空数组表示这家还没接通，模板会明说记忆
+   * 工具暂不可用。不传 = 调用方还不知道通道情况，按模式列全，但模板里
+   * 有一句兜底：工具列表里没有就如实说暂不可用，不许口头答应。
+   */
+  channelTools?: readonly string[] | null;
   /** 可注入的固定时钟（测试用）；默认当前时间。 */
   now?: () => string;
 }
@@ -45,10 +54,22 @@ const SCOPE_ORDER: Record<string, number> = {
   agent: 4,
 };
 
-const READ_ONLY_TOOLS = "nexus_memory.index / nexus_memory.search / nexus_memory.read（仅读取）";
-const WRITE_ONLY_TOOLS = "nexus_memory.upsert / nexus_memory.propose_rule（仅写入）";
-const FULL_TOOLS =
-  "nexus_memory.index / nexus_memory.search / nexus_memory.read / nexus_memory.upsert / nexus_memory.forget / nexus_memory.propose_rule";
+/**
+ * C8：工具清单从契约的单一事实源推出来（隐私模式 ∩ 通道真注册的工具），
+ * 模板不再手写工具名。返回空数组 = 本轮没有任何记忆工具。
+ */
+export function injectionTools(
+  access: { read: boolean; write: boolean; forget: boolean },
+  channelTools?: readonly string[] | null,
+): NexusMemoryTool[] {
+  const byMode = memoryToolsForAccess(access);
+  if (channelTools === undefined) return byMode;
+  const registered = new Set(channelTools ?? []);
+  return byMode.filter((tool) => registered.has(tool));
+}
+
+const NO_CHANNEL_NOTE =
+  "（本执行器这一轮没有接入记忆工具：你读不到索引之外的条目，也写不进长期记忆。用户让你记住或忘记时，如实说记忆工具暂不可用、这次没写成，不要口头答应，也不要存到 Harness 自己的记忆文件里。）";
 
 function clampTokens(maxTokens: number | undefined): number {
   const raw = maxTokens ?? DEFAULT_MAX_TOKENS;
@@ -114,10 +135,11 @@ export function buildInjection(
       .map((scope) => scope.id)
       .sort()
       .join(", ");
+    const tools = injectionTools(sessionMemoryAccess(mode), options?.channelTools);
     const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replaceAll(
       "{{SCOPES}}",
       scopeIds === "" ? "（无授权记忆作用域）" : scopeIds,
-    ).replaceAll("{{TOOLS}}", WRITE_ONLY_TOOLS);
+    ).replaceAll("{{TOOLS}}", tools.length > 0 ? tools.join(" / ") : NO_CHANNEL_NOTE);
     return memoryInjectionSchema.parse({
       session_id: sessionId,
       scopes: [],
@@ -143,29 +165,39 @@ export function buildInjection(
   let truncated = false;
 
   if (allowedScopes.length > 0) {
-    for (const scope of allowedScopes) {
+    // C7 接通之后一个会话常有三四个作用域，旧写法第一个超预算就 break，
+    // 后面的作用域连名字都不露（S3-09 截断饿死）。现在预算先按作用域
+    // 分份、没用完的滚给后面，每个作用域至少露标题和「还有多少条」，
+    // 截断说明进注入文本本身，模型才知道该去 search。
+    for (const [i, scope] of allowedScopes.entries()) {
+      const remainingScopes = allowedScopes.length - i;
       const remaining = maxTokens - used;
-      if (remaining <= 0) {
-        truncated = true;
-        break;
-      }
-      const index = memory.index(actor, scope.id, { maxTokens: remaining });
+      const share = Math.max(100, Math.floor(remaining / remainingScopes));
+      const index = memory.index(actor, scope.id, { maxTokens: share });
       const header = `## ${scope.name} (${scope.kind}:${scope.id})`;
-      sections.push(index.content.length > 0 ? `${header}\n${index.content}` : header);
-      used += index.token_estimate + Math.ceil(header.length / 4);
+      let section = index.content.length > 0 ? `${header}\n${index.content}` : header;
       if (index.truncated) {
         truncated = true;
-        break;
+        section += `\n- （索引已截断：这个作用域共 ${index.entry_count} 条，其余用 nexus_memory.search 分页找）`;
       }
+      sections.push(section);
+      used += Math.ceil(section.length / 4);
     }
   }
 
   const indexText = sections.join("\n\n");
   const scopesLabel =
     allowedScopes.map((scope) => `${scope.name}(${scope.kind}:${scope.id})`).join(", ") || "（无授权记忆作用域）";
+  const access =
+    mode !== undefined
+      ? sessionMemoryAccess(mode)
+      : readOnly
+        ? { read: true, write: false, forget: false }
+        : { read: true, write: true, forget: true };
+  const tools = injectionTools(access, options?.channelTools);
   let instruction = NEXUS_MEMORY_INSTRUCTION_TEMPLATE.replaceAll("{{SCOPES}}", scopesLabel).replaceAll(
     "{{TOOLS}}",
-    readOnly ? READ_ONLY_TOOLS : FULL_TOOLS,
+    tools.length > 0 ? tools.join(" / ") : NO_CHANNEL_NOTE,
   );
   if (readOnly) {
     instruction +=

@@ -361,7 +361,6 @@ export function scopeKindLabel(kind: MemoryScopeKind | string): string {
 export const SCOPE_ACCESS_POLICY_LABELS: Record<MemoryScopeAccessPolicy, string> = {
   owner_only: "仅所有者",
   granted: "按授权访问",
-  shared: "共享",
 };
 
 /** 作用域访问策略 → 中文标签。 */

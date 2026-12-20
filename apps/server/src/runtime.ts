@@ -11,6 +11,7 @@ import {
   type HarnessDescriptor,
   type MemoryInjection,
   type NexusEvent,
+  type SessionKind,
   type SessionView,
   type TurnError,
   type Usage,
@@ -84,7 +85,14 @@ function toView(row: SessionRow, lastSeq: number): SessionView {
     updated_at: row.updated_at,
     last_seq: lastSeq,
     mission_id: row.mission_id ?? null,
+    kind: (row.kind ?? "user_chat") as SessionKind,
   };
+}
+
+/** 服务端内部建会话时能写的归属。公开 HTTP 创建体没有这些字段。 */
+export interface InternalSessionOrigin {
+  missionId?: string;
+  kind?: SessionKind;
 }
 
 export class SessionRuntime {
@@ -97,7 +105,11 @@ export class SessionRuntime {
     private readonly store: Store,
     private readonly registry: AdapterRegistry,
     /** CT3-BE-06：运行时记忆注入 provider；不传 = 既有行为（memory_injection 为 null）。 */
-    private readonly options?: { memoryInjection?: (session: SessionRow) => MemoryInjection | null },
+    private readonly options?: {
+      memoryInjection?: (session: SessionRow) => MemoryInjection | null;
+      /** C7：会话一落库就绑记忆作用域，别等第一次注入才有钥匙。 */
+      onSessionCreated?: (session: SessionRow) => void;
+    },
   ) {}
 
   subscribe(listener: (event: NexusEvent) => void): () => void {
@@ -174,12 +186,13 @@ export class SessionRuntime {
   }
 
   /**
-   * 创建会话。`internal.missionId` 仅供使命内部调用（CT1+），
-   * 公开 HTTP 创建体不含 mission_id。
+   * 创建会话。`internal` 仅供服务端内部调用（使命/团队/自动化/审查），
+   * 公开 HTTP 创建体不含 mission_id 和 kind——用户建的永远是 user_chat，
+   * 起什么标题都一样。
    */
   async createSession(
     input: CreateSessionInput,
-    internal?: { missionId?: string },
+    internal?: InternalSessionOrigin,
   ): Promise<SessionView> {
     const entry = this.requireAdapter(input.harness);
     const descriptor = await this.requireRunnable(entry);
@@ -201,8 +214,16 @@ export class SessionRuntime {
       created_at: now,
       updated_at: now,
       mission_id: internal?.missionId ?? null,
+      kind: internal?.kind ?? (internal?.missionId !== undefined ? "mission_member" : "user_chat"),
     };
     this.store.insertSession(row);
+    // C7：绑定失败不该让会话建不出来（记忆库抖一下不等于产品不能用），
+    // 下一次记忆访问前对账会补上；但也别静默——注入降级标签会看得见。
+    try {
+      this.options?.onSessionCreated?.(row);
+    } catch {
+      // 对账是幂等的，访问时重试。
+    }
     this.emitSession(row.id);
     return this.viewOf(row);
   }

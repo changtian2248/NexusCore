@@ -3,7 +3,7 @@
  *
  * 默认实现 `RuntimeMemoryModelRunner`：临时新建 `NexusMemory ...` 内部会话 → 发送提示词 →
  * 等待轮次终态 → 分页收集 `item.text.delta` → 从 `turn.usage_json` 解析用量。
- * 会话标题前缀 `NexusMemory ` 供 runtime 注入 provider 识别为自动化内部会话（不注入记忆模板，避免递归）。
+ * 会话 kind=internal（C7），注入和提取都看字段不看标题——标题只是给人看的。
  */
 import type { Store, TurnRow } from "../db.js";
 import { executorNotConfiguredError } from "../errors.js";
@@ -118,7 +118,7 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
     const label = req.kind === "extract" ? "自动提取" : "AutoDream 整理";
     const session = await this.runtime.createSession(
       { harness, title: `NexusMemory ${label} ${req.jobId}`, model: req.model },
-      req.missionId !== null ? { missionId: req.missionId } : undefined,
+      { kind: "internal", ...(req.missionId !== null ? { missionId: req.missionId } : {}) },
     );
     const posted = await this.runtime.postMessage(
       session.id,

@@ -21,6 +21,12 @@ export interface SessionRow {
   updated_at: string;
   /** CT0：所属使命；普通会话为 null / 缺省。 */
   mission_id?: string | null;
+  /**
+   * C7/S3-11：会话种类（user_chat/team_member/mission_member/internal），
+   * 服务端写入。内部会话靠这个字段识别，不再靠标题前缀——用户把普通会话
+   * 起名「NexusMemory 笔记」不该被静默关记忆。
+   */
+  kind?: string;
 }
 
 export interface TurnRow {
@@ -1346,6 +1352,17 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON identity_credentials(principal_kind, principal_id);
     `,
   },
+  {
+    // C7/S3-11：会话种类落字段。存量行先一律 user_chat，启动时由作用域
+    // 绑定器按归属事实（团队成员/使命团队/agent binding/审查记录）修复；
+    // 故意不按标题回填——标题正是这次要废掉的判据，旧的自动化会话
+    // 宁可留作普通会话，也不能把用户起名「NexusMemory 笔记」的会话关掉。
+    version: 8,
+    sql: `
+      ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'user_chat';
+      CREATE INDEX sessions_kind_idx ON sessions(kind);
+    `,
+  },
 ];
 
 export class Store {
@@ -1411,8 +1428,8 @@ export class Store {
         `INSERT INTO sessions (
           id, title, harness, harness_locked, harness_session_id, harness_slot,
           harness_profile, model, effort, permission_mode, workspace_path, status,
-          adapter_protocol_version, created_at, updated_at, mission_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          adapter_protocol_version, created_at, updated_at, mission_id, kind
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1431,6 +1448,7 @@ export class Store {
         row.created_at,
         row.updated_at,
         row.mission_id ?? null,
+        row.kind ?? "user_chat",
       );
   }
 
@@ -1450,11 +1468,15 @@ export class Store {
       | undefined;
   }
 
-  /** 普通会话列表（CT0：不含使命内部会话，即 mission_id IS NULL）。 */
+  /**
+   * 普通会话列表：不含使命会话（mission_id 非空），也不含服务端内部会话
+   * （提取/整理/审查）。使命团队成员以前 mission_id 是空的，所以会漏进来；
+   * 现在创建时就带归属，存量行启动修复，这里再按 kind 兜一层。
+   */
   listSessions(): SessionRow[] {
     return this.db
       .prepare(
-        "SELECT * FROM sessions WHERE mission_id IS NULL ORDER BY updated_at DESC, id DESC",
+        "SELECT * FROM sessions WHERE mission_id IS NULL AND kind != 'internal' ORDER BY updated_at DESC, id DESC",
       )
       .all() as unknown as SessionRow[];
   }
@@ -1691,8 +1713,8 @@ export class Store {
         `INSERT OR REPLACE INTO sessions (
           id, title, harness, harness_locked, harness_session_id, harness_slot,
           harness_profile, model, effort, permission_mode, workspace_path, status,
-          adapter_protocol_version, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          adapter_protocol_version, created_at, updated_at, mission_id, kind
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1710,6 +1732,9 @@ export class Store {
         row.adapter_protocol_version,
         row.created_at,
         row.updated_at,
+        // C7：以前恢复会把 mission_id 抹掉，使命会话恢复完就漏进普通列表。
+        row.mission_id ?? null,
+        row.kind ?? "user_chat",
       );
   }
 
@@ -3198,6 +3223,7 @@ const SESSION_COLUMNS = new Set([
   "created_at",
   "updated_at",
   "mission_id",
+  "kind",
 ]);
 
 const TURN_COLUMNS = new Set([

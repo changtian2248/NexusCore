@@ -57,7 +57,20 @@ export interface MemoryScopeGrantRow {
   can_read: number;
   can_write: number;
   can_forget: number;
+  /** C7：auto（绑定器对账）/ explicit（用户亲手发）。旧代码路径不给时按 explicit。 */
+  origin?: string;
   created_at: string;
+}
+
+/** C7 工作区→项目映射行（memory_project_workspaces）。项目身份是稳定 UUID，路径只是入口。 */
+export interface MemoryProjectWorkspaceRow {
+  workspace_key: string;
+  project_id: string;
+  scope_id: string;
+  workspace_path: string;
+  origin: string;
+  created_at: string;
+  updated_at: string;
 }
 
 /** 访问审计行（memory_access_events）。 */
@@ -303,6 +316,36 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE session_memory_settings ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // C7：授权来源（auto 对账 vs explicit 亲手发）、工作区→项目映射，
+    // 顺手把没有授权语义的 shared 一次性收成 granted。
+    // 旧 grant 一律标 explicit：它们要么是用户发的，要么是旧 provisioning
+    // 发的——标 auto 的话绑定器第一次对账就可能把用户亲手发的跨 scope
+    // 共享当过期自动授权删掉，宁可让旧的团队授权多活一会儿（成员关系
+    // 变化时新的 auto 行会接管新会话，旧行只影响旧会话）。
+    version: 5,
+    sql: `
+      CREATE TABLE IF NOT EXISTS memory_scope_grants (
+        id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, principal_kind TEXT NOT NULL,
+        principal_id TEXT NOT NULL, can_read INTEGER NOT NULL, can_write INTEGER NOT NULL,
+        can_forget INTEGER NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(scope_id, principal_kind, principal_id)
+      );
+      ALTER TABLE memory_scope_grants ADD COLUMN origin TEXT NOT NULL DEFAULT 'explicit';
+      UPDATE memory_scopes SET access_policy = 'granted' WHERE access_policy = 'shared';
+      CREATE TABLE memory_project_workspaces (
+        workspace_key TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        workspace_path TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX memory_project_workspaces_project_idx
+        ON memory_project_workspaces(project_id);
+    `,
+  },
 ];
 
 const SCOPE_COLUMNS = ["id", "kind", "owner", "name", "access_policy", "created_at", "updated_at"] as const;
@@ -376,6 +419,7 @@ const GRANT_COLUMNS = [
   "can_read",
   "can_write",
   "can_forget",
+  "origin",
   "created_at",
 ] as const;
 const ACCESS_EVENT_COLUMNS = [
@@ -564,6 +608,7 @@ export class MemoryStore {
 
   /** 插入或按 (scope_id, principal_kind, principal_id) 更新权限位；不改 id/created_at。 */
   upsertScopeGrant(row: MemoryScopeGrantRow): void {
+    const full = { origin: "explicit", ...row };
     this.db
       .prepare(
         `INSERT INTO memory_scope_grants (${GRANT_COLUMNS.join(", ")})
@@ -571,9 +616,70 @@ export class MemoryStore {
          ON CONFLICT(scope_id, principal_kind, principal_id) DO UPDATE SET
            can_read = excluded.can_read,
            can_write = excluded.can_write,
-           can_forget = excluded.can_forget`,
+           can_forget = excluded.can_forget,
+           origin = excluded.origin`,
       )
-      .run(...GRANT_COLUMNS.map((column) => (row as unknown as Record<string, unknown>)[column] as SqlValue));
+      .run(...GRANT_COLUMNS.map((column) => (full as unknown as Record<string, unknown>)[column] as SqlValue));
+  }
+
+  /** C7：对账删过期自动授权用。调用方必须先确认这行是 auto——这里不替它判断。 */
+  deleteScopeGrant(scopeId: string, principalKind: string, principalId: string): void {
+    this.db
+      .prepare(
+        "DELETE FROM memory_scope_grants WHERE scope_id = ? AND principal_kind = ? AND principal_id = ?",
+      )
+      .run(scopeId, principalKind, principalId);
+  }
+
+  // ---------- C7 项目工作区 ----------
+
+  getProjectWorkspace(workspaceKey: string): MemoryProjectWorkspaceRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_project_workspaces WHERE workspace_key = ?")
+      .get(workspaceKey) as unknown as MemoryProjectWorkspaceRow | undefined;
+  }
+
+  listProjectWorkspaces(projectId?: string): MemoryProjectWorkspaceRow[] {
+    if (projectId === undefined) {
+      return this.db
+        .prepare("SELECT * FROM memory_project_workspaces ORDER BY created_at ASC, workspace_key ASC")
+        .all() as unknown as MemoryProjectWorkspaceRow[];
+    }
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_project_workspaces WHERE project_id = ? ORDER BY created_at ASC, workspace_key ASC",
+      )
+      .all(projectId) as unknown as MemoryProjectWorkspaceRow[];
+  }
+
+  findProjectByScope(scopeId: string): MemoryProjectWorkspaceRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_project_workspaces WHERE scope_id = ? LIMIT 1")
+      .get(scopeId) as unknown as MemoryProjectWorkspaceRow | undefined;
+  }
+
+  upsertProjectWorkspace(row: MemoryProjectWorkspaceRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_project_workspaces
+           (workspace_key, project_id, scope_id, workspace_path, origin, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_key) DO UPDATE SET
+           project_id = excluded.project_id,
+           scope_id = excluded.scope_id,
+           workspace_path = excluded.workspace_path,
+           origin = excluded.origin,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        row.workspace_key,
+        row.project_id,
+        row.scope_id,
+        row.workspace_path,
+        row.origin,
+        row.created_at,
+        row.updated_at,
+      );
   }
 
   getScopeGrant(scopeId: string, principalKind: string, principalId: string): MemoryScopeGrantRow | undefined {
@@ -669,6 +775,32 @@ export class MemoryStore {
 
   updateMemoryEntry(id: string, patch: Partial<MemoryEntryRow>): void {
     updateRow(this.db, "memory_entries", id, patch, ENTRY_PATCH_COLUMNS);
+  }
+
+  /**
+   * C8/T08 真 compare-and-swap：只有 revision 还等于 expected 时才写。
+   * 同进程里查-改之间没有 await 本来就不会插队，但双进程（或以后多实例）
+   * 靠应用层检查挡不住，条件必须进 UPDATE 本身。返回是否写中了。
+   */
+  updateMemoryEntryCas(
+    id: string,
+    expectedRevision: number,
+    patch: Partial<MemoryEntryRow>,
+  ): boolean {
+    const entries = Object.entries(patch as Record<string, unknown>).filter(
+      ([, value]) => value !== undefined,
+    );
+    for (const [key] of entries) {
+      if (!ENTRY_PATCH_COLUMNS.has(key)) throw new Error(`非法列：${key}`);
+    }
+    if (entries.length === 0) return false;
+    const result = this.db
+      .prepare(
+        `UPDATE memory_entries SET ${entries.map(([key]) => `${key} = ?`).join(", ")}
+         WHERE id = ? AND revision = ?`,
+      )
+      .run(...entries.map(([, value]) => value as SqlValue), id, expectedRevision);
+    return Number(result.changes) === 1;
   }
 
   /** 仅删除 entries 行；revisions/tombstones 由 service 管理。 */

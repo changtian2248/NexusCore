@@ -108,8 +108,8 @@ export class SessionPrivacyService {
   }
 
   /**
-   * 会话内「记住」。作用域/类型不给就按绑定推断：使命会话进使命作用域，
-   * 其余进用户作用域。关了写入的模式直接拒——用户在记忆条里选了不生成，
+   * 会话内「记住」。作用域/类型不给就按 C7 绑定推断（使命>团队>项目>用户）。
+   * 关了写入的模式直接拒——用户在记忆条里选了不生成，
    * 转头又能从同一条工具条写进去，那个开关就又是假的了。
    */
   remember(sessionId: string, body: SessionRememberBody): UpsertEntryResult {
@@ -123,13 +123,24 @@ export class SessionPrivacyService {
         { session_memory_mode: settings.mode },
       );
     }
-    const missionId = session.mission_id ?? null;
-    const missionScope = missionId === null ? null : `scope_mission_${missionId}`;
-    const scopeId =
-      body.scope_id ??
-      (missionScope !== null && this.memory.store.getMemoryScope(missionScope) !== undefined
-        ? missionScope
-        : "scope_user_default");
+    // C7：不给作用域就按绑定推断（使命>团队>项目>用户，和自动提取同口径）。
+    // 给了作用域也要在绑定或显式授权范围内——这是用户本人在桌面端点的，
+    // 但「在这个会话里记住」不该变成往任意作用域塞东西的后门，
+    // 跨 scope 的事去记忆管理里做，那里看得见自己在干什么。
+    void session;
+    const binding = this.memory.bindingForSession(sessionId);
+    const scopeId = body.scope_id ?? binding?.extraction_scope_id ?? "scope_user_default";
+    if (binding !== null) {
+      const grant = this.memory.store.getScopeGrant(scopeId, "session", sessionId);
+      if (binding.kind === "internal" || Number(grant?.can_write ?? 0) !== 1) {
+        throw new HttpError(
+          ERROR_CODES.MEMORY_ACCESS_DENIED,
+          "这个会话没绑上该记忆作用域",
+          "在会话里只能记到它自己的作用域；跨作用域的条目去记忆管理里建",
+          { scope_id: scopeId },
+        );
+      }
+    }
     const type = body.type ?? (scopeId === "scope_user_default" ? "user" : "project");
     return this.memory.upsertEntry(
       { kind: "owner" },
