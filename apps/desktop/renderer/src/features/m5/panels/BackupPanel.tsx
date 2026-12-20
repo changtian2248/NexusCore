@@ -35,6 +35,9 @@ interface RestoreTargetState {
   readonly creating: boolean;
   readonly preview: RestorePreview | null;
   readonly error: string | null;
+  readonly fingerprint: string;
+  readonly acknowledge: boolean;
+  readonly strategy: "replace" | "merge" | "";
 }
 
 function isActiveJob(job: BackupJob): boolean {
@@ -405,6 +408,9 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       creating: false,
       preview: null,
       error: null,
+      fingerprint: "",
+      acknowledge: false,
+      strategy: "",
     });
   };
 
@@ -418,7 +424,11 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
     if (target.loading || target.creating) return;
     patchRestore(backup.id, { loading: true, error: null });
     try {
-      const body = target.password.length > 0 ? { password: target.password } : {};
+      const body = {
+        ...(target.password.length > 0 ? { password: target.password } : {}),
+        ...(target.fingerprint.trim().length > 0 ? { trust_signer_fingerprint: target.fingerprint.trim() } : {}),
+        ...(target.acknowledge ? { acknowledge_unverified: true } : {}),
+      };
       const preview = await m5Api.previewRestore(backup.id, body);
       if (!mountedRef.current) return;
       patchRestore(backup.id, { loading: false, preview, error: null });
@@ -433,10 +443,13 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
     if (!window.confirm(`${m5Notes.backupRestoreConfirm}${commonText.openParen}${backup.id}${commonText.closeParen}${commonText.question}`)) return;
     patchRestore(backup.id, { creating: true, error: null });
     try {
-      const body =
-        target.password.length > 0
-          ? { password: target.password, confirm: true }
-          : { confirm: true };
+      const body = {
+        confirm: true,
+        ...(target.password.length > 0 ? { password: target.password } : {}),
+        ...(target.fingerprint.trim().length > 0 ? { trust_signer_fingerprint: target.fingerprint.trim() } : {}),
+        ...(target.acknowledge ? { acknowledge_unverified: true } : {}),
+        ...(target.strategy !== "" ? { strategy: target.strategy } : {}),
+      };
       const job = await m5Api.createRestore(backup.id, body);
       if (!mountedRef.current) return;
       setRestoreTarget(null);
@@ -949,6 +962,27 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       {target.creating ? backupText.creatingTheRestoreJob : backupText.confirmRestore}
                     </button>
                   </div>
+                  <div className="m5-form-row">
+                    <label className="m5-field m5-grow">
+                      <span className="m5-field-label">{backupText.signerFingerprint}</span>
+                      <input className="m5-input m5-mono" value={target.fingerprint} placeholder="xxxx-xxxx-xxxx-xxxx"
+                        onChange={(event) => patchRestore(backup.id, { fingerprint: event.target.value })} />
+                    </label>
+                    <label className="m5-field">
+                      <span className="m5-field-label">{backupText.databaseStrategy}</span>
+                      <select className="m5-input" value={target.strategy}
+                        onChange={(event) => patchRestore(backup.id, { strategy: event.target.value as RestoreTargetState["strategy"] })}>
+                        <option value="">{backupText.strategyDefault}</option>
+                        <option value="replace">{backupText.strategyReplace}</option>
+                        <option value="merge">{backupText.strategyMerge}</option>
+                      </select>
+                    </label>
+                    <label className="m5-field">
+                      <span className="m5-field-label">{backupText.acknowledgeRisk}</span>
+                      <input type="checkbox" checked={target.acknowledge}
+                        onChange={(event) => patchRestore(backup.id, { acknowledge: event.target.checked })} />
+                    </label>
+                  </div>
                   <ErrorLine message={target.error} />
                   {target.preview !== null && (
                     <div className="m5-preview">
@@ -1035,6 +1069,34 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                           </ul>
                         </div>
                       )}
+                      {target.preview.signature !== undefined && (
+                        <p className="m5-text">
+                          {backupText.signature(target.preview.signature.status)}
+                          {target.preview.signature.fingerprint !== null ? backupText.fingerprint(target.preview.signature.fingerprint) : ""}
+                          {target.preview.signature.reason !== null ? ` · ${target.preview.signature.reason}` : ""}
+                          {target.preview.restore_plan !== undefined
+                            ? backupText.restorePlan(target.preview.restore_plan.files_new, target.preview.restore_plan.files_overwrite, target.preview.restore_plan.files_skipped.length, target.preview.restore_plan.credentials)
+                            : ""}
+                          {(target.preview.database ?? []).map((d) => backupText.databaseTables(d.kind, d.tables, d.rows)).join("")}
+                        </p>
+                      )}
+                      {(target.preview.relogin_required ?? []).length > 0 && (
+                        <p className="m5-text">{backupText.reloginRequired([...new Set((target.preview.relogin_required ?? []).map((r) => r.harness_id))].join(commonText.listSep))}</p>
+                      )}
+                      {(target.preview.redacted_secrets ?? []).length > 0 && (
+                        <p className="m5-text">{backupText.redactedSecrets((target.preview.redacted_secrets ?? []).length, (target.preview.redacted_secrets ?? []).slice(0, 5).map((r) => backupText.redactedWhere(r.path, r.locator)).join(commonText.semi))}</p>
+                      )}
+                      {(target.preview.restore_plan?.files_skipped ?? []).length > 0 && (
+                        <div>
+                          <span className="m5-field-label">{backupText.skippedItems}</span>
+                          <ul className="m5-bullet-list">
+                            {(target.preview.restore_plan?.files_skipped ?? []).slice(0, 10).map((item) => (
+                              <li key={item.path}><span className="m5-mono">{item.path}</span>{commonText.colon}{item.reason}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {target.preview.migration_note !== undefined && <p className="m5-muted">{target.preview.migration_note}</p>}
                       {target.preview.warnings.length > 0 && (
                         <div>
                           <span className="m5-field-label">{backupText.warnings}</span>

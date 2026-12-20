@@ -10,6 +10,7 @@ import {
 } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { localized } from "../locale.js";
 import { ensureProviderSchema } from "../providers/schema.js";
 import type { SecretBackend } from "./backend.js";
 import { PassphraseVault } from "./passphrase-vault.js";
@@ -181,6 +182,32 @@ export class CredentialService {
       // 清理孤儿密文的维护动作还没做，不假装它存在。
     }
     this.store.db.prepare("DELETE FROM credential_refs WHERE ref = ?").run(ref);
+  }
+
+  /**
+   * C19 恢复：把备份里的钥匙按原引用写回本机凭据库。
+   * 引用必须原样保留（供应商/实例行里指的就是它），后端用本机当前后端——
+   * 源机器是 DPAPI、新机器是口令库时，引用行里的后端名不能跟着包走。
+   */
+  restore(ref: string, secret: string): CredentialStatus {
+    if (!/^cred_[A-Za-z0-9-]{8,80}$/.test(ref)) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, localized(loc("备份里的凭据引用形状不对", "A credential reference in the backup has the wrong shape")), null);
+    }
+    this.active.set(ref, secret);
+    const now = this.now();
+    this.store.db.prepare(
+      `INSERT INTO credential_refs (ref, backend, last4, version, created_at, updated_at)
+       VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT(ref) DO UPDATE SET backend = excluded.backend, last4 = excluded.last4,
+         version = credential_refs.version + 1, updated_at = excluded.updated_at`,
+    ).run(ref, this.active.id, last4Of(secret), now, now);
+    return this.status(ref)!;
+  }
+
+  /** 备份采集用：全部引用（只有引用名，明文还是走 resolve）。 */
+  listRefs(): string[] {
+    return (this.store.db.prepare("SELECT ref FROM credential_refs WHERE last4 IS NOT NULL ORDER BY ref").all() as unknown as { ref: string }[])
+      .map((row) => row.ref);
   }
 
   status(ref: string | null): CredentialStatus | null {

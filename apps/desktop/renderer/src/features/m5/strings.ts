@@ -239,6 +239,7 @@ export const BACKUP_CATEGORY_LABELS: Record<BackupCategory, string> = localized(
   secrets: "密钥/凭据",
   app_settings: "应用设置",
   sessions: "会话",
+  database: "整库（团队使命记忆账本）",
 }, m5En.BACKUP_CATEGORY_LABELS);
 
 export function backupCategoryLabel(category: string): string {
@@ -248,7 +249,7 @@ export function backupCategoryLabel(category: string): string {
 export const BACKUP_PRESET_LABELS: Record<BackupPresetId, string> = localized("m5.BACKUP_PRESET_LABELS", {
   settings: "轻量备份（仅设置）",
   standard: "标准备份（设置 + 技能 + 记忆）",
-  full: "完整备份（含密钥）",
+  full: "无损换机迁移（整库 + 各家设置 + 密钥）",
   custom: "自定义备份",
 }, m5En.BACKUP_PRESET_LABELS);
 
@@ -309,15 +310,15 @@ export const m5Notes = localized(
     budgetNotice: "额度来自本地台账与手填配置 + 本机只读探测；不访问供应商额度接口，不读取任何凭据。来源标签按台账拆分如实标注官方用量、本地估算、模拟数字、未知、手填预算与批准增额；没拆分就说未拆分，不默认挂官方。",
     backupPasswordWarning: "忘记密码将永久无法恢复：NexusCore 不保存口令，也不提供找回或后门密钥。",
     backupSessions: "包含会话记录会增大归档体积。私有会话和关了记忆的会话默认不进备份，除非你在下面显式勾选。",
-    backupSecrets: "所选类别包含密钥/凭据：必须设置密码并对整包加密。",
-    backupRestoreConfirm: "确认恢复该备份？将覆盖 NexusCore 受管目录中的对应项",
+    backupSecrets: "带 API Key 必须设密码，整包加密。OAuth 登录态永远不进包，恢复后走官方登录。无损换机迁移是当前按推荐默认推进的覆盖面，还待青柠最终点头。",
+    backupRestoreConfirm: "确认恢复该备份？恢复前会自动快照，失败整体回滚；使命和唤醒恢复后一律暂停",
     aboutTheme: "主题模式可在设置的界面与 UI 包页切换；强调色、舒适/紧凑密度与减少动效会即时应用并独立保存在本机。",
     aboutDataDir: "数据目录默认是 ~/.nexuscore（可通过环境变量 NEXUSCORE_DATA_DIR 覆盖）；会话、使命、团队、记忆、备份与运行期文件都保存在该目录内。",
     knownLimits: [
       "真实 npm 联网安装与真实 registry 拉取、真实 harness 槽位启动仍待联网与授权验证（见 docs/VERIFICATION_M2.5.md）。",
       "统一记忆接管仅 cc-haha / codex 做过隔离 canary 实测；claude-code、mcode、dsh、hermes 仅接入隔离代码未真测，antigravity 待定；MCP/CLI 记忆工具桥尚未接入（见 docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md）。",
       "额度面板只读展示本机探测结果 + 本地台账/手填预算，不访问任何供应商额度接口，也不读取凭据。",
-      "备份恢复只写回 NexusCore 受管数据目录，不自动写回外部真实配置；dsh 插件只给出重装清单，不自动联网安装。",
+      "备份是带 Ed25519 签名的 ZIP；dsh 插件只给出重装清单，不自动联网安装。OAuth 登录态不进包，恢复后要重新登录。",
       "首次向导仅在你点击并确认后创建安装任务，不静默安装任何东西。",
     ],
   },
@@ -338,15 +339,15 @@ export const m5Notes = localized(
     budgetNotice: "Quota figures come from the local ledger, what you enter by hand, and read-only local probes. NexusCore doesn't call provider quota APIs and doesn't read credentials. Source labels follow the ledger breakdown exactly — provider-reported, local estimate, simulated, unknown, manual budget, approved increases — and when there's no breakdown, it says so instead of claiming provider numbers.",
     backupPasswordWarning: "Forget the password and the backup is gone for good. NexusCore doesn't store it, and there's no recovery or backdoor key.",
     backupSessions: "Including sessions makes the archive bigger. Private sessions and sessions with memory off stay out by default, unless you tick them in below.",
-    backupSecrets: "The categories you picked include keys and credentials, so a password is required and the whole archive gets encrypted.",
-    backupRestoreConfirm: "Restore this backup? It overwrites the matching items in NexusCore's managed directory",
+    backupSecrets: "Anything carrying API keys needs a password, and the whole archive gets encrypted. OAuth sign-ins never go into the package — after a restore you sign in again through the official flow. Lossless machine-to-machine migration is the recommended scope we built to; it still awaits Qingning's final sign-off.",
+    backupRestoreConfirm: "Restore this backup? NexusCore snapshots the current state first and rolls everything back if the restore fails; missions and wake-ups always come back paused",
     aboutTheme: "Switch the theme under Settings → Interface & UI packs. Accent color, comfortable/compact density, and reduced motion apply immediately and stay saved on this machine.",
     aboutDataDir: "The data directory defaults to ~/.nexuscore (override it with NEXUSCORE_DATA_DIR). Sessions, missions, teams, memory, backups, and runtime files all live there.",
     knownLimits: [
       "Real npm installs over the network, real registry fetches, and launching real executor slots still need networked, authorized verification (see docs/VERIFICATION_M2.5.md).",
       "Memory takeover has isolation canaries only for cc-haha and codex. claude-code, mcode, dsh, and hermes have isolation code that hasn't been run for real, antigravity is still pending, and the MCP/CLI memory tool bridge isn't wired up yet (see docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md).",
       "The quota panel only shows local probes plus the local ledger and budgets you enter. It doesn't call any provider quota API and doesn't read credentials.",
-      "Restores write back only into NexusCore's managed data directory, never into your real external configuration. dsh plugins come back as a reinstall list, not an automatic network install.",
+      "Backups are ZIP archives with an Ed25519 signature. dsh plugins come back as a reinstall list, not an automatic network install, and OAuth sign-ins aren't in the package, so you sign in again after a restore.",
       "The setup wizard creates install jobs only after you click and confirm. It never installs anything silently.",
     ],
   },

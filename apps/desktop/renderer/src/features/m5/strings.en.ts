@@ -105,11 +105,12 @@ export const m5En = {
     secrets: "Keys / credentials",
     app_settings: "App settings",
     sessions: "Sessions",
+    database: "Whole database (teams, missions, memory, ledger)",
   },
   BACKUP_PRESET_LABELS: {
     settings: "Light backup (settings only)",
     standard: "Standard backup (settings + skills + memory)",
-    full: "Full backup (includes keys)",
+    full: "Lossless machine migration (whole database + every harness's settings + keys)",
     custom: "Custom backup",
   },
   BACKUP_JOB_KIND_LABELS: {
