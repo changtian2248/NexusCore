@@ -29,6 +29,30 @@ pnpm dev          # 启动服务端
 
 只动服务端：`pnpm --filter @nexuscore/server <脚本>`。
 
+## 命令行 / CLI
+
+桌面 UI 只是壳，实际操作都有对应的 `nexuscore` 命令：两边调同一个服务端、
+同一份数据，预算闸、审批和记忆强制只有一份实现。装完桌面，终端里直接就能用
+（Linux 是 `/usr/bin/nexuscore`，Windows 安装器把 `bin\` 写进用户 PATH），
+服务端没起时 CLI 会自己拉起一个。帮助和报错跟随系统语言。
+
+```sh
+nexuscore session create --harness mock --title "第一条"
+nexuscore session send <会话 id> --wait 你好
+nexuscore approval list
+nexuscore doctor
+```
+
+命令手册只写在测试里真跑通过的命令，没真测的在覆盖表里标了等级和卡点：
+[中文命令手册](docs/CLI_命令手册_zh-CN.md) · [English CLI manual](docs/CLI_MANUAL_en.md) ·
+[覆盖盘点](docs/CLI_COVERAGE.md)
+
+The desktop UI is only a shell. Every real operation has a `nexuscore` command,
+and both surfaces talk to the same server and the same data, so the budget
+gate, approvals and memory enforcement exist exactly once. Installing the
+desktop puts the CLI on your PATH, the CLI starts a server when none is
+running, and its help follows your system language.
+
 ## 启动
 
 ```bash

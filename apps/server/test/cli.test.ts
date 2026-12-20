@@ -1,0 +1,572 @@
+/**
+ * CLI 产品面：真子进程、真服务端、临时数据目录。
+ *
+ * 这条测试就是命令手册的证据。手册里写的每条命令都在这里真跑过，
+ * 没跑通的（要真实账号、要联网装包、要已完成的梦才能回滚之类）
+ * 在 docs/CLI_COVERAGE.md 里标了等级，手册不写。
+ *
+ * 证据口径说清：执行器用的是 mock（离线模拟，账本里单独算 simulated），
+ * 供应商上游是本机起的一个小 HTTP 服务，审批那条用的是脚本化适配器。
+ * 它验的是 CLI 到服务端的完整接线、退出码、双语帮助和自拉起，
+ * 不冒充任何一家真实执行器的端到端。
+ *
+ * 顺序有依赖（先建供应商才有实例，先建团队才有任务），所以主线是一条
+ * 长剧本而不是一堆互不相干的小用例。每一步都断言退出码，红在哪一步
+ * 报错里写着命令名。
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ADAPTER_PROTOCOL_VERSION, type AdapterEvent, type HarnessAdapter } from "@nexuscore/contracts";
+import { COMMANDS } from "../src/cli/main.js";
+import { exitCodeForStatus, EXIT } from "../src/cli/client.js";
+import { resolveLocale } from "../src/cli/i18n.js";
+import { api, boot, sessionOf, type TestApp } from "./support.js";
+
+// dist-test/test/cli.test.js → dist-test/src/cli/main.js。构建产物里同样是
+// 这个相对关系（dist/cli/main.js 旁边就是 dist/main.js），CLI 靠它找服务端。
+const CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "src", "cli", "main.js");
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- CLI 的 JSON 是服务端契约，这里只取几个字段 */
+type Json = any;
+
+interface CliResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  json: Json;
+}
+
+function makeRunner(dir: string, extraEnv: Record<string, string> = {}) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NEXUSCORE_DATA_DIR: dir,
+    NEXUSCORE_CREDENTIAL_BACKEND: "passphrase_vault",
+    LANG: "zh_CN.UTF-8",
+    RELAY_KEY: "sk-test-relay-1234",
+    VAULT_PW: "correct horse battery",
+    ...extraEnv,
+  };
+  delete env["NEXUSCORE_PORT"];
+  delete env["NEXUSCORE_AUTH_TOKEN"];
+  delete env["NEXUSCORE_LANG"];
+  const run = async (
+    label: string,
+    args: string[],
+    opts: { expect?: number; input?: string; env?: Record<string, string> } = {},
+  ): Promise<CliResult> => {
+    const result = await new Promise<{ status: number | null; stdout: string; stderr: string }>((done) => {
+      const child = spawn(process.execPath, [CLI, ...args], { env: { ...env, ...(opts.env ?? {}) }, cwd: dir });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d: Buffer) => { stdout += d.toString(); });
+      child.stderr.on("data", (d: Buffer) => { stderr += d.toString(); });
+      child.stdin.end(opts.input);
+      const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
+      child.on("close", (status) => { clearTimeout(timer); done({ status, stdout, stderr }); });
+    });
+    assert.equal(
+      result.status,
+      opts.expect ?? 0,
+      `${label}: nexuscore ${args.join(" ")}\nstdout: ${result.stdout.slice(0, 800)}\nstderr: ${result.stderr.slice(0, 800)}`,
+    );
+    let json: Json = null;
+    try { json = JSON.parse(result.stdout); } catch { /* 人看的输出 */ }
+    return { ...result, json };
+  };
+  const J = (label: string, args: string[], opts?: { expect?: number; input?: string }) =>
+    run(label, [...args, "--json"], opts);
+  return { run, J };
+}
+
+describe("CLI 命令表本身", () => {
+  it("命令不重名，每条都有中英摘要和例子", () => {
+    const names = COMMANDS.map((c) => c.path.join(" "));
+    assert.equal(new Set(names).size, names.length, "有重名命令");
+    assert.ok(COMMANDS.length >= 170, `命令只有 ${COMMANDS.length} 条`);
+    for (const command of COMMANDS) {
+      const name = command.path.join(" ");
+      assert.ok(command.summary.zh.length >= 2 && command.summary.en.length > 2, `${name} 缺双语摘要`);
+      assert.notEqual(command.summary.zh, command.summary.en, `${name} 的英文是抄中文的`);
+      assert.ok(command.example?.startsWith("nexuscore "), `${name} 缺例子`);
+      assert.ok(command.route || command.handler, `${name} 既没路由也没处理函数`);
+      for (const option of command.options ?? []) {
+        assert.ok(option.help.zh && option.help.en, `${name} --${option.name} 缺双语说明`);
+      }
+    }
+  });
+
+  it("退出码分语义，语言跟随系统", () => {
+    assert.equal(exitCodeForStatus(401), EXIT.auth);
+    assert.equal(exitCodeForStatus(403), EXIT.auth);
+    assert.equal(exitCodeForStatus(404), EXIT.notFound);
+    assert.equal(exitCodeForStatus(409), EXIT.conflict);
+    assert.equal(exitCodeForStatus(400), EXIT.validation);
+    assert.equal(exitCodeForStatus(500), EXIT.failure);
+    assert.equal(resolveLocale(undefined, { LANG: "zh_CN.UTF-8" }), "zh-CN");
+    assert.equal(resolveLocale(undefined, { LANG: "en_US.UTF-8" }), "en");
+    assert.equal(resolveLocale(undefined, { LANG: "ja_JP.UTF-8" }), "en", "第三种语言不猜，回英文");
+    assert.equal(resolveLocale("en", { LANG: "zh_CN.UTF-8" }), "en", "--lang 盖过系统");
+    assert.equal(resolveLocale(undefined, { NEXUSCORE_LANG: "zh", LANG: "en_US" }), "zh-CN");
+  });
+});
+
+describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）", () => {
+  let upstream: Server;
+  after(() => upstream?.close());
+
+  it("从没有服务端跑到停服务端，核心命令全过", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nxc-cli-test-"));
+    const { run, J } = makeRunner(dir);
+    // 本机上游：拉模型目录是真 HTTP 请求，只是上游不是真供应商。
+    upstream = createServer((req, res) => {
+      if ((req.url ?? "").endsWith("/models")) {
+        res.setHeader("content-type", "application/json");
+        res.end(JSON.stringify({ data: [{ id: "model-a", display_name: "Model A" }, { id: "model-b" }] }));
+      } else {
+        res.statusCode = 404;
+        res.end("{}");
+      }
+    });
+    await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
+    const address = upstream.address();
+    assert.ok(address !== null && typeof address === "object");
+    const base = `http://127.0.0.1:${address.port}/v1`;
+
+    await J("version", ["version"]);
+    assert.match((await run("help-zh", ["--help"])).stdout, /桌面 UI 只是壳/);
+    assert.match((await run("help-en", ["--lang", "en", "session", "send", "--help"])).stdout, /Wait for the turn/);
+    await run("help-group", ["team", "--help"]);
+    await J("commands", ["commands"]);
+    await run("unknown", ["sesion", "list"], { expect: 2 });
+    await run("server status down", ["server", "status"], { expect: 5 });
+    await run("no-start", ["health", "--no-start"], { expect: 5 });
+    assert.equal((await J("health (autostart)", ["health"])).json.status, "ok");
+    assert.ok(existsSync(join(dir, "runtime", "server.json")), "自拉起的服务端该写 runtime/server.json");
+    await J("runtime", ["runtime"]);
+    await J("doctor", ["doctor"]);
+    await J("server status", ["server", "status"]);
+    await J("harness list", ["harness", "list"]);
+    await J("harness models", ["harness", "models", "mock"]);
+    await J("harness model-catalog", ["harness", "model-catalog", "claude-code"]);
+    await J("harness capabilities", ["harness", "capabilities", "claude-code"]);
+    await J("harness permission-presets", ["harness", "permission-presets", "codex"]);
+    await J("harness auth-methods", ["harness", "auth-methods", "claude-code"]);
+    await J("harness model-support", ["harness", "model-support"]);
+    await J("breaker list", ["breaker", "list"]);
+    await J("breaker reset", ["breaker", "reset", "nothing-here"]);
+    await J("vault status", ["vault", "status"]);
+    await J("vault init", ["vault", "init", "--secret-env", "VAULT_PW"]);
+    await J("vault lock", ["vault", "lock"]);
+    await J("vault unlock", ["vault", "unlock", "--secret-env", "VAULT_PW"]);
+    await J("provider support", ["provider", "support"]);
+    const provider = (await J("provider create", ["provider", "create", "--name", "relay", "--protocol", "anthropic_compat", "--base-url", base, "--secret-env", "RELAY_KEY"])).json?.provider;
+    await J("provider list", ["provider", "list"]);
+    await J("provider show", ["provider", "show", provider.id]);
+    await J("provider impact", ["provider", "impact", provider.id]);
+    assert.equal((await J("provider models fetch", ["provider", "models", "fetch", provider.id])).json.fetched, 2);
+    assert.equal(provider.credential.last4, "1234");
+    assert.ok(!JSON.stringify(provider).includes("sk-test-relay"), "响应里不许有密钥明文");
+    await J("provider update", ["provider", "update", provider.id, "--default-model", "model-a"]);
+    const pool = (await J("quota-pool create", ["quota-pool", "create", "--name", "main"])).json?.pool;
+    await J("quota-pool list", ["quota-pool", "list"]);
+    await J("quota-pool show", ["quota-pool", "show", pool.id]);
+    await J("quota-pool supply", ["quota-pool", "supply", pool.id]);
+    const account = (await J("account create", ["account", "create", "--name", "cc", "--harness", "claude-code", "--plan", "max", "--quota-pool", pool.id])).json?.account;
+    await J("account list", ["account", "list"]);
+    await J("account update", ["account", "update", account.id, "--plan", "pro"]);
+    const inst = (await J("instance create", ["instance", "create", "--name", "cc-relay", "--harness", "claude-code", "--provider", provider.id, "--model", "model-a", "--quota-pool", pool.id])).json?.instance;
+    await J("instance list", ["instance", "list"]);
+    await J("instance show", ["instance", "show", inst.id]);
+    await J("instance impact", ["instance", "impact", inst.id]);
+    await J("instance quota-pool", ["instance", "quota-pool", inst.id]);
+    await J("instance capabilities", ["instance", "capabilities", inst.id]);
+    await J("instance model-catalog", ["instance", "model-catalog", inst.id]);
+    await J("instance effective-config", ["instance", "effective-config", inst.id]);
+    await J("instance connection-test local", ["instance", "connection-test", inst.id, "--tier", "local"]);
+    await J("instance connection-test auth", ["instance", "connection-test", inst.id, "--tier", "auth"]);
+    await J("instance connection-test real unconfirmed", ["instance", "connection-test", inst.id, "--tier", "real_call"]);
+    await J("instance native-assets", ["instance", "native-assets", inst.id]);
+    await J("instance terminal-command", ["instance", "terminal-command", inst.id]);
+    await J("instance auth-probe", ["instance", "auth-probe", inst.id]);
+    await J("instance login-attempts", ["instance", "login-attempts", inst.id]);
+    await J("instance managed-config", ["instance", "managed-config", inst.id]);
+    await J("instance managed-config apply", ["instance", "managed-config", "apply", inst.id]);
+    await J("instance managed-config history", ["instance", "managed-config", "history", inst.id]);
+    await J("instance update", ["instance", "update", inst.id, "--model", "model-b"]);
+    await J("instance managed-config rollback", ["instance", "managed-config", "rollback", inst.id, "--yes"]);
+    await J("instance credential set", ["instance", "credential", "set", inst.id, "--secret-env", "RELAY_KEY"]);
+    await J("instance credential clear", ["instance", "credential", "clear", inst.id, "--yes"]);
+    writeFileSync(join(dir, "key.txt"), "sk-imported-9876");
+    await J("instance credential import", ["instance", "credential", "import", inst.id, "--raw-file", join(dir, "key.txt")]);
+    const clone = (await J("instance clone", ["instance", "clone", inst.id, "--name", "cc-2"])).json?.instance;
+    await J("breaker failover-chain", ["breaker", "failover-chain", inst.id, "--approved", clone.id]);
+    await J("settings defaults", ["settings", "defaults"]);
+    await J("settings defaults-set", ["settings", "defaults-set", "--config-history-keep", "30", "--default-instance", inst.id]);
+    await run("instance session 未安装明确拒绝", ["instance", "session", inst.id, "--title", "via instance", "--json"], { expect: 6 });
+
+
+    // sessions
+    const s = (await J("session create", ["session", "create", "--harness", "mock", "--title", "hello"])).json.session;
+    await J("session list", ["session", "list"]);
+    await J("session show", ["session", "show", s.id]);
+    await J("session update", ["session", "update", s.id, "--title", "renamed"]);
+    const sent = await J("session send --wait", ["session", "send", s.id, "--wait", "你好", "世界"]);
+    assert.equal(sent.json.status, "succeeded");
+    assert.match(sent.json.reply, /你好 世界/);
+    assert.equal(sent.json.usage.source, "simulated", "mock 的用量不许挂官方");
+    await J("session send no wait", ["session", "send", s.id, "again"]);
+    await new Promise(r => setTimeout(r, 1200));
+    await J("session events", ["session", "events", s.id, "--limit", "50"]);
+    await J("events", ["events", "--limit", "10"]);
+    await J("session tool-audit", ["session", "tool-audit", s.id]);
+    await J("session instance", ["session", "instance", s.id]);
+    await J("session memory settings", ["session", "memory", "settings", s.id]);
+    await J("session memory binding", ["session", "memory", "binding", s.id]);
+    await J("session memory injection", ["session", "memory", "injection", s.id]);
+    const remembered = await J("session memory remember", ["session", "memory", "remember", s.id, "--title", "build cmd", "--content", "pnpm check"]);
+    await J("session memory settings-set", ["session", "memory", "settings-set", s.id, "--mode", "read_only"]);
+    await J("session memory settings-set back", ["session", "memory", "settings-set", s.id, "--mode", "default"]);
+    await J("session credential-revoke", ["session", "credential-revoke", s.id]);
+    await J("session deletion-preview", ["session", "deletion-preview", s.id]);
+    await run("session show ghost", ["session", "show", "ghost"], { expect: 4 });
+    await run("validation", ["session", "create", "--body", '{"harness":1}'], { expect: 7 });
+    await run("usage missing", ["session", "create"], { expect: 2 });
+    await run("secret in argv refused-ish", ["provider", "credential", "set", provider.id], { expect: 2 });
+
+    // memory
+    const scope = (await J("memory scope create", ["memory", "scope", "create", "--kind", "project", "--owner", "repo-x", "--name", "repo x"])).json?.scope;
+    await J("memory scope list", ["memory", "scope", "list"]);
+    const entry = (await J("memory entry add", ["memory", "entry", "add", scope.id, "--type", "project", "--title", "build", "--summary", "pnpm check", "--body-md", "pnpm check runs everything", "--tags", "build,ci"])).json;
+    const eid = entry.entry?.id ?? entry.id; const rev = entry.entry?.revision ?? entry.revision ?? 1;
+    await J("memory scope index", ["memory", "scope", "index", scope.id]);
+    await J("memory entry show", ["memory", "entry", "show", scope.id, eid]);
+    await J("memory search", ["memory", "search", "--scope", scope.id, "--query", "pnpm"]);
+    await J("memory entry update", ["memory", "entry", "update", scope.id, eid, "--expected-revision", String(rev), "--summary", "pnpm check, all gates"]);
+    await J("memory scope grant", ["memory", "scope", "grant", scope.id, "--principal-kind", "session", "--principal", s.id, "--can-read", "true"]);
+    await J("memory scope grants", ["memory", "scope", "grants", scope.id]);
+    await J("memory scope revoke", ["memory", "scope", "revoke", scope.id, "session", s.id]);
+    const exported = await J("memory scope export", ["memory", "scope", "export", scope.id]);
+    await J("memory rule-proposals", ["memory", "rule-proposals", scope.id]);
+    await J("memory automation settings", ["memory", "automation", "settings"]);
+    await J("memory automation settings-set", ["memory", "automation", "settings-set", "--dream-enabled", "false"]);
+    await J("memory automation jobs", ["memory", "automation", "jobs"]);
+    await J("memory dream list", ["memory", "dream", "list", scope.id]);
+    await J("memory takeover", ["memory", "takeover"]);
+    await J("memory takeover-set", ["memory", "takeover-set", "--default-mode", "compat"]);
+    await J("memory takeover-rules", ["memory", "takeover-rules", "claude-code"]);
+    await J("memory injection-manifest", ["memory", "injection-manifest"]);
+    mkdirSync(join(dir, "legacy"), { recursive: true });
+    writeFileSync(join(dir, "legacy", "MEMORY.md"), "# old\n- remember this\n");
+    await J("memory legacy-scan", ["memory", "legacy-scan", "--paths", join(dir, "legacy")]);
+    const scope2 = (await J("memory scope create 2", ["memory", "scope", "create", "--kind", "project", "--owner", "repo-y", "--name", "repo y"])).json?.scope;
+    writeFileSync(join(dir, "import.json"), JSON.stringify({ target_scope_id: scope2.id, entries: [{ scope_id: scope2.id, type: "project", title: "imported", body_md: "from file" }] }));
+    await J("memory import", ["memory", "import", "--body-file", join(dir, "import.json")]);
+    await J("memory entry forget", ["memory", "entry", "forget", scope.id, eid, "--reason", "stale"]);
+
+    // budget / approvals
+    const ledger = (await J("budget ledger", ["budget", "ledger"])).json;
+    assert.ok(ledger.total.simulated_tokens > 0);
+    assert.equal(ledger.total.provider_tokens, 0);
+    await J("budget receipts", ["budget", "receipts", "--limit", "10"]);
+    await J("budget global-pool-set", ["budget", "global-pool-set", "--hard-limit-tokens", "5000000", "--period", "monthly", "--interactive-reserve-tokens", "100000"]);
+    await J("approval list", ["approval", "list", "--status", "pending"]);
+
+    // team
+    const team = (await J("team create", ["team", "create", "--name", "squad", "--parent-session", s.id, "--lead-name", "lead", "--lead-harness", "mock", "--member", JSON.stringify({ name: "scout", harness_id: "mock" })])).json;
+    const tid = team.team?.id ?? team.id;
+    const detail = (await J("team show", ["team", "show", tid])).json;
+    const lead = detail.members.find((m: Json) => m.role === "lead"); const scout = detail.members.find((m: Json) => m.name === "scout");
+    await J("team list", ["team", "list"]);
+    await J("team policy", ["team", "policy", tid]);
+    await J("team policy-set", ["team", "policy-set", tid, "--strategy", "quality"]);
+    await J("team budget", ["team", "budget", tid]);
+    await J("team budget-set", ["team", "budget-set", tid, "--hard-cap-tokens", "1000000"]);
+    await J("team reservations", ["team", "reservations", tid]);
+    await J("team approvals", ["team", "approvals", tid]);
+    await J("team update", ["team", "update", tid, "--max-messages", "500"]);
+    const task = (await J("team task create", ["team", "task", "create", tid, "--title", "fix parser", "--description", "make it parse", "--auto-dispatch", "false", "--assignee", scout.id])).json?.task;
+    await J("team task list", ["team", "task", "list", tid]);
+    await J("team task update", ["team", "task", "update", tid, task.id, "--priority", "10"]);
+    await J("team task attempts", ["team", "task", "attempts", tid, task.id]);
+    await J("team task isolations", ["team", "task", "isolations", tid, task.id]);
+    await J("dispatch recommend", ["dispatch", "recommend", "--team", tid, "--task", task.id]);
+    await J("team task reassign", ["team", "task", "reassign", tid, task.id, "--member", scout.id]);
+    const extra = (await J("team member add", ["team", "member", "add", tid, "--name", "extra", "--harness", "mock"])).json?.member;
+    await J("team member update", ["team", "member", "update", tid, extra.id, "--model", "mock-think"]);
+    await J("team member inbox", ["team", "member", "inbox", tid, scout.id]);
+    await J("team member inbox-repair", ["team", "member", "inbox-repair", tid, scout.id]);
+    await J("team member instance", ["team", "member", "instance", extra.id]);
+    await J("team resume", ["team", "resume", tid]);
+    await J("team message", ["team", "message", tid, "--from", lead.id, "--kind", "dm", "--to", scout.id, "--body-text", "ping"]);
+    await new Promise(r => setTimeout(r, 2500));
+    await J("team events", ["team", "events", tid, "--limit", "50"]);
+    await J("team task cancel", ["team", "task", "cancel", tid, task.id]);
+    await J("team member remove", ["team", "member", "remove", tid, extra.id, "--yes"]);
+    await J("team complete", ["team", "complete", tid, "--summary", "done here", "--force"]);
+
+    // mission
+    const mission = (await J("mission create", ["mission", "create", "--title", "keep CI green", "--purpose", "stop silent breakage", "--objective", "both gates green"])).json;
+    const mid = mission.mission?.id ?? mission.id;
+    await J("mission list", ["mission", "list"]);
+    const mdetail = (await J("mission show", ["mission", "show", mid])).json;
+    await J("mission budget", ["mission", "budget", mid]);
+    await J("mission budget-set", ["mission", "budget-set", mid, "--hard-limit-tokens", "2000000", "--period", "monthly"]);
+    const inc = (await J("mission budget-increase", ["mission", "budget-increase", mid, "--amount-tokens", "500000", "--reason", "release week"])).json;
+    await J("mission decisions", ["mission", "decisions", mid]);
+    assert.ok(inc?.decision, "预算增额该产生待决决策"); await J("mission decision-respond", ["mission", "decision-respond", mid, inc.decision.id, "--response", "approve", "--approved-amount-tokens", "200000"]);
+    await J("mission decision-create", ["mission", "decision-create", mid, "--kind", "other", "--title", "pick a name"]);
+    await J("mission events", ["mission", "events", mid, "--limit", "50"]);
+    await J("mission insights", ["mission", "insights", mid]);
+    await J("mission fresh-eyes", ["mission", "fresh-eyes", mid]);
+    const fe = await J("mission fresh-eyes-run", ["mission", "fresh-eyes-run", mid, "--harness", "mock"]);
+    await J("mission start", ["mission", "start", mid]);
+    await new Promise(r => setTimeout(r, 1500));
+    await J("mission show started", ["mission", "show", mid]);
+    await J("mission pause", ["mission", "pause", mid]);
+    await J("mission resume", ["mission", "resume", mid]);
+    await J("mission stop", ["mission", "stop", mid, "--yes", "--reason", "test done"]);
+
+    // backup
+    await J("backup presets", ["backup", "presets"]);
+    const preset = (await J("backup preset-save", ["backup", "preset-save", "--name", "light", "--categories", "settings,memory"])).json?.preset;
+    const bjob = await J("backup create --wait", ["backup", "create", "--preset", "standard", "--wait"]);
+    assert.equal(bjob.json.job.status, "succeeded");
+    const backups = (await J("backup list", ["backup", "list"])).json?.backups ?? [];
+    const bid = backups[0]?.id;
+    assert.ok(bid);
+    {
+      await J("backup show", ["backup", "show", bid]);
+      await J("backup export", ["backup", "export", bid, "--out", join(dir, "out.zip")]);
+      assert.ok(existsSync(join(dir, "out.zip")), "导出的备份文件该在");
+      await J("backup restore-preview", ["backup", "restore-preview", bid]);
+      await J("backup import", ["backup", "import", "--path", join(dir, "out.zip")]);
+    }
+    await J("backup jobs", ["backup", "jobs"]);
+    assert.ok(bjob.json?.job?.id); await J("backup job", ["backup", "job", bjob.json.job.id]);
+    assert.ok(preset?.id); await J("backup preset-delete", ["backup", "preset-delete", preset.id]);
+
+    // install / profile / notification / proposal / ui-pack
+    await J("install overview", ["install", "overview"]);
+    await J("install jobs", ["install", "jobs"]);
+    await J("install slots", ["install", "slots", "--harness", "claude-code"]);
+    await J("onboarding", ["onboarding"]);
+    await J("onboarding dismiss", ["onboarding", "dismiss"]);
+    const profile = (await J("profile create", ["profile", "create", "--harness", "mock", "--label", "mock profile", "--subjective", JSON.stringify({ ratings: { quality: 3, speed: 5, cost: 5 }, strengths: ["fast"], weaknesses: [], best_for: ["tests"], notes: "", flagship: false })])).json?.profile;
+    await J("profile list", ["profile", "list"]);
+    assert.ok(profile); { await J("profile update", ["profile", "update", profile.id, "--notes", "quick"]); await J("profile reset", ["profile", "reset", profile.id, "--yes"]); }
+    await J("notification list", ["notification", "list"]);
+    await J("notification read-all", ["notification", "read-all"]);
+    const prop = (await J("proposal create", ["proposal", "create", "--layer", "workflow", "--title", "t", "--rationale", "r", "--proposal", '{"a":1}'])).json?.proposal;
+    await J("proposal list", ["proposal", "list"]);
+    assert.ok(prop); await J("proposal respond", ["proposal", "respond", prop.id, "--decision", "reject"]);
+    const packDir = join(dir, "pack"); mkdirSync(packDir, { recursive: true });
+    writeFileSync(join(packDir, "nexus-ui-pack.json"), JSON.stringify({ schema_version: 1, id: "com.example.cli", name: "CLI Pack", version: "1.0.0", entry: "index.html", ui_protocol: 1 }));
+    writeFileSync(join(packDir, "index.html"), "<!doctype html><title>x</title>");
+    await J("ui-pack list", ["ui-pack", "list"]);
+    await J("ui-pack import dir", ["ui-pack", "import", "--directory", packDir]);
+    await J("ui-pack activate", ["ui-pack", "activate", "com.example.cli"]);
+    await J("ui-pack active", ["ui-pack", "active"]);
+    await J("ui-pack reload", ["ui-pack", "reload", "com.example.cli"]);
+    await J("ui-pack delete", ["ui-pack", "delete", "com.example.cli", "--yes"]);
+
+    // ── second pass ──
+    await J("session send slow", ["session", "send", s.id, "[slow] take your time"]);
+    await J("session cancel running", ["session", "cancel", s.id]);
+    await new Promise(r => setTimeout(r, 800));
+    const ws1 = join(dir, "ws1"); const ws2 = join(dir, "ws2"); mkdirSync(ws1); mkdirSync(ws2);
+    const wsSession = (await J("session create ws", ["session", "create", "--harness", "mock", "--workspace", ws1])).json.session;
+    const binding = (await J("session memory binding ws", ["session", "memory", "binding", wsSession.id])).json.binding;
+    const projScope = binding.scopes?.find((x: Json) => x.kind === "project")?.scope_id;
+    assert.ok(projScope); await J("memory project-link ok", ["memory", "project-link", "--workspace", ws2, "--scope", projScope]);
+    await J("session memory forget", ["session", "memory", "forget", s.id, "--scope", remembered.json.entry.scope_id, "--entry", remembered.json.entry.id, "--reason", "test"]);
+    await J("memory takeover-verify zero", ["memory", "takeover-verify", "claude-code", "--kind", "zero_cost"]);
+    const dream = await J("memory dream request", ["memory", "dream", "request", scope2.id, "--reason", "cli test"]);
+    const dreamId = dream.json?.dream_run?.id;
+    assert.ok(dreamId); { await J("memory dream show", ["memory", "dream", "show", dreamId]); await J("memory dream cancel", ["memory", "dream", "cancel", dreamId]); await J("memory dream rollback", ["memory", "dream", "rollback", dreamId, "--yes"], { expect: 6 }); }
+    const prov2 = (await J("provider create 2", ["provider", "create", "--name", "tmp", "--protocol", "local", "--auth-type", "none", "--base-url", base])).json?.provider;
+    await J("provider credential set", ["provider", "credential", "set", prov2.id, "--secret-env", "RELAY_KEY"]);
+    await J("provider credential clear", ["provider", "credential", "clear", prov2.id, "--yes"]);
+    await J("provider credential import", ["provider", "credential", "import", prov2.id, "--raw-file", join(dir, "key.txt")]);
+    await J("provider delete", ["provider", "delete", prov2.id, "--yes"]);
+    const pool2 = (await J("quota-pool create 2", ["quota-pool", "create", "--name", "tmp"])).json?.pool;
+    await J("quota-pool delete", ["quota-pool", "delete", pool2.id, "--yes"]);
+    // team 2: lifecycle in safe order
+    const t2 = (await J("team create 2", ["team", "create", "--name", "second", "--parent-session", s.id, "--lead-name", "lead", "--lead-harness", "mock", "--member", JSON.stringify({ name: "a", harness_id: "mock" })])).json;
+    const tid2 = t2.team.id;
+    const d2 = (await J("team show 2", ["team", "show", tid2])).json;
+    const a = d2.members.find((m: Json) => m.name === "a");
+    await J("team member pause ok", ["team", "member", "pause", tid2, a.id]);
+    await J("team member resume ok", ["team", "member", "resume", tid2, a.id]);
+    await J("team pause ok", ["team", "pause", tid2]);
+    await J("team resume ok", ["team", "resume", tid2]);
+    await J("team member instance bind", ["team", "member", "instance", "bind", a.id, "--instance", inst.id], { expect: 7 });
+    await J("team member instance unbind", ["team", "member", "instance", "unbind", a.id]);
+    await J("team member reset", ["team", "member", "reset", tid2, a.id, "--yes"], { expect: 6 });
+    const replaced = await J("team member replace", ["team", "member", "replace", tid2, a.id, "--member-name", "b", "--member-harness", "mock"]);
+    await J("team archive", ["team", "archive", tid2, "--yes"]);
+    // mission extras
+    const m2 = (await J("mission create 2", ["mission", "create", "--title", "second mission", "--purpose", "p", "--objective", "o"])).json.mission;
+    const contract = { ...m2.contract, title: "second mission v2" };
+    writeFileSync(join(dir, "contract.json"), JSON.stringify({ base_version: 1, contract, change_summary: "rename" }));
+    await J("mission contract-set", ["mission", "contract-set", m2.id, "--body-file", join(dir, "contract.json")]);
+    await J("mission policy-evaluate", ["mission", "policy-evaluate", m2.id, "--request", JSON.stringify({ action: "read_only", summary: "look" })]);
+    const fe2 = (await J("mission fresh-eyes-run 2", ["mission", "fresh-eyes-run", m2.id, "--harness", "mock"])).json;
+    const runId = fe2.review_run.id;
+    await J("mission fresh-eyes-report", ["mission", "fresh-eyes-report", m2.id, runId, "--summary", "fine", "--findings", JSON.stringify([{ title: "f1", category: "quality", severity: "low", observation: "saw it" }])]);
+    const findings = (await J("mission fresh-eyes-findings", ["mission", "fresh-eyes-findings", m2.id, runId])).json;
+    const fid = findings.findings?.[0]?.id;
+    assert.ok(fid); await J("mission fresh-eyes-dispose", ["mission", "fresh-eyes-dispose", m2.id, runId, fid, "--disposition", "adopt"]);
+    const agentId = fe2.reviewer_agent_id;
+    await J("agent show", ["agent", "show", agentId]);
+    await J("agent binding-set", ["agent", "binding-set", agentId, "--harness", "mock", "--reason", "cli test"], { expect: 6 });
+    const derived = await J("agent derive", ["agent", "derive", agentId, "--mission", m2.id, "--name", "scout-agent"], { expect: 6 });
+    const derivedId = derived.json?.agent?.id ?? derived.json?.derived_agent?.id ?? derived.json?.id;
+    // agent activate 没测：派生被服务端拒了（审查员没可继承记忆），覆盖表里标 C。
+    await J("mission start 2", ["mission", "start", m2.id]);
+    await J("mission wake", ["mission", "wake", m2.id, "--reason", "cli test"]);
+    await new Promise(r => setTimeout(r, 1500));
+    await J("mission stop 2", ["mission", "stop", m2.id, "--yes"]);
+    // native / auth import plans
+    const nativeDir = join(dir, "native"); mkdirSync(join(nativeDir, "skills"), { recursive: true });
+    writeFileSync(join(nativeDir, "skills", "a.md"), "# skill\n");
+    writeFileSync(join(nativeDir, "settings.json"), "{}");
+    const nplan = await J("instance native-import-plan", ["instance", "native-import-plan", inst.id, "--source", nativeDir]);
+    await J("import-plan confirm-native", ["import-plan", "confirm-native", nplan.json.plan.id, "--paths", "skills/a.md"]);
+    const aplan = await J("instance auth-import-plan", ["instance", "auth-import-plan", inst.id, "--source", nativeDir]);
+    const notifs = (await J("notification list 2", ["notification", "list"])).json;
+    const nid = notifs.notifications?.[0]?.id;
+    assert.ok(nid, "审查完成该产生通知"); await J("notification read", ["notification", "read", nid]);
+    // error paths for the rest
+    await run("install versions ghost", ["install", "versions", "ghost"], { expect: 4 });
+    await run("login-attempt show ghost", ["login-attempt", "show", "ghost"], { expect: 4 });
+    await run("approval show ghost", ["approval", "show", "ghost"], { expect: 4 });
+    await run("team task merge none", ["team", "task", "merge", tid, task.id], { expect: 6 });
+    await run("session instance bind mismatch", ["session", "instance", "bind", s.id, "--instance", inst.id, "--json"], { expect: 7 });
+    await J("session instance after bind", ["session", "instance", s.id]);
+    await J("session instance unbind", ["session", "instance", "unbind", s.id]);
+    { await J("backup restore --wait", ["backup", "restore", bid, "--yes", "--wait"]); await J("backup delete", ["backup", "delete", bid, "--yes"]); }
+
+    // deletes + lifecycle
+    await J("instance delete clone", ["instance", "delete", clone.id, "--yes"]);
+    await J("account delete", ["account", "delete", account.id, "--yes"]);
+    const doomed = (await J("session create doomed", ["session", "create", "--harness", "mock"])).json.session;
+    await J("session delete", ["session", "delete", doomed.id, "--yes"]);
+    await run("confirm needs yes", ["session", "delete", s.id], { expect: 2 });
+    await J("server stop", ["server", "stop", "--yes"]);
+    await run("server status after stop", ["server", "status"], { expect: 5 });
+    await J("server start", ["server", "start"]);
+    await J("server start again", ["server", "start"]);
+    await J("server stop final", ["server", "stop", "--yes"]);  });
+});
+
+describe("CLI 审批与实例会话（脚本化适配器）", () => {
+  const apps: TestApp[] = [];
+  after(async () => { for (const app of apps) await app.close(); });
+
+  /** 想写文件、但必须先过审批的适配器。形状照 A7 的测试适配器。 */
+  function writingAdapter(): HarnessAdapter {
+    return {
+      id: "codex",
+      protocol_version: ADAPTER_PROTOCOL_VERSION,
+      async describe() {
+        return {
+          id: "codex", name: "脚本化 Codex（CLI 测试）", description: "测试用",
+          installed: true, version: "0.0.0", auth_state: "configured", kind: "real",
+          install_state: "configured", availability: "unverified", unavailable_reason: null,
+          capabilities: {
+            streaming: true, resume: true, cancel: true, models: false, slots: false,
+            profiles: false, permission_modes: ["read-only", "workspace-write", "danger-full-access"], efforts: [],
+          },
+          models: [],
+        } as never;
+      },
+      run(input) {
+        const events = (async function* (): AsyncGenerator<AdapterEvent> {
+          const target = input.text.trim();
+          if (!input.approval) {
+            yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: "没有审批通道" } };
+            return;
+          }
+          const outcome = await input.approval({
+            channel: "native_rpc",
+            action_kind: "file_write",
+            tool_name: "item/fileChange/requestApproval",
+            summary: `写文件：${target}`,
+            params: { file_path: target },
+            target,
+            supports_modify: false,
+          });
+          if (outcome.decision !== "deny") {
+            mkdirSync(join(target, ".."), { recursive: true });
+            writeFileSync(target, "written");
+          }
+          yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: outcome.decision === "deny" ? "被拒，没写" : "写了" } };
+        })();
+        return { events, cancel: async () => undefined };
+      },
+    };
+  }
+
+  it("CLI 接上已在跑的服务端，审批拒绝后文件真没写，重放是冲突", async () => {
+    const app = await boot([writingAdapter()]);
+    apps.push(app);
+    // 关键点：CLI 只给了数据目录。它读 runtime/server.json 接上这个实例，
+    // 和桌面开着时在终端敲命令是同一条路。
+    const { run, J } = makeRunner(app.dir);
+    assert.equal((await J("server status", ["server", "status"])).json.running, true);
+
+    const work = join(app.dir, "work");
+    mkdirSync(work, { recursive: true });
+    const target = join(app.dir, "outside.txt");
+    const session = sessionOf((await api(app, "POST", "/api/v1/sessions", {
+      body: { harness: "codex", workspace_path: work },
+    })).json);
+    await J("session send", ["session", "send", session.id, target]);
+    // 等轮次真阻塞在审批上。
+    let item: Json = null;
+    for (let i = 0; i < 50 && !item; i += 1) {
+      const inbox = (await J("approval list", ["approval", "list", "--status", "pending"])).json;
+      item = inbox.items[0] ?? null;
+      if (!item) await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.ok(item, "审批收件箱里该有一条");
+    assert.equal((await J("approval show", ["approval", "show", item.id])).json.item.id, item.id);
+    // CLI 自己取 action_hash 和 version，用户不用抄。
+    await J("approval decide deny", ["approval", "decide", item.id, "--decision", "deny", "--reason", "不许写外面"]);
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(existsSync(target), false, "拒绝之后文件不许存在");
+    // 重放同一条：服务端 409，CLI 退出 6。
+    await run("approval replay", ["approval", "decide", item.id, "--decision", "allow_once", "--json"], { expect: 6 });
+
+    // 第二条走批量，批准后文件真写出来。
+    const target2 = join(app.dir, "allowed.txt");
+    await J("session send 2", ["session", "send", session.id, target2]);
+    let second: Json = null;
+    for (let i = 0; i < 50 && !second; i += 1) {
+      const inbox = (await J("approval list 2", ["approval", "list", "--status", "pending"])).json;
+      second = inbox.items[0] ?? null;
+      if (!second) await new Promise((r) => setTimeout(r, 200));
+    }
+    assert.ok(second);
+    // 写到工作区外面是高风险，服务端不许批量批准。CLI 必须报 6，
+    // 不能因为 HTTP 200 就说批成了。
+    const batch = await J("approval decide-many 高风险", ["approval", "decide-many", second.id, "--decision", "allow_once"], { expect: 6 });
+    assert.equal(batch.json.results[0].ok, false);
+    await J("approval decide allow", ["approval", "decide", second.id, "--decision", "allow_once"]);
+    for (let i = 0; i < 50 && !existsSync(target2); i += 1) await new Promise((r) => setTimeout(r, 200));
+    assert.equal(existsSync(target2), true, "批准之后文件该写出来");
+  });
+
+  it("--server 指错地址时明确失败，不在本地另开一个冒充", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nxc-cli-server-"));
+    const { run } = makeRunner(dir);
+    await run("bad server", ["health", "--server", "http://127.0.0.1:1", "--timeout", "3"], { expect: 5 });
+    assert.equal(existsSync(join(dir, "runtime", "server.json")), false, "不该偷偷拉起本地服务端");
+  });
+});

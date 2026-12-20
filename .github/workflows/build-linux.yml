@@ -63,6 +63,20 @@ jobs:
       - name: Build Linux packages (.deb, optional AppImage)
         run: bash scripts/package/build-linux.sh
 
+      # 装完桌面，终端里 nexuscore 必须直接能用。真装 .deb、真在干净 HOME 里跑，
+      # 构建目录里跑通不算。卸载后 /usr/bin/nexuscore 也得干净。
+      - name: Install the .deb and verify the CLI from a clean home
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y ./dist-package/linux/NexusCore-0.1.0-linux-x64.deb
+          command -v nexuscore
+          test "$(command -v nexuscore)" = /usr/bin/nexuscore
+          test -x /usr/bin/nexuscore-desktop
+          node scripts/package/verify-cli-install.mjs
+          sudo apt-get remove -y nexuscore
+          test ! -e /usr/bin/nexuscore
+          test ! -e /usr/bin/nexuscore-desktop
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
