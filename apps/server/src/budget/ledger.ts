@@ -25,6 +25,7 @@ export interface ReceiptRow {
   agent_id: string | null;
   cycle_id: string | null;
   memory_job_id: string | null;
+  memory_scope_id: string | null;
   actor_kind: string;
   harness: string | null;
   harness_slot: string | null;
@@ -59,7 +60,7 @@ export interface ReceiptRow {
 const RECEIPT_COLUMNS = [
   "id", "entry", "lane", "status", "session_id", "turn_id", "team_id", "member_id",
   "task_id", "attempt_id", "mission_id", "mission_period_id", "agent_id", "cycle_id",
-  "memory_job_id", "actor_kind", "harness", "harness_slot", "harness_profile",
+  "memory_job_id", "memory_scope_id", "actor_kind", "harness", "harness_slot", "harness_profile",
   "model_requested", "model_actual", "instance_id", "provider_id", "config_snapshot_json",
   "reserved_tokens", "settled_tokens", "input_tokens", "cache_read_tokens",
   "cache_write_tokens", "output_tokens", "reasoning_tokens", "total_tokens",

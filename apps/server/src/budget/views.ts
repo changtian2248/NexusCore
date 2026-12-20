@@ -30,6 +30,7 @@ export function receiptView(store: Store, row: ReceiptRow): UsageReceipt {
     agent_id: row.agent_id,
     cycle_id: row.cycle_id,
     memory_job_id: row.memory_job_id,
+    memory_scope_id: row.memory_scope_id ?? null,
     actor_kind: row.actor_kind,
     harness: row.harness,
     model_requested: row.model_requested,

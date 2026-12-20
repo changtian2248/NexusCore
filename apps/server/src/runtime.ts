@@ -403,7 +403,13 @@ export class SessionRuntime {
       // 再过预算闸，备不出来就不占预留；过闸被拒时 finally 会 dispose
       // 已物化的凭据，两边都不漏。
       prepared = this.options?.instanceRuns?.prepare(id) ?? null;
-      const admission = this.budgetGate.admit(id, context);
+      // 接缝4：这轮真跑的实例/供应商进闸，额度池才找得到；调用方明说的优先。
+      const admission = this.budgetGate.admit(id, {
+        ...context,
+        instanceId: context.instanceId ?? prepared?.context.instance_id ?? null,
+        providerId: context.providerId ?? prepared?.context.provider_id ?? null,
+        model: context.model ?? prepared?.context.model ?? fresh.model,
+      });
       if (!admission.ok) throw new BudgetExceededError(admission.denial);
       const receiptId = admission.receipt.id;
       admittedReceiptId = receiptId;

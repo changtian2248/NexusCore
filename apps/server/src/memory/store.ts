@@ -981,17 +981,24 @@ export class MemoryStore {
    * 同步事务原子领取最旧可执行任务：pending，或 running 但租约已过期/缺失。
    * 领取后置 running、写租约并保留首次 started_at；无可领取任务返回 null。
    */
-  claimNextMemoryJob(leaseOwner: string, leaseMs: number, nowIso: string): MemoryJobRow | null {
+  claimNextMemoryJob(
+    leaseOwner: string,
+    leaseMs: number,
+    nowIso: string,
+    /** 本 tick 已处理过的 job。预算排队/失败回 pending 的队头不能饿死后面的任务。 */
+    excludeIds: readonly string[] = [],
+  ): MemoryJobRow | null {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const candidate = this.db
         .prepare(
           `SELECT * FROM memory_jobs
-           WHERE status = 'pending'
-              OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
+           WHERE (status = 'pending'
+              OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))
+             ${excludeIds.length > 0 ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}
            ORDER BY created_at ASC, id ASC LIMIT 1`,
         )
-        .get(nowIso) as unknown as MemoryJobRow | undefined;
+        .get(nowIso, ...excludeIds) as unknown as MemoryJobRow | undefined;
       if (candidate === undefined) {
         this.db.exec("COMMIT");
         return null;

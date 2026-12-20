@@ -66,6 +66,8 @@ export interface ModelCallContext {
   agentId?: string | null;
   cycleId?: string | null;
   memoryJobId?: string | null;
+  /** 接缝3：后台记忆写到哪个作用域（C7 绑定算的），收据上留痕，账能按作用域查。 */
+  memoryScopeId?: string | null;
   actorKind?: ReceiptRow["actor_kind"];
   instanceId?: string | null;
   providerId?: string | null;
@@ -286,8 +288,9 @@ export class BudgetGate {
         agentId: receipt.agent_id,
         cycleId: receipt.cycle_id,
         memoryJobId: receipt.memory_job_id,
-        instanceId: receipt.instance_id,
-        providerId: receipt.provider_id,
+        memoryScopeId: context.memoryScopeId ?? receipt.memory_scope_id,
+        instanceId: context.instanceId ?? receipt.instance_id,
+        providerId: context.providerId ?? receipt.provider_id,
         harness: receipt.harness,
         model: receipt.model_requested,
       });
@@ -306,6 +309,9 @@ export class BudgetGate {
           harness_slot: session?.harness_slot ?? receipt.harness_slot,
           harness_profile: session?.harness_profile ?? receipt.harness_profile,
           model_requested: receipt.model_requested ?? session?.model ?? null,
+          instance_id: context.instanceId ?? receipt.instance_id,
+          provider_id: context.providerId ?? receipt.provider_id,
+          memory_scope_id: context.memoryScopeId ?? receipt.memory_scope_id,
           updated_at: this.now(),
         });
       }
@@ -528,6 +534,7 @@ export class BudgetGate {
       agentId: context.agentId ?? null,
       cycleId: context.cycleId ?? null,
       memoryJobId: context.memoryJobId ?? null,
+      memoryScopeId: context.memoryScopeId ?? null,
       actorKind,
       harness: context.harness ?? session?.harness ?? null,
       harnessSlot: session?.harness_slot ?? null,
@@ -781,6 +788,7 @@ export class BudgetGate {
       agent_id: resolved.agentId,
       cycle_id: resolved.cycleId,
       memory_job_id: resolved.memoryJobId,
+      memory_scope_id: resolved.memoryScopeId,
       actor_kind: resolved.actorKind,
       harness: resolved.harness,
       harness_slot: resolved.harnessSlot,

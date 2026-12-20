@@ -431,6 +431,8 @@ export const usageReceiptSchema = z
     agent_id: z.string().nullable(),
     cycle_id: z.string().nullable(),
     memory_job_id: z.string().nullable(),
+    /** 后台记忆写到的作用域（C7 绑定算的）；非记忆调用和旧收据 null。 */
+    memory_scope_id: z.string().nullable(),
     /** 主 Agent / 子代理（团队成员）/ 后台 / 用户本人会话。原生子代理的量含在父轮次里，单独拆不出来就别拆。 */
     actor_kind: z.enum(["user_session", "lead", "team_member", "background", "reviewer"]),
     harness: z.string().nullable(),

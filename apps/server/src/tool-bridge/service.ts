@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   ERROR_CODES,
+  MEMORY_TOOL_NEEDS,
   sessionMemoryAccess,
   type InjectionDelivery,
   type MemoryInjection,
@@ -63,7 +64,7 @@ export interface ToolBridgeOptions {
   dataDir: string;
   memory: () => MemoryService | null;
   registry?: ToolRegistry;
-  /** B 线接进来时传真判定；缺省 = 要预算的工具一律拒。 */
+  /** app.ts 注入账本闸（接缝3）；缺省 = 要预算的工具一律拒，只许裸建单测。 */
   budgetGate?: BudgetGate;
   now?: () => string;
   ttlMs?: number;
@@ -144,14 +145,10 @@ export class ToolBridgeService {
       memory === null
         ? { read: false, write: false, forget: false }
         : sessionMemoryAccess(memory.getSessionMemorySettings(session.id).mode);
-    const need: Record<string, boolean> = {
-      "nexus_memory.index": access.read,
-      "nexus_memory.search": access.read,
-      "nexus_memory.read": access.read,
-      "nexus_memory.upsert": access.write,
-      "nexus_memory.propose_rule": access.write,
-      "nexus_memory.forget": access.forget,
-    };
+    // 许可表从契约取（MEMORY_TOOL_NEEDS），桥不再手抄一份。
+    const need: Record<string, boolean> = Object.fromEntries(
+      Object.entries(MEMORY_TOOL_NEEDS).map(([name, kind]) => [name, access[kind]]),
+    );
     return this.registry.all().filter((tool) => {
       const kinds = tool.affiliations ?? ["normal", "team_member", "mission"];
       if (!kinds.includes(affiliation.kind)) return false;
@@ -290,6 +287,7 @@ export class ToolBridgeService {
       credential,
       tool: tool.name,
       budget: tool.budget,
+      estimate_tokens: tool.budget_estimate_tokens ?? null,
       args_summary: summary,
     });
     if (!decision.allow) {

@@ -7,6 +7,8 @@ import {
 import { defaultAdapters } from "./adapters/index.js";
 import { BackupCenter, type BackupDeps } from "./backup/service.js";
 import { BudgetGate } from "./budget/gate.js";
+import { ProviderQuotaSupply } from "./budget/quota-supply.js";
+import { ledgerBudgetGate } from "./tool-bridge/budget.js";
 import { BudgetService, type BudgetWiringOptions } from "./budget/service.js";
 import { resolveConfig, type ServerConfig } from "./config.js";
 import { Store } from "./db.js";
@@ -75,7 +77,7 @@ export interface AppHandle {
   profiles: ProfileService;
   dispatch: DispatchService;
   budget: BudgetService;
-  /** B3：全产品唯一预算闸。A4 的订阅池供给从 options.quotaSupply 进来。 */
+  /** B3：全产品唯一预算闸。供给默认是 A4 真额度池，options.quotaSupply 只供测试。 */
   budgetGate: BudgetGate;
   isolation: IsolationService;
   missions: MissionService;
@@ -115,7 +117,7 @@ async function createAppInner(
   adapters?: HarnessAdapter[],
   options?: {
     install?: Partial<InstallDeps>;
-    /** A4 订阅账号/额度池供给；没给就只有全局兜底池。 */
+    /** 测试注入的额度供给；没给就用 A4 真额度池+全局兜底（接缝4）。 */
     quotaSupply?: QuotaSupply;
     backup?: Partial<BackupDeps>;
     teams?: TeamWiringOptions;
@@ -202,17 +204,19 @@ async function createAppInner(
   // 免得虚拟时钟测试里周期和收据各看一个表。
   const gateNow = options?.ct2?.budget?.now ?? options?.m4?.budget?.now;
   const budgetGate = new BudgetGate(store, {
-    ...(options?.quotaSupply !== undefined ? { supply: options.quotaSupply } : {}),
+    // 接缝4：默认供给是 A4 的真额度池+全局兜底；options.quotaSupply 只剩测试注入。
+    supply: options?.quotaSupply ?? new ProviderQuotaSupply(store, providers),
     ...(gateNow !== undefined ? { now: gateNow } : {}),
   });
   let memoryRef: MemoryService | null = null;
   let binderRef: SessionScopeBinder | null = null;
   let freshEyesRef: FreshEyesService | null = null;
   // A8：工具桥用记忆服务的延迟引用（runtime 先于 MemoryService 构造）。
-  // 预算判定 B 线还没接，默认姿势是要预算的工具一律拒。
+  // 接缝3：required 工具过 B 线唯一闸的真判定（preview 同一池链同一本账）。
   const toolBridge = new ToolBridgeService(store, {
     dataDir: config.dataDir,
     memory: () => memoryRef,
+    budgetGate: ledgerBudgetGate(budgetGate),
   });
   identity.attachToolBridge(toolBridge);
   const runtime = new SessionRuntime(store, registry, {

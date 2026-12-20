@@ -665,8 +665,8 @@ describe("B3 增额（S4-11）", () => {
     const decision = b.app.missionBudget.requestIncrease(missionId,
       { amount_tokens: 500_000, reason: "不够用" }, "agent-lead");
     const sessionId = await makeSession(b);
-    const cred = await api(b, "POST", `/api/v1/sessions/${sessionId}/credential`, { body: {} });
-    assert.equal(cred.status, 201, JSON.stringify(cred.json));
+    // A8 后模型手边只有轮次 capability；拿它批增额照样必须被拒。
+    const cred = { json: { credential: b.app.toolBridge.issueCredential(b.app.store.getSession(sessionId)!, "b3-turn").capability } };
     const res = await api(b, "POST",
       `/api/v1/missions/${missionId}/decisions/${decision.id}/respond`,
       { body: { response: "approve", option_id: "approve" }, token: cred.json.credential as string });

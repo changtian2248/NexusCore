@@ -317,7 +317,10 @@ describe("A8 清单就是权限面", () => {
     assert.deepEqual(names(reviewer.id), ["nexus_status.session"]);
     assert.equal(b.app.toolBridge.affiliationOf(b.app.store.getSession(reviewer.id)!).kind, "reviewer");
 
-    const internal = await b.app.runtime.createSession({ harness: "capture", title: "NexusMemory 提取" });
+    // C7 后内部看 kind 字段：起名 NexusMemory 的普通会话照常有工具。
+    const titled = await b.app.runtime.createSession({ harness: "capture", title: "NexusMemory 笔记" });
+    assert.ok(names(titled.id).includes("nexus_memory.search"));
+    const internal = await b.app.runtime.createSession({ harness: "capture", title: "提取" }, { kind: "internal" });
     assert.deepEqual(names(internal.id), ["nexus_status.session"]);
 
     // 团队成员与使命：归属带上 id，记忆工具还在（团队/使命工具等各线注册）。

@@ -383,7 +383,7 @@ export class MemoryAutomationService {
     // C7：落点按绑定决定（使命>团队>项目>用户），不再「普通会话一律
     // 用户作用域」。mission_id 跟着绑定走，预算预留因此自然进使命账——
     // 以前使命成员 mission_id 是空的，提取既写错地方又不进使命预算。
-    // 后台提取的全局预算入账归 B2/B3，job 上已经带全 scope/mission/session。
+    // 接缝3：job 的 scope/mission 在 processJob 进 B 账本收据（memory_scope_id）。
     const fresh = this.store.getSession(input.sessionId) ?? session;
     const missionId = binding?.mission_id ?? fresh.mission_id ?? null;
     let scopeId = binding?.extraction_scope_id ?? "scope_user_default";
@@ -825,6 +825,8 @@ export class MemoryAutomationService {
                   source: "unknown",
                   entry: "background_memory",
                   memoryJobId: job.id,
+                  // 接缝3：C7 绑定算出的 scope 进收据，mission 已由 job 带上。
+                  memoryScopeId: scopeId,
                 });
                 return r.ok ? { ok: true as const, entry: r.entry } : { ok: false as const };
               })()
@@ -837,6 +839,7 @@ export class MemoryAutomationService {
                   agentId: job.agent_id,
                   cycleId: job.cycle_id,
                   memoryJobId: job.id,
+                  memoryScopeId: scopeId,
                 });
                 return r.ok ? { ok: true as const, entry: { id: r.receipt.id } } : { ok: false as const };
               })();
@@ -1226,21 +1229,15 @@ export class MemoryAutomationService {
       this.maybeScheduleDreams();
       const processed = new Set<string>();
       for (let i = 0; i < MAX_JOBS_PER_TICK; i += 1) {
+        // 已处理的不再领：B3 后预算不足是回 pending 排队，队头那个
+        // 穷 job 要是每 tick 都把本轮吃掉，后面的任务永远轮不到。
         const claimed = this.memoryStore.claimNextMemoryJob(
           this.leaseOwner,
           this.leaseMs,
           this.now(),
+          [...processed],
         );
         if (claimed === null) break;
-        if (processed.has(claimed.id)) {
-          // 同一 tick 内刚失败回 pending 的任务不在本轮立即重试：释放本次领取并结束本轮，等下一次 tick。
-          this.memoryStore.updateMemoryJob(claimed.id, {
-            status: "pending",
-            lease_owner: null,
-            lease_expires_at: null,
-          });
-          break;
-        }
         processed.add(claimed.id);
         await this.processJob(claimed);
       }

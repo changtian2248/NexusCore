@@ -63,10 +63,11 @@ export interface ToolDefinition {
    * - "none"：不花钱的本地工具（状态、记忆读写）。记忆写的是本地库，
    *   不是付费调用；它的授权由作用域和隐私模式管，不走预算。
    * - "required"：会花钱或越权敏感的（派任务、申请换模型、增额申请…）。
-   *   B 线的预算判定没接进来之前默认拒绝——宁可明说没接通，
-   *   不许先放行再说。
+   *   真应用里过 B 线唯一闸的池链判定；桥没注入闸时默认拒绝。
    */
   budget: "none" | "required";
+  /** required 工具预计引发的模型消耗（token）。没声明就按入口保守预留判，不拿 0 哄闸。 */
+  budget_estimate_tokens?: number;
   /** 哪些归属能拿到这个工具。缺省 = 除审查员/内部外的普通归属。 */
   affiliations?: readonly TurnAffiliationKind[];
   handler: (ctx: ToolCallContext, args: Record<string, unknown>) => unknown | Promise<unknown>;
@@ -83,6 +84,7 @@ export interface BudgetGate {
     credential: TurnCredential;
     tool: string;
     budget: "none" | "required";
+    estimate_tokens?: number | null;
     args_summary: string;
   }): Promise<{ allow: boolean; reason: string | null; reservation_id?: string | null }> | {
     allow: boolean;
@@ -99,13 +101,13 @@ export interface BudgetGate {
   }): void | Promise<void>;
 }
 
-/** B 线没接进来之前的默认姿势：不花钱的放行，要预算的一律拒并说清为什么。 */
+/** 没注入真闸时的默认姿势（裸建单测）：不花钱的放行，要预算的一律拒。真应用在 app.ts 注入账本闸。 */
 export const defaultBudgetGate: BudgetGate = {
   authorize({ tool, budget }) {
     if (budget === "none") return { allow: true, reason: null, reservation_id: null };
     return {
       allow: false,
-      reason: `工具 ${tool} 会花钱或需要审批，但预算判定还没接进工具桥（B 线），默认拒绝；这不是模型能自己批准的事`,
+      reason: `工具 ${tool} 会花钱或需要审批，但这个桥没注入预算判定，默认拒绝；这不是模型能自己批准的事`,
       reservation_id: null,
     };
   },

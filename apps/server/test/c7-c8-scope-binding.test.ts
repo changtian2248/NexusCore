@@ -2,7 +2,7 @@
 //
 // 纪律（任务书 D 册规矩 6）：这里没有一条靠手工授权把产品该做的那步补上。
 // 会话全从正常入口建（HTTP 建会话/建团队/使命链路），记忆工具全拿服务端
-// 签发的每会话凭据走 HTTP 工具端点。唯一的手工授权出现在「跨 scope 共享
+// 签发的轮次 capability 走 HTTP 工具端点（A8 后长效凭据不出服务端）。唯一的手工授权出现在「跨 scope 共享
 // 须授权」那条里——那正是用户亲手该做的事。
 //
 // 边界说清：捕获适配器不是真模型，这里的 T01 是「服务端真实路径 + 构造
@@ -151,10 +151,13 @@ async function newSession(
   return { id, token: await credentialFor(b, id) };
 }
 
+let credentialSeq = 0;
 async function credentialFor(b: Booted, sessionId: string): Promise<string> {
-  const res = await api(b, "POST", `/api/v1/sessions/${sessionId}/credential`);
-  assert.equal(res.status, 201, JSON.stringify(res.json));
-  return res.json.credential as string;
+  // A8 后模型手边只有轮次 capability（长效 nxs_ 端点已撤）。这里走和
+  // runtime 相同的服务端签发，工具清单按签发时归属/隐私裁，调用时
+  // 服务端再现查——C7 的语义断言一条没改，只换了钥匙形态。
+  credentialSeq += 1;
+  return b.app.toolBridge.issueCredential(b.app.store.getSession(sessionId)!, `c7-turn-${credentialSeq}`).capability;
 }
 
 const tool = (b: Booted, token: string, name: string, body: unknown) =>
@@ -274,7 +277,9 @@ describe("C7 作用域绑定", () => {
       body_md: "x",
       source_refs: [`session:${a.id}`, "turn:假的", "docs/x.md"],
     });
-    assert.deepEqual(forged.json.entry.source_refs, ["docs/x.md", `session:${c.id}`]);
+    // 假的 session:/turn: 全剔掉，服务端补真的（A8 后轮次引用也是真的）。
+    assert.deepEqual(forged.json.entry.source_refs.slice(0, 2), ["docs/x.md", `session:${c.id}`]);
+    assert.match(forged.json.entry.source_refs[2], /^turn:c7-turn-\d+$/);
     // 拒绝都留了审计。
     const denied = b.app.memory.store
       .listMemoryAccessEvents({ scopeId: scopeA })

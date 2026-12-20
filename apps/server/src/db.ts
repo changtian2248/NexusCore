@@ -1461,6 +1461,16 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX sessions_kind_idx ON sessions(kind);
     `,
   },
+  {
+    // 接缝3：后台记忆收据记作用域。C7 的提取 job 带全 scope/mission，
+    // B 的收据只有 memory_job_id——查「这个项目作用域的提取花了多少」
+    // 得跨库拼 job。落一列，旧收据 null，不回填造数。
+    version: 10,
+    sql: `
+      ALTER TABLE usage_receipts ADD COLUMN memory_scope_id TEXT;
+      CREATE INDEX usage_receipts_memory_scope_idx ON usage_receipts(memory_scope_id, status);
+    `,
+  },
 ];
 
 export class Store {

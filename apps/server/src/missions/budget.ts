@@ -69,6 +69,7 @@ export interface ReserveInput {
   entry?: ModelCallEntry;
   sessionId?: string | null;
   memoryJobId?: string | null;
+  memoryScopeId?: string | null;
   harness?: string | null;
   model?: string | null;
 }
@@ -460,6 +461,7 @@ export class MissionBudgetService {
       cycleId: input.cycleId ?? null,
       taskId: input.taskId ?? null,
       memoryJobId: input.memoryJobId ?? null,
+      memoryScopeId: input.memoryScopeId ?? null,
       harness: input.harness ?? null,
       model: input.model ?? null,
     });

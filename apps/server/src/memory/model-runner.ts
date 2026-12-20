@@ -111,6 +111,7 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
         agentId: req.agentId,
         cycleId: req.cycleId,
         memoryJobId: req.jobId,
+        memoryScopeId: req.scopeId,
         ...(req.budgetReceiptId ? { receiptId: req.budgetReceiptId } : {}),
         ...(req.reserveTokens !== undefined ? { estimatedTokens: req.reserveTokens } : {}),
       },
