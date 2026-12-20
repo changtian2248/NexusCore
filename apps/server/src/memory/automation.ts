@@ -832,25 +832,16 @@ export class MemoryAutomationService {
                 return r.ok ? { ok: true as const, entry: { id: r.receipt.id } } : { ok: false as const };
               })();
         if (!reserved.ok) {
+          // B3：预算不够是排队，不是失败。回 pending 等窗口重置，
+          // error_json 说清原因；旧版直接 failed，记忆整理就永远丢了。
           const ts = this.now();
           this.memoryStore.updateMemoryJob(job.id, {
-            status: "failed",
+            status: "pending",
             error_json: "budget_exceeded",
             lease_owner: null,
             lease_expires_at: null,
-            ended_at: ts,
             updated_at: ts,
           });
-          if (job.kind === "dream") {
-            const run = this.activeRunForJob(job);
-            if (run !== undefined && (run.status === "pending" || run.status === "running")) {
-              this.memoryStore.updateMemoryDreamRun(run.id, {
-                status: "failed",
-                ended_at: ts,
-                report_json: null,
-              });
-            }
-          }
           return;
         }
         budgetEntryId = reserved.entry.id;

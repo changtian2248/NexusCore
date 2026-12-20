@@ -25,6 +25,9 @@ export const usageSchema = z.object({
   // A1：mock 的数字标 simulated，估算标 estimate。provider 只许给真实执行器报回来的官方用量。
   source: z.enum(["provider", "estimate", "simulated", "unknown"]),
   final: z.boolean(),
+  // B2：步/事件 id，增量合并靠它去重。没有 id 就不猜——十步各一百万
+  // 和同一行重发十遍长得一模一样，宁可信适配器给的 id。
+  event_id: z.string().nullable().optional(),
 });
 
 export type Usage = z.infer<typeof usageSchema>;

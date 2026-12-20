@@ -301,7 +301,7 @@ export type BudgetViewInput = Pick<
 export interface BudgetDescription {
   readonly used: number;
   readonly reserved: number;
-  /** frontier 或 hard 为 null 时恒为 null（UI 展示「无上限（极限探索）」）。 */
+  /** hard 为 null 时恒为 null（UI 展示「无上限（未设护栏）」）。 */
   readonly available: number | null;
   readonly hard: number | null;
   readonly unknown: number;
@@ -319,7 +319,7 @@ function nonNegativeInt(value: number | null | undefined): number {
 
 /**
  * 描述使命预算：
- * - frontier（极限探索）无上限：available 恒为 null、hard 为 null；
+ * - 没填硬上限才无上限（极限探索也认上限，S2-05）；
  * - lean 且有硬上限：available 优先取服务端计算值，缺失时按 hard-used-reserved 估算；
  * - 来源标签只认 `usage_by_source` 台账拆分（BUG-A1-3）：哪种来源真有已结算用量才标哪种。
  *   服务端没给拆分时不猜来源，只说「来源未拆分」；用量为零时说「暂无已结算用量」。
@@ -334,7 +334,9 @@ export function describeBudget(view: BudgetViewInput): BudgetDescription {
     typeof view.hard_limit_tokens === "number" && Number.isFinite(view.hard_limit_tokens)
       ? Math.max(0, Math.trunc(view.hard_limit_tokens))
       : null;
-  const unlimited = view.strategy === "frontier" || hard === null;
+  // S2-05：极限探索仍受硬上限约束。用户填了上限就按上限显示，
+  // 策略名不许把真上限盖成「无上限」；没填才是真没护栏，照实说。
+  const unlimited = hard === null;
   let available: number | null;
   if (unlimited) {
     available = null;
@@ -368,7 +370,7 @@ export function describeBudget(view: BudgetViewInput): BudgetDescription {
 
 /** 可用额度展示文本（null → 无上限（极限探索））。 */
 export function budgetAvailableLabel(description: BudgetDescription): string {
-  if (description.available === null) return "无上限（极限探索）";
+  if (description.available === null) return "无上限（未设护栏）";
   return formatTokenCount(description.available);
 }
 

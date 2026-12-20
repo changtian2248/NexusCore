@@ -722,13 +722,13 @@ describe("CT4-BE-04 NM3 AutoDream 周期整理", () => {
       await b.app.memoryAutomation.tick();
       assert.equal(suite.calls.length, 0);
       const poorFinished = await getDream(b, poorRun.id);
-      assert.equal(poorFinished.status, "failed");
+      // B3：后台预算不足排队等重置，不再直接 failed 把整理丢掉。
+      assert.equal(poorFinished.status, "pending");
       assert.equal(poorFinished.report, null);
-      assert.ok(poorFinished.ended_at !== null);
       const poorJob = b.app.memoryAutomation
         .listJobs({ kind: "dream" })
         .find((job) => job.id === poorRun.job_id);
-      assert.equal(poorJob?.status, "failed");
+      assert.equal(poorJob?.status, "pending");
       assert.equal(poorJob?.error, "budget_exceeded");
       assert.equal(poorJob?.budget_entry_id, null);
       assert.equal(b.app.store.getMission(poorId)?.status, "budget_blocked");

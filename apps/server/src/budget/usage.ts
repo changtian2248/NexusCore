@@ -73,6 +73,7 @@ export class UsageAccumulator {
   private lastFingerprint: string | null = null;
   private source: Usage["source"] = "unknown";
   private duplicates = 0;
+  private readonly seenEventIds = new Set<string>();
 
   constructor(private readonly harness: string | null) {
     this.semantics = usageSemanticsOf(harness);
@@ -84,6 +85,13 @@ export class UsageAccumulator {
    */
   push(raw: Usage): boolean {
     if (!hasNumbers(raw)) return false;
+    if (raw.event_id) {
+      if (this.seenEventIds.has(raw.event_id)) {
+        this.duplicates += 1;
+        return false;
+      }
+      this.seenEventIds.add(raw.event_id);
+    }
     const print = fingerprint(raw);
     const mode = this.semantics.event_mode;
 
@@ -123,10 +131,10 @@ export class UsageAccumulator {
       return true;
     }
 
-    // steps_then_final 的增量 / step_totals：去重后求和。
-    // 连续两条分量完全相同，真实模型请求几乎不可能，判重发。
-    // 不连续的相同值照记——那更可能是真跑了两步差不多的量。
-    if (print === this.lastFingerprint) {
+    // 增量求和。去重只认 event_id（上面）；step_totals 没有步 id 时
+    // 额外挡连续完全相同的重发（Codex 的 tokenUsage/updated 会重推），
+    // steps_then_final 不挡——十步各一百万是真账，不是重发。
+    if (mode === "step_totals" && !raw.event_id && print === this.lastFingerprint) {
       this.duplicates += 1;
       return false;
     }

@@ -203,7 +203,10 @@ describe("CT2 mission budget bodies and view", () => {
     assert.equal(patchMissionBudgetBodySchema.safeParse({ hard_limit_tokens: -1 }).success, false);
     assert.equal(patchMissionBudgetBodySchema.safeParse({ hard_limit_tokens: 1.5 }).success, false);
     assert.ok(patchMissionBudgetBodySchema.safeParse({ period: "weekly" }).success);
-    assert.equal(patchMissionBudgetBodySchema.safeParse({ period: "daily" }).success, false);
+    // B3-3：daily/monthly 是真周期了，不再拒绝。
+    assert.ok(patchMissionBudgetBodySchema.safeParse({ period: "daily" }).success);
+    assert.ok(patchMissionBudgetBodySchema.safeParse({ period: "monthly" }).success);
+    assert.equal(patchMissionBudgetBodySchema.safeParse({ period: "hourly" }).success, false);
     assert.equal(patchMissionBudgetBodySchema.safeParse({ unknown_key: 1 }).success, false);
   });
 

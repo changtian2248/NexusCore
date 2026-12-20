@@ -524,6 +524,7 @@ export class DshAdapter implements HarnessAdapter {
     let toolN = 0;
     let sawText = false;
     const usageAcc = emptyUsage();
+    let usageStepN = 0;
     let exitCode: number | null = null;
     let exitSignal: NodeJS.Signals | null = null;
     let spawnError: Error | null = null;
@@ -647,6 +648,13 @@ export class DshAdapter implements HarnessAdapter {
           if (raw) {
             const step = mapUsage(raw);
             if (step) {
+              // B2：带步 id，runtime 靠它去重；上游没给就按到达序编号。
+              const native =
+                record["stepId"] ?? record["step_id"] ?? record["step"] ?? record["index"];
+              step.event_id =
+                typeof native === "string" || typeof native === "number"
+                  ? `${input.turn_id}:step:${native}`
+                  : `${input.turn_id}:step:${usageStepN++}`;
               addUsage(usageAcc, step);
               queue.push({ type: "usage", data: { usage: step } });
             }

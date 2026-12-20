@@ -839,6 +839,7 @@ export class TeamWorker {
           member_id: fresh.id,
           task_id: task.id,
           message: res.message,
+          denial: res.denial ?? null,
           budget: res.budget,
         });
         try {

@@ -49,11 +49,11 @@ type LiveTurn = {
   budgetStopped: string | null;
 };
 
-/** 没真调用到模型就失败的错误：预留释放，不按 unknown 保守记一笔假账。 */
+/** 没真调用到模型就失败的错误：预留释放，不按 unknown 保守记一笔假账。
+ * HARNESS_BLOCKED 不在里面——上游配额耗尽也报这个码，调用是真发出去的。 */
 const NO_CALL_ERROR_CODES = new Set<string>([
   ERROR_CODES.HARNESS_NOT_INSTALLED,
   ERROR_CODES.HARNESS_NOT_LOGGED_IN,
-  ERROR_CODES.HARNESS_BLOCKED,
   ERROR_CODES.HARNESS_NOT_SUPPORTED,
 ]);
 
@@ -78,6 +78,7 @@ export function normalizeUsage(raw: unknown): Usage {
     ? source["source"]
     : "unknown";
   out["final"] = source["final"] === true;
+  out["event_id"] = typeof source["event_id"] === "string" ? source["event_id"] : null;
   return out as Usage;
 }
 

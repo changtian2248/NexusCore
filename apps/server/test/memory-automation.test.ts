@@ -762,7 +762,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
     }
   });
 
-  it("8. 预算不足不调用（T13）：hard_limit 100 → job failed budget_exceeded、mission budget_blocked、budget.exhausted", async () => {
+  it("8. 预算不足不调用（T13）：hard_limit 100 → job 留 pending 等窗口重置（B3）、mission budget_blocked、budget.exhausted", async () => {
     const suite = makeRunner(() => ({
       text: '{"candidates":[]}',
       usageTokens: 10,
@@ -794,12 +794,12 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
 
       assert.equal(suite.calls.length, 0);
       const done = b.app.memoryAutomation.listJobs({ kind: "extract" })[0]!;
-      assert.equal(done.status, "failed");
+      // B3：预算不够是排队不是失败，窗口重置后同一 job 继续。
+      assert.equal(done.status, "pending");
       assert.ok(String(done.error).includes("budget_exceeded"));
       assert.equal(done.budget_entry_id, null);
-      // 预算预留在 attempts 递增之前失败：不消耗重试次数。
       assert.equal(done.attempts, 0);
-      assert.ok(done.ended_at !== null);
+      assert.equal(done.ended_at, null);
       assert.equal(b.app.store.getMission(missionId)?.status, "budget_blocked");
       const events = await missionEvents(b, missionId);
       assert.ok(

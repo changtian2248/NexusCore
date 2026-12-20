@@ -247,6 +247,12 @@ export class BudgetGate {
     return result;
   }
 
+  /** 只读预检（派单推荐用）：问同一道闸，不落收据。推荐面不许另算一本账。 */
+  preview(sessionId: string | null, context: ModelCallContext = {}): BudgetDenial | null {
+    const resolved = this.resolve(sessionId, context);
+    return this.firstDenial(this.poolChecks(resolved), this.estimateFor(resolved, context), resolved.lane);
+  }
+
   /** 认领预留收据：还活着、没被用过、池子没被调小到装不下它。 */
   private adopt(sessionId: string | null, context: ModelCallContext): AdmitResult | null {
     const receipt = getReceipt(this.store, context.receiptId as string);

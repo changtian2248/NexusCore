@@ -196,7 +196,7 @@ export function resourceStrategyLabel(strategy: ResourceStrategy | string): stri
 
 /** 资源策略说明（D-039 / D-046）。 */
 export function resourceStrategyHint(strategy: ResourceStrategy | string): string {
-  if (strategy === "frontier") return "不设人为资源上限，上游额度用完即进入预算阻塞";
+  if (strategy === "frontier") return "探索优先，但仍受你设的硬上限约束；没设上限就是真没护栏，上游额度用完才停";
   return "按手填预算与硬上限控制，未知用量保守预留";
 }
 

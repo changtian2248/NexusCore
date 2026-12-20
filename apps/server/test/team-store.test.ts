@@ -162,7 +162,7 @@ describe("团队运行时 Store", () => {
       .all() as { version: number }[];
     assert.deepEqual(
       versions.map((row) => Number(row.version)),
-      [1, 2, 3, 4, 5, 6, 7],
+      [1, 2, 3, 4, 5, 6, 7, 8],
     );
     first.insertTeam(teamRow("t-mig", "s-mig", "active", "2026-01-01T00:00:00.000Z"));
     first.close();
