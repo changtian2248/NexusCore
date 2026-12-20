@@ -96,7 +96,7 @@ describe("cc-haha describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.models[0]!.id, "grok-4.7");
     assert.equal(descriptor.capabilities.slots, false);
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "max", "auto"]);
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max", "ultracode"]); // A5：auto 硬错误;
   });
 
   it("reports not_installed when neither sidecar nor shim exists", async () => {

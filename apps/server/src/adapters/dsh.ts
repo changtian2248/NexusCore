@@ -22,7 +22,9 @@ const RAW_TAIL = 20;
 const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 500;
 const STDERR_LIMIT = 300;
-const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access", "plan-mode"];
+// A2 探针：预设只有这三个，没有 plan-mode。旧列表多广告一个，选了只会等
+// 子进程拒（A5 修，CFG-24）。
+const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"];
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -313,7 +315,11 @@ export class DshAdapter implements HarnessAdapter {
   async describe(): Promise<HarnessDescriptor> {
     const { usable, skipped } = this.partitionSlots(this.loadSlots());
     const first = usable[0];
-    const permission = usable.some((slot) => slotPermission(slot)) ? [...PERMISSION_MODES] : [];
+    // BUG-A5-2：以前只要任一槽位支持权限就广告全部，选了旧槽位的人要等发
+    // 消息才被拒。描述符现在只广告所有可用槽位都支持的（交集）；选定槽位后
+    // 的真实能力走 slotCapabilities()，设置页和会话校验都用那份。
+    const permission =
+      usable.length > 0 && usable.every((slot) => slotPermission(slot)) ? [...PERMISSION_MODES] : [];
     const versions = usable.map((slot) => `${slot.id}@${slot.version}`).join(", ");
     const notes = [...this.detectionNotes(usable), ...this.skipNotes(skipped)];
     const tail = notes.length > 0 ? notes.join("") : "";
@@ -368,6 +374,44 @@ export class DshAdapter implements HarnessAdapter {
       events: this.produce(input, state),
       cancel,
     };
+  }
+
+  /**
+   * 每个槽位自己的能力（A5）。设置界面按所选槽位收窄权限选项，服务端建
+   * 会话时按同一份校验——两处共用，免得界面拦了、接口放行。
+   */
+  slotCapabilities(): {
+    id: string;
+    version: string;
+    permission_modes: string[];
+    basis: string;
+    usable: boolean;
+    note: string | null;
+    default_profile: string;
+    home: string;
+  }[] {
+    const { usable, skipped } = this.partitionSlots(this.loadSlots());
+    const usableIds = new Set(usable.map((slot) => slot.id));
+    return [...usable, ...skipped].map((slot) => {
+      const hasPermission = slotPermission(slot);
+      const basis = slot.capabilities.detected
+        ? "包内特征（headless 包的旗表）"
+        : "未能读取 headless 包，按版本号保守推断（0.2.2 起才有权限旗）";
+      return {
+        id: slot.id,
+        version: slot.version,
+        permission_modes: hasPermission ? [...PERMISSION_MODES] : [],
+        basis,
+        usable: usableIds.has(slot.id),
+        note: !usableIds.has(slot.id)
+          ? "这个槽位不支持 --json 无头事件流，跑不了"
+          : hasPermission
+            ? null
+            : `槽位 ${slot.id}（${slot.version}）没有 --permission-mode，选它就不能强制权限；换 0.2.2 以上的槽位才有`,
+        default_profile: slot.defaultProfile,
+        home: slot.dshHome,
+      };
+    });
   }
 
   private slotsPath(): string {
@@ -777,6 +821,15 @@ export class DshAdapter implements HarnessAdapter {
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
         `该 DSH 槽位（${slot.version}）不支持 --json 无头事件流`,
         "换用受支持的槽位版本",
+      );
+    }
+    if (input.permission_mode && !PERMISSION_MODES.includes(input.permission_mode)) {
+      // A5：plan-mode 是旧广告编出来的（A2 探针：预设只有三个）。存量会话里
+      // 还可能带着它，运行前当场说清，别把非法值递给子进程。
+      throw new NxcError(
+        ERROR_CODES.HARNESS_NOT_SUPPORTED,
+        `dsh 没有权限模式 ${input.permission_mode}`,
+        `合法值：${PERMISSION_MODES.join(" / ")}。在会话设置里改掉再发。`,
       );
     }
     if (input.permission_mode && !slotPermission(slot)) {

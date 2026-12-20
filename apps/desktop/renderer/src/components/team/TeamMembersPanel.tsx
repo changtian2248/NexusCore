@@ -1,5 +1,7 @@
-import { useState, type FormEvent } from "react";
-import type { HarnessDescriptor, TeamMember } from "@nexuscore/contracts";
+import { useEffect, useState, type FormEvent } from "react";
+import type { ExecutorInstanceView, HarnessDescriptor, MemberInstanceBinding, TeamMember } from "@nexuscore/contracts";
+import { a5Api } from "../../features/m5/a5Api.js";
+import { m5ErrorMessage } from "../../features/m5/api.js";
 import { zhCN } from "../../i18n/zh-CN.js";
 import { api } from "../../lib/api.js";
 import { harnessTone } from "../../lib/format.js";
@@ -145,6 +147,8 @@ export function TeamMembersPanel({
                   </p>
                 )}
 
+                <MemberInstancePicker member={member} readOnly={readOnly} />
+
                 <div className="team-member-actions">
                   {canPause(member.status) && (
                     <button
@@ -270,6 +274,54 @@ export function TeamMembersPanel({
         )}
         {readOnly && <p className="form-note">{zhCN.team.members.readOnlyHint}</p>}
       </form>
+    </div>
+  );
+}
+
+/**
+ * A5：成员引用实例。绑定的同时绑成员会话——会话才是真跑的东西，
+ * 只记成员那一行的话供应商和 Key 永远传不到子进程。
+ */
+function MemberInstancePicker({ member, readOnly }: { readonly member: TeamMember; readonly readOnly: boolean }) {
+  const [instances, setInstances] = useState<ExecutorInstanceView[]>([]);
+  const [binding, setBinding] = useState<MemberInstanceBinding | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([a5Api.listInstances(), a5Api.memberInstance(member.id)])
+      .then(([list, next]) => {
+        if (!alive) return;
+        setInstances(list.filter((i) => i.harness === member.harness_id && i.enabled));
+        setBinding(next);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [member.id, member.harness_id]);
+  if (instances.length === 0 && binding?.instance_id == null) {
+    return <p className="form-note">这家还没建实例，这个成员跑的是适配器全局目录。去设置里建一个就能挂供应商和 Key。</p>;
+  }
+  return (
+    <div className="field">
+      <span className="field-label">执行器实例</span>
+      <select className="select" value={binding?.instance_id ?? ""} disabled={readOnly || busy}
+        data-testid={`team-member-${member.id}-instance`}
+        onChange={(event) => void (async () => {
+          setBusy(true); setError(null);
+          try {
+            setBinding(event.target.value === ""
+              ? await a5Api.unbindMemberInstance(member.id)
+              : await a5Api.bindMemberInstance(member.id, event.target.value));
+          } catch (cause) { setError(m5ErrorMessage(cause)); }
+          finally { setBusy(false); }
+        })()}>
+        <option value="">不用实例（全局目录）</option>
+        {instances.map((instance) => (
+          <option key={instance.id} value={instance.id}>{instance.name}{instance.slot ? ` · 槽位 ${instance.slot}` : ""}</option>
+        ))}
+      </select>
+      {binding !== null && binding.notes.map((note) => <span key={note} className="form-note">{note}</span>)}
+      {error !== null && <span className="form-note" role="alert">{error}</span>}
     </div>
   );
 }

@@ -32,12 +32,17 @@ export function resolveCapabilities(descriptor: HarnessDescriptor | undefined): 
   const capabilities = descriptor?.capabilities;
   const models = descriptor?.models ?? [];
 
-  const modelsSupported = capabilities !== undefined && capabilities.models && models.length > 0;
+  // BUG-A5-1：这里以前要求目录非空，目录空的五家连手填模型都被禁用，
+  // 尽管适配器明明接受 model。capabilities.models 说的是「吃不吃模型参数」，
+  // 目录空只是没得选，手填必须可用（标未验证）。modelsReason 因此只在
+  // 真传不进去时才有话说。
+  void models;
+  const modelsSupported = capabilities !== undefined && capabilities.models;
   let modelsReason: string | null = null;
   if (!modelsSupported) {
-    if (capabilities === undefined) modelsReason = zhCN.capabilities.descriptorMissing;
-    else if (!capabilities.models) modelsReason = zhCN.capabilities.modelsUnsupported;
-    else modelsReason = zhCN.capabilities.modelsEmpty;
+    modelsReason = capabilities === undefined
+      ? zhCN.capabilities.descriptorMissing
+      : zhCN.capabilities.modelsUnsupported;
   }
 
   const efforts = capabilities?.efforts ?? [];

@@ -151,7 +151,6 @@ describe("dsh describe", () => {
       "read-only",
       "workspace-write",
       "danger-full-access",
-      "plan-mode",
     ]);
     assert.equal(descriptor.capabilities.models, false);
     assert.deepEqual(descriptor.capabilities.efforts, []);

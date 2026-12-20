@@ -512,21 +512,31 @@ export class ProviderService {
     const body = (await response.json().catch(() => null)) as { data?: { id?: unknown; display_name?: unknown }[] } | null;
     const items = Array.isArray(body?.data) ? body.data : [];
     const known = new Map(provider.models.map((m) => [m.id, m]));
-    const models = items
+    const fetched = items
       .filter((item): item is { id: string; display_name?: unknown } => typeof item.id === "string" && item.id !== "")
-      .map((item) => known.get(item.id) ?? {
-        id: item.id,
-        label: typeof item.display_name === "string" ? item.display_name : item.id,
-        source: "fetched" as const,
-        // 上游 /models 一般不给上下文和多模态，别编。
-        context_tokens: null, max_output_tokens: null, multimodal: null, efforts: [],
+      .map((item) => {
+        const existing = known.get(item.id);
+        // 手填过的条目保留用户填的上下文/多模态，只把来源升级成「目录里有」。
+        if (existing !== undefined) return { ...existing, source: "provider_models" as const };
+        return {
+          id: item.id,
+          label: typeof item.display_name === "string" ? item.display_name : item.id,
+          // A5 修：以前写的是 "fetched"，契约枚举里根本没这个值，前端一按
+          // schema 校验供应商响应就会整页炸。服务端自己不校验出站，所以一直没暴露。
+          source: "provider_models" as const,
+          // 上游 /models 一般不给上下文和多模态，别编。
+          context_tokens: null, max_output_tokens: null, multimodal: null, efforts: [],
+        };
       });
+    // 上游没回的手填条目不删：中转的 /models 常常不全，用户手填就是因为目录不全。
+    const fetchedIds = new Set(fetched.map((m) => m.id));
+    const models = [...fetched, ...provider.models.filter((m) => m.source === "user_entered" && !fetchedIds.has(m.id))];
     if (models.length === 0) {
       throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "上游回了，但目录里没有能认的模型", "手填吧");
     }
     this.store.db.prepare("UPDATE providers SET models_json = ?, models_fetched_at = ?, updated_at = ? WHERE id = ?")
       .run(JSON.stringify(models), this.now(), this.now(), id);
-    return { provider: this.getProvider(id), fetched: models.length, note: "上下文和多模态上游没给的留了空，手填过的条目没被覆盖。" };
+    return { provider: this.getProvider(id), fetched: fetched.length, note: "上下文和多模态上游没给的留了空；手填条目没被覆盖，上游没回的手填模型也保留了。" };
   }
 
   private providerView(row: ProviderRow): ProviderView {
@@ -541,7 +551,10 @@ export class ProviderService {
       auth_type: row.auth_type as ProviderView["auth_type"],
       credential_ref: row.credential_ref,
       credential: this.credentials.status(row.credential_ref),
-      models: parseJson(row.models_json, []),
+      // 存量行里可能有 A5 之前写的 source:"fetched"（非法枚举），读的时候归一。
+      models: (parseJson(row.models_json, []) as { source?: string }[]).map((m) =>
+        m.source === "fetched" ? { ...m, source: "provider_models" } : m,
+      ) as never,
       models_fetched_at: row.models_fetched_at,
       default_model: row.default_model,
       harness_scope: parseJson(row.harness_scope_json, []),
@@ -831,6 +844,10 @@ export class ProviderService {
       this.store.db.prepare("DELETE FROM executor_instances WHERE id = ?").run(id);
       this.store.db.prepare("DELETE FROM managed_config_files WHERE instance_id = ?").run(id);
       this.store.db.prepare("DELETE FROM managed_config_versions WHERE instance_id = ?").run(id);
+      // A5 的两张表由设置服务建，裸建服务的单测里可能不在。成员绑定留着
+      // 指向不存在的实例，成员页会显示一个选不回去的值。
+      const has = (name: string) => this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name) !== undefined;
+      if (has("member_instance_bindings")) this.store.db.prepare("DELETE FROM member_instance_bindings WHERE instance_id = ?").run(id);
     });
     if (instance.credential_ref !== null) this.credentials.destroy(instance.credential_ref);
     // home 不删：里面有原生会话和登录态，删实例不等于删数据。
@@ -1466,13 +1483,20 @@ export class ProviderService {
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(`cfgv_${randomUUID()}`, instanceId, version, reason, JSON.stringify(stored), redactions ? 1 : 0, this.now());
-    // 保守默认保留 30 版（任务书拍板项的推荐默认）。
+    // 保守默认保留 30 版（任务书拍板项的推荐默认）；A5 起设置里可调，
+    // 这里真读那个设置——只存不读的设置项是摆设。
+    let keep = CONFIG_HISTORY_KEEP;
+    try {
+      const row = this.store.db.prepare("SELECT value_json FROM settings_defaults WHERE key = 'config_history_keep'").get() as { value_json: string } | undefined;
+      const value = row === undefined ? null : (JSON.parse(row.value_json) as unknown);
+      if (typeof value === "number" && value >= 1 && value <= 200) keep = Math.trunc(value);
+    } catch { /* 设置表还没建（裸建 ProviderService 的单测）就用默认 */ }
     this.store.db
       .prepare(
         `DELETE FROM managed_config_versions WHERE instance_id = ? AND version NOT IN
            (SELECT version FROM managed_config_versions WHERE instance_id = ? ORDER BY version DESC LIMIT ?)`,
       )
-      .run(instanceId, instanceId, CONFIG_HISTORY_KEEP);
+      .run(instanceId, instanceId, keep);
     return version;
   }
 

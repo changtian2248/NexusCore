@@ -31,7 +31,9 @@ const STDERR_LIMIT = 300;
 const RPC_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 30 * 60_000;
 
-const EFFORTS = ["low", "medium", "high"] as const;
+// A5：补 max——2026-12-18 历史真测用的就是 max，界面里却选不到。
+// xhigh 没在探针里确认过，先不广告。
+const EFFORTS = ["low", "medium", "high", "max"] as const;
 
 /** codex 的 sandbox 模式；审批策略固定 never（NexusCore 没有审批交互界面）。 */
 const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"] as const;
@@ -125,7 +127,8 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  models: true, // A5：turn/start 吃 model；目录空是登录问题，手填要能用
+
   slots: true,
   profiles: false,
   // codex sandbox 模式；审批策略固定 never。

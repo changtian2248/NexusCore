@@ -82,7 +82,8 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   slots: false,
   profiles: false,
   permission_modes: ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"],
-  efforts: ["low", "medium", "high", "max", "auto"],
+  // A2 黑盒：auto 是硬错误退出，合法名字档到 ultracode（A5 修）。
+  efforts: ["low", "medium", "high", "xhigh", "max", "ultracode"],
 };
 
 function abortError(): Error {

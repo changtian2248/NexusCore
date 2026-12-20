@@ -84,7 +84,8 @@ const CAPABILITIES = {
   models: true,
   slots: true,
   profiles: false,
-  efforts: ["low", "medium", "high", "max"],
+  // S1 实测 effortOptions：default/low/medium/high/xhigh/max，default 就是不传。
+  efforts: ["low", "medium", "high", "xhigh", "max"],
   permission_modes: [...PERMISSION_MODES],
 };
 

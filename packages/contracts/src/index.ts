@@ -387,3 +387,5 @@ export * from "./ct6.js";
 export * from "./providers.js";
 // A6 追加：认证方式声明、登录状态机、已有原生配置导入。
 export * from "./harness-auth.js";
+// A5 追加：逐家模型/原生资产声明、模型目录、有效配置、连接测试三档、全局默认。
+export * from "./settings.js";

@@ -30,7 +30,9 @@ const STDERR_LIMIT = 300;
 const MODEL_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
 const SESSION_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
-const EFFORTS = ["low", "medium", "high", "max", "auto"] as const;
+// A2 探针：合法值 low/medium/high/xhigh/max。auto 非法且被静默忽略成默认值，
+// 广告它等于让用户以为设了、实际没设（A5 修）。
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"] as const;
 
 export interface ClaudeCodeOptions {
@@ -67,7 +69,9 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  // A5：models 说的是「适配器吃不吃模型参数」，不是「目录非不非空」。
+  // 目录空时手填必须可用（BUG-A5-1），目录本身走 /model-catalog。
+  models: true,
   slots: true,
   profiles: false,
   permission_modes: [...PERMISSION_MODES],

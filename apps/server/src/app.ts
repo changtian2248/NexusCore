@@ -50,6 +50,7 @@ import { UiPackService } from "./ui-packs/service.js";
 import { CredentialService, type CredentialServiceOptions } from "./credentials/service.js";
 import { ProviderService, type ProviderServiceOptions } from "./providers/service.js";
 import { AuthService, type AuthServiceOptions } from "./auth/service.js";
+import { SettingsService } from "./settings/service.js";
 import { retryQueuedCleanups } from "./adapters/temp-files.js";
 import { ToolBridgeService } from "./tool-bridge/service.js";
 
@@ -273,6 +274,12 @@ async function createAppInner(
   const install = new InstallCenter(store, registry, {
     dataDir: config.dataDir,
     ...(options?.install ?? {}),
+  });
+  // A5：设置界面要看懂的东西（目录/有效值/连接测试/原生资产）。槽位清单
+  // 从安装中心拿，dsh 的包内特征槽位在服务里优先于安装登记。
+  const settings = new SettingsService({
+    store, providers, auth, registry, runtime,
+    listInstallSlots: (harness) => install.listSlots(harness).map((s) => ({ id: s.id, version: s.version, status: s.status })),
   });
   // CT3：NexusMemory 独立 SQLite（<dataDir>/memory/memory.sqlite3），启动即 seed 默认用户作用域。
   const memory = new MemoryService({
@@ -593,6 +600,7 @@ async function createAppInner(
     identity,
     store,
     a4: { providers, credentials, auth },
+    settings,
     toolBridge,
   });
   return {

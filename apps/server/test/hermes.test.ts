@@ -129,7 +129,7 @@ describe("hermes describe", () => {
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.resume, true);
     assert.equal(descriptor.capabilities.cancel, true);
-    assert.deepEqual(descriptor.capabilities.efforts, []);
+    assert.deepEqual(descriptor.capabilities.efforts, ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]); // A5：A2 帮助文本全表
     assert.deepEqual(descriptor.capabilities.permission_modes, []);
   });
 

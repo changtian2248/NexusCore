@@ -7,7 +7,19 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import type { CreateSessionBody, HarnessDescriptor, SessionView } from "@nexuscore/contracts";
+import { sessionViewSchema } from "@nexuscore/contracts";
+import type {
+  CreateSessionBody,
+  ExecutorInstanceView,
+  HarnessDescriptor,
+  InstanceCapabilities,
+  ModelCatalogView,
+  ProviderView,
+  SessionView,
+} from "@nexuscore/contracts";
+import { a5Api } from "../features/m5/a5Api.js";
+import { permissionNote } from "../features/m5/a5Logic.js";
+import { ModelPicker } from "../features/m5/a5Ui.js";
 import { fmt, zhCN } from "../i18n/zh-CN.js";
 import { toApiError, type ApiError } from "../lib/api.js";
 import { resolveCapabilities } from "../lib/capabilities.js";
@@ -35,6 +47,8 @@ export interface NewSessionPanelProps {
   readonly preferredHarnessId: string | null;
   readonly onClose: () => void;
   readonly onCreate: (body: CreateSessionBody) => Promise<SessionView>;
+  /** A5：经实例建的会话。没给这个回调时不显示实例路径。 */
+  readonly onAdopt?: ((session: SessionView) => void) | undefined;
 }
 
 // A1：默认值只从能跑的真实执行器里挑，模拟执行器再「齐全」也不当默认。
@@ -93,6 +107,7 @@ export function NewSessionPanel({
   preferredHarnessId,
   onClose,
   onCreate,
+  onAdopt,
 }: NewSessionPanelProps) {
   const [selectedHarnessId, setSelectedHarnessId] = useState<string>(() =>
     pickInitialHarness(harnesses, preferredHarnessId),
@@ -109,6 +124,45 @@ export function NewSessionPanel({
   const [showSimulated, setShowSimulated] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
+  // A5 实例路径：有实例就优先选实例（供应商、凭据、目录、槽位能力都跟着实例走），
+  // 全局默认实例会预选。拉不到实例（旧后端）就只剩原来的执行器路径，不挡路。
+  const [instances, setInstances] = useState<ExecutorInstanceView[]>([]);
+  const [providers, setProviders] = useState<ProviderView[]>([]);
+  const [instanceId, setInstanceId] = useState("");
+  const [instanceCaps, setInstanceCaps] = useState<InstanceCapabilities | null>(null);
+  const [instanceCatalog, setInstanceCatalog] = useState<ModelCatalogView | null>(null);
+  const [instanceModel, setInstanceModel] = useState<string | null>(null);
+  const [harnessCaps, setHarnessCaps] = useState<InstanceCapabilities | null>(null);
+  const instance = instances.find((item) => item.id === instanceId) ?? null;
+
+  useEffect(() => {
+    if (onAdopt === undefined) return;
+    let alive = true;
+    Promise.all([a5Api.listInstances(), a5Api.listProviders(), a5Api.globalDefaults()])
+      .then(([list, providerList, defaults]) => {
+        if (!alive) return;
+        const enabled = list.filter((item) => item.enabled);
+        setInstances(enabled);
+        setProviders(providerList);
+        if (defaults.default_instance_id !== null && enabled.some((i) => i.id === defaults.default_instance_id)) {
+          setInstanceId(defaults.default_instance_id);
+        }
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [onAdopt]);
+
+  useEffect(() => {
+    setInstanceCaps(null); setInstanceCatalog(null); setInstanceModel(null);
+    setEffort(VALUE_NONE); setPermission(VALUE_NONE);
+    if (instanceId === "") return;
+    let alive = true;
+    Promise.all([a5Api.instanceCapabilities(instanceId), a5Api.instanceModelCatalog(instanceId)])
+      .then(([capsNext, catalogNext]) => { if (alive) { setInstanceCaps(capsNext); setInstanceCatalog(catalogNext); } })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [instanceId]);
+
 
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -140,7 +194,20 @@ export function NewSessionPanel({
   const caps = resolveCapabilities(selectedHarness);
   const listed = visibleHarnesses(harnesses, showSimulated);
   const anyRunnableReal = hasRunnableReal(harnesses);
-  const canSubmit = !submitting && selectedHarness !== undefined && isRunnable(selectedHarness);
+  // 没选实例时也按槽位收窄：槽位清单和权限都从服务端拿，和建会话校验同一份。
+  useEffect(() => {
+    if (instanceId !== "" || selectedHarnessId === "") { setHarnessCaps(null); return; }
+    let alive = true;
+    a5Api.harnessCapabilities(selectedHarnessId, slot === "" ? null : slot)
+      .then((next) => { if (alive) setHarnessCaps(next); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [instanceId, selectedHarnessId, slot]);
+
+  const activeCaps = instance !== null ? instanceCaps : harnessCaps;
+  const canSubmit = !submitting && (instance !== null
+    ? onAdopt !== undefined
+    : selectedHarness !== undefined && isRunnable(selectedHarness));
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
@@ -177,7 +244,7 @@ export function NewSessionPanel({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (!canSubmit || selectedHarness === undefined) return;
+    if (!canSubmit || (instance === null && selectedHarness === undefined)) return;
     const titleValidation = validateSessionTitle(title);
     if (titleValidation !== null) {
       setTitleError(titleValidation);
@@ -187,7 +254,27 @@ export function NewSessionPanel({
     const trimmedTitle = title.trim();
     setTitleError(null);
 
-    const body: CreateSessionBody = { harness: selectedHarness.id };
+    if (instance !== null && onAdopt !== undefined) {
+      setSubmitting(true);
+      setError(null);
+      try {
+        const result = await a5Api.createInstanceSession(instance.id, {
+          ...(trimmedTitle.length > 0 ? { title: trimmedTitle } : {}),
+          model: instanceModel,
+          effort: effort === VALUE_NONE ? null : effort,
+          permission_mode: permission === VALUE_NONE ? null : permission,
+          workspace_path: workspace.trim() === "" ? null : workspace.trim(),
+        });
+        onAdopt(sessionViewSchema.parse(result["session"]));
+        onClose();
+      } catch (cause) {
+        // 服务端当场拒的组合（槽位权限、effort）原样摆出来，不吞。
+        setError(toApiError(cause));
+        setSubmitting(false);
+      }
+      return;
+    }
+    const body: CreateSessionBody = { harness: selectedHarness!.id };
     if (trimmedTitle.length > 0) body.title = trimmedTitle;
     if (caps.modelsSupported) {
       if (modelChoice === MODEL_CUSTOM) {
@@ -197,10 +284,8 @@ export function NewSessionPanel({
         body.model = modelChoice;
       }
     }
-    if (caps.effortsSupported && caps.efforts.includes(effort)) body.effort = effort;
-    if (caps.permissionsSupported && caps.permissionModes.includes(permission)) {
-      body.permission_mode = permission;
-    }
+    if (efforts.includes(effort)) body.effort = effort;
+    if (permissionModes.includes(permission)) body.permission_mode = permission;
     if (caps.slotsSupported) {
       const trimmedSlot = slot.trim();
       if (trimmedSlot.length > 0) body.harness_slot = trimmedSlot;
@@ -224,8 +309,8 @@ export function NewSessionPanel({
   };
 
   const models = selectedHarness?.models ?? [];
-  const efforts = caps.efforts;
-  const permissionModes = caps.permissionModes;
+  const efforts = activeCaps?.efforts ?? caps.efforts;
+  const permissionModes = activeCaps?.permission_modes ?? caps.permissionModes;
   const modelHint = selectedHarness !== undefined && !caps.modelsSupported ? caps.modelsReason : null;
   const effortHint = selectedHarness !== undefined && !caps.effortsSupported ? caps.effortsReason : null;
   const permissionHint =
@@ -267,6 +352,29 @@ export function NewSessionPanel({
         </div>
 
         <form className="modal-form" onSubmit={(event) => void handleSubmit(event)}>
+          {instances.length > 0 && (
+            <section className="form-section">
+              <h3 className="field-label">执行器实例</h3>
+              <select className="select" value={instanceId} disabled={submitting} data-testid="new-session-instance"
+                onChange={(event) => setInstanceId(event.target.value)}>
+                <option value="">不用实例（直接选执行器，供应商和凭据不跟着走）</option>
+                {instances.map((item) => {
+                  const provider = providers.find((x) => x.id === item.provider_id);
+                  return (
+                    <option key={item.id} value={item.id}>
+                      {item.name} · {item.harness}{item.slot ? ` · 槽位 ${item.slot}` : ""} · {provider?.official ? "官方订阅" : provider?.name ?? "供应商不见了"}
+                    </option>
+                  );
+                })}
+              </select>
+              <p className="form-note">
+                {instance === null
+                  ? "选实例的话，供应商、Key、模型目录和槽位能力都跟着实例走，设置里改的下一轮就生效。"
+                  : `模型、effort 和权限按这个实例的真实能力给${instance.slot ? `（槽位 ${instance.slot}）` : ""}。服务端建会话时还会再验一遍，选错当场报错。`}
+              </p>
+            </section>
+          )}
+          {instance === null && (
           <section className="form-section">
             <h3 className="field-label">{zhCN.newSession.harnessSection}</h3>
             {harnesses.length === 0 ? (
@@ -353,6 +461,7 @@ export function NewSessionPanel({
               </>
             )}
           </section>
+          )}
 
           <div className="form-grid">
             <label className="field field-full title-field">
@@ -377,6 +486,13 @@ export function NewSessionPanel({
               </span>
             </label>
 
+            {instance !== null ? (
+              <ModelPicker catalog={instanceCatalog} value={instanceModel} label="模型"
+                noneLabel={`实例默认${instance.defaults.model ? `（${instance.defaults.model}）` : ""}`}
+                testId="new-session-instance-model" disabled={submitting}
+                onChange={setInstanceModel} />
+            ) : (
+              <>
             <SelectField
               label={zhCN.newSession.modelLabel}
               value={modelChoice}
@@ -410,12 +526,15 @@ export function NewSessionPanel({
               </label>
             )}
 
+              </>
+            )}
+
             <SelectField
               label={zhCN.newSession.effortLabel}
               value={effort}
               onChange={setEffort}
-              disabled={submitting || !caps.effortsSupported}
-              hint={effortHint}
+              disabled={submitting || efforts.length === 0}
+              hint={efforts.length === 0 ? (activeCaps?.notes.join(" ") || effortHint) : null}
               testId="new-session-effort"
             >
               <option value={VALUE_NONE}>{zhCN.newSession.effortDefault}</option>
@@ -430,8 +549,8 @@ export function NewSessionPanel({
               label={zhCN.newSession.permissionLabel}
               value={permission}
               onChange={setPermission}
-              disabled={submitting || !caps.permissionsSupported}
-              hint={permissionHint}
+              disabled={submitting || permissionModes.length === 0}
+              hint={activeCaps?.permission_note ?? (permission !== VALUE_NONE ? permissionNote(instance?.harness ?? selectedHarnessId, permission) : permissionModes.length === 0 ? permissionHint : null)}
               testId="new-session-permission"
             >
               <option value={VALUE_NONE}>{zhCN.newSession.permissionDefault}</option>
@@ -442,23 +561,30 @@ export function NewSessionPanel({
               ))}
             </SelectField>
 
-            {caps.slotsSupported && (
-              <label className="field">
-                <span className="field-label">{zhCN.newSession.slotLabel}</span>
-                <input
-                  className="text-input"
-                  value={slot}
-                  onChange={(event) => setSlot(event.target.value)}
-                  placeholder={zhCN.newSession.slotPlaceholder}
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={submitting}
-                  data-testid="new-session-slot"
-                />
-              </label>
+            {instance === null && caps.slotsSupported && (
+              harnessCaps !== null && harnessCaps.slots.length > 0 ? (
+                <SelectField label={zhCN.newSession.slotLabel} value={slot}
+                  onChange={(value) => { setSlot(value); setPermission(VALUE_NONE); }}
+                  disabled={submitting} testId="new-session-slot"
+                  hint="权限选项按这个槽位的包内特征收窄。">
+                  <option value="">不选（适配器挑默认）</option>
+                  {harnessCaps.slots.map((item) => (
+                    <option key={item.id} value={item.id} disabled={!item.usable}>
+                      {item.id}（{item.version ?? "版本未知"}）{item.usable ? item.permission_modes.length > 0 ? " · 有权限旗" : " · 没权限旗" : " · 跑不了"}
+                    </option>
+                  ))}
+                </SelectField>
+              ) : (
+                <label className="field">
+                  <span className="field-label">{zhCN.newSession.slotLabel}</span>
+                  <input className="text-input" value={slot} onChange={(event) => setSlot(event.target.value)}
+                    placeholder="这家没有槽位清单可核对" autoComplete="off" spellCheck={false}
+                    disabled={submitting} data-testid="new-session-slot" />
+                </label>
+              )
             )}
 
-            {caps.profilesSupported && (
+            {instance === null && caps.profilesSupported && (
               <label className="field">
                 <span className="field-label">{zhCN.newSession.profileLabel}</span>
                 <input

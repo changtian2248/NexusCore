@@ -84,7 +84,7 @@ export interface M5Response<T = unknown> {
 }
 
 export interface M5RequestOptions {
-  readonly method?: "GET" | "POST" | "PATCH" | "DELETE";
+  readonly method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   readonly body?: unknown;
   readonly timeoutMs?: number;
 }

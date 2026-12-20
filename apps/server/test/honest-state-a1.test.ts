@@ -244,7 +244,10 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
     assert.equal(honest.availability, "unverified");
     assert.equal(honest.recommended, false);
     assert.equal(honest.verification!.level, "unverified");
-    assert.equal(honest.capability_claims!.models.level, "unsupported");
+    // A5 后 codex 的模型是 limited（手填可用、官方目录要真登录），
+    // 重点没变：等级来自矩阵，不来自适配器自报的 models:true。
+    assert.equal(honest.capability_claims!.models.level, "limited");
+    assert.match(honest.capability_claims!.models.reason ?? "", /手填/);
     assert.equal(honest.runnable, true);
     assert.match(honest.run_warning ?? "", /未验证/);
   });
