@@ -334,10 +334,9 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
   it("8. 工具桥 session 身份：未授权 403 → read 授权 → write 授权", async () => {
     const b = await boot();
     const session = await b.app.runtime.createSession({ harness: "mock", title: "会话甲" });
-    // C1：身份来自服务端签发的会话凭据，自报头不再算数。
-    const issued = await api(b, "POST", `/api/v1/sessions/${session.id}/credential`);
-    assert.equal(issued.status, 201);
-    const headers = { authorization: `Bearer ${issued.json.credential as string}` };
+    // A8：身份来自轮次 capability（长效 nxs_ 不出服务端），自报头不算数。
+    const issued = b.app.toolBridge.issueCredential(b.app.store.getSession(session.id)!, "test-turn");
+    const headers = { authorization: `Bearer ${issued.capability}` };
 
     const denied = await api(
       b,

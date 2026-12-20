@@ -70,11 +70,10 @@ const MODEL_CANDIDATES = [secrets.MINIMAX_MODEL, "MiniMax-M3.1-Flash"].filter(
   (v, i, a) => v && a.indexOf(v) === i,
 );
 let MODEL = MODEL_CANDIDATES[0];
-const candidates = [
-  ...(secrets.MINIMAX_BASE_URL ? [secrets.MINIMAX_BASE_URL.replace(/\/$/, "")] : []),
-  "https://api.minimax.cn/anthropic",
-  "https://api.minimax.io/anthropic",
-].filter((v, i, a) => a.indexOf(v) === i);
+// 2026-12-20 主控真验定性：国内端点是 api.minimaxi.com（文档写的
+// minimax.cn 不作数，国际站 minimax.io 对这把钥匙是 401）。只试这一个，
+// 不再拿错域名浪费轮次。
+const candidates = ["https://api.minimaxi.com/anthropic"];
 
 let baseUrl = null;
 let modelEcho = null;

@@ -144,8 +144,12 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
         assert.equal(harness.recommended, false, `${harness.id} 未验证却被推荐`);
         assert.equal(harness.verification!.level, "unverified");
         assert.equal(harness.verification!.evidence, null);
-        for (const claim of Object.values(harness.capability_claims!)) {
-          assert.notEqual(claim.level, "verified", `${harness.id} 有能力无证据标 verified`);
+        for (const [key, claim] of Object.entries(harness.capability_claims!)) {
+          // A8 之后唯一有入库真证据的能力：Claude Code 的工具桥（真实模型
+          // 经 MCP 桥写入记忆）。其余任何 verified 都是无证据标的。
+          const earned = harness.id === "claude-code" && key === "tool_bridge";
+          if (!earned) assert.notEqual(claim.level, "verified", `${harness.id}.${key} 无证据标 verified`);
+          if (claim.level === "verified") assert.match(claim.reason ?? "", /docs\/evidence\//, "verified 必须指到证据");
           if (claim.level === "limited") assert.ok(claim.reason, "limited 必须带原因");
         }
       }
