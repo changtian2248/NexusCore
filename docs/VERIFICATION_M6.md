@@ -21,14 +21,16 @@
 
 - `scripts/package/build-windows.ps1`（参数：`-Configuration Release`、`-SkipBuild`、`-SkipInstaller`、`-SkipPortable`、`-NodeExe`、`-Makensis`、`-OutputDir`；纯 ASCII 源码避免 PS 5.1 编码问题；依次执行 pnpm 三包 build、`cargo build --release --offline --target-dir .dispatch/cargo-target`、`pnpm --filter @nexuscore/server deploy --prod --config.node-linker=hoisted <staging>/resources/app/runtime`、复制 gateway/renderer/node.exe/exe/文档、调用 `makensis`、`Compress-Archive`、写 `build-info.txt`（UTC 时间、版本、未签名声明、SHA256）；每步失败明确报错退出 1）。
 - `packaging/windows/nexuscore.nsi`（NSIS 3.13，`Unicode true`，MUI2 简体中文 + **现代品牌界面**：`assets/installer.ico`、`assets/welcome.bmp`（164×314）、`assets/header.bmp`（150×57）、`assets/unwelcome.bmp`，由 `packaging/windows/generate-branding.ps1` 生成；`RequestExecutionLevel user`，默认 `$LOCALAPPDATA\NexusCore`；开始菜单**顶层** `NexusCore.lnk` + 文件夹内卸载入口；桌面快捷方式读取真实 `User Shell Folders\Desktop` 路径（兼容 OneDrive 重定向）并回退 `$DESKTOP`/`$PROFILE\Desktop`；`SHChangeNotify` 刷新外壳；卸载项含 `EstimatedSize`/`URLInfoAbout`；完成页提供「立即运行」与项目主页链接；卸载清理安装目录/快捷方式/注册表/WebView2 旧缓存 `%LOCALAPPDATA%\com.NexusCore.desktop`，个人数据目录 `%USERPROFILE%\.nexuscore` 交互卸载弹窗询问（默认“是”=删除），静默 `/S` 默认保留，`/S /PURGEDATA` 彻底删除；支持 `/S`、`/S /D=<目录>`）。
-- **最终实跑结果（2026-12-20 品牌界面 + 彻底卸载修订，`.dispatch/verify/M6-FINAL4-package.txt` + `dist-package/build-info.txt`）**：
-  - `built_at_utc: 2026-12-20T04:41:41Z`，version `0.1.0`，platform `win-x64`，`signed: false`，`skip_build: false`，`skip_installer: false`，`skip_portable: false`，构建完成 exit 0；
-  - Tauri 离线 cargo release 构建：exit 0、**0 警告**（最终增量 1m03s）；
-  - `NexusCore.exe`（staging，由 `nexuscore-desktop.exe` 改名）：**8,817,664 字节**，SHA256 `ef856f27571861d030df031e574540e4d62d98598f52deb9507ea5364a63ab54`（含 `data_directory(<dataDir>/webview)` 改动）；
-  - `dist-package/NexusCore-Setup-0.1.0-win-x64.exe`：**31,056,073 字节（29.61 MB）**，SHA256 `e42a15e707a756d8c1f2113135967daa01004b28459fc5d917c2955b8689ac11`；
-  - `dist-package/NexusCore-0.1.0-win-x64-portable.zip`：**48,171,010 字节（45.94 MB）**，SHA256 `32ac8f4c56122acc0984871ab49abdafb5ecbeea5e88902f4b1aa94c27b609eb`；
-  - `dist-package/build-info.txt`（含上述哈希与 staged core 哈希：node.exe 100,089,160 字节 / gateway server.mjs 37,034 字节等）。
+- **最终实跑结果（2026-12-20 UI 重做后重建，`.dispatch/verify/M6-FINAL5-package.txt` + `dist-package/build-info.txt`）**：
+  - `built_at_utc: 2026-12-20T06:21:27Z`，version `0.1.0`，platform `win-x64`，`signed: false`，`skip_build: false`，`skip_installer: false`，`skip_portable: false`，构建完成 exit 0；
+  - Tauri 离线 cargo release 构建：exit 0、**0 警告**（全新 target 4m33s）；
+  - `NexusCore.exe`（staging，由 `nexuscore-desktop.exe` 改名）：**8,841,728 字节**，SHA256 `3c96e5182472fb5cf5269d8d720984b4cb6cdb22e05c0f701173897b5c0d2a3c`；
+  - `dist-package/NexusCore-Setup-0.1.0-win-x64.exe`：**31,102,488 字节（29.66 MB）**，SHA256 `f758dc62afd455c451edc1057c200005a5a964d2d576c48af3cc6142ca4abba5`；
+  - `dist-package/NexusCore-0.1.0-win-x64-portable.zip`：**48,230,680 字节（46.00 MB）**，SHA256 `a7a365ca59ce8ab746bbf2b123b897c2e377fc9ce2aa42456ad909884cac0e31`；
+  - 包含：新 UI 重做 renderer dist（`UiPackCenter-BWnv9xAD.js`、`index-D2c8emeS.js` 等）、服务端 ZIP 反斜杠兼容修复、更新后的 README/使用手册；`dist-package/build-info.txt` 含上述哈希与 staged core 哈希（node.exe 100,089,160 字节 / gateway server.mjs 37,034 字节等）。
+  - 上一轮（品牌界面 + 彻底卸载修订）`M6-FINAL4` 数字：Setup 31,056,073 字节 / portable 48,171,010 字节 / exe 8,817,664 字节，证据保留于 `.dispatch/verify/M6-FINAL4-*`。
 - **品牌与图标核验**：安装器 exe 关联图标提取为 NexusCore 六边形 N 图标（`.dispatch/verify/installer-preview/setup-icon.png`）；`FileVersionInfo`：ProductName `NexusCore · 枢核工作台`、FileDescription `NexusCore 安装程序（Windows x64，未签名）`、FileVersion 0.1.0、LegalCopyright `Copyright (C) 2026 NexusCore contributors. GPL-3.0-only.`；欢迎/头图 PNG 预览见 `.dispatch/verify/installer-preview/{welcome.png,header.png}`。
+- **2026-12-20 UI 重做后新包实测（`.dispatch/verify/M6-FINAL5-install-smoke.txt`，`RESULT: ALL PASS`）**：静默安装 `/S /D=<临时目录>` exit 0；安装目录含 `NexusCore.exe`、`Uninstall.exe`、`resources/app/runtime/dist/main.js`、`resources/app/runtime/dist/ui-packs/zip.js`、`resources/app/gateway/server.mjs`、`resources/app/renderer/{host,index}.html`、`resources/docs/使用手册.md`、`resources/docs/LICENSES.md`、`resources/README.md`、`resources/node/node.exe`；新 UI bundle `UiPackCenter-BWnv9xAD.js`（338,062 字节）存在；已编译 `zip.js` 含 `.replace(/\\/g, "/")` 反斜杠归一化；随包手册含「演化工作空间」章节；开始菜单顶层 `NexusCore.lnk`、卸载文件夹快捷方式、桌面快捷方式与卸载注册项（`DisplayVersion=0.1.0`、`EstimatedSize=132194`）创建；启动 app → `gateway.json`（`mode=local`）+ `/host.html` 200 + `/index.html` 200 + 新 UI 资源 `assets/index-D2c8emeS.js`（472,858 字节）200 + `/api/v1/health` 200 + `/api/v1/ui-packs` 200（含 `nexus-default`，网关注入 Bearer）+ WebView2 数据写入 `<dataDir>\webview`（154 文件）+ `%LOCALAPPDATA%\com.NexusCore.desktop` 未创建；`taskkill /T /F` 后 app/gateway/runtime 进程全部退出；静默卸载 `/S` exit 0 → 安装目录、快捷方式、卸载注册项清理且数据目录保留。
 - **最终安装 / 卸载实测（`.dispatch/verify/M6-FINAL4-uninstall-smoke.txt` 与 `M6-FINAL3-install-smoke.txt`）**：
   - 静默安装 `NexusCore-Setup-0.1.0-win-x64.exe /S /D=<临时目录>`：exit 0；`NexusCore.exe`、`Uninstall.exe`、`resources/app/runtime/dist/main.js`、`resources/node/node.exe`、`resources/app/gateway/server.mjs`、`resources/app/renderer/host.html`、`resources/docs/使用手册.md`、`resources/docs/LICENSES.md` 全部存在；HKCU 卸载项、开始菜单顶层 `NexusCore.lnk`、开始菜单 `NexusCore\卸载.lnk`、桌面 `NexusCore.lnk` 均创建；快捷方式目标/描述（`NexusCore · 枢核工作台`）与 `EstimatedSize=132063`、`URLInfoAbout=https://github.com/changtian2248/NexusCore` 校验正确（旧版无品牌界面版本已淘汰，先前的 `M6-FINAL*` 证据保留于 `.dispatch/verify/`）。
   - 启动已安装 `NexusCore.exe`（隔离 `NEXUSCORE_DATA_DIR`）：窗口标题「NexusCore · 枢核工作台」；`gateway.json`（`mode=local`、`runtime_pid` 有值）；网关 `GET /host.html` 200（622 字节）；网关 `GET /api/v1/health` 200；WebView2 数据写入 `<dataDir>\webview`（172 个文件）且 `%LOCALAPPDATA%\com.NexusCore.desktop` 未被新 exe 修改（最新文件时间与启动前一致）；终止进程树后 exe/网关/runtime 进程全部退出。
@@ -49,14 +51,16 @@
 - `docs/使用手册_zh-CN.md`：安装（Windows 安装器/便携包、 SmartScreen 未签名提示）、首次启动（壳自动拉起本地运行时与网关、数据目录 `%USERPROFILE%\.nexuscore`）、界面总览、顶部工作空间条/通知/快捷键、首次向导、各 harness 配置与真实验证状态、团队/使命/记忆/UI 包/备份恢复/设置工作空间、远程连接 `remote.json` 说明、故障排查（502、端口占用、WebView2、受保护路径、日志、环境变量）、已知限制（如实）。
 - `docs/M6_PACKAGING.md`：产物清单/布局/构建步骤与参数/NSIS 说明/卸载与数据保留/未签名/版本与更新（0.1.0 手动升级，无自动更新）/Linux 步骤与本机限制/CI 说明；已更新为 2026-12-20 本机实测结果。
 - `docs/REMOTE_DEPLOY.md`（28,616 字节，CT6-BE-04）：见 `VERIFICATION_CT6.md`。
-- UI 包云端制作材料：`docs/UI_PACK_CLOUD_AGENT_HANDBOOK.md`（自包含手册）、`dist-docs/ui-pack-cloud-bundle/`（README、手册、任务提示词模板、`UI_PACK_SPEC.md`、`hello-pack/` 示例 6 文件）与 `dist-docs/UI_PACK_cloud_agent_bundle_v1.0.zip`（10 文件，已校验可解压）。**UI Host 浏览器回归冒烟**（`.dispatch/verify/ui-pack-browser-smoke.mjs`）在最终代码上复跑：**19 PASS / 0 FAIL**（内置包 → 导入/激活 hello-pack → 1.5s 热切换 → SDK 握手/启动动画/home/storage/hash 路由/Bridge `/api/v1/sessions`/动态 import/打开管理器/reload gen2 热重载/切回内置包）。
+- UI 包云端制作材料：`docs/UI_PACK_CLOUD_AGENT_HANDBOOK.md`（自包含手册）、`dist-docs/ui-pack-cloud-bundle/`（README、手册、任务提示词模板、`UI_PACK_SPEC.md`、`hello-pack/` 示例 6 文件）与 `dist-docs/UI_PACK_cloud_agent_bundle_v1.0.zip`（10 文件，已校验可解压；**2026-12-20 重建**：条目统一 `/`、同步 Windows ZIP 兼容说明，**62,346 字节**，SHA256 `ae316fd31bcb65cb7107fad3d2428d9e2c5a3b8b0adf806a47353e778cd0cedf`）。**UI Host 浏览器回归冒烟**（`.dispatch/verify/ui-pack-browser-smoke.mjs`）在最终代码上复跑：**19 PASS / 0 FAIL**（内置包 → 导入/激活 hello-pack → 1.5s 热切换 → SDK 握手/启动动画/home/storage/hash 路由/Bridge `/api/v1/sessions`/动态 import/打开管理器/reload gen2 热重载/切回内置包）。
 
 ## 2. 最终全仓验证（主控独立复跑）
 
 - `pnpm -r test`（`.dispatch/verify/FINAL-all-tests.txt`）：**1117 条全过**——contracts **150** / 150、server **751** / 751（suites 168、fail 0）、renderer **17 文件 / 216** 通过、fail 0；exit 0。
+- **2026-12-20 UI 重做后复跑**：contracts **150**、server **751**（含 UI 包 ZIP 反斜杠兼容新用例）、renderer **19 文件 / 229** 全过；server/renderer typecheck 与 build 均 exit 0（`.dispatch/verify/UI2-MC-contracts-test.txt`、`UI2-MC-server-{typecheck,test,build}.txt`、`UI2-MC-renderer-{typecheck,test,build}.txt`）；详见 `docs/VERIFICATION_UI_REDESIGN.md`。
 - `pnpm -r typecheck`：exit 0（`.dispatch/verify/FINAL-all-typecheck.txt`）。
 - `pnpm --filter @nexuscore/server build` exit 0；`pnpm --filter @nexuscore/renderer build` exit 0（`dist/index.html`、`dist/host.html` 存在）（`.dispatch/verify/FINAL-server-build.txt`、`FINAL-renderer-build.txt`）。
 - 浏览器冒烟：CT5+M5 端到端 `ct5-browser-smoke.mjs` **49 PASS / 0 FAIL**；UI 包宿主 **19 PASS / 0 FAIL**；M5 性能实测 **10 PASS / 0 FAIL**（详见 `VERIFICATION_CT5.md` / `VERIFICATION_M5.md`）。
+- **新 UI 真实浏览器功能 QA（2026-12-20）**：`ui-redesign-func-qa.mjs` **30 PASS / 0 FAIL**、`ui-redesign-func-qa2.mjs` **28 PASS / 0 FAIL**（含 UI 包 ZIP 上传导入 Hello Pack、演化工作空间派生/改进提案审批、设置 7 标签；0 控制台错误 / 0 异常；截图 `.dispatch/verify/ui-redesign-shots/` 与 `ui-redesign-shots3/`），详见 `docs/VERIFICATION_UI_REDESIGN.md`。
 - 测试期间未新增写入 `~/.nexuscore`（仍仅有 M4 遗留空 `tmp/` 目录，待用户手动删除）；所有冒烟/打包使用临时或工作区目录。
 
 ## 3. 已知限制 / 未验证项（如实记录）
@@ -70,14 +74,16 @@
 - 安装包内置 Node.js 26.13.1（约 100 MB 原始体积）；安装器 LZMA 压缩后约 29.6 MB、便携 zip 约 45.9 MB；Node 升级需替换 `resources/node/node.exe` 后重打包。
 - 便携包 zip 由 PowerShell `Compress-Archive` 生成；未对 zip 做解压后再启动的独立冒烟（staging 目录等价内容已实测启动）。
 - Tauri 壳当前为单窗口、无系统托盘/自定义菜单；启动失败（如找不到 node/网关未就绪）以 stderr 报错退出，无 GUI 错误对话框。
-- UI 包宿主默认仍加载内置界面 `nexus-default`（`/index.html`）；切换需在管理器中激活外部包（`host.html?manager=1` / `Ctrl+Shift+U`）。
+- UI 包宿主默认仍加载内置界面 `nexus-default`（`/index.html`）；切换可在默认界面顶栏「UI 包」按钮 /「设置 → 界面与 UI 包 → UI 包中心」导入并激活外部包，或在宿主管理器（`host.html?manager=1` / `Ctrl+Shift+U`）中操作（2026-12-20 UI 重做后）。
 - 文档 `docs/USE`/英文版未提供；当前仅中文文档。
 
 ## 4. 证据文件索引（`.dispatch/verify/`）
 
 - `M6-BE-01-MC-gateway-test.txt`、`CT6-BE-04-MC-gateway-test.txt`（13/13）、`CT6-BE-04-cargo-build.txt`、`CT6-BE-04-bash-syntax.txt`
-- **`M6-FINAL4-package.txt`**（最终完整打包：品牌界面 + WebView 数据目录 + 新卸载逻辑）、`dist-package/build-info.txt`、`nsis-ppo-check.txt`
-- **`M6-FINAL4-uninstall-smoke.txt`**（最终卸载验证：WebView 目录迁移、旧缓存清理、`/S` 保留数据、`/S /PURGEDATA` 删除默认数据目录）、`M6-FINAL3-install-smoke.txt`（品牌安装器快捷方式/`EstimatedSize`/启动验证）
+- **`M6-FINAL5-package.txt`**（2026-12-20 UI 重做后完整打包）、**`M6-FINAL5-install-smoke.txt`**（新包安装/启动/新 UI 资源/卸载冒烟；脚本 `M6-FINAL5-install-smoke.ps1`）、`dist-package/build-info.txt`
+- **`M6-FINAL4-package.txt`**（品牌界面 + WebView 数据目录 + 新卸载逻辑）、`nsis-ppo-check.txt`
+- **`M6-FINAL4-uninstall-smoke.txt`**（卸载验证：WebView 目录迁移、旧缓存清理、`/S` 保留数据、`/S /PURGEDATA` 删除默认数据目录）、`M6-FINAL3-install-smoke.txt`（品牌安装器快捷方式/`EstimatedSize`/启动验证）
+- 新 UI 重做验收：`docs/VERIFICATION_UI_REDESIGN.md`、`ui-redesign-func-qa.mjs`/`ui-redesign-func-out.txt`（30 PASS）、`ui-redesign-func-qa2.mjs`/`ui-redesign-func2-out.txt`（28 PASS）、`ui-redesign-shots.mjs`、截图 `ui-redesign-shots/` 与 `ui-redesign-shots3/`
 - `installer-preview/{welcome.png,header.png,setup-icon.png}`（品牌位图与安装器图标预览）
 - 迭代记录：`M6-MC-package-skipbuild.txt`、`M6-FINAL-package.txt`、`M6-FINAL2-package.txt`、`M6-FINAL3-package.txt`、`M6-FINAL-install-smoke.txt`、`M6-FINAL2-install-smoke.txt`、`M6-FINAL3-install-smoke.txt`
 - `M5-BE-02-static-check.txt`（Linux 脚本 `bash -n`、workflow YAML、NSIS 探针）、`M6-BE-02-static-check.txt`、`M6-BE-02-nsis-probe.txt`、`M6-BE-02-deploy-probe.txt`
