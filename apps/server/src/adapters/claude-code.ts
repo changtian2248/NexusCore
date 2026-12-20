@@ -16,7 +16,13 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
-import { composeMemoryInjectionText } from "../memory/harness-control.js";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+  sha256Hex,
+} from "../memory/harness-control.js";
 import type { SpawnImpl, SpawnedProcess } from "./cc-haha.js";
 import { assembleChildEnv } from "./child-env.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
@@ -58,6 +64,8 @@ interface RunState {
   promptFile: string | null;
   /** A8：首轮 --append-system-prompt-file 的临时文件（0600，轮次结束删）。 */
   systemPromptFile: string | null;
+  /** C10：本轮 --settings 临时文件（原生记忆三开关，轮次结束删）。 */
+  settingsFile: string | null;
   aborted: boolean;
   settled: boolean;
   finishAbort: (() => void) | null;
@@ -314,7 +322,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
-      promptFile: null, systemPromptFile: null,
+      promptFile: null, systemPromptFile: null, settingsFile: null,
       aborted: input.signal.aborted,
       settled: false,
       finishAbort: null,
@@ -433,8 +441,17 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
     const promptText =
       injectionText === "" || viaSystem ? input.text : `${injectionText}\n\n---\n\n${input.text}`;
+    // C10：受管启动必带原生记忆关闭开关。以前这家只有隔离目录、一个开关
+    // 都没有，AutoMemory 就在隔离目录里从零长平行记忆——换 home 不是关闭。
+    // 只要传了 memory_injection 就带，关记忆/宕机降级的回合也一样。
+    const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
+    let settingsContent = "";
+    if (memoryControl) {
+      settingsContent = JSON.stringify({ autoMemoryEnabled: false, autoDreamEnabled: false }, null, 2);
+      state.settingsFile = resolve(writeRestrictedTemp(this.dataDirOf(), "settings.json", settingsContent));
+    }
     const promptArg = this.placePrompt(input, exe, state, promptText);
-    const logical = this.logicalArgs(input, promptArg, state.systemPromptFile);
+    const logical = this.logicalArgs(input, promptArg, state.systemPromptFile, state.settingsFile);
     const launched = this.launchSpec(exe, logical, input);
 
     // D-042/A4：受管目录必须在 spawn 前就绪（实例 home 优先）。
@@ -449,6 +466,33 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
+
+    if (memoryControl) {
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "claude-code",
+          adapterVersion: resolved.version ?? null,
+          profile: input.harness_profile ?? null,
+          sessionId: input.session_id,
+          method: viaSystem ? "managed_temp_settings+append_system_prompt" : "managed_temp_settings+prompt_prefix",
+          injection: input.memory_injection ?? null,
+          injectionText,
+          disabledSwitches: [
+            "--settings {autoMemoryEnabled:false, autoDreamEnabled:false}",
+            "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1",
+          ],
+          isolation: configDir
+            ? { mechanism: "managed_config_dir", path: configDir, user_global_config_untouched: true }
+            : { mechanism: "none", path: null, user_global_config_untouched: true },
+        }),
+        target_paths: ["argv:claude --settings <本轮临时文件>"],
+        original_hash: null,
+        generated_hash: sha256Hex(settingsContent),
+        global_config_touched: false,
+        restore_action: { kind: "ephemeral", note: "临时 settings 轮末删除；~/.claude 未改动" },
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+    }
 
     const gate = new Gate();
     let abortWait: Promise<never> = new Promise(() => undefined);
@@ -626,6 +670,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     input: AdapterRunInput,
     promptArg: string,
     systemPromptFile: string | null,
+    settingsFile: string | null = null,
   ): string[] {
     const channel = input.tool_channel ?? null;
     return [
@@ -636,6 +681,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       "stream-json",
       "--include-partial-messages",
       ...(systemPromptFile !== null ? ["--append-system-prompt-file", systemPromptFile] : []),
+      // C10：--settings 是正式旗（2.1.353 --help），文件里只有记忆开关。
+      ...(settingsFile !== null ? ["--settings", settingsFile] : []),
       // A8：本轮桥是唯一 MCP 来源（--strict-mcp-config 把用户/项目配置
       // 里的 server 全挡在外面，受管实例不该悄悄多出一堆工具）。
       // -p 模式没人应答权限询问，MCP 工具必须显式放行才跑得起来；
@@ -673,6 +720,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       injected: {
         ...(input?.instance_run?.env ?? {}),
         ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+        // C10：环境变量和 --settings 双保险，受管回合才带。
+        ...(input?.memory_injection !== null && input?.memory_injection !== undefined
+          ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" }
+          : {}),
       },
     });
   }
@@ -899,6 +950,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     state.promptFile = null;
     if (state.systemPromptFile) removeTempFile(this.dataDirOf(), state.systemPromptFile, "claude-code system prompt");
     state.systemPromptFile = null;
+    if (state.settingsFile) removeTempFile(this.dataDirOf(), state.settingsFile, "claude-code settings");
+    state.settingsFile = null;
   }
 
   private spawnFailure(error: unknown): NxcError {

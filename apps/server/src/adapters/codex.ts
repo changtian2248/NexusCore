@@ -16,11 +16,28 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import {
-  appendInjectionManifest,
   composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
   sha256Hex,
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
+
+/**
+ * C10：受管关闭原生记忆的完整旗表。0.179.0 实测过三件事：memories 默认
+ * 就是 false；external_agent_memory_import 默认 true（以前没关，外部记忆
+ * 导入一直开着）；memories.use_memories/generate_memories 是真键
+ * （未知键 -c 会直接报错，这两个不报）。默认关也要显式带——版本一升
+ * 默认可能翻过来，显式旗才是保证。
+ */
+export const CODEX_MEMORY_OFF_FLAGS = [
+  "--disable", "memories",
+  "--disable", "external_agent_memory_import",
+  "-c", "features.memories=false",
+  "-c", "memories.use_memories=false",
+  "-c", "memories.generate_memories=false",
+] as const;
 import { assembleChildEnv } from "./child-env.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 
@@ -664,13 +681,14 @@ export class CodexAdapter implements HarnessAdapter {
     }
     state.child = child;
 
-    // manifest 只在 spawn 成功之后写；写失败不拖垮本轮。
+    // manifest 只在 spawn 成功之后写。写失败不杀轮次，但必须让用户看见
+    // （C10 已知 Bug：以前 catch 里什么都不做）。
     if (memoryControl || this.isolatedHome !== undefined) {
-      try {
-        appendInjectionManifest(this.dataDirOf(), this.manifestEntry(input, entry, memoryText, memoryControl));
-      } catch {
-        // 审计清单写失败不影响轮次。
-      }
+      const { warning } = recordInjection(
+        this.dataDirOf(),
+        this.manifestEntry(input, entry, memoryText, memoryControl),
+      );
+      if (warning !== null) yield manifestWarningEvent(warning);
     }
 
     const rawTail: string[] = [];
@@ -1040,7 +1058,7 @@ export class CodexAdapter implements HarnessAdapter {
   ): { command: string; args: string[]; options: SpawnOptions } {
     const logical = [...entry.prefix, "app-server"];
     // 受管关闭原生记忆：只在临时启动参数里加开关，绝不修改 ~/.codex/config.toml。
-    if (memoryControl) logical.push("--disable", "memories", "-c", "features.memories=false");
+    if (memoryControl) logical.push(...CODEX_MEMORY_OFF_FLAGS);
     // A4：白名单组装。实例 home 优先，其次 D-042 的受管 home，最后旧配置。
     // CODEX_HOME 必须预先存在（A2 实测），mkdir 是必需不是保险。
     const instanceHome = input?.instance_run?.home_path ?? null;
@@ -1084,39 +1102,45 @@ export class CodexAdapter implements HarnessAdapter {
     memoryText: string,
     memoryControl: boolean,
   ): InjectionManifestEntry {
-    const injection = input.memory_injection ?? null;
-    const isolated = this.isolatedHome;
+    const isolated = input.instance_run?.home_path ?? this.isolatedHome;
     return {
-      adapter: "codex",
-      adapter_version: entry.version ?? null,
-      profile: input.harness_profile ?? null,
-      method: memoryControl
-        ? memoryText === ""
-          ? "managed_launch_flags"
-          : "managed_launch_flags+developer_instructions"
-        : "managed_home",
+      ...manifestBase({
+        adapter: "codex",
+        adapterVersion: entry.version ?? null,
+        profile: input.harness_profile ?? null,
+        sessionId: input.session_id,
+        method: memoryControl
+          ? memoryText === ""
+            ? "managed_launch_flags"
+            : "managed_launch_flags+developer_instructions"
+          : "managed_home",
+        injection: input.memory_injection ?? null,
+        injectionText: memoryText,
+        disabledSwitches: memoryControl
+          ? [
+              "--disable memories",
+              "--disable external_agent_memory_import",
+              "-c features.memories=false",
+              "-c memories.use_memories=false",
+              "-c memories.generate_memories=false",
+            ]
+          : [],
+        isolation: isolated
+          ? { mechanism: "managed_home", path: isolated, user_global_config_untouched: true }
+          : { mechanism: "none", path: null, user_global_config_untouched: true },
+      }),
       target_paths: memoryControl ? ["argv:codex app-server（临时启动参数）"] : [],
       original_hash: null,
       generated_hash: memoryControl
-        ? sha256Hex("--disable memories -c features.memories=false")
+        ? sha256Hex(CODEX_MEMORY_OFF_FLAGS.join(" "))
         : sha256Hex(isolated ?? ""),
-      injection_sha256: memoryText === "" ? null : sha256Hex(memoryText),
-      template_sha256:
-        injection === null || injection.instruction_template === ""
-          ? null
-          : sha256Hex(injection.instruction_template),
-      index_sha256: injection === null || injection.index_text === "" ? null : sha256Hex(injection.index_text),
-      disabled_switches: memoryControl ? ["--disable memories", "-c features.memories=false"] : [],
-      isolation:
-        isolated !== undefined
-          ? { mechanism: "managed_home", path: isolated, user_global_config_untouched: true }
-          : { mechanism: "none", path: null, user_global_config_untouched: true },
       global_config_touched: false,
-      restore_action:
-        isolated !== undefined
-          ? "ephemeral: 仅启动参数；会话/状态落在受管 CODEX_HOME；~/.codex 未改动"
-          : "ephemeral: 仅启动参数，进程结束即失效；~/.codex 未改动",
-      applied_at: new Date().toISOString(),
+      restore_action: {
+        kind: "ephemeral",
+        note: isolated
+          ? "仅启动参数；会话/状态落在受管 CODEX_HOME；~/.codex 未改动"
+          : "仅启动参数，进程结束即失效；~/.codex 未改动",
+      },
     };
   }
 

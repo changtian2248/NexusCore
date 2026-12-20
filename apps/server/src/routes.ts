@@ -69,6 +69,11 @@ import {
   memoryJobsListResponseSchema,
   memoryJobsQuerySchema,
   memorySettingsResponseSchema,
+  // C10 七家接管
+  memoryTakeoverResponseSchema,
+  memoryTakeoverSettingsPatchSchema,
+  memoryVerifyBodySchema,
+  memoryRulesResponseSchema,
   // D-045 可替换 UI 包契约（docs/UI_PACK_SPEC.md §9）
   uiPackActivateResponseSchema,
   uiPackDeleteResponseSchema,
@@ -127,6 +132,9 @@ import type { MissionService } from "./missions/service.js";
 import type { DecisionService } from "./missions/decisions.js";
 import type { MissionBudgetService } from "./missions/budget.js";
 import type { MemoryService } from "./memory/service.js";
+import type { MemoryTakeoverService } from "./memory/takeover.js";
+import { managedHomeOf, type MemoryCanaryService } from "./memory/canary.js";
+import { readInjectionManifest, rollbackInjection } from "./memory/harness-control.js";
 import type { SessionScopeBinder } from "./memory/scope-binding.js";
 import type { MemoryAutomationService } from "./memory/automation.js";
 import { importLegacy, scanLegacy } from "./memory/legacy.js";
@@ -166,7 +174,7 @@ export async function registerRoutes(
   m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService },
   missions?: MissionService,
   ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
-  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService; scopeBinder?: SessionScopeBinder },
+  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService; scopeBinder?: SessionScopeBinder; takeover?: MemoryTakeoverService; canary?: MemoryCanaryService; dataDir?: string },
   ct4?: { agents?: AgentService },
   uiPacks?: UiPackService,
   ct5?: { notifications?: NotificationService },
@@ -316,6 +324,9 @@ export async function registerRoutes(
   }
   if (nxm?.freshEyes) registerFreshEyesRoutes(app, nxm.freshEyes);
   if (nxm?.automation) registerMemoryAutomationRoutes(app, nxm.automation);
+  if (nxm?.takeover && nxm.canary && nxm.dataDir) {
+    registerMemoryTakeoverRoutes(app, runtime, nxm.takeover, nxm.canary, nxm.dataDir);
+  }
   if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance);
   if (uiPacks) registerUiPackRoutes(app, uiPacks);
   if (ct5?.notifications) registerNotificationRoutes(app, ct5.notifications);
@@ -1629,4 +1640,65 @@ function registerSessionPrivacyRoutes(
         (toolBridge?.store.revokeSession(request.params.id, new Date().toISOString()) ?? 0),
     };
   });
+}
+
+/**
+ * C10：七家接管端点。状态永远现推导（声明 + 本机核验 + 安装事实），
+ * 没有静态表可过期；模型 canary 必须显式选 kind，因为它真花钱。
+ */
+function registerMemoryTakeoverRoutes(
+  app: FastifyInstance,
+  runtime: SessionRuntime,
+  takeover: MemoryTakeoverService,
+  canary: MemoryCanaryService,
+  dataDir: string,
+): void {
+  const statusAll = async () => {
+    const descriptors = await runtime.listHarnesses();
+    const harnesses = descriptors
+      .map((d) => takeover.statusOf({ harness: d.id, descriptor: d }))
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+    return memoryTakeoverResponseSchema.parse({ settings: takeover.settings(), harnesses });
+  };
+  app.get("/api/v1/memory/takeover", async () => statusAll());
+  app.patch("/api/v1/memory/takeover/settings", async (request) => {
+    takeover.patchSettings(parseBody(memoryTakeoverSettingsPatchSchema, request.body));
+    return statusAll();
+  });
+  app.post<{ Params: { harness: string } }>(
+    "/api/v1/memory/takeover/:harness/verify",
+    async (request) => {
+      const body = parseBody(memoryVerifyBodySchema, request.body);
+      const record =
+        body.kind === "zero_cost"
+          ? await canary.verifyZeroCost(request.params.harness, body.slot ?? null)
+          : await canary.verifyModelCanary({
+              harness: request.params.harness,
+              instanceId: body.instance_id ?? null,
+              slot: body.slot ?? null,
+              model: body.model ?? null,
+            });
+      return { record, ...(await statusAll()) };
+    },
+  );
+  app.get<{ Params: { harness: string }; Querystring: { workspace?: string; slot?: string } }>(
+    "/api/v1/memory/takeover/:harness/rules",
+    async (request, reply) => {
+      const home = managedHomeOf(dataDir, request.params.harness, request.query.slot ?? null);
+      const rules = takeover.rulesOf(request.params.harness, request.query.workspace ?? null, home);
+      if (rules === null) {
+        return reply.status(404).send({ code: ERROR_CODES.HARNESS_NOT_FOUND, message: "未知执行器" });
+      }
+      return memoryRulesResponseSchema.parse(rules);
+    },
+  );
+  // manifest 与回滚（S3-05）：改过真文件的家靠这里把原配置找回来。
+  app.get("/api/v1/memory/injection-manifest", async () => {
+    const { entries } = readInjectionManifest(dataDir);
+    return { entries: [...entries].reverse().slice(0, 200), total: entries.length };
+  });
+  app.post<{ Params: { id: string }; Body: { force?: boolean } }>(
+    "/api/v1/memory/injection-manifest/:id/rollback",
+    async (request) => rollbackInjection(dataDir, request.params.id, { force: request.body?.force === true }),
+  );
 }

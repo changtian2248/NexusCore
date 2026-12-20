@@ -1,0 +1,120 @@
+{
+  "recorded_at": "2026-12-20T12:55:51.686Z",
+  "method": "官方隔离安装（A2）零成本探针：隔离 HOME、无凭据、无网络调用",
+  "harnesses": {
+    "claude-code": {
+      "version": "2.1.353 (Claude Code)",
+      "settings_flag": [
+        "--settings <file-or-json>             Settings file or JSON string to load"
+      ],
+      "bare_mentions_auto_memory": true,
+      "conclusion": "--settings 是正式旗；autoMemoryEnabled/autoDreamEnabled + CLAUDE_CODE_DISABLE_AUTO_MEMORY 的实际效果由模型 canary 证明"
+    },
+    "codex": {
+      "version": "codex-cli 0.179.0\nWARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"/tmp/nxc-c10-probe-home/codex-home\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.",
+      "memory_features_default": [
+        "external_agent_memory_import             stable             true",
+        "memories                                 stable             false"
+      ],
+      "full_flag_table_exit": 0,
+      "memory_features_with_flags": [
+        "external_agent_memory_import             stable             false",
+        "memories                                 stable             false"
+      ],
+      "unknown_key_rejected": true,
+      "conclusion": "memories 默认 false 但 external_agent_memory_import 默认 true（旧代码没关后者）；use_memories/generate_memories 是真键"
+    },
+    "dsh": {
+      "slots": {
+        "0.1.7-rc.2": {
+          "dump_exit": 0,
+          "memory_lines": [
+            "path: ':memory:'"
+          ],
+          "agent_instructions": true,
+          "plugins": 95
+        },
+        "0.2.2-rc.5": {
+          "dump_exit": 0,
+          "memory_lines": [
+            "path: ':memory:'"
+          ],
+          "agent_instructions": true,
+          "plugins": 101
+        },
+        "0.3.0-rc.4": {
+          "dump_exit": 0,
+          "memory_lines": [
+            "path: ':memory:'"
+          ],
+          "agent_instructions": true,
+          "plugins": 106
+        }
+      },
+      "conclusion": "三槽 headless 都没有记忆插件（只有 sqlite :memory:）；风险在用户插件，启动时扫 profile"
+    },
+    "hermes": {
+      "memory_block_keys": [
+        "memory_enabled: true",
+        "user_profile_enabled: true"
+      ],
+      "toolsets_documented": [
+        "#   memory       - Persistent memory across sessions (personal notes + user profile)",
+        "#   session_search - Search and recall past conversations (FTS5 + Gemini Flash summarization)"
+      ],
+      "probe_env_binary": "起不来：ModuleNotFoundError: No module named 'ruamel'",
+      "conclusion": "键名层级核过；探针 venv 坏了（缺 ruamel），真回合要先重装 + 供应商 Key"
+    },
+    "mcode": {
+      "version": "0.8.9",
+      "helps": {
+        "--help": {
+          "exit": 0,
+          "memory_lines": [],
+          "append_system_prompt": true,
+          "profile": true,
+          "mode": [
+            "-m, --model <provider/model>        select the model for this Session only",
+            "--mode <mode>                       Context mode: standard (default) or"
+          ]
+        },
+        "exec --help": {
+          "exit": 0,
+          "memory_lines": [],
+          "append_system_prompt": true,
+          "profile": true,
+          "mode": [
+            "--model <provider/model>            override the model for this Run only",
+            "--mode <mode>                       Context mode: standard (default) or"
+          ]
+        },
+        "acp --help": {
+          "exit": 0,
+          "memory_lines": [],
+          "append_system_prompt": true,
+          "profile": true,
+          "mode": []
+        },
+        "app-server --help": {
+          "exit": 0,
+          "memory_lines": [],
+          "append_system_prompt": false,
+          "profile": false,
+          "mode": []
+        }
+      },
+      "conclusion": "三个入口都没有关原生记忆的旗；exec 有正式的 --append-system-prompt-file；lightweight 不是关闭证明"
+    },
+    "antigravity": {
+      "version": "1.6.1",
+      "disable_slash": [
+        "--disable-slash-commands        Disable slash command and skill expansion in print mode"
+      ],
+      "settings_flag": [
+        "--settings                      Settings for this session only, never saved: a JSON object of settings.json keys, inline or as a file path"
+      ],
+      "memory_or_home_flags": [],
+      "conclusion": "能堵 /learn 展开，没有隔离/自动回忆开关；要本人 Google 账号登录，且登录也改变不了没隔离"
+    }
+  }
+}

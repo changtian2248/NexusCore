@@ -23,6 +23,7 @@ import type { SessionRow, Store, TurnRow } from "./db.js";
 import { HttpError, unavailableError } from "./errors.js";
 import type { AdapterRegistry, RegisteredAdapter } from "./registry.js";
 import type { PreparedTurnChannel, ToolBridgeService } from "./tool-bridge/service.js";
+import { OUTAGE_TEMPLATE, OUTAGE_WARNING, type MemoryTakeoverService } from "./memory/takeover.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -150,6 +151,12 @@ export class SessionRuntime {
       budgetGate?: BudgetGate;
       /** C7：会话一落库就绑记忆作用域，别等第一次注入才有钥匙。 */
       onSessionCreated?: (session: SessionRow) => void;
+      /**
+       * C10：记忆接管闸。严格模式下没证明原生记忆关闭的家在这里被拦下
+       * （轮次压根不建）；兼容模式放行但发醒目警告。没接这根线的裸建
+       * runtime（单测）保持旧行为，app 永远接。
+       */
+      takeover?: MemoryTakeoverService;
     },
   ) {
     // 没注入就自己建：闸不是可选配件，单测里裸建 runtime 也照样过闸。
@@ -390,7 +397,26 @@ export class SessionRuntime {
     let admittedReceiptId: string | null = null;
     let startedChannel: PreparedTurnChannel | null = null;
     try {
-      await this.requireRunnable(entry, this.options?.instanceRuns?.isBound(id) === true);
+      const descriptor = await this.requireRunnable(
+        entry,
+        this.options?.instanceRuns?.isBound(id) === true,
+      );
+      // C10 启动闸：在备凭据、过预算、建轮次之前问。严格模式拦下的回合
+      // 不占预留、不留 running 轮次，错误里直接写清差什么、怎么放宽。
+      let takeoverWarning: string | null = null;
+      if (this.options?.takeover !== undefined && this.options.memoryInjection !== undefined) {
+        const decision = this.options.takeover.gate({
+          harness: row.harness,
+          descriptor,
+          instanceBound: this.options.instanceRuns?.isBound(id) === true,
+          slot: row.harness_slot,
+          canary: context.takeoverCanary === true,
+        });
+        if (decision.action === "block") {
+          throw new HttpError(ERROR_CODES[decision.code], decision.message, decision.hint);
+        }
+        takeoverWarning = decision.warning;
+      }
 
       // 预检后重新读一次会话：await 期间可能被并发修改/启动。
       const fresh = this.requireSession(id);
@@ -460,6 +486,13 @@ export class SessionRuntime {
         now,
       );
       this.emitSession(id);
+      if (takeoverWarning !== null) {
+        // 兼容/降级标注进会话事件流，界面照着它醒目展示，不是日志里一行。
+        this.emit(id, turnId, "adapter.warning", {
+          code: takeoverWarning.startsWith("长期记忆") ? "MEMORY_UNAVAILABLE_DEGRADED" : "MEMORY_TAKEOVER_COMPAT",
+          message: takeoverWarning,
+        });
+      }
 
       const abort = new AbortController();
       // A8：先起桥（签轮次 capability），再按真清单建注入。桥起不来不拖垮
@@ -491,6 +524,12 @@ export class SessionRuntime {
                     : "这些工具由 NexusCore 的 MCP server `nexuscore` 提供（名字可能带 mcp__nexuscore__ 前缀），清单已按本会话授权裁剪，清单外的工具不要尝试。",
               };
       const rawInjection = this.memoryInjectionFor(id, fresh, toolFacts);
+      if (rawInjection?.degradation_labels.includes("memory_unavailable") && takeoverWarning === null) {
+        this.emit(id, turnId, "adapter.warning", {
+          code: "MEMORY_UNAVAILABLE_DEGRADED",
+          message: OUTAGE_WARNING,
+        });
+      }
       const planned =
         bridge !== undefined
           ? bridge.planInjection(fresh, rawInjection)
@@ -804,7 +843,9 @@ export class SessionRuntime {
       return {
         session_id: id,
         scopes: [],
-        instruction_template: "",
+        // C10：降级说人话。模板明说长期记忆暂不可用、不许建后备记忆；
+        // injection 非 null，所以各家的原生关闭开关照常带着（T14）。
+        instruction_template: OUTAGE_TEMPLATE,
         index_text: "",
         token_estimate: 0,
         truncated: false,

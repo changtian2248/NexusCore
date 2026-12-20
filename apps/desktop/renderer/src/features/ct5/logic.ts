@@ -50,7 +50,6 @@ export {
   MEMORY_JOB_KIND_LABELS,
   MEMORY_JOB_STATUS_LABELS,
   MEMORY_MODE_LABELS,
-  MEMORY_TAKEOVER_MATRIX,
   MISSION_ACTION_LABELS,
   MISSION_STATUS_LABELS,
   NOTIFICATION_KIND_LABELS,
@@ -63,7 +62,6 @@ export {
   RULE_PROPOSAL_STATUS_LABELS,
   SCOPE_ACCESS_POLICY_LABELS,
   SCOPE_KIND_LABELS,
-  TAKEOVER_FOOTER_NOTE,
   WAKE_MODE_LABELS,
   behaviorTendencyLabel,
   decisionAuthorityLabel,
@@ -100,7 +98,6 @@ export type {
   ReviewRunStatusKey,
   ReviewSeverityKey,
   RuleProposalStatusKey,
-  TakeoverRow,
 } from "./strings.js";
 
 /** 作用域授权主体种类（contracts 未单独导出该类型别名，由枚举数组推导）。 */

@@ -52,6 +52,8 @@ import { ProviderService, type ProviderServiceOptions } from "./providers/servic
 import { AuthService, type AuthServiceOptions } from "./auth/service.js";
 import { retryQueuedCleanups } from "./adapters/temp-files.js";
 import { ToolBridgeService } from "./tool-bridge/service.js";
+import { MemoryTakeoverService } from "./memory/takeover.js";
+import { MemoryCanaryService } from "./memory/canary.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -109,6 +111,9 @@ export interface AppHandle {
   credentials: CredentialService;
   /** A8 工具桥：轮次凭据、MCP/CLI 通道、工具审计。 */
   toolBridge: ToolBridgeService;
+  /** C10：七家接管状态/严格兼容闸 + canary。 */
+  memoryTakeover: MemoryTakeoverService;
+  memoryCanary: MemoryCanaryService;
   close(): Promise<void>;
 }
 
@@ -219,7 +224,22 @@ async function createAppInner(
     budgetGate: ledgerBudgetGate(budgetGate),
   });
   identity.attachToolBridge(toolBridge);
+  // C10：接管闸在 runtime 之前建好。记忆服务晚绑定（memoryRef），
+  // 宕机探测就是真查一次库，查不动算宕机。
+  const memoryTakeover = new MemoryTakeoverService(store, config.dataDir, {
+    hasInstance: (harness) => providers.listInstances().some((i) => i.harness === harness),
+    memoryAlive: () => {
+      if (memoryRef === null) return false;
+      try {
+        memoryRef.listScopes({ kind: "owner" });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  });
   const runtime = new SessionRuntime(store, registry, {
+    takeover: memoryTakeover,
     instanceRuns: {
       isBound: (sessionId) => providers.instanceForSession(sessionId) !== null,
       prepare: (sessionId) => providers.prepareSessionRun(sessionId),
@@ -573,6 +593,18 @@ async function createAppInner(
   const stopWorker = options?.teams?.startWorker === false ? undefined : worker.start();
   const stopMissionWorker =
     options?.missions?.startWorker === false ? undefined : missionWorker.start();
+  const memoryCanary = new MemoryCanaryService({
+    runtime,
+    store,
+    takeover: memoryTakeover,
+    dataDir: config.dataDir,
+    describe: async (harness) =>
+      (await runtime.listHarnesses()).find((d) => d.id === harness) ?? null,
+    instanceHome: (instanceId) => providers.getInstance(instanceId).home_path,
+    bindInstance: (sessionId, instanceId) => {
+      providers.bindSession(sessionId, instanceId);
+    },
+  });
   const server = await startServer(config, runtime, {
     log: env["NEXUSCORE_LOG"] === "1",
     install,
@@ -581,7 +613,7 @@ async function createAppInner(
     m4: { profiles, dispatch, budget, isolation },
     missions,
     ct2: { decisions, budget: missionBudget },
-    nxm: { memory, freshEyes, automation: memoryAutomation, scopeBinder: memoryScopeBinder },
+    nxm: { memory, freshEyes, automation: memoryAutomation, scopeBinder: memoryScopeBinder, takeover: memoryTakeover, canary: memoryCanary, dataDir: config.dataDir },
     ct4: { agents },
     uiPacks,
     ct5: { notifications },
@@ -630,6 +662,8 @@ async function createAppInner(
     providers,
     credentials,
     toolBridge,
+    memoryTakeover,
+    memoryCanary,
     close: async () => {
       stopMissionWorker?.();
       stopWorker?.();

@@ -44,9 +44,15 @@ const unsupported = (reason: string | null = null): CapabilityClaim => ({
 /** 七家共同的缺口，避免逐家复制时写出互相矛盾的说法。 */
 const NO_APPROVAL = unsupported("没有交互式工具审批通道，权限只能靠启动参数预设（A7）");
 const NO_TOOL_BRIDGE = unsupported("工具桥还没接这家，模板会明说调不了（形态与下一步见 tool-bridge/harness-channels.ts）");
-const NO_MEMORY_TAKEOVER = unsupported(
-  "只做提示词侧记忆注入，原生记忆/项目指令的接管与隔离都没实现（T09 待测）",
-);
+/**
+ * C10 后接管是活状态，不是矩阵里的一句话：严格/兼容闸、逐家开关、canary
+ * 记录都在服务端 memory/takeover.ts，界面读 /api/v1/memory/takeover。
+ * 矩阵这里只记代码层面的天花板——canary 没过的家，活状态永远到不了完整接管。
+ */
+const takeoverImpl = (reason: string): CapabilityClaim => ({
+  level: "implemented_unverified",
+  reason,
+});
 
 export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> = {
   mock: {
@@ -79,7 +85,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       profiles: unsupported(),
       tool_approval: limited("审批策略写死 never，审批请求一律自动拒绝，没有用户审批通道（A7）"),
       tool_bridge: NO_TOOL_BRIDGE,
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: takeoverImpl("开关齐了（含默认开着的 external_agent_memory_import），工具桥没接、canary 要真凭据；活状态见接管 API"),
       usage: impl,
     },
   },
@@ -99,7 +105,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       // A8：官方二进制黑盒验过 MCP 握手与工具清单（docs/evidence/a8-tool-bridge/），
       // 真实模型调用还没单独跑，所以不标 verified。
       tool_bridge: { level: "implemented_unverified", reason: "MCP 握手与清单黑盒验过，真实模型调用未单独验证" },
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: takeoverImpl("三开关+注入+MCP 都通，完整接管要等本机模型 canary 过 T03；活状态见接管 API"),
       usage: impl,
     },
   },
@@ -115,7 +121,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       profiles: limited("profile 字段存在，受管配置的预览/写入/回滚未实现（A4）"),
       tool_approval: limited("只有 >=0.2.2 的槽位才有权限旗，旧版本无权限控制；交互审批通道没有（A7）"),
       tool_bridge: NO_TOOL_BRIDGE,
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: limited("默认 profile 本来没记忆插件（逐槽验过），注入走前缀，工具要写逐槽插件；活状态见接管 API"),
       usage: impl,
     },
   },
@@ -131,7 +137,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       profiles: unsupported(),
       tool_approval: NO_APPROVAL,
       tool_bridge: NO_TOOL_BRIDGE,
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: limited("原生记忆没有已验的关闭开关（S3 pending），只能注入+隔离，状态封顶原生记忆冲突"),
       usage: limited("usage 键名照静态勘察映射，真实样本没见过"),
     },
   },
@@ -147,7 +153,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       profiles: unsupported(),
       tool_approval: NO_APPROVAL,
       tool_bridge: NO_TOOL_BRIDGE,
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: limited("没隔离、自动回忆没开关，只能堵 /learn 和注入；严格模式下不启动"),
       usage: limited("夹具里累加的 usage，真实样本没见过"),
     },
   },
@@ -167,7 +173,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       // docs/evidence/a8-tool-bridge/claude-code-real-call.json。
       // 整家验证轴不动——续聊、取消、审批都还没真测。
       tool_bridge: { level: "verified", reason: "2026-12-20 真实模型经 MCP 桥写入记忆，证据 docs/evidence/a8-tool-bridge/" },
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: takeoverImpl("C10 补齐三开关+注入+MCP，完整接管要等本机模型 canary 过 T03；活状态见接管 API"),
       usage: impl,
     },
   },
@@ -183,7 +189,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       profiles: unsupported(),
       tool_approval: unsupported("权限模式都不开放，传入会被拒绝"),
       tool_bridge: NO_TOOL_BRIDGE,
-      memory_takeover: NO_MEMORY_TAKEOVER,
+      memory_takeover: limited("config 开关真关（可回滚），gateway 裁不掉 session_search，工具桥没接；活状态见接管 API"),
       usage: limited("gateway 夹具映射，chat 通道没有结构化用量"),
     },
   },

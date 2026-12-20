@@ -15,6 +15,13 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+  sha256Hex,
+} from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
 
@@ -23,6 +30,39 @@ const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 500;
 const STDERR_LIMIT = 300;
 const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access", "plan-mode"];
+
+/**
+ * C10：DSH 默认 headless profile 没有记忆插件（三个槽位 --dump-config
+ * 验过），风险在用户往 profile 里装的插件。启动时扫 profile 的依赖和
+ * patch 层，名字像记忆/回忆类的列出来警告。启发式就是启发式：
+ * 改了名的插件认不出来，接管状态里写明了，不拿它冒充证明。
+ */
+export function scanDshMemoryPlugins(dshHome: string, profile: string): string[] {
+  const dir = join(dshHome, "profiles", profile);
+  const suspicious = new Set<string>();
+  const looksLikeMemory = (name: string): boolean =>
+    /memory|mem0|letta|recall|long[-_]?term|knowledge[-_]?base/i.test(name) &&
+    !/in[-_]?memory/i.test(name);
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    for (const name of Object.keys(pkg.dependencies ?? {})) {
+      if (looksLikeMemory(name)) suspicious.add(name);
+    }
+  } catch {
+    // profile 还没建（首次启动 dsh 自己建），没东西可扫。
+  }
+  try {
+    const patch = readFileSync(join(dir, "cordis.patch.yml"), "utf8");
+    for (const match of patch.matchAll(/(?:name|id):\s*['"]?([^'"\s]+)/g)) {
+      if (looksLikeMemory(match[1]!)) suspicious.add(match[1]!);
+    }
+  } catch {
+    // 同上。
+  }
+  return [...suspicious];
+}
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -512,7 +552,46 @@ export class DshAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    this.writePrompt(child, input.text);
+    // C10：注入 + 插件扫描 + manifest。逐槽插件落地前，统一记忆走前缀；
+    // 扫到记忆类插件就当场警告，不悄悄让它和统一记忆并行。
+    let promptText = input.text;
+    if (input.memory_injection !== null && input.memory_injection !== undefined) {
+      const memoryText = composeMemoryInjectionText(input.memory_injection);
+      if (memoryText !== "") promptText = `${memoryText}\n\n---\n\n${input.text}`;
+      const plugins = scanDshMemoryPlugins(slot.dshHome, profile);
+      if (plugins.length > 0) {
+        yield {
+          type: "adapter.warning",
+          data: {
+            code: "MEMORY_NATIVE_PLUGIN_PRESENT",
+            message: `DSH 槽位 ${slot.id} 的 ${profile} profile 里有疑似记忆插件（${plugins.join("、")}），它可能和统一记忆平行读写。想符合唯一记忆保证，先把它从 profile 里拿掉。`,
+          },
+        };
+      }
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "dsh",
+          adapterVersion: slot.version,
+          profile,
+          sessionId: input.session_id,
+          method: `prompt_prefix(slot=${slot.id})`,
+          injection: input.memory_injection,
+          injectionText: memoryText,
+          disabledSwitches:
+            plugins.length > 0
+              ? [`警告：profile 含疑似记忆插件 ${plugins.join("、")}`]
+              : ["默认 profile 无记忆插件（启动时扫描过依赖与 patch）"],
+          isolation: { mechanism: "managed_home", path: slot.dshHome, user_global_config_untouched: true },
+        }),
+        target_paths: [join(slot.dshHome, "profiles", profile)],
+        original_hash: null,
+        generated_hash: sha256Hex(`${slot.id}@${slot.version}:${profile}`),
+        global_config_touched: false,
+        restore_action: { kind: "ephemeral", note: "没改 DSH 配置；注入只在这一轮的 stdin 里" },
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+    }
+    this.writePrompt(child, promptText);
 
     const gate = new Gate();
     let abortWait: Promise<never> = new Promise(() => undefined);

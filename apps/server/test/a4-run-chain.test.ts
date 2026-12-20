@@ -107,6 +107,8 @@ async function bootCc(dir: string, script: string): Promise<Booted> {
     [adapter],
     { a4: { credentials: { backend: "passphrase_vault" } } },
   );
+  // C10：假 sidecar 冒充 cc-haha，像用户放宽那样切兼容。
+  app.memoryTakeover.patchSettings({ default_mode: "compat" });
   const address = app.server.app.server.address() as { port: number };
   return { app, base: `http://127.0.0.1:${address.port}`, dir };
 }
@@ -256,6 +258,7 @@ process.stdin.on("end", () => {
       [adapter],
       { a4: { credentials: { backend: "passphrase_vault" } } },
     );
+    app.memoryTakeover.patchSettings({ default_mode: "compat" });
     const address = app.server.app.server.address() as { port: number };
     const booted: Booted = { app, base: `http://127.0.0.1:${address.port}`, dir };
     try {

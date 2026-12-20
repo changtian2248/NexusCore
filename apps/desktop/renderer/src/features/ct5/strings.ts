@@ -432,71 +432,10 @@ export function scopeDisplayName(scope: {
 }
 
 // ---------------------------------------------------------------------------
-// 接管状态矩阵（静态诚实展示；由 docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md 维护）
+// 接管状态：C10 起是活数据（/api/v1/memory/takeover，见 TakeoverTab.tsx）。
+// 这里原来有一张静态矩阵，写着「隔离 canary 实测」「MCP 未接入」这类早过时
+// 的话，版本怎么变都纹丝不动——删了，别再加回来。
 // ---------------------------------------------------------------------------
-
-export interface TakeoverRow {
-  readonly harness: string;
-  readonly mechanism: string;
-  readonly status: string;
-  readonly tone: "ok" | "warn" | "muted";
-}
-
-/** 七家 harness 接管状态摘要（不虚报完全接管）。 */
-export const MEMORY_TAKEOVER_MATRIX: readonly TakeoverRow[] = [
-  {
-    harness: "cc-haha",
-    mechanism: "记忆注入 + 原生记忆关闭开关 + 隔离 canary 实测",
-    status: "limited（受限接管）",
-    tone: "ok",
-  },
-  {
-    harness: "codex",
-    mechanism: "记忆注入 + 原生记忆关闭开关 + 隔离 canary 实测",
-    status: "limited（受限接管）",
-    tone: "ok",
-  },
-  {
-    harness: "claude-code",
-    mechanism: "隔离代码已接入，尚未真测",
-    status: "未实测",
-    tone: "warn",
-  },
-  {
-    harness: "mcode（MiniMax Code）",
-    mechanism: "隔离代码已接入，尚未真测",
-    status: "未实测",
-    tone: "warn",
-  },
-  {
-    harness: "dsh",
-    mechanism: "经配置 DSH_HOME 受管 home 隔离",
-    status: "经配置 home（未真测）",
-    tone: "warn",
-  },
-  {
-    harness: "hermes",
-    mechanism: "经配置受管 home 隔离",
-    status: "经配置 home（未真测）",
-    tone: "warn",
-  },
-  {
-    harness: "antigravity",
-    mechanism: "隔离方案待定",
-    status: "pending",
-    tone: "muted",
-  },
-  {
-    harness: "MCP / CLI 工具桥",
-    mechanism: "统一记忆工具协议桥",
-    status: "未接入",
-    tone: "muted",
-  },
-];
-
-/** 接管状态页脚说明。 */
-export const TAKEOVER_FOOTER_NOTE =
-  "能力矩阵由 docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md 维护；无法证明完全接管时不宣称「单一记忆」，未实测项如实标注。";
 
 export const ui = {
   refresh: "刷新", retry: "重试", loading: "加载中…", cancel: "取消", close: "关闭", dismiss: "关闭提示",

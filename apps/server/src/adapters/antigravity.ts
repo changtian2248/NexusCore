@@ -14,6 +14,13 @@ import {
   type HarnessAdapter,
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+  sha256Hex,
+} from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
 
 const RAW_TAIL = 20;
@@ -365,11 +372,18 @@ export class AntigravityAdapter implements HarnessAdapter {
         "改用 none / low / medium / high / xhigh / max，或清空 effort",
       );
     }
-    if (input.text.length > PROMPT_LIMIT) {
+    // C10：统一记忆走前缀。提示上限装不下注入+正文时当场报错，
+    // 不悄悄截掉记忆再假装注入过。
+    const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
+    const memoryText = memoryControl ? composeMemoryInjectionText(input.memory_injection!) : "";
+    const promptText = memoryText === "" ? input.text : `${memoryText}\n\n---\n\n${input.text}`;
+    if (promptText.length > PROMPT_LIMIT) {
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        "提示词过长（>16000 字符），antigravity 适配器暂不支持",
-        "缩短消息或拆分任务",
+        memoryText === ""
+          ? "提示词过长（>16000 字符），antigravity 适配器暂不支持"
+          : `记忆注入（${memoryText.length} 字符）加正文超过 antigravity 的 16000 字符提示上限，这轮没启动——截掉记忆再跑等于假装注入过`,
+        "缩短消息、拆分任务，或换一家没有这个上限的执行器",
       );
     }
 
@@ -385,8 +399,11 @@ export class AntigravityAdapter implements HarnessAdapter {
       PRINT_TIMEOUT,
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.harness_session_id ? ["--conversation", input.harness_session_id] : []),
+      // C10：print 模式下 /learn 这类知识固化命令不展开（1.6.1 旗表）。
+      // 这只堵显式固化，自动回忆和隔离都没有开关，状态如实封顶。
+      ...(memoryControl ? ["--disable-slash-commands"] : []),
       "-p",
-      input.text,
+      promptText,
     ];
 
     let child: SpawnedProcess;
@@ -402,6 +419,27 @@ export class AntigravityAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
+    if (memoryControl) {
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "antigravity",
+          profile: input.harness_profile ?? null,
+          sessionId: input.session_id,
+          method: "prompt_prefix+disable_slash_commands",
+          injection: input.memory_injection ?? null,
+          injectionText: memoryText,
+          disabledSwitches: ["--disable-slash-commands"],
+          // 没隔离就是没隔离：agy 用自己的全局目录，我们管不着。
+          isolation: { mechanism: "none", path: null, user_global_config_untouched: true },
+        }),
+        target_paths: ["argv:agy --disable-slash-commands -p <注入+正文>"],
+        original_hash: null,
+        generated_hash: sha256Hex(memoryText),
+        global_config_touched: false,
+        restore_action: { kind: "ephemeral", note: "仅启动参数；agy 全局目录我们没动，也隔离不了" },
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+    }
 
     const gate = new Gate();
     let abortWait: Promise<never> = new Promise(() => undefined);
