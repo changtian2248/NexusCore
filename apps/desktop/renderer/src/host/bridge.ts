@@ -1,0 +1,793 @@
+/**
+ * UI Host ↔ UI Pack 安全桥（docs/UI_PACK_SPEC.md §5/§6，D-045）。
+ * 纯逻辑实现：不直接引用 window/document 等 DOM 全局，宿主能力全部经 deps 注入，便于单测。
+ */
+import {
+  UI_PACK_BRIDGE_CHANNELS,
+  UI_PACK_CAPABILITIES,
+  UI_PACK_PROTOCOL_VERSION,
+  UI_PACK_RPC_METHODS,
+  type UiPackBridgeChannel,
+  type UiPackCapability,
+  type UiPackHostContext,
+  type UiPackRpcMethod,
+} from "@nexuscore/contracts";
+
+export type HostBridgeStatus = "idle" | "loading" | "ready" | "timeout" | "disposed";
+
+export interface HostBridgeDeps {
+  /** 宿主→包发送（真实实现：iframe.contentWindow.postMessage(msg, "*")；测试可注入捕获数组） */
+  postToPack: (message: unknown) => void;
+  /** 包→宿主消息订阅（真实实现：window.addEventListener("message", ...) 并过滤 event.source === iframe.contentWindow；测试可手动触发） */
+  subscribe: (listener: (data: unknown, source: unknown) => void) => () => void;
+  /** 已确认的包 iframe window 引用（真实实现 iframe.contentWindow；测试用任意对象） */
+  packWindow: () => unknown;
+  requestApi: (req: {
+    method: string;
+    path: string;
+    body?: unknown;
+    headers?: Record<string, string>;
+  }) => Promise<{ status: number; body: unknown }>;
+  storage: {
+    get(key: string): unknown;
+    set(key: string, value: unknown): void;
+    remove(key: string): void;
+    clear(): void;
+  };
+  openManager(): void;
+  reloadActive(): void;
+  setTitle(title: string): void;
+  notify(title: string, body: string | undefined): void;
+  openExternal(url: string): void;
+  log(level: string, message: string): void;
+  /** 真实实现用 setTimeout；测试可注入控制 */
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+  clearTimeout?: (handle: unknown) => void;
+}
+
+export interface HostBridgeOptions {
+  pack: {
+    id: string;
+    name: string;
+    version: string;
+    capabilities: string[];
+    entry_url?: string;
+    generation?: number;
+    manifest?: { boot?: { timeout_ms?: number }; start_path?: string | null } | null;
+    builtin?: boolean;
+  };
+  host: {
+    version: string;
+    locale: string;
+    theme: "light" | "dark";
+    themeTokens: Record<string, string> | null;
+  };
+  deps: HostBridgeDeps;
+  onStatus?: (status: HostBridgeStatus) => void;
+  onReady?: (info: { title?: string }) => void;
+  onTimeout?: () => void;
+  isBuiltin?: boolean;
+}
+
+/** 桥错误码（docs/UI_PACK_SPEC.md §5.2）。 */
+export const BRIDGE_ERROR_CODES = {
+  rejected: "NXC-UI_PACK-BRIDGE_REJECTED",
+  network: "NXC-UI_PACK-NETWORK",
+  timeout: "NXC-UI_PACK-TIMEOUT",
+  storage: "NXC-UI_PACK-STORAGE",
+} as const;
+
+const MAX_RPC_ID_LENGTH = 120;
+const MAX_RPC_BODY_LENGTH = 2 * 1024 * 1024;
+const MAX_RPC_RESPONSE_LENGTH = 8 * 1024 * 1024;
+const RPC_TIMEOUT_MS = 60_000;
+const DEFAULT_BOOT_TIMEOUT_MS = 15_000;
+const MIN_BOOT_TIMEOUT_MS = 1000;
+const MAX_BOOT_TIMEOUT_MS = 120_000;
+const MAX_HEADER_NAME_LENGTH = 200;
+const MAX_HEADER_VALUE_LENGTH = 2000;
+const MAX_STORAGE_KEY_LENGTH = 200;
+const MAX_TITLE_LENGTH = 200;
+const MAX_NOTIFY_BODY_LENGTH = 1000;
+const MAX_LOG_MESSAGE_LENGTH = 2000;
+const MAX_EXTERNAL_URL_LENGTH = 4000;
+
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+const HEADER_NAME_PATTERN = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
+
+const CAPABILITY_SET: ReadonlySet<string> = new Set(UI_PACK_CAPABILITIES);
+const CHANNEL_SET: ReadonlySet<string> = new Set(UI_PACK_BRIDGE_CHANNELS);
+const RPC_METHOD_SET: ReadonlySet<string> = new Set(UI_PACK_RPC_METHODS);
+
+type RpcRequest = Parameters<HostBridgeDeps["requestApi"]>[0];
+type RpcResponse = Awaited<ReturnType<HostBridgeDeps["requestApi"]>>;
+
+interface PendingRpc {
+  done: boolean;
+  hasTimer: boolean;
+  timer: unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isBridgeChannel(value: string): value is UiPackBridgeChannel {
+  return CHANNEL_SET.has(value);
+}
+
+function isRpcMethod(value: string): value is UiPackRpcMethod {
+  return RPC_METHOD_SET.has(value);
+}
+
+function normalizeCapabilities(capabilities: readonly string[]): UiPackCapability[] {
+  return capabilities.filter((item): item is UiPackCapability => CAPABILITY_SET.has(item));
+}
+
+function resolveBootTimeout(manifest: HostBridgeOptions["pack"]["manifest"]): number {
+  const raw = manifest?.boot?.timeout_ms;
+  const base = typeof raw === "number" && Number.isFinite(raw) ? raw : DEFAULT_BOOT_TIMEOUT_MS;
+  const rounded = Math.round(base);
+  return Math.min(Math.max(rounded, MIN_BOOT_TIMEOUT_MS), MAX_BOOT_TIMEOUT_MS);
+}
+
+/** 将未知异常转为可读消息（绝不抛出）。 */
+export function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message.length > 0 ? error.message : error.name;
+  if (typeof error === "string") return error;
+  try {
+    return String(error);
+  } catch {
+    return "未知错误";
+  }
+}
+
+/** 解析后端错误信封 `{ error: { code, message, hint } }` → `code: message`。 */
+export function formatErrorEnvelope(payload: unknown, fallback: string): string {
+  if (isRecord(payload)) {
+    const error = payload["error"];
+    if (isRecord(error)) {
+      const code = typeof error["code"] === "string" ? error["code"] : "";
+      const message = typeof error["message"] === "string" ? error["message"] : "";
+      if (code !== "" && message !== "") return `${code}: ${message}`;
+      if (message !== "") return message;
+      if (code !== "") return code;
+    }
+  }
+  return fallback;
+}
+
+/** 校验 RPC 路径（docs/UI_PACK_SPEC.md §6.3）；通过返回 null，否则返回拒绝原因。 */
+export function validateRpcPath(path: unknown): string | null {
+  if (typeof path !== "string" || path.length === 0) return "path 必须是非空字符串";
+  if (!path.startsWith("/api/v1/")) return "path 必须以 /api/v1/ 开头";
+  if (path.includes("..")) return "path 不得包含 ..";
+  if (/%2e/i.test(path)) return "path 不得包含编码的点（%2e）";
+  if (path.includes("\\")) return "path 不得包含反斜杠";
+  if (path.includes("#")) return "path 不得包含 #";
+  if (CONTROL_CHAR_PATTERN.test(path)) return "path 不得包含控制字符";
+  if (path.startsWith("/api/v1/ui-packs")) return "包不得访问 UI 包管理端点";
+  return null;
+}
+
+interface HeaderValidationResult {
+  headers: Record<string, string> | null;
+  error: string | null;
+}
+
+function validateRpcHeaders(raw: unknown): HeaderValidationResult {
+  if (raw === undefined) return { headers: null, error: null };
+  if (!isRecord(raw)) return { headers: null, error: "headers 必须是普通对象" };
+  const entries: Array<[string, string]> = [];
+  for (const [key, value] of Object.entries(raw)) {
+    if (key.length === 0 || key.length > MAX_HEADER_NAME_LENGTH || !HEADER_NAME_PATTERN.test(key)) {
+      return { headers: null, error: `headers 包含非法名称：${key.slice(0, 40)}` };
+    }
+    const lower = key.toLowerCase();
+    if (lower === "authorization" || lower === "cookie") {
+      return { headers: null, error: `不允许透传请求头：${key}` };
+    }
+    if (
+      typeof value !== "string" ||
+      value.length > MAX_HEADER_VALUE_LENGTH ||
+      CONTROL_CHAR_PATTERN.test(value)
+    ) {
+      return { headers: null, error: `headers.${key} 必须是不超过 2000 字符的字符串` };
+    }
+    entries.push([key, value]);
+  }
+  // Object.fromEntries 以 CreateDataProperty 写入，避免 __proto__ 等键污染原型。
+  return { headers: Object.fromEntries(entries), error: null };
+}
+
+/** 校验外部链接（仅允许 http/https），合法返回原 URL，否则返回 null。 */
+export function validateExternalUrl(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_EXTERNAL_URL_LENGTH) {
+    return null;
+  }
+  if (CONTROL_CHAR_PATTERN.test(value)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  return value;
+}
+
+/** 解析 iframe 入口 URL：entry_url 已含 # 时保持原样，否则拼接 start_path。 */
+export function resolveIframeSrc(active: { entry_url: string; start_path?: string | null }): string {
+  const entry = active.entry_url;
+  const startPath = active.start_path ?? null;
+  if (startPath !== null && startPath.length > 0 && !entry.includes("#")) {
+    return `${entry}${startPath}`;
+  }
+  return entry;
+}
+
+/** 是否命中打开/关闭 UI 包管理器的全局快捷键 Ctrl+Shift+U。 */
+export function isManagerHotkey(event: {
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly key: string;
+}): boolean {
+  return event.ctrlKey && event.shiftKey && (event.key === "U" || event.key === "u");
+}
+
+export class HostBridge {
+  private readonly options: HostBridgeOptions;
+  private readonly deps: HostBridgeDeps;
+  private readonly isBuiltin: boolean;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimer: (handle: unknown) => void;
+  private context: UiPackHostContext;
+  private status: HostBridgeStatus = "idle";
+  private started = false;
+  private helloReceived = false;
+  private unsubscribe: (() => void) | null = null;
+  private watchdog: { handle: unknown } | null = null;
+  private subscriptions = new Set<UiPackBridgeChannel>();
+  private readonly pendingRpc = new Map<string, PendingRpc>();
+
+  constructor(options: HostBridgeOptions) {
+    this.options = options;
+    this.deps = options.deps;
+    this.isBuiltin = options.isBuiltin ?? options.pack.builtin ?? false;
+    // 按 uiPackHostContextSchema 形状组装握手上下文；这里不做运行期 zod 校验以免拖慢/崩溃。
+    this.context = {
+      protocol: UI_PACK_PROTOCOL_VERSION,
+      pack: {
+        id: options.pack.id,
+        name: options.pack.name,
+        version: options.pack.version,
+        capabilities: normalizeCapabilities(options.pack.capabilities),
+      },
+      host: {
+        version: options.host.version,
+        locale: options.host.locale,
+        theme: options.host.theme,
+        themeTokens: options.host.themeTokens,
+      },
+      generation: options.pack.generation ?? 1,
+      entryUrl: options.pack.entry_url ?? "",
+      startPath: options.pack.manifest?.start_path ?? null,
+    };
+    const deps = this.deps;
+    this.setTimer = deps.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+    this.clearTimer = (handle) => {
+      try {
+        if (deps.clearTimeout !== undefined) deps.clearTimeout(handle);
+        else globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>);
+      } catch {
+        // 清理定时器失败也不影响桥状态
+      }
+    };
+  }
+
+  /** 注册消息监听 + 启动看门狗（builtin 不启动看门狗，直接 ready）。 */
+  start(): void {
+    if (this.status === "disposed" || this.started) return;
+    this.started = true;
+    try {
+      const unsubscribe = this.deps.subscribe((data, source) => {
+        this.onIncoming(data, source);
+      });
+      this.unsubscribe = typeof unsubscribe === "function" ? unsubscribe : null;
+    } catch (error) {
+      this.safeLog("warn", `注册 UI 包消息监听失败：${describeError(error)}`);
+    }
+    if (this.isBuiltin) {
+      this.setStatus("ready");
+      return;
+    }
+    this.setStatus("loading");
+    const timeoutMs = resolveBootTimeout(this.options.pack.manifest);
+    const slot: { handle: unknown } = { handle: undefined };
+    this.watchdog = slot;
+    slot.handle = this.setTimer(() => {
+      if (this.watchdog === slot) this.watchdog = null;
+      if (this.status === "disposed" || this.status === "ready" || this.helloReceived) return;
+      this.setStatus("timeout");
+      if (this.options.onTimeout !== undefined) {
+        try {
+          this.options.onTimeout();
+        } catch (error) {
+          this.safeLog("warn", `onTimeout 回调异常：${describeError(error)}`);
+        }
+      }
+    }, timeoutMs);
+  }
+
+  /** 解绑、清定时器、清理在途请求；之后不再 post。 */
+  dispose(): void {
+    if (this.status === "disposed") return;
+    this.helloReceived = true;
+    this.clearWatchdog();
+    for (const pending of this.pendingRpc.values()) {
+      pending.done = true;
+      if (pending.hasTimer) {
+        pending.hasTimer = false;
+        this.clearTimer(pending.timer);
+      }
+    }
+    this.pendingRpc.clear();
+    const unsubscribe = this.unsubscribe;
+    this.unsubscribe = null;
+    if (unsubscribe !== null) {
+      try {
+        unsubscribe();
+      } catch (error) {
+        this.safeLog("warn", `取消消息监听失败：${describeError(error)}`);
+      }
+    }
+    this.subscriptions.clear();
+    this.setStatus("disposed");
+  }
+
+  /** 仅当 status 为 ready 且已订阅该通道时转发 nexus:event。 */
+  sendEvent(channel: "session" | "team" | "mission", event: unknown): void {
+    if (this.status !== "ready" || !this.subscriptions.has(channel)) return;
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:event", channel, event });
+  }
+
+  notifyTheme(theme: "light" | "dark", themeTokens: Record<string, string> | null): void {
+    this.context = {
+      ...this.context,
+      host: { ...this.context.host, theme, themeTokens },
+    };
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:theme", theme, tokens: themeTokens });
+  }
+
+  notifyLocale(locale: string): void {
+    this.context = {
+      ...this.context,
+      host: { ...this.context.host, locale },
+    };
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:locale", locale });
+  }
+
+  getStatus(): HostBridgeStatus {
+    return this.status;
+  }
+
+  getSubscriptions(): string[] {
+    return Array.from(this.subscriptions);
+  }
+
+  private setStatus(next: HostBridgeStatus): void {
+    if (this.status === next) return;
+    this.status = next;
+    const callback = this.options.onStatus;
+    if (callback !== undefined) {
+      try {
+        callback(next);
+      } catch (error) {
+        this.safeLog("warn", `onStatus 回调异常：${describeError(error)}`);
+      }
+    }
+  }
+
+  private clearWatchdog(): void {
+    const watchdog = this.watchdog;
+    if (watchdog === null) return;
+    this.watchdog = null;
+    this.clearTimer(watchdog.handle);
+  }
+
+  private safeLog(level: string, message: string): void {
+    try {
+      this.deps.log(level, message);
+    } catch {
+      // 宿主日志失败也绝不抛出
+    }
+  }
+
+  private postToPackSafe(message: unknown): void {
+    if (this.status === "disposed") return;
+    try {
+      this.deps.postToPack(message);
+    } catch (error) {
+      this.safeLog("warn", `向 UI 包发送消息失败：${describeError(error)}`);
+    }
+  }
+
+  private postRpcResult(
+    id: string,
+    payload:
+      | { ok: true; status: number; body: unknown }
+      | { ok: false; error: { code: string; message: string } },
+  ): void {
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:rpc:result", id, ...payload });
+  }
+
+  /** 消息入口：严格过滤来源与形状，任何异常吞掉并 log warn，绝不抛出。 */
+  private onIncoming(data: unknown, source: unknown): void {
+    try {
+      if (this.status === "disposed") return;
+      let packWindow: unknown;
+      try {
+        packWindow = this.deps.packWindow();
+      } catch (error) {
+        this.safeLog("warn", `读取 UI 包窗口失败：${describeError(error)}`);
+        return;
+      }
+      if (packWindow === null || packWindow === undefined) return;
+      if (source !== packWindow) return;
+      if (!isRecord(data)) return;
+      if (data["source"] !== "nexus-pack") return;
+      const type = data["type"];
+      if (typeof type !== "string") return;
+      this.dispatch(type, data);
+    } catch (error) {
+      this.safeLog("warn", `处理 UI 包消息失败：${describeError(error)}`);
+    }
+  }
+
+  private dispatch(type: string, message: Record<string, unknown>): void {
+    switch (type) {
+      case "nexus:hello":
+        this.handleHello(message);
+        break;
+      case "nexus:ready":
+        this.handleReady(message);
+        break;
+      case "nexus:rpc":
+        this.handleRpc(message);
+        break;
+      case "nexus:subscribe":
+        this.handleSubscribe(message);
+        break;
+      case "nexus:storage":
+        this.handleStorage(message);
+        break;
+      case "nexus:set-title": {
+        const title = message["title"];
+        if (typeof title === "string" && title.length <= MAX_TITLE_LENGTH) {
+          this.deps.setTitle(title);
+        } else {
+          this.safeLog("warn", "忽略非法的 nexus:set-title：title 必须是 ≤ 200 字符的字符串");
+        }
+        break;
+      }
+      case "nexus:open-manager":
+        this.deps.openManager();
+        break;
+      case "nexus:reload":
+        this.deps.reloadActive();
+        break;
+      case "nexus:notify": {
+        const rawTitle = message["title"];
+        if (typeof rawTitle !== "string" || rawTitle.length === 0) {
+          this.safeLog("warn", "忽略非法的 nexus:notify：title 必须是 1..200 字符的字符串");
+          break;
+        }
+        const rawBody = message["body"];
+        if (rawBody !== undefined && typeof rawBody !== "string") {
+          this.safeLog("warn", "忽略非法的 nexus:notify：body 必须是字符串");
+          break;
+        }
+        const title = rawTitle.slice(0, MAX_TITLE_LENGTH);
+        const body = typeof rawBody === "string" ? rawBody.slice(0, MAX_NOTIFY_BODY_LENGTH) : undefined;
+        this.deps.notify(title, body);
+        break;
+      }
+      case "nexus:open-external": {
+        const url = validateExternalUrl(message["url"]);
+        if (url === null) {
+          this.safeLog("warn", "忽略非法的 nexus:open-external：仅允许 http/https 链接");
+          break;
+        }
+        this.deps.openExternal(url);
+        break;
+      }
+      case "nexus:log": {
+        const rawLevel = message["level"];
+        const level =
+          rawLevel === "debug" || rawLevel === "warn" || rawLevel === "error" ? rawLevel : "info";
+        const rawMessage = message["message"];
+        if (typeof rawMessage !== "string") {
+          this.safeLog("warn", "忽略非法的 nexus:log：message 必须是字符串");
+          break;
+        }
+        this.deps.log(level, rawMessage.slice(0, MAX_LOG_MESSAGE_LENGTH));
+        break;
+      }
+      default:
+        // 未知 type 忽略（docs/UI_PACK_SPEC.md §6.3）
+        break;
+    }
+  }
+
+  private handleHello(message: Record<string, unknown>): void {
+    if (message["protocol"] !== UI_PACK_PROTOCOL_VERSION) {
+      this.safeLog("warn", `拒绝 UI 包握手：协议版本不匹配（收到 ${String(message["protocol"])}）`);
+      return;
+    }
+    this.helloReceived = true;
+    this.clearWatchdog();
+    this.setStatus("ready");
+    // 每次 hello 都回 init，允许 SDK 重试。
+    this.postToPackSafe({
+      source: "nexus-host",
+      type: "nexus:init",
+      protocol: UI_PACK_PROTOCOL_VERSION,
+      context: this.context,
+    });
+  }
+
+  private handleReady(message: Record<string, unknown>): void {
+    this.helloReceived = true;
+    this.clearWatchdog();
+    this.setStatus("ready");
+    const app = isRecord(message["app"]) ? message["app"] : null;
+    const rawTitle = app !== null ? app["title"] : undefined;
+    const title = typeof rawTitle === "string" ? rawTitle.slice(0, MAX_TITLE_LENGTH) : undefined;
+    if (this.options.onReady !== undefined) {
+      try {
+        this.options.onReady(title !== undefined ? { title } : {});
+      } catch (error) {
+        this.safeLog("warn", `onReady 回调异常：${describeError(error)}`);
+      }
+    }
+    if (title !== undefined && title.length > 0) {
+      this.deps.setTitle(title);
+    }
+  }
+
+  private handleSubscribe(message: Record<string, unknown>): void {
+    const channels = message["channels"];
+    if (!Array.isArray(channels)) {
+      this.safeLog("warn", "忽略非法的事件订阅：channels 必须是数组");
+      return;
+    }
+    const next = new Set<UiPackBridgeChannel>();
+    for (const item of channels) {
+      if (typeof item !== "string" || !isBridgeChannel(item)) {
+        this.safeLog("warn", "忽略非法的事件订阅：包含未知通道");
+        return;
+      }
+      next.add(item);
+    }
+    // 全量覆盖语义（空数组=取消全部）。
+    this.subscriptions = next;
+  }
+
+  private handleRpc(message: Record<string, unknown>): void {
+    const rawId = message["id"];
+    const id = typeof rawId === "string" ? rawId : "";
+    const reject = (text: string): void => {
+      this.postRpcResult(id, {
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.rejected, message: text },
+      });
+    };
+    if (typeof rawId !== "string" || rawId.length === 0 || rawId.length > MAX_RPC_ID_LENGTH) {
+      reject("RPC id 必须是 1..120 字符的字符串");
+      return;
+    }
+    if (this.pendingRpc.has(rawId)) {
+      reject(`重复的 RPC id 仍在途：${rawId}`);
+      return;
+    }
+    const method = message["method"];
+    if (typeof method !== "string" || !isRpcMethod(method)) {
+      reject("不支持的 RPC 方法（仅允许 GET/POST/PATCH/PUT/DELETE）");
+      return;
+    }
+    const pathError = validateRpcPath(message["path"]);
+    if (pathError !== null) {
+      reject(pathError);
+      return;
+    }
+    const path = message["path"] as string;
+    const headerResult = validateRpcHeaders(message["headers"]);
+    if (headerResult.error !== null) {
+      reject(headerResult.error);
+      return;
+    }
+    const rawBody = message["body"];
+    const hasBody = rawBody !== undefined;
+    if (hasBody) {
+      let serialized: string | undefined;
+      try {
+        serialized = JSON.stringify(rawBody);
+      } catch {
+        reject("请求体无法 JSON 序列化");
+        return;
+      }
+      if (typeof serialized !== "string") {
+        reject("请求体无法 JSON 序列化");
+        return;
+      }
+      if (serialized.length > MAX_RPC_BODY_LENGTH) {
+        reject("请求体过大（超过 2 MiB 上限）");
+        return;
+      }
+    }
+
+    const request: RpcRequest = { method, path };
+    if (hasBody) request.body = rawBody;
+    if (headerResult.headers !== null) request.headers = headerResult.headers;
+
+    const rpcId = rawId;
+    const pending: PendingRpc = { done: false, hasTimer: false, timer: undefined };
+    this.pendingRpc.set(rpcId, pending);
+    pending.timer = this.setTimer(() => {
+      if (pending.done) return;
+      pending.done = true;
+      pending.hasTimer = false;
+      this.pendingRpc.delete(rpcId);
+      this.postRpcResult(rpcId, {
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.timeout, message: "RPC 请求超时（60 秒）" },
+      });
+    }, RPC_TIMEOUT_MS);
+    pending.hasTimer = true;
+
+    let promise: Promise<RpcResponse>;
+    try {
+      promise = Promise.resolve(this.deps.requestApi(request));
+    } catch (error) {
+      pending.done = true;
+      if (pending.hasTimer) {
+        pending.hasTimer = false;
+        this.clearTimer(pending.timer);
+      }
+      this.pendingRpc.delete(rpcId);
+      this.postRpcResult(rpcId, {
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.network, message: describeError(error) },
+      });
+      return;
+    }
+    promise
+      .then(
+        (response) => {
+          this.handleRpcSuccess(rpcId, pending, response);
+        },
+        (error: unknown) => {
+          this.handleRpcFailure(rpcId, pending, error);
+        },
+      )
+      .catch((error: unknown) => {
+        this.safeLog("warn", `RPC 处理异常：${describeError(error)}`);
+      });
+  }
+
+  private handleRpcSuccess(id: string, pending: PendingRpc, response: RpcResponse): void {
+    if (pending.done || this.status === "disposed") return;
+    pending.done = true;
+    if (pending.hasTimer) {
+      pending.hasTimer = false;
+      this.clearTimer(pending.timer);
+    }
+    this.pendingRpc.delete(id);
+    try {
+      let serialized: string | undefined;
+      try {
+        serialized = JSON.stringify(response.body);
+      } catch {
+        this.postRpcResult(id, {
+          ok: false,
+          error: { code: BRIDGE_ERROR_CODES.rejected, message: "响应无法 JSON 序列化" },
+        });
+        return;
+      }
+      if (typeof serialized === "string" && serialized.length > MAX_RPC_RESPONSE_LENGTH) {
+        this.postRpcResult(id, {
+          ok: false,
+          error: { code: BRIDGE_ERROR_CODES.rejected, message: "响应过大（超过 8 MiB 上限）" },
+        });
+        return;
+      }
+      this.postRpcResult(id, { ok: true, status: response.status, body: response.body });
+    } catch (error) {
+      this.postRpcResult(id, {
+        ok: false,
+        error: {
+          code: BRIDGE_ERROR_CODES.rejected,
+          message: `响应处理失败：${describeError(error)}`,
+        },
+      });
+    }
+  }
+
+  private handleRpcFailure(id: string, pending: PendingRpc, error: unknown): void {
+    if (pending.done || this.status === "disposed") return;
+    pending.done = true;
+    if (pending.hasTimer) {
+      pending.hasTimer = false;
+      this.clearTimer(pending.timer);
+    }
+    this.pendingRpc.delete(id);
+    this.postRpcResult(id, {
+      ok: false,
+      error: { code: BRIDGE_ERROR_CODES.network, message: describeError(error) },
+    });
+  }
+
+  private handleStorage(message: Record<string, unknown>): void {
+    const rawId = message["id"];
+    const id = typeof rawId === "string" ? rawId : "";
+    const postResult = (
+      payload:
+        | { ok: true; value: unknown }
+        | { ok: false; error: { code: string; message: string } },
+    ): void => {
+      this.postToPackSafe({ source: "nexus-host", type: "nexus:storage:result", id, ...payload });
+    };
+    if (typeof rawId !== "string" || rawId.length === 0 || rawId.length > MAX_RPC_ID_LENGTH) {
+      postResult({
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.storage, message: "存储请求 id 必须是 1..120 字符的字符串" },
+      });
+      return;
+    }
+    const op = message["op"];
+    if (op !== "get" && op !== "set" && op !== "remove" && op !== "clear") {
+      postResult({
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.storage, message: "不支持的存储操作" },
+      });
+      return;
+    }
+    if (op === "clear") {
+      try {
+        this.deps.storage.clear();
+        postResult({ ok: true, value: undefined });
+      } catch (error) {
+        postResult({
+          ok: false,
+          error: { code: BRIDGE_ERROR_CODES.storage, message: describeError(error) },
+        });
+      }
+      return;
+    }
+    const rawKey = message["key"];
+    if (typeof rawKey !== "string" || rawKey.length === 0 || rawKey.length > MAX_STORAGE_KEY_LENGTH) {
+      postResult({
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.storage, message: "存储 key 必须是 1..200 字符的字符串" },
+      });
+      return;
+    }
+    try {
+      if (op === "get") {
+        const value = this.deps.storage.get(rawKey);
+        postResult({ ok: true, value });
+      } else if (op === "set") {
+        this.deps.storage.set(rawKey, message["value"]);
+        postResult({ ok: true, value: undefined });
+      } else {
+        this.deps.storage.remove(rawKey);
+        postResult({ ok: true, value: undefined });
+      }
+    } catch (error) {
+      postResult({
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.storage, message: describeError(error) },
+      });
+    }
+  }
+}

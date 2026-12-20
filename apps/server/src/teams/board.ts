@@ -1,0 +1,243 @@
+// 团队任务板纯域逻辑（不碰 DB / HTTP / 文件系统 / 进程；时间与 id 由调用方传入）。
+// 规格：docs/TEAM_RUNTIME_SPEC.md §3.1（任务状态）、§3.3（执行尝试与重试）。
+import { ERROR_CODES, type TeamArtifact, type TeamTask, type TeamTaskStatus } from "@nexuscore/contracts";
+import { HttpError } from "../errors.js";
+
+function invalidTask(message: string, hint?: string): HttpError {
+  return new HttpError(ERROR_CODES.TEAM_INVALID_TASK, message, hint);
+}
+
+function invalidState(message: string, hint?: string): HttpError {
+  return new HttpError(ERROR_CODES.TEAM_INVALID_STATE, message, hint);
+}
+
+/** 1. 依赖规整与校验：去重保序、禁止自依赖、禁止引用不存在的任务。 */
+export function normalizeDependsOn(
+  input: readonly string[] | undefined,
+  selfId: string | null,
+  existingTaskIds: readonly string[],
+): string[] {
+  if (input === undefined || input.length === 0) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    if (seen.has(raw)) {
+      continue;
+    }
+    seen.add(raw);
+    out.push(raw);
+  }
+  if (selfId !== null && seen.has(selfId)) {
+    throw invalidTask("任务不能依赖自己", "请去掉对自身的依赖");
+  }
+  const known = new Set(existingTaskIds);
+  const unknown = out.filter((id) => !known.has(id));
+  if (unknown.length > 0) {
+    throw invalidTask(`依赖的任务不存在：${unknown.join("、")}`, "只能依赖同团队已有任务");
+  }
+  return out;
+}
+
+/**
+ * 2. 环检测。edges 语义固定为「任务 id → 它依赖的任务 id 列表」。
+ * 有环时返回环上节点按依赖方向排列、首尾相接的数组（如 a→[b]、b→[a] 返回 ["a","b","a"]；
+ * 自依赖 a→[a] 返回 ["a","a"]）；无环返回 null。引用不存在的目标节点直接忽略。
+ */
+export function findDependencyCycle(edges: Readonly<Record<string, readonly string[]>>): string[] | null {
+  const WHITE = 0;
+  const GRAY = 1;
+  const BLACK = 2;
+  const color = new Map<string, number>();
+  const stack: string[] = [];
+
+  const visit = (node: string): string[] | null => {
+    color.set(node, GRAY);
+    stack.push(node);
+    const nexts = edges[node];
+    if (nexts !== undefined) {
+      for (const next of nexts) {
+        if (edges[next] === undefined) {
+          // 目标节点不在图里：忽略，不因此崩溃。
+          continue;
+        }
+        const c = color.get(next) ?? WHITE;
+        if (c === GRAY) {
+          const start = stack.indexOf(next);
+          return [...stack.slice(start), next];
+        }
+        if (c === WHITE) {
+          const found = visit(next);
+          if (found !== null) {
+            return found;
+          }
+        }
+      }
+    }
+    stack.pop();
+    color.set(node, BLACK);
+    return null;
+  };
+
+  for (const node of Object.keys(edges)) {
+    if ((color.get(node) ?? WHITE) === WHITE) {
+      const found = visit(node);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+/** 断言依赖图无环；有环抛 TEAM_INVALID_TASK。 */
+export function assertAcyclic(edges: Readonly<Record<string, readonly string[]>>): void {
+  const cycle = findDependencyCycle(edges);
+  if (cycle !== null) {
+    throw invalidTask(`任务依赖成环：${cycle.join(" → ")}`, "任务依赖必须构成有向无环图");
+  }
+}
+
+/** 3. 初始状态：依赖为空或全部 succeeded → ready；否则 blocked（缺失依赖按未满足处理）。 */
+export function deriveInitialStatus(
+  dependsOn: readonly string[],
+  statusById: Readonly<Record<string, TeamTaskStatus>>,
+): TeamTaskStatus {
+  if (dependsOn.length === 0) {
+    return "ready";
+  }
+  for (const id of dependsOn) {
+    if (statusById[id] !== "succeeded") {
+      return "blocked";
+    }
+  }
+  return "ready";
+}
+
+/** 4. 解锁：返回全部依赖均已 succeeded 的 blocked 任务 id（按输入顺序）。 */
+export function computeUnblocked(
+  tasks: readonly Pick<TeamTask, "id" | "status" | "depends_on">[],
+): string[] {
+  const statusById = new Map<string, TeamTaskStatus>();
+  for (const t of tasks) {
+    statusById.set(t.id, t.status);
+  }
+  const out: string[] = [];
+  for (const t of tasks) {
+    if (t.status !== "blocked") {
+      continue;
+    }
+    if (t.depends_on.every((id) => statusById.get(id) === "succeeded")) {
+      out.push(t.id);
+    }
+  }
+  return out;
+}
+
+/** 5. 状态迁移表（终态不可再迁移）。 */
+export const TASK_TRANSITIONS: Readonly<Record<TeamTaskStatus, readonly TeamTaskStatus[]>> = {
+  pending: ["blocked", "ready", "cancelled"],
+  blocked: ["ready", "cancelled"],
+  ready: ["running", "blocked", "cancelled"],
+  running: ["succeeded", "failed", "review", "ready", "cancelled"],
+  paused: ["running", "ready", "cancelled"],
+  review: ["succeeded", "failed", "ready", "cancelled"],
+  succeeded: [],
+  failed: [],
+  cancelled: [],
+};
+
+export function canTransition(from: TeamTaskStatus, to: TeamTaskStatus): boolean {
+  const allowed = TASK_TRANSITIONS[from];
+  return allowed !== undefined && allowed.includes(to);
+}
+
+export function assertTransition(from: TeamTaskStatus, to: TeamTaskStatus): void {
+  if (!canTransition(from, to)) {
+    throw invalidState(
+      `任务状态不允许从 ${from} 迁移到 ${to}`,
+      "终态任务不可再迁移；请检查当前状态与目标状态",
+    );
+  }
+}
+
+/** 6. 为成员挑选下一个可执行任务：priority 降序、created_at 升序、id 升序。 */
+export function pickNextReadyTask<
+  T extends Pick<TeamTask, "id" | "status" | "assignee_member_id" | "priority" | "created_at">,
+>(tasks: readonly T[], memberId: string): T | null {
+  let best: T | null = null;
+  for (const t of tasks) {
+    if (t.status !== "ready" || t.assignee_member_id !== memberId) {
+      continue;
+    }
+    if (best === null) {
+      best = t;
+      continue;
+    }
+    if (t.priority !== best.priority) {
+      if (t.priority > best.priority) {
+        best = t;
+      }
+      continue;
+    }
+    if (t.created_at !== best.created_at) {
+      if (t.created_at < best.created_at) {
+        best = t;
+      }
+      continue;
+    }
+    if (t.id < best.id) {
+      best = t;
+    }
+  }
+  return best;
+}
+
+/** 7. 重试辅助。 */
+export function nextAttemptNo(task: Pick<TeamTask, "attempt_count">): number {
+  return task.attempt_count + 1;
+}
+
+export function canRetry(task: Pick<TeamTask, "attempt_count" | "max_attempts">): boolean {
+  return task.attempt_count < task.max_attempts;
+}
+
+/** 8. 规整：可写范围与产物。 */
+export function normalizeScope(input: readonly string[] | null | undefined): string[] | null {
+  if (input === null || input === undefined) {
+    return null;
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    const v = raw.trim();
+    if (v === "" || seen.has(v)) {
+      continue;
+    }
+    seen.add(v);
+    out.push(v);
+  }
+  return out;
+}
+
+export function normalizeArtifacts(input: readonly TeamArtifact[] | undefined): TeamArtifact[] {
+  if (input === undefined) {
+    return [];
+  }
+  return input.map((a) => {
+    const kind = a.kind.trim();
+    const ref = a.ref.trim();
+    if (kind === "" || ref === "") {
+      throw invalidTask("产物的 kind 与 ref 不能为空", "请补全产物引用的类型与路径");
+    }
+    const out: TeamArtifact = { kind, ref };
+    if (a.label !== undefined) {
+      const label = a.label.trim();
+      if (label !== "") {
+        out.label = label;
+      }
+    }
+    return out;
+  });
+}

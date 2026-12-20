@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=NexusCore
+Comment=NexusCore multi-harness AI coding workbench
+Exec=/usr/bin/nexuscore
+Icon=nexuscore
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=NexusCore

@@ -1,0 +1,305 @@
+# 小浣熊工单报告：M4-BE-03b
+
+- 状态：✅ 成功
+- 开始时间：2026/12/18 22:01:04
+- 耗时：826.8s
+- stopReason：end_turn
+- SessionId：01a28974-dac7-7055-8c2f-9cf9fff66673
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/M4-BE-03b.md（11460 字符）
+- 完整日志：logs/raccoon/M4-BE-03b.log
+- 工具调用记录：271 条；权限放行：1，拒绝：0，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\di)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=280, offset=501)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src')
+- 🔧 search_files(context=3, limit=60)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=100)
+- tool [completed]
+- 🔧 read_file(limit=190, offset=640)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=4, limit=40)
+- 🔧 search_files(context=6, limit=30)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=99, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  type PatchTeamPolicyBody,\n  type ProfileKeyPar, old_str='  type PatchTeamPolicyBody,\n  type ProfileKeyPar)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      blockers:\n        firstExcluded?.blockers , old_str='      blockers:\n        firstExcluded?.blockers )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  ERROR_CODES,\n  dispatchRecordSchema,\n  type A, old_str='  ERROR_CODES,\n  type AddTeamMemberBody,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='/** 任务行 → 契约视图：depends_on / writable_scope / arti, old_str='/** 任务行 → 契约视图：depends_on / writable_scope / arti)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  return {\n    id: row.id,', old_str='  return {    id: row.id,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    started_at: row.started_at,\n    ended_at: ro, old_str='    started_at: row.started_at,\n    ended_at: ro)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    created_by_member_id: row.created_by_member_i, old_str='    created_by_member_id: row.created_by_member_i)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const scope = normalizeScope(body.writable_sc, old_str='    const scope = normalizeScope(body.writable_sc)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      started_at: null,\n      ended_at: null,\n , old_str='      started_at: null,\n      ended_at: null,\n )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    if (patch.writable_scope !== undefined) {\n  , old_str='    if (patch.writable_scope !== undefined) {\n  )
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    if (patch.writable_scope !== undefined) {\n  , old_str='    if (patch.writable_scope !== undefined) {\n  )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { DispatchService } from "../dispatch, old_str='import { HttpError } from "../errors.js";')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  service: TeamService;\n  /** M4：派单服务；缺省时不做自动派单。, old_str='  service: TeamService;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  private readonly service: TeamService;\n  priva, old_str='  private readonly service: TeamService;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    this.service = options.service;\n    this.dis, old_str='    this.service = options.service;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    // 4.5 自动派单：未指派且 auto_dispatch=1 的 ready 任务交给, old_str='    // 5. 任务启动。')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const scope = task.writable_scope;\n    const, old_str='    const scope = task.writable_scope;\n    const)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  app.patch<{ Params: { id: string } }>("/api/v1/, old_str='  app.patch<{ Params: { id: string } }>("/api/v1/)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  dispatchRecommendBodySchema,\n  patchTeamPolicy, old_str='  dispatchRecommendBodySchema,\n  patchTeamPolicy)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=55)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  const profiles = new ProfileService({ store, .., old_str='  const worker = new TeamWorker({\n    store,\n  )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=300)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=30)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=255)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=304)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=3, limit=20)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// M4-BE-03b：worker 自动派单 + 重派/交接 + 任务视图扩展（真实 HTTP, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content server-test1.log -Tail 45')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      // 重派不能被「当前指派成员」锁定：不传 task_id，只用标题做 task_ki, old_str='      decision = await this.recommend({\n        )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(invalid.json), "NXC-DIS, old_str='      assert.equal(codeOf(invalid.json), "NXC-DIS)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=0, limit=10)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=15)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(ghostTask.json), "NXC-T, old_str='      assert.equal(codeOf(ghostTask.json), "NXC-T)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(ghostMember.json), "NXC, old_str='      assert.equal(codeOf(ghostMember.json), "NXC)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='// 画像拉开差距：high 三项全 5、low 三项全 1，任何策略下 high 都应胜出（le, old_str='const HIGH = { quality: 5, speed: 3, cost: 2 };\n)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content server-test2.log -Tail 60 | Select-St)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path server-test2.log -Pattern "he)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path server-test2.log -Pattern "he)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path server-test2.log -Pattern "he)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/contracts test 2, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Remove-Item server-test1.log,server-test2.log,ser)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='M4-BE-03b 完成：DispatchService 追加 assignTask/reassi)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+先读规格与现有实现，随后直接改。开始改代码。Now createTask / updateTask。Now worker.ts。**改动点**
+- `dispatch/service.ts`：新增 `requireTaskRow` / `sameRecord` / `assignTask` / `reassignTask`（已有方法未动）。`taskView` 从 `../teams/service.js` 导入，无循环依赖。
+- `teams/service.ts`：`taskView` 增 `auto_dispatch`（`(row.auto_dispatch ?? 0) === 1`）与 `dispatch`（`dispatchRecordSchema.safeParse`，坏 JSON → null）；`createTask` 未传时取 `default_auto_dispatch` 并显式写列；`updateTask` 支持 `auto_dispatch`。
+- `teams/worker.ts`：新增 `dispatch?: DispatchService`；步骤 4.5 自动派单（ready + 未指派 + auto_dispatch=1，单任务失败吞掉）；`startTask` 在有历史 attempt 时追加「上次尝试…」与「独立会话…」两行（首次尝试 prompt 不变）。
+- `routes.ts`：`POST /api/v1/teams/:id/tasks/:tid/reassign`；`app.ts`：先建 profiles/dispatch 再构造 worker 并传 `dispatch`。
+- 与工单的两处偏差：① `reassignTask` 调 `recommend` **不传 task_id**——传了会被当前 assignee 锁定而无法重派（故 `decision.task_id` 为 null）；② 阻塞去重用「忽略 decided_at 的摘要等价」而非整串 JSON 相等（`decided_at` 每 tick 变化，整串比较无法去重）。
+
+**新增用例**（`test/m4-dispatch-worker.test.ts`，6 条）：自动派单并执行到 succeeded、暂停全员阻塞且事件不重复（恢复后派单）、策略默认值、手动重派、自动重派 failed→ready + cancelled 409 + 幽灵任务/成员 404 + 无 Bearer 401、交接提示词含「上次尝试/上次出错示例/独立会话」。错误码按实际断言（`NXC-DISPATCH-INVALID_STATE`、`NXC-TEAM-TASK_NOT_FOUND`，下划线）。既有测试无需改动。
+
+**验收**
+- server test 第 1 遍：`tests 430 / pass 430 / fail 0 / duration_ms 14324.96`
+- server test 第 2 遍（重跑）：`tests 430 / pass 430 / fail 0 / duration_ms 15628.16`
+- contracts test：`tests 28 / pass 28 / fail 0`；`server typecheck` exit 0；`server build` exit 0
+
+**未验证项**
+- 中间有一遍出现 `dist-test/test/hermes.test.js` 文件级 `'test failed'`（428/427/1），该文件不涉及派单/任务视图，重跑两遍均 430/430，根因未定位。
+- 未执行真实 harness，全部用 mock 适配器；临时日志已删除，仓库根无残留。

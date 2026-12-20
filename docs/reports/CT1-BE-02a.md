@@ -1,0 +1,368 @@
+# 小浣熊工单报告：CT1-BE-02a
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 13:24:32
+- 耗时：902.6s
+- stopReason：end_turn
+- SessionId：01a28cc2-5148-7e5a-8d78-afa6caade729
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT1-BE-02a.md（17620 字符）
+- 完整日志：logs/raccoon/CT1-BE-02a.log
+- 工具调用记录：325 条；权限放行：0，拒绝：2，合计：2
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name; Write-Output "---"; Get-Chil)
+- tool [completed]
+- 🔧 search_files(limit=80, path='docs')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='docs/CT1_SPEC.md')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/app.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/http.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/routes.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=500, path='apps/server/src/routes.ts')
+- tool [completed]
+- 🔧 search_files(limit=200, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=300, offset=255)
+- tool [completed]
+- 🔧 read_file(limit=220, offset=2185)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem packages/contracts/src -Recurse -Na)
+- tool [completed]
+- 🔧 read_file(limit=80, offset=2670)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/mission.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/ct/mission-api.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/cycle.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/ct/mission-events.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/agent.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/ct/policy.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/errors.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/errors.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/test/support.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, path='apps/server/src/teams/service.ts')
+- tool [completed]
+- 🔧 search_files(context=6, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=180, offset=3208)
+- tool [completed]
+- 🔧 read_file(limit=80, offset=70)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, path='apps/server/test/team-api.test.ts')
+- tool [completed]
+- 🔧 bash(command='Get-Content apps/server/package.json; Get-Content)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT1 使命服务（CT1-BE-02a）：生命周期 / 契约版本 / 事件与视图。\n// , path='apps/server/src/missions/service.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  missionActionBodySchema,\n  missionEventsQueryS, old_str='  teamEventsQuerySchema,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { MissionService } from "./missions/s, old_str='import type { SessionRuntime } from "./runtime.js)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  m4?: { profiles?: ProfileService; dispatch?: Di, old_str='  m4?: { profiles?: ProfileService; dispatch?: Di)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  if (m4?.isolation) registerIsolationRoutes(app,, old_str='  if (m4?.isolation) registerIsolationRoutes(app,)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { IsolationService } from "./isolatio, old_str='import type { IsolationService } from "./isolatio)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    m4?: { profiles?: ProfileService; dispatch?: , old_str='    m4?: { profiles?: ProfileService; dispatch?: )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  await registerRoutes(app, runtime, config, opti, old_str='  await registerRoutes(app, runtime, config, opti)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const unsubscribe = runtime.subscribe((event) =, old_str='  const unsubscribe = runtime.subscribe((event) =)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=20, offset=180)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  // 使命事件同样只实时广播，不进 events 表，也不动 sentUpTo / seq。\, old_str='  const unsubscribe = runtime.subscribe((event) =)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    unsubTeam?.();\n    unsubMission?.();\n    ws, old_str='    unsubTeam?.();\n    wss.close();')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      unsubTeam?.();\n      unsubMission?.();\n  , old_str='      unsubTeam?.();\n      for (const live of so)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { IsolationService, type IsolationWiringOp, old_str='import { IsolationService, type IsolationWiringOp)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  isolation: IsolationService;\n  missions: Missi, old_str='  isolation: IsolationService;\n  worker: TeamWor)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      isolation?: IsolationWiringOptions;\n    };, old_str='      isolation?: IsolationWiringOptions;\n    };)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const worker = new TeamWorker({', old_str='  const worker = new TeamWorker({\n')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=18, offset=95)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  const missions = new MissionService({\n    stor, old_str='  const worker = new TeamWorker({    store,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=115)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    m4: { profiles, dispatch, budget, isolation }, old_str='    m4: { profiles, dispatch, budget, isolation })
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    isolation,\n    missions,\n    worker,', old_str='    isolation,\n    worker,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/server typecheck 2>&1 | , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-Command pnpm -All | Select-Object Name,Source)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck 2>&, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    const opts: { status?: (typeof query.data)["s, old_str='    return { missions: missions.listMissions(quer)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck 2>&, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    const opts: { status?: NonNullable<(typeof qu, old_str='    const opts: { status?: (typeof query.data)["s)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck 2>&, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck 2>$, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/presets.ts')
+- tool [completed]
+- 🔧 read_file(limit=80, offset=70)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT1-BE-02a：使命生命周期 / 契约版本 / 事件分页 / mission.even, path='apps/server/test/mission-lifecycle.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd apps/server; node --test dist-test/test/missio, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='$p=\'apps/server/test/mission-lifecycle.test.ts\')
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='import { ERROR_CODES, missionDetailSchema, wakeMi, old_str='import { missionDetailSchema, wakeMissionResponse)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(conflict.json), ERROR_C, old_str='      assert.equal(codeOf(conflict.json), "NXC-MI)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(missing.json), ERROR_CO, old_str='      assert.equal(codeOf(missing.json), "NXC-MIS)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(path='apps/server/test/mission-lifecycle.test.ts', pattern='NXC-')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='        assert.equal(codeOf(res.json), "NXC-MISSI, old_str='        assert.equal(codeOf(res.json), "NXC-MISSI)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { missionDetailSchema, wakeMissionResponse, old_str='import { ERROR_CODES, missionDetailSchema, wakeMi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(conflict.json), "NXC-MI, old_str='      assert.equal(codeOf(conflict.json), ERROR_C)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      const pendingWake = b.app.store\n        .l, old_str='      assert.equal(b.app.store.listTriggerEvents()
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>$null , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='$out = pnpm.cmd --filter @nexuscore/server test 2, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>$null , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='node --test apps/server/dist-test/test/mission-li, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>$null , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>$nu, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server build 2>$null, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='git status --porcelain')
+- tool [failed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='实现 CT1-BE-02a：新增 MissionService（生命周期/契约版本/事件/work)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先读规范与现有代码结构。现在开始写 `missions/service.ts`。Now app.ts:CT1-BE-02a 完成，四条验收命令全部 exit 0。
+
+**新增/修改文件**
+- 新增 `apps/server/src/missions/service.ts`
+- 新增 `apps/server/test/mission-lifecycle.test.ts`
+- 修改 `apps/server/src/routes.ts`（仅追加 `missions` 参数 + `registerMissionRoutes`）
+- 修改 `apps/server/src/http.ts`（仅 `options.missions` + `mission.event` 广播/取消订阅）
+- 修改 `apps/server/src/app.ts`（仅构造 MissionService、`AppHandle.missions`、`options.missions.service`、传 `startServer`）
+- 未改 `db.ts`、contracts、其它 src/测试/前端/文档；未写 `missions/worker.ts`
+
+**MissionService 方法**：视图 `missionView/revisionView/cycleView/scheduleView/triggerView/policyView/missionEventView`；事件 `appendEvent/subscribe/listEvents`；行 `getMissionRow/requireMissionRow`；生命周期 `createMission/listMissions/getDetail/patchContract/start/wake/pause/resume/stop`；worker 用 `beginCycle/checkpointCycle/completeCycle/interruptCycle`；内部 `cancelRunningCycles/ensureWakeSchedule/cancelWakeSchedules`。
+
+**路由（9 条，均在 `/api/` Bearer 钩子下）**：`POST /api/v1/missions`(201)、`GET /api/v1/missions`、`GET /api/v1/missions/:id`、`PATCH /:id/contract`、`POST /:id/start|pause|resume|stop`(200)、`POST /:id/wake`(202)、`GET /:id/events`。
+
+**事件 emit**：`mission.created / contract_updated / started / paused / resumed / stopped / archived`、`policy.updated`、`wake.triggered / wake.skipped`、`cycle.started / checkpointed / completed / cancelled / failed`、`wake.scheduled`；WS 广播 `{type:"mission.event", event}`。
+
+**测试（11 条，1 个 suite）**：创建与 v1 revisions/policy；列表过滤与 400/401；PATCH 版本冲突/非法/404；policy 追加与不追加；start（trigger+schedule+409）；非法流转与归档只读；wake 幂等；pause/resume + 取消 running cycle；stop 全量副作用；events 分页；WS `mission.event`；无 token 401。
+
+**真实汇总**
+- `contracts test`：tests 73 / pass 73 / fail 0（exit 0）
+- `server typecheck`：exit 0
+- `server test` 第 1 遍：tests 488 / suites 121 / pass 488 / fail 0（exit 0）
+- `server test` 第 2 遍：tests 488 / suites 121 / pass 488 / fail 0（exit 0）
+- `server build`：exit 0
+
+**偏差说明**：contracts 中错误码实际为下划线形式（`NXC-MISSION-VERSION_CONFLICT`、`NXC-MISSION-INVALID_STATE`、`NXC-MISSION-NOT_FOUND`），与工单文本的连字符写法不同；未改 contracts，测试按实际值断言。工作区非 git 仓库，改动范围按实际写入文件核对。

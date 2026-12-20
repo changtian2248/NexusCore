@@ -1,0 +1,995 @@
+import { mkdirSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { dirname, join } from "node:path";
+
+/** SQLite 可写入的标量类型。 */
+type SqlValue = string | number | bigint | Uint8Array | null;
+
+/** 记忆作用域行（memory_scopes）。 */
+export interface MemoryScopeRow {
+  id: string;
+  kind: string;
+  owner: string;
+  name: string;
+  access_policy: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 记忆条目行（memory_entries）。 */
+export interface MemoryEntryRow {
+  id: string;
+  scope_id: string;
+  type: string;
+  title: string;
+  summary: string;
+  body_md: string;
+  status: string;
+  revision: number;
+  tags_json: string;
+  source_refs_json: string;
+  confidence: number | null;
+  verified_at: string | null;
+  expires_at: string | null;
+  experience_json: string | null;
+  idempotency_key: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 记忆修订行（memory_revisions）。 */
+export interface MemoryRevisionRow {
+  id: string;
+  entry_id: string;
+  revision: number;
+  change_reason: string;
+  changed_by: string;
+  content_hash: string;
+  created_at: string;
+}
+
+/** 作用域授权行（memory_scope_grants）。 */
+export interface MemoryScopeGrantRow {
+  id: string;
+  scope_id: string;
+  principal_kind: string;
+  principal_id: string;
+  can_read: number;
+  can_write: number;
+  can_forget: number;
+  created_at: string;
+}
+
+/** 访问审计行（memory_access_events）。 */
+export interface MemoryAccessEventRow {
+  id: string;
+  actor_kind: string;
+  actor_id: string;
+  action: string;
+  scope_id: string | null;
+  entry_id: string | null;
+  result: string;
+  detail: string | null;
+  created_at: string;
+}
+
+/** 遗忘墓碑行（memory_tombstones）；idempotency_key 为内部防复活列。 */
+export interface MemoryTombstoneRow {
+  id: string;
+  scope_id: string;
+  entry_id: string;
+  entry_revision: number;
+  reason: string;
+  idempotency_key: string | null;
+  created_at: string;
+}
+
+/** 规则提案行（memory_rules_proposals）。 */
+export interface MemoryRulesProposalRow {
+  id: string;
+  scope_id: string;
+  title: string;
+  rationale: string;
+  proposed_rule: string;
+  source_entry_ids_json: string;
+  status: string;
+  created_at: string;
+}
+
+/** 记忆后台任务行（memory_jobs）；CT4 §3。 */
+export interface MemoryJobRow {
+  id: string;
+  kind: string;
+  scope_id: string | null;
+  mission_id: string | null;
+  agent_id: string | null;
+  cycle_id: string | null;
+  status: string;
+  idempotency_key: string;
+  payload_json: string;
+  result_json: string | null;
+  error_json: string | null;
+  attempts: number;
+  max_attempts: number;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  budget_entry_id: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+/** AutoDream 运行行（memory_dream_runs）；CT4 §3。 */
+export interface MemoryDreamRunRow {
+  id: string;
+  scope_id: string;
+  job_id: string;
+  status: string;
+  report_json: string | null;
+  snapshot_json: string | null;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  rolled_back_at: string | null;
+}
+
+/** 会话记忆设置行（session_memory_settings；CT5 记忆库 v3）。 */
+export interface SessionMemorySettingsRow {
+  session_id: string;
+  mode: string;
+  extract_enabled: number;
+  updated_at: string;
+}
+
+/** 迁移脚本：CT3 v1 建 7 张表；CT4 v2 增加 experience 列与 jobs/dreams/settings 表；CT5 v3 增加会话记忆设置表。 */
+const MIGRATIONS: { version: number; sql: string }[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE memory_scopes (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        name TEXT NOT NULL,
+        access_policy TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE memory_entries (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        body_md TEXT NOT NULL,
+        status TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        tags_json TEXT NOT NULL,
+        source_refs_json TEXT NOT NULL,
+        confidence REAL,
+        verified_at TEXT,
+        expires_at TEXT,
+        idempotency_key TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX memory_entries_idem_uq ON memory_entries(scope_id, idempotency_key);
+      CREATE INDEX memory_entries_scope_idx ON memory_entries(scope_id, status, type);
+      CREATE INDEX memory_entries_scope_updated_idx ON memory_entries(scope_id, updated_at);
+      CREATE TABLE memory_revisions (
+        id TEXT PRIMARY KEY,
+        entry_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        change_reason TEXT NOT NULL,
+        changed_by TEXT NOT NULL,
+        content_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(entry_id, revision)
+      );
+      CREATE TABLE memory_scope_grants (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        principal_kind TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        can_read INTEGER NOT NULL,
+        can_write INTEGER NOT NULL,
+        can_forget INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(scope_id, principal_kind, principal_id)
+      );
+      CREATE TABLE memory_access_events (
+        id TEXT PRIMARY KEY,
+        actor_kind TEXT NOT NULL,
+        actor_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        scope_id TEXT,
+        entry_id TEXT,
+        result TEXT NOT NULL,
+        detail TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX memory_access_events_scope_idx ON memory_access_events(scope_id, created_at);
+      CREATE INDEX memory_access_events_created_idx ON memory_access_events(created_at);
+      CREATE TABLE memory_tombstones (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        entry_revision INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        idempotency_key TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX memory_tombstones_scope_entry_idx ON memory_tombstones(scope_id, entry_id);
+      CREATE INDEX memory_tombstones_scope_idem_idx ON memory_tombstones(scope_id, idempotency_key);
+      CREATE TABLE memory_rules_proposals (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        rationale TEXT NOT NULL,
+        proposed_rule TEXT NOT NULL,
+        source_entry_ids_json TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE memory_entries ADD COLUMN experience_json TEXT;
+      CREATE TABLE memory_jobs (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        scope_id TEXT,
+        mission_id TEXT,
+        agent_id TEXT,
+        cycle_id TEXT,
+        status TEXT NOT NULL,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        payload_json TEXT NOT NULL,
+        result_json TEXT,
+        error_json TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 2,
+        lease_owner TEXT,
+        lease_expires_at TEXT,
+        budget_entry_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        started_at TEXT,
+        ended_at TEXT
+      );
+      CREATE INDEX memory_jobs_status_created_idx ON memory_jobs(status, created_at);
+      CREATE INDEX memory_jobs_scope_kind_created_idx ON memory_jobs(scope_id, kind, created_at);
+      CREATE TABLE memory_dream_runs (
+        id TEXT PRIMARY KEY,
+        scope_id TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        report_json TEXT,
+        snapshot_json TEXT,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        ended_at TEXT,
+        rolled_back_at TEXT
+      );
+      CREATE INDEX memory_dream_runs_scope_created_idx ON memory_dream_runs(scope_id, created_at);
+      CREATE INDEX memory_dream_runs_job_idx ON memory_dream_runs(job_id);
+      CREATE TABLE memory_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    version: 3,
+    sql: `
+      CREATE TABLE session_memory_settings (
+        session_id TEXT PRIMARY KEY,
+        mode TEXT NOT NULL DEFAULT 'default',
+        extract_enabled INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
+];
+
+const SCOPE_COLUMNS = ["id", "kind", "owner", "name", "access_policy", "created_at", "updated_at"] as const;
+const ENTRY_COLUMNS = [
+  "id",
+  "scope_id",
+  "type",
+  "title",
+  "summary",
+  "body_md",
+  "status",
+  "revision",
+  "tags_json",
+  "source_refs_json",
+  "confidence",
+  "verified_at",
+  "expires_at",
+  "experience_json",
+  "idempotency_key",
+  "created_at",
+  "updated_at",
+] as const;
+const JOB_COLUMNS = [
+  "id",
+  "kind",
+  "scope_id",
+  "mission_id",
+  "agent_id",
+  "cycle_id",
+  "status",
+  "idempotency_key",
+  "payload_json",
+  "result_json",
+  "error_json",
+  "attempts",
+  "max_attempts",
+  "lease_owner",
+  "lease_expires_at",
+  "budget_entry_id",
+  "created_at",
+  "updated_at",
+  "started_at",
+  "ended_at",
+] as const;
+const DREAM_RUN_COLUMNS = [
+  "id",
+  "scope_id",
+  "job_id",
+  "status",
+  "report_json",
+  "snapshot_json",
+  "created_at",
+  "started_at",
+  "ended_at",
+  "rolled_back_at",
+] as const;
+const REVISION_COLUMNS = [
+  "id",
+  "entry_id",
+  "revision",
+  "change_reason",
+  "changed_by",
+  "content_hash",
+  "created_at",
+] as const;
+const GRANT_COLUMNS = [
+  "id",
+  "scope_id",
+  "principal_kind",
+  "principal_id",
+  "can_read",
+  "can_write",
+  "can_forget",
+  "created_at",
+] as const;
+const ACCESS_EVENT_COLUMNS = [
+  "id",
+  "actor_kind",
+  "actor_id",
+  "action",
+  "scope_id",
+  "entry_id",
+  "result",
+  "detail",
+  "created_at",
+] as const;
+const TOMBSTONE_COLUMNS = [
+  "id",
+  "scope_id",
+  "entry_id",
+  "entry_revision",
+  "reason",
+  "idempotency_key",
+  "created_at",
+] as const;
+const PROPOSAL_COLUMNS = [
+  "id",
+  "scope_id",
+  "title",
+  "rationale",
+  "proposed_rule",
+  "source_entry_ids_json",
+  "status",
+  "created_at",
+] as const;
+
+/** 按固定列名白名单插入整行（逐列显式）。 */
+function insertRow(db: DatabaseSync, table: string, columns: readonly string[], row: object): void {
+  const record = row as Record<string, unknown>;
+  const sql = `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
+  const values = columns.map((column) => {
+    const value = record[column];
+    return (value === undefined ? null : value) as SqlValue;
+  });
+  db.prepare(sql).run(...values);
+}
+
+/** 按列名白名单更新，忽略 undefined 字段；非法列直接抛错。 */
+function updateRow(
+  db: DatabaseSync,
+  table: string,
+  id: string,
+  patch: object,
+  allowed: Set<string>,
+): void {
+  const entries = Object.entries(patch as Record<string, unknown>).filter(([, value]) => value !== undefined);
+  for (const [key] of entries) {
+    if (!allowed.has(key)) throw new Error(`非法列：${key}`);
+  }
+  if (entries.length === 0) return;
+  const sql = `UPDATE ${table} SET ${entries.map(([key]) => `${key} = ?`).join(", ")} WHERE id = ?`;
+  db.prepare(sql).run(...entries.map(([, value]) => value as SqlValue), id);
+}
+
+/** LIKE 通配符转义：`\`→`\\`、`%`→`\%`、`_`→`\_`。 */
+function escapeLike(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
+
+const SCOPE_PATCH_COLUMNS = new Set(["owner", "name", "access_policy", "updated_at"]);
+const ENTRY_PATCH_COLUMNS = new Set([
+  "type",
+  "title",
+  "summary",
+  "body_md",
+  "status",
+  "revision",
+  "tags_json",
+  "source_refs_json",
+  "confidence",
+  "verified_at",
+  "expires_at",
+  "experience_json",
+  "idempotency_key",
+  "updated_at",
+]);
+const JOB_PATCH_COLUMNS = new Set([
+  "status",
+  "result_json",
+  "error_json",
+  "attempts",
+  "max_attempts",
+  "lease_owner",
+  "lease_expires_at",
+  "budget_entry_id",
+  "payload_json",
+  "updated_at",
+  "started_at",
+  "ended_at",
+]);
+const DREAM_RUN_PATCH_COLUMNS = new Set([
+  "status",
+  "report_json",
+  "snapshot_json",
+  "started_at",
+  "ended_at",
+  "rolled_back_at",
+]);
+
+/**
+ * NexusMemory 独立存储层：`<dataDir>/memory/memory.sqlite3`（唯一权威源）。
+ * 只负责表结构与 CRUD/查询，不含权限与业务语义（由 MemoryService 负责）。
+ */
+export class MemoryStore {
+  readonly db: DatabaseSync;
+
+  constructor(dataDir: string, options?: { file?: string }) {
+    const file = options?.file ?? join(dataDir, "memory", "memory.sqlite3");
+    mkdirSync(dirname(file), { recursive: true });
+    this.db = new DatabaseSync(file);
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("PRAGMA foreign_keys = ON");
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    this.migrate();
+  }
+
+  private closed = false;
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.db.close();
+  }
+
+  private migrate(): void {
+    this.db.exec(
+      "CREATE TABLE IF NOT EXISTS memory_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
+    );
+    const applied = new Set(
+      this.db
+        .prepare("SELECT version FROM memory_migrations")
+        .all()
+        .map((row) => Number((row as { version: number }).version)),
+    );
+    for (const migration of MIGRATIONS) {
+      if (applied.has(migration.version)) continue;
+      this.db.exec("BEGIN");
+      try {
+        this.db.exec(migration.sql);
+        this.db
+          .prepare("INSERT INTO memory_migrations (version, applied_at) VALUES (?, ?)")
+          .run(migration.version, new Date().toISOString());
+        this.db.exec("COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    }
+  }
+
+  // ---------- scopes ----------
+
+  insertMemoryScope(row: MemoryScopeRow): void {
+    insertRow(this.db, "memory_scopes", SCOPE_COLUMNS, row);
+  }
+
+  getMemoryScope(id: string): MemoryScopeRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_scopes WHERE id = ?")
+      .get(id) as unknown as MemoryScopeRow | undefined;
+  }
+
+  listMemoryScopes(filter?: { kind?: string }): MemoryScopeRow[] {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter?.kind !== undefined) {
+      where.push("kind = ?");
+      params.push(filter.kind);
+    }
+    const sql = `SELECT * FROM memory_scopes${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at ASC, id ASC`;
+    return this.db.prepare(sql).all(...params) as unknown as MemoryScopeRow[];
+  }
+
+  updateMemoryScope(id: string, patch: Partial<MemoryScopeRow>): void {
+    updateRow(this.db, "memory_scopes", id, patch, SCOPE_PATCH_COLUMNS);
+  }
+
+  // ---------- grants ----------
+
+  /** 插入或按 (scope_id, principal_kind, principal_id) 更新权限位；不改 id/created_at。 */
+  upsertScopeGrant(row: MemoryScopeGrantRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_scope_grants (${GRANT_COLUMNS.join(", ")})
+         VALUES (${GRANT_COLUMNS.map(() => "?").join(", ")})
+         ON CONFLICT(scope_id, principal_kind, principal_id) DO UPDATE SET
+           can_read = excluded.can_read,
+           can_write = excluded.can_write,
+           can_forget = excluded.can_forget`,
+      )
+      .run(...GRANT_COLUMNS.map((column) => (row as unknown as Record<string, unknown>)[column] as SqlValue));
+  }
+
+  getScopeGrant(scopeId: string, principalKind: string, principalId: string): MemoryScopeGrantRow | undefined {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_scope_grants WHERE scope_id = ? AND principal_kind = ? AND principal_id = ?",
+      )
+      .get(scopeId, principalKind, principalId) as unknown as MemoryScopeGrantRow | undefined;
+  }
+
+  listScopeGrants(scopeId: string): MemoryScopeGrantRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_scope_grants WHERE scope_id = ? ORDER BY created_at ASC, id ASC")
+      .all(scopeId) as unknown as MemoryScopeGrantRow[];
+  }
+
+  // ---------- entries ----------
+
+  insertMemoryEntry(row: MemoryEntryRow): void {
+    insertRow(this.db, "memory_entries", ENTRY_COLUMNS, row);
+  }
+
+  getMemoryEntry(id: string): MemoryEntryRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_entries WHERE id = ?")
+      .get(id) as unknown as MemoryEntryRow | undefined;
+  }
+
+  findEntryByIdempotency(scopeId: string, key: string): MemoryEntryRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_entries WHERE scope_id = ? AND idempotency_key = ?")
+      .get(scopeId, key) as unknown as MemoryEntryRow | undefined;
+  }
+
+  listMemoryEntries(scopeId: string, filter?: { type?: string; status?: string }): MemoryEntryRow[] {
+    const where = ["scope_id = ?"];
+    const params: SqlValue[] = [scopeId];
+    if (filter?.type !== undefined) {
+      where.push("type = ?");
+      params.push(filter.type);
+    }
+    if (filter?.status !== undefined) {
+      where.push("status = ?");
+      params.push(filter.status);
+    }
+    const sql = `SELECT * FROM memory_entries WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id DESC`;
+    return this.db.prepare(sql).all(...params) as unknown as MemoryEntryRow[];
+  }
+
+  /**
+   * LIKE 搜索（title/summary/body_md/tags_json）+ 过滤（type/tag/status）+ 分页。
+   * 默认 status 由调用方决定；本方法只按传入过滤。
+   */
+  searchMemoryEntries(
+    scopeId: string,
+    filter: { query?: string; type?: string; tag?: string; status?: string; limit: number; offset?: number },
+  ): { rows: MemoryEntryRow[]; total: number } {
+    const where = ["scope_id = ?"];
+    const params: SqlValue[] = [scopeId];
+    if (filter.type !== undefined) {
+      where.push("type = ?");
+      params.push(filter.type);
+    }
+    if (filter.status !== undefined) {
+      where.push("status = ?");
+      params.push(filter.status);
+    }
+    if (filter.tag !== undefined) {
+      where.push("tags_json LIKE ? ESCAPE '\\'");
+      params.push(`%"${escapeLike(filter.tag)}"%`);
+    }
+    const query = filter.query?.trim();
+    if (query) {
+      const pattern = `%${escapeLike(query)}%`;
+      where.push(
+        "(title LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR body_md LIKE ? ESCAPE '\\' OR tags_json LIKE ? ESCAPE '\\')",
+      );
+      params.push(pattern, pattern, pattern, pattern);
+    }
+    const whereSql = where.join(" AND ");
+    const totalRow = this.db
+      .prepare(`SELECT COUNT(*) AS total FROM memory_entries WHERE ${whereSql}`)
+      .get(...params) as unknown as { total: number } | undefined;
+    const limit = Math.max(1, Math.trunc(filter.limit));
+    const offset = Math.max(0, Math.trunc(filter.offset ?? 0));
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM memory_entries WHERE ${whereSql} ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(...params, limit, offset) as unknown as MemoryEntryRow[];
+    return { rows, total: Number(totalRow?.total ?? 0) };
+  }
+
+  updateMemoryEntry(id: string, patch: Partial<MemoryEntryRow>): void {
+    updateRow(this.db, "memory_entries", id, patch, ENTRY_PATCH_COLUMNS);
+  }
+
+  /** 仅删除 entries 行；revisions/tombstones 由 service 管理。 */
+  deleteMemoryEntry(id: string): void {
+    this.db.prepare("DELETE FROM memory_entries WHERE id = ?").run(id);
+  }
+
+  // ---------- revisions ----------
+
+  insertMemoryRevision(row: MemoryRevisionRow): void {
+    insertRow(this.db, "memory_revisions", REVISION_COLUMNS, row);
+  }
+
+  listMemoryRevisions(entryId: string): MemoryRevisionRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_revisions WHERE entry_id = ? ORDER BY revision ASC")
+      .all(entryId) as unknown as MemoryRevisionRow[];
+  }
+
+  // ---------- tombstones ----------
+
+  insertMemoryTombstone(row: MemoryTombstoneRow): void {
+    insertRow(this.db, "memory_tombstones", TOMBSTONE_COLUMNS, row);
+  }
+
+  findLatestTombstone(scopeId: string, entryId: string): MemoryTombstoneRow | undefined {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_tombstones WHERE scope_id = ? AND entry_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      )
+      .get(scopeId, entryId) as unknown as MemoryTombstoneRow | undefined;
+  }
+
+  /** key 为 null 时不匹配（返回 undefined）。 */
+  findTombstoneByIdempotency(scopeId: string, idempotencyKey: string | null): MemoryTombstoneRow | undefined {
+    if (idempotencyKey === null) return undefined;
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_tombstones WHERE scope_id = ? AND idempotency_key = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      )
+      .get(scopeId, idempotencyKey) as unknown as MemoryTombstoneRow | undefined;
+  }
+
+  listMemoryTombstones(scopeId: string): MemoryTombstoneRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_tombstones WHERE scope_id = ? ORDER BY created_at DESC, id DESC")
+      .all(scopeId) as unknown as MemoryTombstoneRow[];
+  }
+
+  // ---------- access events ----------
+
+  insertMemoryAccessEvent(row: MemoryAccessEventRow): void {
+    insertRow(this.db, "memory_access_events", ACCESS_EVENT_COLUMNS, row);
+  }
+
+  listMemoryAccessEvents(filter?: {
+    scopeId?: string;
+    actorKind?: string;
+    actorId?: string;
+    limit?: number;
+  }): MemoryAccessEventRow[] {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter?.scopeId !== undefined) {
+      where.push("scope_id = ?");
+      params.push(filter.scopeId);
+    }
+    if (filter?.actorKind !== undefined) {
+      where.push("actor_kind = ?");
+      params.push(filter.actorKind);
+    }
+    if (filter?.actorId !== undefined) {
+      where.push("actor_id = ?");
+      params.push(filter.actorId);
+    }
+    const limit = Math.min(500, Math.max(1, Math.trunc(filter?.limit ?? 100)));
+    const sql = `SELECT * FROM memory_access_events${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`;
+    return this.db.prepare(sql).all(...params, limit) as unknown as MemoryAccessEventRow[];
+  }
+
+  // ---------- rule proposals ----------
+
+  insertMemoryRuleProposal(row: MemoryRulesProposalRow): void {
+    insertRow(this.db, "memory_rules_proposals", PROPOSAL_COLUMNS, row);
+  }
+
+  getMemoryRuleProposal(id: string): MemoryRulesProposalRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_rules_proposals WHERE id = ?")
+      .get(id) as unknown as MemoryRulesProposalRow | undefined;
+  }
+
+  listMemoryRuleProposals(scopeId: string): MemoryRulesProposalRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_rules_proposals WHERE scope_id = ? ORDER BY created_at DESC, id DESC")
+      .all(scopeId) as unknown as MemoryRulesProposalRow[];
+  }
+
+  /** CT5：更新规则提案状态（表无 updated_at 列，只改 status）。 */
+  updateMemoryRuleProposalStatus(id: string, status: string): void {
+    this.db.prepare("UPDATE memory_rules_proposals SET status = ? WHERE id = ?").run(status, id);
+  }
+
+  // ---------- jobs（memory_jobs；CT4） ----------
+
+  insertMemoryJob(row: MemoryJobRow): void {
+    insertRow(this.db, "memory_jobs", JOB_COLUMNS, row);
+  }
+
+  getMemoryJob(id: string): MemoryJobRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_jobs WHERE id = ?")
+      .get(id) as unknown as MemoryJobRow | undefined;
+  }
+
+  /** 仅更新传入的键（白名单）；空 patch 直接返回。 */
+  updateMemoryJob(
+    id: string,
+    patch: Partial<
+      Pick<
+        MemoryJobRow,
+        | "status"
+        | "result_json"
+        | "error_json"
+        | "attempts"
+        | "max_attempts"
+        | "lease_owner"
+        | "lease_expires_at"
+        | "budget_entry_id"
+        | "payload_json"
+        | "updated_at"
+        | "started_at"
+        | "ended_at"
+      >
+    >,
+  ): void {
+    updateRow(this.db, "memory_jobs", id, patch, JOB_PATCH_COLUMNS);
+  }
+
+  listMemoryJobs(filter?: { status?: string; kind?: string; scopeId?: string; limit?: number }): MemoryJobRow[] {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter?.status !== undefined) {
+      where.push("status = ?");
+      params.push(filter.status);
+    }
+    if (filter?.kind !== undefined) {
+      where.push("kind = ?");
+      params.push(filter.kind);
+    }
+    if (filter?.scopeId !== undefined) {
+      where.push("scope_id = ?");
+      params.push(filter.scopeId);
+    }
+    const limit = Math.min(200, Math.max(1, Math.trunc(filter?.limit ?? 50)));
+    const sql = `SELECT * FROM memory_jobs${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY created_at DESC, id DESC LIMIT ?`;
+    return this.db.prepare(sql).all(...params, limit) as unknown as MemoryJobRow[];
+  }
+
+  findMemoryJobByIdempotencyKey(key: string): MemoryJobRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_jobs WHERE idempotency_key = ?")
+      .get(key) as unknown as MemoryJobRow | undefined;
+  }
+
+  /** 该作用域最近一条 pending/running 的 dream 任务。 */
+  findActiveDreamJob(scopeId: string): MemoryJobRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT * FROM memory_jobs
+         WHERE kind = 'dream' AND scope_id = ? AND status IN ('pending', 'running')
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
+      )
+      .get(scopeId) as unknown as MemoryJobRow | undefined;
+  }
+
+  /**
+   * 同步事务原子领取最旧可执行任务：pending，或 running 但租约已过期/缺失。
+   * 领取后置 running、写租约并保留首次 started_at；无可领取任务返回 null。
+   */
+  claimNextMemoryJob(leaseOwner: string, leaseMs: number, nowIso: string): MemoryJobRow | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const candidate = this.db
+        .prepare(
+          `SELECT * FROM memory_jobs
+           WHERE status = 'pending'
+              OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
+           ORDER BY created_at ASC, id ASC LIMIT 1`,
+        )
+        .get(nowIso) as unknown as MemoryJobRow | undefined;
+      if (candidate === undefined) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const leaseExpiresAt = new Date(Date.parse(nowIso) + leaseMs).toISOString();
+      this.db
+        .prepare(
+          `UPDATE memory_jobs
+           SET status = 'running', lease_owner = ?, lease_expires_at = ?,
+               started_at = COALESCE(started_at, ?), updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(leaseOwner, leaseExpiresAt, nowIso, nowIso, candidate.id);
+      const updated = this.getMemoryJob(candidate.id) ?? null;
+      this.db.exec("COMMIT");
+      return updated;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /**
+   * 回收租约已过期的 running 任务：attempts 已达上限 → failed + ended_at；
+   * 否则清租约回 pending；均写入 error_json="lease_expired"。返回更新后的行。
+   */
+  recoverStaleMemoryJobs(nowIso: string): MemoryJobRow[] {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const stale = this.db
+        .prepare(
+          `SELECT * FROM memory_jobs
+           WHERE status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)
+           ORDER BY created_at ASC, id ASC`,
+        )
+        .all(nowIso) as unknown as MemoryJobRow[];
+      const recovered: MemoryJobRow[] = [];
+      for (const row of stale) {
+        if (Number(row.attempts) >= Number(row.max_attempts)) {
+          this.updateMemoryJob(row.id, {
+            status: "failed",
+            ended_at: nowIso,
+            error_json: "lease_expired",
+            updated_at: nowIso,
+          });
+        } else {
+          this.updateMemoryJob(row.id, {
+            status: "pending",
+            lease_owner: null,
+            lease_expires_at: null,
+            error_json: "lease_expired",
+            updated_at: nowIso,
+          });
+        }
+        const latest = this.getMemoryJob(row.id);
+        if (latest !== undefined) recovered.push(latest);
+      }
+      this.db.exec("COMMIT");
+      return recovered;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  // ---------- dream runs（memory_dream_runs；CT4） ----------
+
+  insertMemoryDreamRun(row: MemoryDreamRunRow): void {
+    insertRow(this.db, "memory_dream_runs", DREAM_RUN_COLUMNS, row);
+  }
+
+  getMemoryDreamRun(id: string): MemoryDreamRunRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_dream_runs WHERE id = ?")
+      .get(id) as unknown as MemoryDreamRunRow | undefined;
+  }
+
+  /** 仅更新传入的键（白名单）；空 patch 直接返回。 */
+  updateMemoryDreamRun(
+    id: string,
+    patch: Partial<
+      Pick<MemoryDreamRunRow, "status" | "report_json" | "snapshot_json" | "started_at" | "ended_at" | "rolled_back_at">
+    >,
+  ): void {
+    updateRow(this.db, "memory_dream_runs", id, patch, DREAM_RUN_PATCH_COLUMNS);
+  }
+
+  listMemoryDreamRuns(scopeId: string, limit?: number): MemoryDreamRunRow[] {
+    const capped = Math.min(100, Math.max(1, Math.trunc(limit ?? 20)));
+    return this.db
+      .prepare("SELECT * FROM memory_dream_runs WHERE scope_id = ? ORDER BY created_at DESC, id DESC LIMIT ?")
+      .all(scopeId, capped) as unknown as MemoryDreamRunRow[];
+  }
+
+  /** 按 job_id 取最新一条运行记录。 */
+  findMemoryDreamRunByJobId(jobId: string): MemoryDreamRunRow | undefined {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_dream_runs WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      )
+      .get(jobId) as unknown as MemoryDreamRunRow | undefined;
+  }
+
+  // ---------- settings（memory_settings；CT4） ----------
+
+  getMemorySetting(key: string): string | null {
+    const row = this.db
+      .prepare("SELECT value_json FROM memory_settings WHERE key = ?")
+      .get(key) as unknown as { value_json: string } | undefined;
+    return row === undefined ? null : row.value_json;
+  }
+
+  setMemorySetting(key: string, valueJson: string, updatedAt: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_settings (key, value_json, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .run(key, valueJson, updatedAt);
+  }
+
+  // ---------- session memory settings（session_memory_settings；CT5 v3） ----------
+
+  getSessionMemorySettings(sessionId: string): SessionMemorySettingsRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM session_memory_settings WHERE session_id = ?")
+      .get(sessionId) as unknown as SessionMemorySettingsRow | undefined;
+  }
+
+  upsertSessionMemorySettings(row: SessionMemorySettingsRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO session_memory_settings (session_id, mode, extract_enabled, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET
+           mode = excluded.mode,
+           extract_enabled = excluded.extract_enabled,
+           updated_at = excluded.updated_at`,
+      )
+      .run(row.session_id, row.mode, row.extract_enabled, row.updated_at);
+  }
+}

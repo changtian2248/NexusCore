@@ -1,0 +1,69 @@
+# NexusCore Linux 构建工作流（Ubuntu 22.04 x86_64）
+# 产出：.deb（主产物）与可选 AppImage，通过 upload-artifact 上传。
+#
+# 说明（如实标注）：
+#   - Windows 开发机虚拟化被禁用（VirtualizationFirmwareEnabled=False）、未安装 WSL/Docker/Hyper-V，
+#     因此 Linux 包由本工作流在 GitHub 托管 runner 上构建；脚本未在 Windows 本机验证。
+#   - CI 环境没有本机预热的 cargo 离线缓存：Linux 构建需要联网拉取 crate（cargo fetch）。
+#     本机离线缓存只保证 Windows；不要在此工作流设置 TAURI_OFFLINE=1。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-x64:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (12.26.0, matches packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      # Tauri 2 Linux 构建依赖（WebKitGTK 4.1 / GTK3 等）；dpkg-deb 随 runner 自带。
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 脚本内部执行 pnpm 构建、pnpm deploy、cargo build（在线）、dpkg-deb --build 与可选 AppImage。
+      - name: Build Linux packages (.deb, optional AppImage)
+        run: bash scripts/package/build-linux.sh
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuscore-linux-x64
+          if-no-files-found: error
+          path: |
+            dist-package/linux/*.deb
+            dist-package/linux/*.AppImage

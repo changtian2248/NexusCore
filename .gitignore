@@ -1,0 +1,45 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-test/
+out/
+release/
+build/
+target/
+*.tsbuildinfo
+
+# 隔离勘察目录（npm 包静态检查、探测产物）
+.probe/
+
+# 本地运行与派单产物（不随仓库分发）
+logs/
+.dispatch/
+*.log
+.box-agent/
+.box-agent-scratch/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# 环境与本地临时
+.env
+.env.*
+*.tmp
+.DS_Store
+Thumbs.db
+
+# 打包与交付产物（Windows 安装包/便携包随 GitHub Release 发布，不入源码库）
+dist-package/
+dist-docs/*.zip
+
+# 内部过程文档 / 本机派单与勘察脚本（不随开源仓库发布）
+NEXUSCORE_从零交接.md
+docs/workorders/
+scripts/dispatch_grok47.py
+scripts/dispatch_raccoon.mjs
+scripts/probes/
+scripts/verify-env/

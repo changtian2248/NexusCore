@@ -1,0 +1,69 @@
+{
+  "script": [
+    {
+      "method": "session.create",
+      "result": { "session_id": "sid-1", "stored_session_id": "stored-1" },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "message.start", "session_id": "sid-1", "payload": { "turn_id": "t1" } }
+        }
+      ]
+    },
+    {
+      "method": "prompt.submit",
+      "result": { "accepted": true },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "thinking.delta", "session_id": "sid-1", "payload": { "text": "先看目录" } }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "message.delta", "session_id": "sid-1", "payload": { "text": "我来查。" } }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "tool.start",
+            "session_id": "sid-1",
+            "payload": { "tool_id": "call-1", "name": "terminal", "args": { "cmd": "ls" } }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "tool.complete",
+            "session_id": "sid-1",
+            "payload": { "tool_id": "call-1", "name": "terminal", "result": "a.txt" }
+          }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "message.complete",
+            "session_id": "sid-1",
+            "payload": {
+              "text": "查完了。",
+              "status": "complete",
+              "usage": {
+                "input_tokens": 12,
+                "output_tokens": 7,
+                "cache_read_tokens": 3,
+                "cache_write_tokens": 1,
+                "reasoning_tokens": 2,
+                "total_tokens": 19
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,545 @@
+import {
+  memoryInjectionSchema,
+  type HarnessAdapter,
+  type MemoryAutomationSettings,
+} from "@nexuscore/contracts";
+import { defaultAdapters } from "./adapters/index.js";
+import { BackupCenter, type BackupDeps } from "./backup/service.js";
+import { BudgetService, type BudgetWiringOptions } from "./budget/service.js";
+import { resolveConfig, type ServerConfig } from "./config.js";
+import { Store } from "./db.js";
+import { DispatchService, type DispatchWiringOptions } from "./dispatch/service.js";
+import { startServer, type RunningServer } from "./http.js";
+import { InstallCenter, type InstallDeps } from "./install/engine.js";
+import { IsolationService, type IsolationWiringOptions } from "./isolation/service.js";
+import { MissionService, type MissionWiringOptions } from "./missions/service.js";
+import { DecisionService, type DecisionWiringOptions } from "./missions/decisions.js";
+import {
+  MissionBudgetService,
+  type MissionBudgetWiringOptions,
+} from "./missions/budget.js";
+import { MissionCycleExecutor } from "./missions/executor.js";
+import { MissionWorker, type MissionWorkerOptions } from "./missions/worker.js";
+import { AgentService, type LeadBindingConfig } from "./missions/agents.js";
+import { AgentDerivationService } from "./missions/inheritance.js";
+import { ImprovementProposalService } from "./improvements/service.js";
+import { InsightsService } from "./missions/insights.js";
+import { MemoryService } from "./memory/service.js";
+import { MemoryProvisioner } from "./memory/provisioning.js";
+import { MemoryAutomationService, MemoryAutomationWorker } from "./memory/automation.js";
+import {
+  RuntimeMemoryModelRunner,
+  type MemoryModelRunner,
+} from "./memory/model-runner.js";
+import { buildInjection } from "./memory/injection.js";
+import { FreshEyesService, type FreshEyesWiringOptions } from "./missions/fresh-eyes.js";
+import { NotificationService } from "./notifications/service.js";
+import { ProfileService, type ProfileWiringOptions } from "./profiles/service.js";
+import { AdapterRegistry } from "./registry.js";
+import { SessionRuntime } from "./runtime.js";
+import { TeamService } from "./teams/service.js";
+import { TeamWorker, type TeamWorkerOptions } from "./teams/worker.js";
+import { UiPackService } from "./ui-packs/service.js";
+
+/** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
+function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
+  const nested = data[key];
+  if (nested === null || typeof nested !== "object" || Array.isArray(nested)) return null;
+  return (nested as Record<string, unknown>)[field] ?? null;
+}
+
+export interface TeamWiringOptions {
+  service?: { now?: () => string; newId?: () => string };
+  worker?: Partial<Omit<TeamWorkerOptions, "store" | "dataDir" | "runtime" | "service">>;
+  /** 默认 true；测试可传 false 手动调用 worker.tick()。 */
+  startWorker?: boolean;
+}
+
+export interface AppHandle {
+  server: RunningServer;
+  store: Store;
+  runtime: SessionRuntime;
+  install: InstallCenter;
+  backup: BackupCenter;
+  teams: TeamService;
+  profiles: ProfileService;
+  dispatch: DispatchService;
+  budget: BudgetService;
+  isolation: IsolationService;
+  missions: MissionService;
+  missionWorker: MissionWorker;
+  missionExecutor: MissionCycleExecutor;
+  decisions: DecisionService;
+  missionBudget: MissionBudgetService;
+  memory: MemoryService;
+  freshEyes: FreshEyesService;
+  agents: AgentService;
+  memoryProvisioner: MemoryProvisioner;
+  memoryAutomation: MemoryAutomationService;
+  memoryAutomationWorker: MemoryAutomationWorker;
+  worker: TeamWorker;
+  uiPacks: UiPackService;
+  notifications: NotificationService;
+  /** CT6：Agent 派生与显式继承。 */
+  agentDerivation: AgentDerivationService;
+  /** CT6：自我改进提案（仅提案与人工审批）。 */
+  improvementProposals: ImprovementProposalService;
+  /** CT6：使命洞察。 */
+  insights: InsightsService;
+  config: ServerConfig;
+  close(): Promise<void>;
+}
+
+export async function createApp(
+  env: NodeJS.ProcessEnv = process.env,
+  adapters?: HarnessAdapter[],
+  options?: {
+    install?: Partial<InstallDeps>;
+    backup?: Partial<BackupDeps>;
+    teams?: TeamWiringOptions;
+    m4?: {
+      profiles?: ProfileWiringOptions;
+      dispatch?: DispatchWiringOptions;
+      budget?: BudgetWiringOptions;
+      isolation?: IsolationWiringOptions;
+    };
+    /** CT1-BE-02a：接 MissionService；CT1-BE-02b：接 MissionWorker。 */
+    missions?: {
+      service?: MissionWiringOptions;
+      worker?: Partial<Omit<MissionWorkerOptions, "store" | "service">>;
+      /** 默认 true；测试可传 false 手动调用 missionWorker.tick()。 */
+      startWorker?: boolean;
+    };
+    /** CT2-BE-02：决策中心（store / service 由 createApp 注入）；CT2-BE-03：使命预算池。 */
+    ct2?: {
+      decisions?: Partial<Pick<DecisionWiringOptions, "now" | "newId">> & {
+        onDecisionResolved?: DecisionWiringOptions["onDecisionResolved"];
+      };
+      budget?: Partial<Pick<MissionBudgetWiringOptions, "now" | "newId">>;
+    };
+    /** CT3-BE-04：NexusMemory（store 由 createApp 注入）。 */
+    nxm?: {
+      memory?: { now?: () => string; newId?: () => string; defaultIndexMaxTokens?: number };
+      freshEyes?: FreshEyesWiringOptions;
+    };
+    /** CT4-BE-04：NM3 记忆自动化（自动提取 / AutoDream；默认 runner 为 mock）。 */
+    nxmAutomation?: {
+      startWorker?: boolean;
+      intervalMs?: number;
+      runner?: MemoryModelRunner;
+      settings?: Partial<MemoryAutomationSettings>;
+      now?: () => string;
+      leaseOwner?: string;
+      leaseMs?: number;
+      extractReserveTokens?: number;
+      dreamReserveTokens?: number;
+      defaultHarness?: string;
+    };
+    /** CT4-BE-03：Agent 身份/绑定（lead 默认 mock，不会自动选真实 harness）；CT4-BE-06：真实周期执行器。 */
+    ct4?: {
+      lead?: Partial<LeadBindingConfig>;
+      leadPlanReserveTokens?: number;
+      cycleExecutor?: "real" | "stub";
+      turnTimeoutMs?: number;
+      pollIntervalMs?: number;
+    };
+    /** D-045：可替换 UI 包服务（dataDir 下 ui-packs；测试可注入 now/limits）。 */
+    uiPacks?: {
+      now?: () => string;
+      limits?: { maxEntries?: number; maxFileBytes?: number; maxTotalBytes?: number };
+    };
+    /** CT6：Agent 派生继承 / 自我改进提案 / 使命洞察（可注入时钟与 id 生成器）。 */
+    ct6?: {
+      inheritance?: { now?: () => string; newId?: () => string };
+      improvements?: { now?: () => string; newId?: () => string };
+      insights?: { now?: () => string };
+    };
+  },
+): Promise<AppHandle> {
+  const config = resolveConfig(env);
+  const store = new Store(config.dataDir);
+  const registry = new AdapterRegistry();
+  for (const adapter of adapters ?? defaultAdapters(config.dataDir)) {
+    registry.register(adapter);
+  }
+  // CT3-BE-06：运行时记忆注入 provider 用延迟引用，避免 runtime 构造时 TDZ。
+  let memoryRef: MemoryService | null = null;
+  let freshEyesRef: FreshEyesService | null = null;
+  const runtime = new SessionRuntime(store, registry, {
+    memoryInjection: (session) => {
+      if (memoryRef === null) return null;
+      const review = store.findReviewRunByReviewerSession(session.id);
+      if (review !== undefined && freshEyesRef !== null) {
+        // 审查员零记忆：模板非空、索引恒为空。
+        return buildInjection(memoryRef, { kind: "reviewer", id: review.reviewer_agent_id ?? "" }, { sessionId: session.id });
+      }
+      if (session.title.startsWith("NexusMemory ")) {
+        // CT4-BE-04：自动化内部会话不注入记忆模板/索引，避免递归提取。
+        return memoryInjectionSchema.parse({
+          session_id: session.id,
+          scopes: [],
+          instruction_template: "",
+          index_text: "",
+          token_estimate: 0,
+          truncated: false,
+          memory_enabled: false,
+          read_only: false,
+          degradation_labels: ["automation_internal"],
+          generated_at: new Date().toISOString(),
+        });
+      }
+      // CT5：会话记忆设置（D-046）联动注入：disabled 不读取；read_only 只读；default 原行为。
+      const sm = memoryRef.getSessionMemorySettings(session.id);
+      if (sm.mode === "disabled") {
+        return buildInjection(memoryRef, { kind: "session", id: session.id }, { sessionId: session.id, memoryEnabled: false });
+      }
+      if (sm.mode === "read_only") {
+        return buildInjection(memoryRef, { kind: "session", id: session.id }, { sessionId: session.id, readOnly: true });
+      }
+      return buildInjection(memoryRef, { kind: "session", id: session.id }, { sessionId: session.id });
+    },
+  });
+  const install = new InstallCenter(store, registry, {
+    dataDir: config.dataDir,
+    ...(options?.install ?? {}),
+  });
+  const backup = new BackupCenter(store, {
+    dataDir: config.dataDir,
+    ...(options?.backup ?? {}),
+  });
+  const teams = new TeamService({
+    store,
+    dataDir: config.dataDir,
+    runtime,
+    ...(options?.teams?.service ?? {}),
+  });
+  const profiles = new ProfileService({ store, ...(options?.m4?.profiles ?? {}) });
+  const dispatch = new DispatchService({
+    store,
+    runtime,
+    profiles,
+    service: teams,
+    ...(options?.m4?.dispatch ?? {}),
+  });
+  const budget = new BudgetService({
+    store,
+    profiles,
+    service: teams,
+    ...(options?.m4?.budget ?? {}),
+  });
+  const isolation = new IsolationService({
+    store,
+    dataDir: config.dataDir,
+    runtime,
+    service: teams,
+    ...(options?.m4?.isolation ?? {}),
+  });
+  const missions = new MissionService({
+    store,
+    dataDir: config.dataDir,
+    ...(options?.missions?.service ?? {}),
+  });
+  // CT2：决策中心与使命预算池互相依赖（预算的 createDecision ↔ 决策的 onDecisionResolved），
+  // 用延迟引用打破循环构造：先建 budget（createDecision 闭包读 decisionsRef），再建 decisions。
+  let decisionsRef: DecisionService | null = null;
+  const missionBudget = new MissionBudgetService({
+    store,
+    service: missions,
+    ...(options?.ct2?.budget ?? {}),
+    createDecision: (missionId, body) => {
+      if (decisionsRef === null) throw new Error("DecisionService 尚未初始化");
+      return decisionsRef.createDecision(missionId, body);
+    },
+  });
+  const decisions = new DecisionService({
+    store,
+    service: missions,
+    ...(options?.ct2?.decisions ?? {}),
+    onDecisionResolved: (decision, response, row) =>
+      missionBudget.onDecisionResolved(decision, response, row),
+  });
+  decisionsRef = decisions;
+  // CT3：NexusMemory 独立 SQLite（<dataDir>/memory/memory.sqlite3），启动即 seed 默认用户作用域。
+  const memory = new MemoryService({
+    dataDir: config.dataDir,
+    ...(options?.nxm?.memory ?? {}),
+  });
+  // D-045：可替换 UI 包服务（索引 <dataDir>/ui-packs/index.json，包文件在 packs/ 下）。
+  const uiPacks = new UiPackService({
+    dataDir: config.dataDir,
+    ...(options?.uiPacks ?? {}),
+  });
+  // D-046 ①：软件内通知中心服务（notification_outbox；仅软件内，无定时器）。
+  const notifications = new NotificationService({ store });
+  // CT4-BE-03：记忆作用域供给 + Agent 身份/绑定服务（teams 已在前文构造）。
+  const memoryProvisioner = new MemoryProvisioner({ memory });
+  const lead: LeadBindingConfig = {
+    harness: options?.ct4?.lead?.harness ?? env["NEXUSCORE_CT_LEAD_HARNESS"] ?? "mock",
+    model: options?.ct4?.lead?.model ?? null,
+    effort: options?.ct4?.lead?.effort ?? null,
+    permission_mode: options?.ct4?.lead?.permission_mode ?? null,
+    workspace_path: options?.ct4?.lead?.workspace_path ?? null,
+  };
+  const agents = new AgentService({
+    store,
+    runtime,
+    memory,
+    provisioner: memoryProvisioner,
+    teams,
+    defaultLead: lead,
+  });
+  // CT6：Agent 派生与显式继承（D-046 ②：保留成员身份、显式选择继承、不复制权限、不自动启用）。
+  const agentDerivation = new AgentDerivationService({
+    store,
+    memory,
+    provisioner: memoryProvisioner,
+    ...(options?.ct6?.inheritance ?? {}),
+  });
+  // CT6：自我改进提案服务（D-035：仅记录提案与人工审批，不自动应用/替换运行时）。
+  const improvementProposals = new ImprovementProposalService({
+    store,
+    ...(options?.ct6?.improvements ?? {}),
+  });
+  // CT6：使命洞察服务（周期/任务/预算/记忆/审查/决策摘要）。
+  const insights = new InsightsService({
+    store,
+    missions,
+    budget: missionBudget,
+    memory,
+    ...(options?.ct6?.insights ?? {}),
+  });
+  // CT3-BE-05：Fresh-Eyes 零记忆审查服务（依赖 memory / missions / runtime）。
+  memoryRef = memory;
+  const freshEyes = new FreshEyesService({
+    store,
+    runtime,
+    missions,
+    memory,
+    ...(options?.nxm?.freshEyes ?? {}),
+  });
+  freshEyesRef = freshEyes;
+  // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker（默认 runner 仅走 mock，不会误调真实 harness）。
+  const {
+    startWorker: automationStartWorker,
+    intervalMs: automationIntervalMs,
+    runner: automationRunnerOption,
+    ...automationServiceOptions
+  } = options?.nxmAutomation ?? {};
+  const automationRunner =
+    automationRunnerOption ??
+    new RuntimeMemoryModelRunner({
+      runtime,
+      store,
+      defaultHarness: options?.nxmAutomation?.defaultHarness ?? "mock",
+    });
+  const memoryAutomation = new MemoryAutomationService({
+    store,
+    memory,
+    budget: missionBudget,
+    missions,
+    runner: automationRunner,
+    ...automationServiceOptions,
+  });
+  // 启动恢复：租约过期的记忆任务回 pending/failed，同步 dream run。
+  memoryAutomation.recover();
+  const memoryAutomationWorker = new MemoryAutomationWorker({
+    service: memoryAutomation,
+    ...(automationIntervalMs !== undefined ? { intervalMs: automationIntervalMs } : {}),
+  });
+  const stopAutomationWorker =
+    automationStartWorker === false ? undefined : memoryAutomationWorker.start();
+  // 回合完成（succeeded）→ 自动提取入队；异常在服务内吞掉，不影响主流程。
+  runtime.subscribe((event) => {
+    if (event.type !== "turn.completed") return;
+    const data = event.data as { turn_id?: string; status?: string };
+    if (
+      data.status !== "succeeded" ||
+      typeof data.turn_id !== "string" ||
+      typeof event.session_id !== "string"
+    ) {
+      return;
+    }
+    void memoryAutomation
+      .handleTurnCompleted(event.session_id, data.turn_id, data.status)
+      .catch(() => {});
+  });
+  // D-046 ①：使命事件 → 软件内通知（payload 仅摘要字段，不含记忆正文/密钥；event.id 幂等去重）。
+  missions.subscribe((event) => {
+    try {
+      const data = event.data as Record<string, unknown>;
+      switch (event.type) {
+        case "decision.requested": {
+          const title = nestedField(data, "decision", "title");
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: "decision.requested",
+            payload: {
+              decision_id: nestedField(data, "decision", "id"),
+              title: typeof title === "string" ? title : "",
+              kind: nestedField(data, "decision", "kind"),
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
+        }
+        case "budget.exhausted":
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: "budget.exhausted",
+            payload: {
+              reason: data["reason"] ?? null,
+              message: data["message"] ?? null,
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
+        case "budget.increase_requested":
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: "budget.increase_requested",
+            payload: {
+              decision_id: nestedField(data, "decision", "id"),
+              amount_tokens: data["amount_tokens"] ?? null,
+              reason: data["reason"] ?? null,
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
+        case "mission.completed":
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: "mission.completed",
+            payload: {
+              title: nestedField(data, "mission", "title"),
+              reason: data["reason"] ?? null,
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
+        case "review.completed":
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: "review.completed",
+            payload: {
+              review_run_id: nestedField(data, "review_run", "id"),
+              findings_count: data["findings_count"] ?? null,
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
+        default:
+          break;
+      }
+    } catch {
+      // 通知失败不影响主流程。
+    }
+  });
+  // CT4-BE-06：真实使命周期执行器（依赖 memory/provisioner/agents/teams/decisions/budget 均已就绪）；
+  // MissionWorker 默认注入真实执行器，`ct4.cycleExecutor === "stub"` 时保留 CT1 占位周期回退。
+  const clockNow = options?.missions?.worker?.now ?? options?.missions?.service?.now;
+  const missionExecutor = new MissionCycleExecutor({
+    store,
+    runtime,
+    service: missions,
+    budget: missionBudget,
+    decisions,
+    memory,
+    provisioner: memoryProvisioner,
+    agents,
+    teams,
+    ...(clockNow !== undefined ? { now: clockNow } : {}),
+    ...(options?.ct4?.leadPlanReserveTokens !== undefined
+      ? { leadPlanReserveTokens: options.ct4.leadPlanReserveTokens }
+      : {}),
+    ...(options?.ct4?.turnTimeoutMs !== undefined ? { turnTimeoutMs: options.ct4.turnTimeoutMs } : {}),
+    ...(options?.ct4?.pollIntervalMs !== undefined
+      ? { pollIntervalMs: options.ct4.pollIntervalMs }
+      : {}),
+  });
+  const missionWorker = new MissionWorker({
+    store,
+    service: missions,
+    ...(options?.missions?.worker ?? {}),
+    ...(options?.ct4?.cycleExecutor === "stub" ? {} : { cycleExecutor: missionExecutor }),
+  });
+  const worker = new TeamWorker({
+    store,
+    dataDir: config.dataDir,
+    runtime,
+    service: teams,
+    dispatch,
+    budget,
+    isolation,
+    ...(options?.teams?.worker ?? {}),
+  });
+  runtime.recover();
+  install.recover();
+  // worker.recover 必须在 runtime.recover 之后：它要读轮次终态。
+  worker.recover();
+  // 隔离恢复在 worker.recover 之后：attempt 已落终态，可按终态合并或丢弃。
+  await isolation.recoverAll();
+  // 预算恢复在 worker.recover 之后：此时 attempt 已落终态，可按终态结算/释放残留预留。
+  budget.recoverAll();
+  // 使命恢复在 team/isolation/budget 恢复之后：周期残留此时已可安全判定。
+  missionWorker.recover();
+  const stopWorker = options?.teams?.startWorker === false ? undefined : worker.start();
+  const stopMissionWorker =
+    options?.missions?.startWorker === false ? undefined : missionWorker.start();
+  const server = await startServer(config, runtime, {
+    log: env["NEXUSCORE_LOG"] === "1",
+    install,
+    backup,
+    teams,
+    m4: { profiles, dispatch, budget, isolation },
+    missions,
+    ct2: { decisions, budget: missionBudget },
+    nxm: { memory, freshEyes, automation: memoryAutomation },
+    ct4: { agents },
+    uiPacks,
+    ct5: { notifications },
+    ct6: { inheritance: agentDerivation, improvements: improvementProposals, insights },
+  });
+  return {
+    server,
+    store,
+    runtime,
+    install,
+    backup,
+    teams,
+    profiles,
+    dispatch,
+    budget,
+    isolation,
+    missions,
+    missionWorker,
+    missionExecutor,
+    decisions,
+    missionBudget,
+    memory,
+    freshEyes,
+    agents,
+    memoryProvisioner,
+    memoryAutomation,
+    memoryAutomationWorker,
+    worker,
+    uiPacks,
+    notifications,
+    agentDerivation,
+    improvementProposals,
+    insights,
+    config,
+    close: async () => {
+      stopMissionWorker?.();
+      stopWorker?.();
+      stopAutomationWorker?.();
+      memoryAutomationWorker.stop();
+      // 即使 server.close 抛异常也要关闭 SQLite（主库与记忆库），避免句柄泄漏。
+      try {
+        await server.close();
+      } finally {
+        store.close();
+        memory.close();
+      }
+    },
+  };
+}

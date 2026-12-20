@@ -1,0 +1,261 @@
+# 小浣熊工单报告：CT3-BE-08
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 19:04:21
+- 耗时：708.9s
+- stopReason：end_turn
+- SessionId：01a28df9-7175-7d00-a7c7-700089d66598
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT3-BE-08.md（5424 字符）
+- 完整日志：logs/raccoon/CT3-BE-08.log
+- 工具调用记录：224 条；权限放行：1，拒绝：0，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/adapters/claude-code.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/adapters/mcode.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/adapters/index.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(path='apps/server/src/adapters/claude-code.ts', pattern='launchSpec|placePrompt|options\\(cwd')
+- 🔧 search_files(context=6, path='apps/server/src/adapters/mcode.ts')
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=595)
+- tool [completed]
+- 🔧 read_file(limit=120, path='apps/server/test/claude-code.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=160, path='apps/server/test/mcode.test.ts')
+- tool [completed]
+- 🔧 search_files(context=10, path='apps/server/src/adapters/claude-code.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=120, offset=160)
+- tool [completed]
+- 🔧 read_file(limit=120, offset=760)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** JS 入口槽位用 node 启动，默认 process.execPath。 */\n , old_str='  /** JS 入口槽位用 node 启动，默认 process.execPath。 */\n )
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  private readonly dataDirOf: () => string;\n  pr, old_str='  private readonly dataDirOf: () => string;\n  pr)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const credentials =\n      this.isolatedConfi, old_str='    const credentials = join(this.homeDir, ".clau)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='      availability = "not_configured";\n      rea, old_str='      availability = "not_configured";\n      rea)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const base = (cwd: string): SpawnOptions => (, old_str='    const base = (cwd: string): SpawnOptions => ()
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  /**\n   * 未设置隔离目录时原样返回 process.env（既有断言不变）；\n  , old_str='  /**\n   * .exe 直接 spawn。')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const launched = this.launchSpec(exe, logical, old_str='    const launched = this.launchSpec(exe, logical)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 启动 cli.js 的 node。默认 process.execPath。 */\n , old_str='  /** 启动 cli.js 的 node。默认 process.execPath。 */\n )
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  private readonly dataDirOf: () => string;\n  pr, old_str='  private readonly dataDirOf: () => string;\n\n  )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 search_files(path='apps/server/src/adapters/mcode.ts', pattern='mcodeDataDir')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 仅在 root 有效时探测。只看文件存在与键名，绝不读出凭据值。 */\n  priv, old_str='  /** 仅在 root 有效时探测。只看文件存在与键名，绝不读出凭据值。 */\n  priv)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  /** 仅当配置了 data_dir 或设置了受管隔离目录时才隔离 MINIMAX_DATA_, old_str='  /** 仅当配置了 data_dir 时隔离 MINIMAX_DATA_DIR，否则沿用用户默)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const loggedIn = this.hasLogin(this.mcodeData, old_str='    const loggedIn = this.hasLogin(this.mcodeData)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    let child: SpawnedProcess;\n    // D-042：只在实际, old_str='    let child: SpawnedProcess;\n    try {')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    new McodeAdapter({\n      dataDir: dir,\n    , old_str='    new McodeAdapter({ dataDir: dir }),\n    new )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=120, offset=520)
+- tool [completed]
+- 🔧 read_file(limit=80, offset=820)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=120, offset=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='apps/server/test/harness-isolation-remaining.test)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-Content apps/server/package.json | Select-Str)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content apps/server/package.json')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/contracts test 2>&1 | Se, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/contracts test >, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > t1, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content t1.log | Select-String -Pattern "^. ()
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content t1.log -Tail 30')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Test-Path apps/server/dist-test/test/harness-isol)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "find /c ""CT3-BE-08"" t1.log"')
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "node --test apps/server/dist-test/test/ha, timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "cd apps/server && node --test --test-name, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content iso2.log -Tail 15; cmd /c "dir /b app)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content iso2.log -Tail 15')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path iso2.log -Pattern "harness-is)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=200, path='apps/server/dist-test/test')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path iso2.log -Pattern "isolation")
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content apps/server/tsconfig.test.json; Get-I)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "cd apps/server && node --test ""dist-test, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path t1.log -Pattern "BE-08|claude)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > t2, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > t3, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server build > b, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "git status --porcelain"; Remove-Item ct.l)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name *.log -ErrorAction SilentlyCo)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT3-BE-08：claude-code 与 mcode 新增受管隔离选项并接入 default)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先读取相关适配器与既有测试，再动手修改。Now mcode:Now the index wiring and the test file.报告（CT3-BE-08）
+
+改动文件：`apps/server/src/adapters/claude-code.ts`、`apps/server/src/adapters/mcode.ts`、`apps/server/src/adapters/index.ts`、新增 `apps/server/test/harness-isolation-remaining.test.ts`。
+
+claude-code：新增 `isolatedConfigDir?`（私有只读）。设置后 `describe()` 只 `statSync` `join(isolatedConfigDir,".credentials.json")`（不读内容），缺失文案含 `在 NexusCore 隔离目录完成一次官方登录（CLAUDE_CONFIG_DIR=<dir>），不会影响 ~/.claude`；`produce` 在 spawn 前 `mkdirSync(recursive)`，spawn env 为 `{...process.env, CLAUDE_CONFIG_DIR: dir}`。未设置时 env 仍是 `process.env` 本身、凭据仍看 `homeDir/.claude`，无 mkdir。
+
+mcode：新增 `isolatedDataDir?`；`effectiveDataDir(config)=config.dataDir ?? isolatedDataDir ?? null` 用于 `MINIMAX_DATA_DIR`；仅当 `config.dataDir===null && isolatedDataDir!==undefined` 时 spawn 前 mkdir；`describe()` 登录判定改用「显式 data_dir > 隔离目录 > `~/.minimax`」，未登录且设隔离时文案含 `MINIMAX_DATA_DIR=<dir>` 与「在 NexusCore 隔离目录完成一次官方登录，不会影响 ~/.minimax」。未设置时行为不变。
+
+接线：`defaultAdapters(dir)` 传 `isolatedConfigDir: join(dir,"harness","claude-code","home")`、`isolatedDataDir: join(dir,"harness","mcode","home")`；mock/dsh/antigravity/hermes/cc-haha/codex 未动。
+
+测试：3 个 suite / 7 条（claude-code 隔离 env+目录+args 对照、未传隔离、describe 隔离判定；mcode 隔离 env+目录与未传对照、data_dir 优先、describe 隔离登录判定；defaultAdapters 字段断言）。
+
+验收实测：
+- `pnpm --filter @nexuscore/contracts test` → tests 99 / suites 40 / pass 99 / fail 0
+- `pnpm --filter @nexuscore/server typecheck` → 退出 0
+- `pnpm --filter @nexuscore/server test` 第 1 遍 → tests 610 / suites 149 / pass 610 / fail 0
+- `pnpm --filter @nexuscore/server test` 第 2 遍 → tests 610 / suites 149 / pass 610 / fail 0（自然退出）
+- `pnpm --filter @nexuscore/server build` → 退出 0
+
+全程未调用真实 harness/模型、未联网、未加依赖；测试仅用 `mkdtempSync` 临时目录与假 `spawnImpl`，未读写 `~/.nexuscore`、`~/.claude`、`~/.minimax`、`~/.gemini`。注：工单未给出 BE-07 基线数字，610 为本次实测（含新增 7 条）；antigravity 按工单保持 pending。

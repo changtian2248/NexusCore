@@ -1,0 +1,23 @@
+{
+  "script": [
+    {
+      "method": "session.create",
+      "result": { "session_id": "sid-1" }
+    },
+    {
+      "method": "prompt.submit",
+      "result": { "accepted": true },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "message.complete",
+            "session_id": "sid-1",
+            "payload": { "text": "Error: 额度用完", "status": "error", "error": "额度用完" }
+          }
+        }
+      ]
+    }
+  ]
+}

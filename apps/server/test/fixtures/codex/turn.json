@@ -1,0 +1,28 @@
+{
+  "threadId": "thread-1",
+  "turnId": "codex-turn-1",
+  "notes": [
+    { "method": "item/agentMessage/delta", "params": { "delta": "你好" } },
+    { "method": "item/agentMessage/delta", "params": { "delta": "，世界" } },
+    { "method": "item/reasoning/delta", "params": { "delta": "先想一下" } },
+    {
+      "method": "item/started",
+      "params": { "item": { "type": "commandExecution", "id": "call-1", "command": "ls", "cwd": "/work" } }
+    },
+    {
+      "method": "item/completed",
+      "params": {
+        "item": { "type": "commandExecution", "id": "call-1", "command": "ls", "aggregatedOutput": "a.txt", "exitCode": 0 }
+      }
+    },
+    {
+      "method": "thread/tokenUsage/updated",
+      "params": {
+        "tokenUsage": {
+          "last": { "inputTokens": 11, "outputTokens": 7, "cachedInputTokens": 3, "reasoningOutputTokens": 2, "totalTokens": 23 }
+        }
+      }
+    },
+    { "method": "turn/completed", "params": { "turn": { "id": "codex-turn-1", "status": "completed" } } }
+  ]
+}

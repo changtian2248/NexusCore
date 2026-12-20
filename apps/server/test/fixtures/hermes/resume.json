@@ -1,0 +1,28 @@
+{
+  "script": [
+    {
+      "method": "session.resume",
+      "result": { "session_id": "sid-live", "resumed": "stored-9", "status": "idle" }
+    },
+    {
+      "method": "prompt.submit",
+      "result": { "accepted": true },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "message.delta", "session_id": "sid-live", "payload": { "text": "接着上次" } }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "message.complete",
+            "session_id": "sid-live",
+            "payload": { "text": "接着上次", "status": "complete" }
+          }
+        }
+      ]
+    }
+  ]
+}

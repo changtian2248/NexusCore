@@ -1,0 +1,60 @@
+# NexusCore 远程部署 Nginx 反代示例（Ubuntu 22.04+ / Debian 系，Nginx 1.18+）
+# 用法：
+#   1. 把 your.domain.example 全部替换为真实域名，并把证书路径换成你的真实证书；
+#      可用 certbot 签发：sudo certbot certonly --nginx -d your.domain.example
+#   2. 复制到 /etc/nginx/sites-available/nexuscore.conf，并软链到 /etc/nginx/sites-enabled/；
+#   3. 执行 sudo nginx -t && sudo systemctl reload nginx
+# 注意：只暴露 443；不要把 Runtime 的 43110 端口直接暴露公网。
+
+# 80 端口统一跳转到 443（若用 certbot --webroot/--nginx 做校验，请保留 /.well-known/acme-challenge/ 路径）
+server {
+    listen 80;
+    listen [::]:80;
+    server_name your.domain.example;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    # 说明：Nginx >= 1.25.1 推荐写成 `listen 443 ssl;` + 单独的 `http2 on;`（旧写法仍兼容，仅提示弃用警告）
+    server_name your.domain.example;
+
+    # ssl_certificate / ssl_certificate_key 占位：请替换为真实证书路径（下面是 Let's Encrypt certbot 的默认路径示例）
+    ssl_certificate     /etc/letsencrypt/live/your.domain.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/your.domain.example/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    # 备份导入 / UI 包上传等较大请求体（按需调整）
+    client_max_body_size 64m;
+
+    # 访问日志：默认 combined 格式会记录 $request（其中 /ws?token=... 含查询串 token），
+    # 建议自定义 log_format 去掉查询串并限制日志文件权限；不要记录 Authorization 头。
+    access_log /var/log/nginx/nexuscore.access.log;
+    error_log  /var/log/nginx/nexuscore.error.log warn;
+
+    location / {
+        proxy_pass http://127.0.0.1:43110;
+        proxy_http_version 1.1;
+
+        # WebSocket（/ws）升级必须透传 Upgrade 与 Connection
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+
+        # 保留原始 Host，并透传桌面端网关注入的 Authorization: Bearer <token>
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 长连接 / 流式响应 / WebSocket 空闲超时（1 小时）
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        # 关闭响应缓冲：流式输出（SSE / 长任务日志）逐块到达桌面端
+        proxy_buffering off;
+    }
+}

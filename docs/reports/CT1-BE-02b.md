@@ -1,0 +1,266 @@
+# 小浣熊工单报告：CT1-BE-02b
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 13:41:43
+- 耗时：1006.2s
+- stopReason：end_turn
+- SessionId：01a28cd2-0cc3-752b-9e76-534270a0cc39
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT1-BE-02b.md（16111 字符）
+- 完整日志：logs/raccoon/CT1-BE-02b.log
+- 工具调用记录：230 条；权限放行：0，拒绝：1，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT1_SPEC.md')
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=310, offset=500)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=120, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 search_files(context=3, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=110, offset=258)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=900)
+- tool [completed]
+- 🔧 search_files(context=2, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=3600, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- 🔧 read_file(offset=959, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=20, offset=2326)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  updateSchedule(id: string, patch: Partial<Sched, old_str='  updateSchedule(id: string, patch: Partial<Sched)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 search_files(context=12, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(context=10, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT1 使命 worker（CT1-BE-02b）：持久调度（到期 schedule → t, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { MissionService, type MissionWiringOption, old_str='import { MissionService, type MissionWiringOption)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  missions: MissionService;\n  missionWorker: Mis, old_str='  missions: MissionService;')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    /** CT1-BE-02a：接 MissionService；CT1-BE-02b：接 , old_str='    /** CT1-BE-02a：只接 MissionService；worker 由 CT1)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const missionWorker = new MissionWorker({\n    , old_str='  const worker = new TeamWorker({')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  budget.recoverAll();\n  // 使命恢复在 team/isolation, old_str='  budget.recoverAll();\n  const stopWorker = opti)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    missions,\n    missionWorker,\n    worker,\n , old_str='    missions,\n    worker,\n    config,\n    clos)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/server typecheck', timeout=300)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck', timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(limit=80, offset=120)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT1-BE-02b：MissionWorker（持久调度 / 租约 / 占位周期 / 启动, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(detail.json.mission.next_wake_, old_str='      assert.equal(detail.json.mission.next_wake_)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='      assert.equal(\n        activeWake(b, id)[0], old_str='      assert.equal(activeWake(b, id)[0]!.next_wak)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck', timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | O, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\package)
+- tool [completed]
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd apps\\server; node --test dist-test/test/missi, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Set-Location apps/server; node --test dist-test/t, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='node --test apps/server/dist-test/test/mission-wo, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='node --test apps/server/dist-test/test/mission-li, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test', timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test', timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test | Select, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test | Select, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test | Select, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test | Select, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=3, limit=30)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test | Select, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server exec node --t, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server build', timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test | Select, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='git status --porcelain; git diff --stat', timeout=120)
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=100)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT1-BE-02b 完成：新增 MissionWorker（持久调度/租约/占位周期/启动恢复）)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+I'll start by reading the spec and existing code to understand the interfaces I must match.Now I'll add the single `listDueSchedules` method to `Store`.Now creating the worker.Now wiring into `app.ts`.Now typecheck before writing tests.Now the test file.**CT1-BE-02b 报告**
+
+- **worker.ts（新）**：`recover()`（幂等；archived/completed→清周期不动使命；paused→仅中断周期；否则 recovery.started→中断→ready→recovery.completed；残留 recovering→ready）；`tick()` 防重入；`promoteDueSchedules()`（到期 schedule→dedupe trigger + wake.triggered(source=schedule)；不可唤醒状态保持到期不推进；定频步进并 emit `wake.skipped(skipped_count)`；一次性→fired；刷新 mission.next_wake_at）；`processTriggers()`（terminal→skipped；running 有效租约→cycle_in_progress；租约过期→interrupted(lease_expired)+ready 后继续；ready/sleeping→beginCycle→processed→占位执行→其余 coalesced；出错置 failed+ready+skipped，不抛出）；`runStubCycle()`（planned 检查点、按 wake_policy 算 next 并 clamp、§4.4 单条 active wake schedule 同步、manual_only 全取消、completeCycle）；`start()/stop()`（unref）。
+- **db.ts**：Store 内仅追加 `listDueSchedules(nowIso)`（工单原 SQL），无其它改动。
+- **app.ts**：构造 `missionWorker`；`budget.recoverAll()` 后同步 `missionWorker.recover()`；`startWorker` 默认 true；`AppHandle` 增 `missionWorker`；`close()` 先停 mission worker。**未改** service.ts / routes.ts / http.ts / contracts / 其它测试。
+- **测试** `mission-worker.test.ts`：**11 条**（首周期、到点触发、重复 tick 幂等、coalesced、有效租约、pause/resume 补偿、错过多周期只补一次、租约过期、recover+幂等+archived、manual_only、archived 到期 schedule）。
+
+实际执行结果：
+```
+pnpm --filter @nexuscore/contracts test   → tests 73 / suites 28 / pass 73 / fail 0
+pnpm --filter @nexuscore/server typecheck → 通过（无错误）
+pnpm --filter @nexuscore/server test 第1遍 → tests 499 / suites 122 / pass 499 / fail 0
+pnpm --filter @nexuscore/server test 第2遍 → tests 499 / suites 122 / pass 499 / fail 0
+pnpm --filter @nexuscore/server build     → 通过
+```
+
+补充说明（不掩盖）：
+- 全量 server test 累计跑 7 次，其中 **1 次**出现 `ct-store-core.test.js` 文件级 “test failed”（该文件本单未改动，单独跑 8/8 通过）；其余 6 次含最终连续两遍均为 499/499 fail 0，按并行环境偶发记录，未做改动。
+- PowerShell 下给 pnpm 加 `2>&1 | Select-*` 管道会误报 exit 1（stderr 重定向副作用），数字以无管道运行为准。

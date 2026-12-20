@@ -1,0 +1,72 @@
+import { z } from "zod";
+
+export const SESSION_STATUSES = ["draft", "idle", "running", "error"] as const;
+export type SessionStatus = (typeof SESSION_STATUSES)[number];
+
+export const sessionViewSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  harness: z.string(),
+  harness_locked: z.boolean(),
+  harness_session_id: z.string().nullable(),
+  harness_slot: z.string().nullable(),
+  harness_profile: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  permission_mode: z.string().nullable(),
+  workspace_path: z.string().nullable(),
+  status: z.enum(SESSION_STATUSES),
+  adapter_protocol_version: z.number().int(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  last_seq: z.number().int(),
+  // CT0 §3.11：使命上下文可见性；公开 HTTP 接口不可设置，仅服务端写入。
+  mission_id: z.string().nullable().optional(),
+});
+
+export type SessionView = z.infer<typeof sessionViewSchema>;
+
+const optionalNullableString = z.string().nullable().optional();
+
+export const createSessionBodySchema = z
+  .object({
+    harness: z.string().min(1),
+    title: z.string().optional(),
+    model: optionalNullableString,
+    effort: optionalNullableString,
+    permission_mode: optionalNullableString,
+    workspace_path: optionalNullableString,
+    harness_slot: optionalNullableString,
+    harness_profile: optionalNullableString,
+  })
+  .strict();
+
+export type CreateSessionBody = z.infer<typeof createSessionBodySchema>;
+
+export const patchSessionBodySchema = z
+  .object({
+    harness: z.string().min(1).optional(),
+    title: z.string().optional(),
+    model: optionalNullableString,
+    effort: optionalNullableString,
+    permission_mode: optionalNullableString,
+    workspace_path: optionalNullableString,
+    harness_slot: optionalNullableString,
+    harness_profile: optionalNullableString,
+  })
+  .strict()
+  .refine((body) => Object.keys(body).length > 0, {
+    message: "至少提供一个字段",
+  });
+
+export type PatchSessionBody = z.infer<typeof patchSessionBodySchema>;
+
+export const postMessageBodySchema = z
+  .object({
+    text: z.string().refine((text) => text.trim().length > 0, {
+      message: "text 不能为空",
+    }),
+  })
+  .strict();
+
+export type PostMessageBody = z.infer<typeof postMessageBodySchema>;

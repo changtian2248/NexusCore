@@ -1,0 +1,130 @@
+import { z } from "zod";
+import type { BackupJob } from "./backup.js";
+import { installJobSchema } from "./install.js";
+import { sessionViewSchema } from "./session.js";
+import type { TeamEvent } from "./team.js";
+import type { MissionEvent } from "./ct/mission-events.js";
+
+export const TURN_STATUSES = [
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "unknown",
+] as const;
+export type TurnStatus = (typeof TURN_STATUSES)[number];
+
+export const usageSchema = z.object({
+  input_tokens: z.number().int().nullable(),
+  output_tokens: z.number().int().nullable(),
+  cache_read_tokens: z.number().int().nullable(),
+  cache_write_tokens: z.number().int().nullable(),
+  reasoning_tokens: z.number().int().nullable(),
+  total_tokens: z.number().int().nullable(),
+  source: z.enum(["provider", "unknown"]),
+  final: z.boolean(),
+});
+
+export type Usage = z.infer<typeof usageSchema>;
+
+export const turnErrorSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  hint: z.string().nullable(),
+});
+
+export type TurnError = z.infer<typeof turnErrorSchema>;
+
+export const eventDataSchemas = {
+  "session.updated": z.object({ session: sessionViewSchema }).strict(),
+  "user.message": z.object({ item_id: z.string(), text: z.string() }).strict(),
+  "turn.started": z
+    .object({
+      turn_id: z.string(),
+      ordinal: z.number().int(),
+      harness: z.string(),
+      model: z.string().nullable(),
+      effort: z.string().nullable(),
+      permission_mode: z.string().nullable(),
+    })
+    .strict(),
+  "harness.session": z.object({ harness_session_id: z.string() }).strict(),
+  "item.text.delta": z.object({ item_id: z.string(), delta: z.string() }).strict(),
+  "item.reasoning.delta": z.object({ item_id: z.string(), delta: z.string() }).strict(),
+  "item.tool_call": z
+    .object({
+      item_id: z.string(),
+      call_id: z.string(),
+      tool: z.string(),
+      input: z.unknown(),
+    })
+    .strict(),
+  "item.tool_result": z
+    .object({
+      item_id: z.string(),
+      call_id: z.string(),
+      status: z.enum(["ok", "error"]),
+      output: z.unknown().nullable(),
+      error: z.string().nullable(),
+    })
+    .strict(),
+  usage: z.object({ usage: usageSchema }).strict(),
+  "turn.completed": z
+    .object({
+      turn_id: z.string(),
+      status: z.enum(["succeeded", "failed", "cancelled", "interrupted", "unknown"]),
+      error: turnErrorSchema.nullable(),
+    })
+    .strict(),
+  "adapter.warning": z.object({ code: z.string(), message: z.string() }).strict(),
+} as const;
+
+export type EventType = keyof typeof eventDataSchemas;
+
+export type EventDataMap = {
+  [K in EventType]: z.infer<(typeof eventDataSchemas)[K]>;
+};
+
+export const eventSchema = z.object({
+  seq: z.number().int(),
+  session_id: z.string(),
+  turn_id: z.string().nullable(),
+  ts: z.string(),
+  type: z.string(),
+  data: z.record(z.unknown()),
+});
+
+export type NexusEvent = z.infer<typeof eventSchema>;
+
+export const eventsQuerySchema = z.object({
+  after_seq: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(1000).default(500),
+  session_id: z.string().min(1).optional(),
+});
+
+export const eventsPageSchema = z.object({
+  events: z.array(eventSchema),
+  last_seq: z.number().int(),
+  head_seq: z.number().int(),
+  has_more: z.boolean(),
+});
+
+export type EventsPage = z.infer<typeof eventsPageSchema>;
+
+export const wsClientMessageSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("ping") }).strict(),
+]);
+
+export type WsServerMessage =
+  | { type: "event"; event: NexusEvent }
+  | { type: "ready"; head_seq: number }
+  | { type: "pong" }
+  // 安装任务的实时广播。不写入会话 events 表，不影响 seq / ready。
+  | { type: "install.job"; job: z.infer<typeof installJobSchema> }
+  // 备份/恢复任务的实时广播。同样不进会话 events 表。
+  | { type: "backup.job"; job: BackupJob }
+  // 团队事件实时广播。不写入会话 events 表，不影响 seq / ready。
+  | { type: "team.event"; event: TeamEvent }
+  // CT1 追加：使命事件实时广播。
+  | { type: "mission.event"; event: MissionEvent };

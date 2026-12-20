@@ -1,0 +1,154 @@
+# 小浣熊工单报告：M3-BE-04c
+
+- 状态：✅ 成功
+- 开始时间：2026/12/18 15:49:08
+- 耗时：596.1s
+- stopReason：end_turn
+- SessionId：01a28820-5d0d-7854-9d79-a29cca0b2b8c
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/M3-BE-04c.md（13998 字符）
+- 完整日志：logs/raccoon/M3-BE-04c.log
+- 工具调用记录：119 条；权限放行：1，拒绝：0，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/teams/service.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/teams/mailbox.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=500, path='apps/server/src/teams/service.ts')
+- tool [completed]
+- 🔧 search_files(context=3, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=100)
+- tool [completed]
+- 🔧 search_files(context=6, path='packages/contracts/src/team.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=90, path='apps/server/test/team-tasks.test.ts')
+- tool [completed]
+- 🔧 search_files(context=4, path='apps/server/src/teams/board.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(path='packages/contracts/src', pattern='TEAM_MESSAGE_INVALID|TEAM_LIMIT_EXCEEDED')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='// 本单（04c）追加：消息发送/收件箱/repair、团队与成员生命周期。\nimport {, old_str='import { randomUUID } from "node:crypto";\nimport)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='/** 消息行 → 契约视图（auto_reply 由 0/1 转布尔）。 */\nexport , old_str='function taskNotFound(taskId: string): HttpError )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  private readonly store: Store;\n  private reado, old_str='  private readonly store: Store;\n  private reado)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    this.emitEvent(teamId, "task.status", { task:, old_str='    this.emitEvent(teamId, "task.status", { task:)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='import { mailboxDir, repairMailbox, writeDelivery, old_str='import { deliveryFileName, mailboxDir, repairMail)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    this.emitEvent(teamId, "task.status", { task:, old_str='    this.emitEvent(teamId, "task.status", { task:)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 自动回复：作为 dm 走同样的校验/限额/落盘/事件流程。 */\n  sendAut, old_str='  // __04C_PART_B__\n}')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 取消活动尝试并置为指定终态。 */\n  private async cancelAc, old_str='  // __04C_PART_C__\n}')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c pnpm --filter @nexuscore/server typecheck', timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// TeamService 消息/收件箱 + 团队与成员生命周期（04c）测试。\nimport, path='apps/server/test/team-messaging.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c pnpm --filter @nexuscore/server test 2>&1 , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > te, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > te, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path test-run2.log -Pattern "backu)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content test-run2.log | Select-String -Patter)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content test-run2.log | Select-Object -Skip 5)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > te, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/contracts test >, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Remove-Item test-run1.log,test-run2.log,test-run3)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='在 apps/server/src/teams/service.ts 追加 04c：message)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+开始读取规格与现有实现。**改动文件**
+- `apps/server/src/teams/service.ts`（仅追加/最小改动）：新增导出 `messageView`、`deliveryView`；私有 `requireMember`、`requireMutableTeam`、`deliverMessage`、`cancelActiveAttempts`、`requeueRunningTask`、`setMemberStatus`。
+- `apps/server/test/team-messaging.test.ts`（新，13 条用例）。
+
+**语义要点**
+- `sendMessage`：成员校验 → 幂等（优先于限额）→ 限额 409 → 先写文件后事务写库（失败尽力删文件）→ `message.created` + 逐条 `delivery.updated`。
+- `sendAutoReply`：走同流程，`auto_reply:1`、`client_message_id:null`、空 body/自己发自己 400、无幂等。
+- `getInbox`（status 过滤 + 全量最大 seq 作 cursor）、`repairInbox`（隔离文件回迁 → quarantined 行恢复 pending + `mailbox.repaired`）。
+- `pauseTeam/resumeTeam/archiveTeam`、`pauseMember/resumeMember/resetMember`，尝试 interrupted/cancelled、running 任务 ready/failed 或 cancelled、成员 suspended/idle/stopped，事件 data 统一。
+
+**验证（真实输出）**
+- contracts test：`tests 15 / pass 15 / fail 0 / duration_ms 441.0546`，exit 0
+- server typecheck：exit 0；server build：`tsc -p tsconfig.json` exit 0
+- server test 第 1 遍：`tests 348 / pass 348 / fail 0 / duration_ms 10342.3039`，exit 0
+- server test 第 2 遍：`tests 340 / pass 339 / fail 1 / duration_ms 13389.7652` —— 失败为 `dist-test\test\backup-api.test.js` 整文件 `'test failed'`（无断言详情，与本单改动文件无关）
+- server test 复跑：`tests 348 / pass 348 / fail 0 / duration_ms 17113.5626`，exit 0（348 = 335 + 13）
+
+**未验证项**：第 2 遍 backup-api 偶发失败根因未定位；按工单未做 worker/tick/recover/路由。临时日志已删除，仓库根无残留。

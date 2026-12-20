@@ -1,0 +1,314 @@
+# 小浣熊工单报告：CT0-BE-02a
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 11:58:51
+- 耗时：869.7s
+- stopReason：end_turn
+- SessionId：01a28c73-e548-7321-ad09-5ababd40a834
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT0-BE-02a.md（9407 字符）
+- 完整日志：logs/raccoon/CT0-BE-02a.log
+- 工具调用记录：277 条；权限放行：0，拒绝：0，合计：0
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name; Write-Output "---"; Get-Chil)
+- tool [completed]
+- 🔧 search_files(path='docs/CT0_SPEC.md', pattern='^## *8')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=140, offset=240)
+- tool [completed]
+- 🔧 bash(command='(Get-Item apps/server/src/db.ts).Length; (Get-Con)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=400, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=450, offset=400)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=400, offset=1450)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path apps/server/src/runtime.ts -P)
+- tool [completed]
+- 🔧 bash(command='Select-String -Path apps/server/src/routes.ts -Pa)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=120, offset=55)
+- tool [completed]
+- 🔧 read_file(limit=50, offset=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=174)
+- tool [completed]
+- 🔧 read_file(limit=70, path='apps/server/test/m4-store.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=80, path='apps/server/test/support.ts')
+- tool [completed]
+- 🔧 search_files(context=3, file_glob='*.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content apps/server/src/app.ts | Select-Objec)
+- tool [completed]
+- 🔧 bash(command='Get-ChildItem apps/server/test/fixtures -Name; Wr)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem apps/server/test/fixtures -Recurse )
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=455)
+- tool [completed]
+- 🔧 read_file(limit=60, path='apps/server/test/api.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path packages/contracts/src/sessio)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='// ── CT0（迁移 5）：使命 / 智能体 / 周期 / 调度 / 决策 / 预算 / 记忆, old_str='const MIGRATIONS: { version: number; sql: string )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      ALTER TABLE team_attempts ADD COLUMN reserv, old_str='      ALTER TABLE team_attempts ADD COLUMN reserv)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  created_at: string;\n  updated_at: string;\n  /, old_str='  created_at: string;\n  updated_at: string;\n}\n)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='          adapter_protocol_version, created_at, u, old_str='          adapter_protocol_version, created_at, u)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(context=6, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=45, offset=1560)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  insertSession(row: SessionRow): void {\n    thi, old_str='  insertSession(row: SessionRow): void {\n    thi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 普通会话列表（CT0：不含使命内部会话，即 mission_id IS NULL）。 , old_str='  listSessions(): SessionRow[] {\n    return this)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    updateRow(this.db, "task_isolations", id, pat, old_str='    updateRow(this.db, "task_isolations", id, pat)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='/** 按任意单列主键更新（team_policies / team_budgets 以 team, old_str='/** 按任意单列主键更新（team_policies / team_budgets 以 team)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=12, offset=2400)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=3, path='apps/server/src/db.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='/** 按任意单列主键更新（team_policies / team_budgets 以 team, old_str='/** 按任意单列主键更新（team_policies / team_budgets 以 team)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  "created_at",\n  "updated_at",\n  "mission_id",, old_str='  "created_at",\n  "updated_at",\n]);\n\nconst TU)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-Content apps/server/src/db.ts -Tail 12')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  db.prepare(sql).run(...entries.map(([, v]) => v, old_str='  db.prepare(sql).run(...entries.map(([, v]) => v)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    updated_at: row.updated_at,\n    last_seq: la, old_str='    updated_at: row.updated_at,\n    last_seq: la)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  listSessions(): SessionView[] {\n    return thi, old_str='  listSessions(): SessionView[] {\n    return thi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      created_at: now,\n      updated_at: now,\n , old_str='      created_at: now,\n      updated_at: now,\n )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  app.get("/api/v1/sessions", async (request) => , old_str='  app.get("/api/v1/sessions", async () => ({ sess)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      [1, 2, 3, 4, 5],', old_str='      [1, 2, 3, 4],')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    for (const v of [1, 2, 3, 4, 5]) assert.ok(ve, old_str='    for (const v of [1, 2, 3, 4]) assert.ok(versi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    assert.equal(count, 5);', old_str='    assert.equal(count, 4);')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/server typecheck 2>&1 | , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem "$env:BOX_AGENT_NODE","$env:BOX_AGE)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem "$env:APPDATA\\npm" -Name -ErrorAct)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck 2>&, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck > t, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='apps/server/test/ct-store-core.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    // 重开同一 dataDir 幂等：迁移条数不变、数据仍在。\n    const id, old_str='    store.insertMission(missionRow("m-idem"));\n )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd apps/server; node --version; Get-Content packa)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck > t, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server exec tsc -p t, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd apps/server; node --test dist-test/test/ct-sto, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='node --test apps/server/dist-test/test/ct-store-c, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > server, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=160)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=200)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      "updated_at",\n      "last_seq",\n      // , old_str='      "updated_at",\n      "last_seq",\n    ];')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > server, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > server, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test > con, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server build > serve, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Remove-Item -LiteralPath typecheck.log,tsc-test.l)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='git status --short')
+- tool [failed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT0-BE-02a 完成：db.ts 追加迁移 v5（22 张 CT 表 + sessions.)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先读规范与现有实现。Now I'll write the db.ts changes: Row interfaces first.Now the session list methods and the CT core CRUD block.Now the column arrays and patch whitelists.Now runtime.ts and routes.ts.Now update the two frozen assertions and typecheck.**CT0-BE-02a 完成（全部实跑通过）**
+
+- 迁移 v5：22 张新表 + 9 条唯一约束 + 18 个建议索引 + `sessions.mission_id` 列与 `sessions_mission_idx`；`schema_migrations` = 1..5，重开幂等。
+- Row 接口：22 个新增 + `SessionRow.mission_id?: string | null`（`SESSION_COLUMNS` 已加 `mission_id`）。
+- CRUD：missions、mission_revisions、agents、agent_bindings、mission_cycles、schedules、trigger_events、policy_revisions、decisions、decision_responses（各 insert/get/list/update，update 走列白名单，非法列抛错）；sessions 新增 `listAllSessions()` / `listMissionSessions()`，`listSessions()` 改为 `mission_id IS NULL`。
+- runtime：`toView` 追加 `mission_id`；新增 `listAllSessions()`；`createSession(input, internal?)`。routes：`GET /api/v1/sessions` 支持 `include_mission=1|true`。
+- 改动的既有断言：`team-store.test.ts` `[1,2,3,4]`→`[1,2,3,4,5]`；`m4-store.test.ts` 版本列表含 5、`count 4→5`；**另被迫改一处**：`api.test.ts`「会话视图字段全集」必须加 `mission_id`（否则与 toView 追加字段冲突），仅加一个键名。
+- 新增测试：`ct-store-core.test.ts` 8 条（迁移 v5 / missions / revisions / agents+bindings / cycles+schedules+triggers / policy+decisions+responses / store 层可见性 / runtime+HTTP 层可见性含 401）。
+
+真实汇总：
+```
+contracts test : tests 63  pass 63  fail 0
+server typecheck: exit 0
+server test #1 : tests 464 pass 464 fail 0 (suites 118)
+server test #2 : tests 464 pass 464 fail 0 (suites 118)
+server build   : exit 0
+```
+（基线 456 → 464，只增不减。）
+
+差异说明：索引名按工单用 `sessions_mission_idx`（spec §8 写 `idx_sessions_mission_id`）；`restoreUpsertSession` 按范围未改；02b 的 12 张表本单只建表 + Row 接口。

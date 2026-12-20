@@ -1,0 +1,136 @@
+# 小浣熊工单报告：CT0-BE-01b
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 11:49:16
+- 耗时：312.5s
+- stopReason：end_turn
+- SessionId：01a28c6b-1f45-72ec-9a81-1e0a19461078
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT0-BE-01b.md（7031 字符）
+- 完整日志：logs/raccoon/CT0-BE-01b.log
+- 工具调用记录：118 条；权限放行：0，拒绝：2，合计：2
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name; Get-ChildItem packages/contr)
+- tool [completed]
+- 🔧 search_files(context=2, limit=80)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=110)
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/ct/mission.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/session.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/index.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path packages/contracts/src/*.ts,p)
+- tool [completed]
+- 🔧 read_file(limit=40, path='packages/contracts/test/ct-schema-core.test.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/package.json')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path packages/contracts/src/*.ts,p)
+- tool [failed]
+- 🔧 read_file(limit=60, offset=41)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(output_mode='content', path='packages/contracts/src')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(output_mode='content', path='packages/contracts/src')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='/**\n * CT 使命预算/用量契约（CT0_SPEC §3.6）。\n * 文件名避免与既有, path='packages/contracts/src/ct/mission-budget.ts')
+- tool [completed]
+- tool
+- 🔧 write_file(content='/**\n * CT 记忆契约（CT0_SPEC §3.7）。\n */\nimport { z , path='packages/contracts/src/ct/memory.ts')
+- tool [completed]
+- tool
+- 🔧 write_file(content='/**\n * CT 评审契约（CT0_SPEC §3.8）。\n * `reviewIsolat, path='packages/contracts/src/ct/review.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  last_seq: z.number().int(),\n  // CT0 §3.11：使命上, old_str='  last_seq: z.number().int(),\n});')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='export * from "./ct/runtime.js";\nexport * from ", old_str='export * from "./ct/runtime.js";')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 search_files(context=12, limit=3)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(context=10, limit=3)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=45, offset=606)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='packages/contracts/test/ct-schema-aux.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    // 硬上限为非负整数；无上限用 null。\n    hard_limit: z.num, old_str='    hard_limit: z.number().int().nullable(),')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/contracts test 2>&1 | Se, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-Command pnpm* -All | Select-Object Name,Sourc)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='Get-Command pnpm -All | Select-Object Name, Sourc)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=25)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=600)
+- tool [failed]
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts build 2>&1, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , temporary_files=['.box-agent-scratch/ct01b-test.log'])
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=40)
+- tool [completed]
+- tool
+- tool
+- 🔧 request_user_input(missing_fields=['schemas.test.ts 的处理方式（仅追加 mission_id 到期望键数组 / 其他, question='CT0-BE-01b 遇到一处硬性冲突需要你裁决：`packages/contracts/test)
+- tool [completed]
+
+## 模型最终答复
+
+我先读取规范与 01a 现有实现，确认风格与命名。无命名冲突。现在写入三个新契约模块。Now 追加 session 字段与 index 导出。

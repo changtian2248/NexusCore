@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"sess-err-1"}
+{"type":"result","is_error":true,"result":"Not logged in sk-secretkeyvalue extra","usage":{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}

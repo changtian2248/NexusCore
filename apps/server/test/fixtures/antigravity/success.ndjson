@@ -1,0 +1,10 @@
+{"event":"init","conversation_id":"conv-agy-1"}
+{"event":"step_update","step_type":"agent_response","text_delta":"你好"}
+{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"，世界","thinking_delta":"先想一下"}}
+{"event":"step_update","step":{"step_type":"tool","id":"call-1","state":"ACTIVE","tool_name":"read_file","tool_info":{"parameters":{"path":"a.txt"}}}}
+{"event":"step_update","step_type":"tool","tool_id":"call-1","status":"DONE","name":"read_file","output":"file-ok"}
+{"event":"step_update","step_type":"tool","id":"call-2","state":"ACTIVE","tool":"shell","arguments":{"cmd":"echo hi"}}
+{"event":"step_update","step_type":"tool","id":"call-2","state":"DONE","tool":"shell","output":null,"error":{"message":"boom sk-fixture-secret-token-value"}}
+{"type":"step_update","usage":{"input_tokens":10,"output_tokens":4,"cache_read_input_tokens":2}}
+not json at all
+{"event":"mystery","ignored":true}

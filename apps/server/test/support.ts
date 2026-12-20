@@ -1,0 +1,89 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HarnessAdapter, NexusEvent, SessionView } from "@nexuscore/contracts";
+import { WebSocket } from "ws";
+import { createApp, type AppHandle } from "../src/app.js";
+
+export interface TestApp extends AppHandle {
+  token: string;
+  base: string;
+  dir: string;
+}
+
+export async function boot(adapters?: HarnessAdapter[], port?: number): Promise<TestApp> {
+  const dir = mkdtempSync(join(tmpdir(), "nexuscore-test-"));
+  const app = await createApp(
+    {
+      ...process.env,
+      NEXUSCORE_DATA_DIR: dir,
+      NEXUSCORE_PORT: String(port ?? 0),
+      NEXUSCORE_AUTH_TOKEN: "test-token",
+    },
+    adapters,
+  );
+  const address = app.server.app.server.address();
+  if (address === null || typeof address === "string") throw new Error("没绑上端口");
+  return { ...app, token: "test-token", base: `http://127.0.0.1:${address.port}`, dir };
+}
+
+export async function api(
+  app: TestApp,
+  method: string,
+  path: string,
+  options: { body?: unknown; token?: string | null } = {},
+): Promise<{ status: number; json: unknown }> {
+  const headers: Record<string, string> = {};
+  if (options.token !== null) headers["authorization"] = `Bearer ${options.token ?? app.token}`;
+  if (options.body !== undefined) headers["content-type"] = "application/json";
+  const init: RequestInit = { method, headers };
+  if (options.body !== undefined) init.body = JSON.stringify(options.body);
+  const response = await fetch(`${app.base}${path}`, init);
+  const json = (await response.json()) as unknown;
+  return { status: response.status, json };
+}
+
+export function sessionOf(json: unknown): SessionView {
+  return (json as { session: SessionView }).session;
+}
+
+export function errorCode(json: unknown): string {
+  return (json as { error: { code: string } }).error.code;
+}
+
+export function collectSocket(
+  app: TestApp,
+  afterSeq: number,
+): Promise<{ messages: { type: string; event?: NexusEvent; head_seq?: number }[]; ws: WebSocket }> {
+  const ws = new WebSocket(`${app.base.replace("http", "ws")}/ws?token=${app.token}&after_seq=${afterSeq}`);
+  const messages: { type: string; event?: NexusEvent; head_seq?: number }[] = [];
+  return new Promise((resolve, reject) => {
+    ws.on("message", (data) => {
+      const parsed = JSON.parse(String(data)) as {
+        type: string;
+        event?: NexusEvent;
+        head_seq?: number;
+      };
+      messages.push(parsed);
+      if (parsed.type === "ready") resolve({ messages, ws });
+    });
+    ws.on("error", reject);
+  });
+}
+
+export function nextEvents(ws: WebSocket, count: number): Promise<NexusEvent[]> {
+  const events: NexusEvent[] = [];
+  return new Promise((resolve, reject) => {
+    const onMessage = (data: unknown): void => {
+      const parsed = JSON.parse(String(data)) as { type: string; event?: NexusEvent };
+      if (parsed.type !== "event" || !parsed.event) return;
+      events.push(parsed.event);
+      if (events.length >= count) {
+        ws.off("message", onMessage);
+        resolve(events);
+      }
+    };
+    ws.on("message", onMessage);
+    ws.on("error", reject);
+  });
+}

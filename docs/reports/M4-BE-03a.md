@@ -1,0 +1,249 @@
+# 小浣熊工单报告：M4-BE-03a
+
+- 状态：✅ 成功
+- 开始时间：2026/12/18 21:48:24
+- 耗时：660.4s
+- stopReason：end_turn
+- SessionId：01a28969-43f4-7428-a4fa-dc33eb5f71e3
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/M4-BE-03a.md（13480 字符）
+- 完整日志：logs/raccoon/M4-BE-03a.log
+- 工具调用记录：207 条；权限放行：1，拒绝：0，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(path='docs/M4_SPEC.md')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/dispatch.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/profile.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/budget.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/profiles/service.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/app.ts')
+- tool [completed]
+- 🔧 search_files(file_limit='200', path='apps/server/src/db.ts')
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/http.ts')
+- tool [completed]
+- 🔧 search_files(context=0, limit=200)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=440, offset=1250)
+- tool [completed]
+- 🔧 search_files(context=14, output_mode='content')
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(context=10, output_mode='content')
+- 🔧 search_files(context=4, output_mode='content')
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=75, path='apps/server/src/routes.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/errors.ts')
+- tool [completed]
+- 🔧 read_file(limit=90, path='apps/server/test/m4-profiles.test.ts')
+- tool [completed]
+- 🔧 search_files(context=6, output_mode='content')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=100, path='apps/server/test/team-api.test.ts')
+- tool [completed]
+- 🔧 search_files(context=2, output_mode='content')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=100)
+- tool [completed]
+- 🔧 search_files(context=3, output_mode='content')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// M4-BE-03a：派单纯评分引擎（不碰 DB / IO，便于单测）。\nimport {\, path='apps/server/src/dispatch/engine.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='// M4-BE-03a：派单服务（推荐 + 团队策略读写）；自动派单/重派在 M4-BE-03b, path='apps/server/src/dispatch/service.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 本单暂不使用，留给 03b。 */\n  readonly service: Team, old_str='  private readonly service: TeamService | undefin)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 本单暂不使用，留给 03b。 */\n  readonly service: Team, old_str='  private readonly service: TeamService | undefin)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 本单暂不使用，留给 03b。 */\n  readonly service: Team, old_str='  /** 本单暂不使用，留给 03b。 */\n  readonly service: Team)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { resolveConfig, type ServerConfig } from , old_str='import { resolveConfig, type ServerConfig } from )
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  profiles: ProfileService;\n  dispatch: Dispatch, old_str='  profiles: ProfileService;')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    m4?: { profiles?: ProfileWiringOptions; dispa, old_str='    m4?: { profiles?: ProfileWiringOptions };')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  const profiles = new ProfileService({ store, .., old_str='  const profiles = new ProfileService({ store, ..)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    m4: { profiles, dispatch },', old_str='    m4: { profiles },')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    profiles,\n    dispatch,', old_str='    profiles,')
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    profiles,\n    dispatch,\n    worker,', old_str='    profiles,\n    worker,')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='import type { BackupCenter } from "./backup/servi, old_str='import type { BackupCenter } from "./backup/servi)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    m4?: { profiles?: ProfileService; dispatch?: , old_str='    m4?: { profiles?: ProfileService };')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  createProfileBodySchema,\n  patchProfileBodySch, old_str='  createProfileBodySchema,\n  patchProfileBodySch)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='import type { ServerConfig } from "./config.js";\, old_str='import type { ServerConfig } from "./config.js";\)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  m4?: { profiles?: ProfileService; dispatch?: Di, old_str='  m4?: { profiles?: ProfileService },')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  if (m4?.profiles) registerProfileRoutes(app, m4, old_str='  if (m4?.profiles) registerProfileRoutes(app, m4)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=10, output_mode='content')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=440)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// M4-BE-03a：派单引擎（纯函数）+ 派单服务/团队策略端点测试（真实 HTTP + 临, path='apps/server/test/m4-dispatch.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test"', timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(limit=6, offset=182)
+- tool [completed]
+- 🔧 read_file(limit=6, offset=246)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    assert.ok(base.reasons[0]?.includes("策略 balan, old_str='    assert.ok(base.reasons[0].includes("策略 balanc)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='      assert.equal(budgetDecision.candidates[0]?., old_str='      assert.equal(budgetDecision.candidates[0].m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test"', timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(missingTask.json), "NXC, old_str='      assert.equal(codeOf(missingTask.json), "NXC)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/contracts test"', timeout=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test" 2>&, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test"', timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test"', timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "git status --porcelain"')
+- tool [failed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='M4-BE-03a 完成：新增 dispatch/engine.ts（纯评分引擎）与 dispat)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+开始读取规格与契约文件。开始写实现文件。继续派单服务的实现。Now wiring app.ts / http.ts / routes.ts.Now the test file.## 工单 M4-BE-03a 完成报告
+
+**新增/改动文件**
+- 新：`apps/server/src/dispatch/engine.ts`、`apps/server/src/dispatch/service.ts`、`apps/server/test/m4-dispatch.test.ts`
+- 改：`apps/server/src/app.ts`、`apps/server/src/http.ts`、`apps/server/src/routes.ts`（仅 M4 接线与端点）
+
+**引擎**（纯函数，不碰 DB/IO）：`weightsFor`（custom 和>0 优先，否则 `DEFAULT_DISPATCH_WEIGHTS[strategy]`）、`scoreProfile`（基础分 + taskKind 命中 `best_for` +0.1 只加一次 + `reserve_flagship` 旗舰 −0.5，四位取整）、`compareDispatchCandidates`（feasible→score→reserved→member_id）、`estimateReserve`（avg×1.5 至少 1，否则未知预留）。
+
+**服务**：`DispatchRuntimePort` / `DispatchServiceOptions` / `DispatchWiringOptions` / `DispatchService`；`getPolicy`（无行返回默认视图，weights_json 坏→null）、`patchPolicy`（undefined 保留 / null 清空 / 对象 stringify，upsert 全列）、`recommend`（任务校验→策略与权重→ensureProfile + 一次 listProfiles→读库预算上下文→逐成员 blockers/reasons→可行/排除拆分→budget 摘要）、`recordForDecision`（供 03b）。
+
+**端点**：`POST /api/v1/dispatch/recommend`、`GET/PATCH /api/v1/teams/:id/policy`，走现有 `/api/` Bearer 钩子，`HttpError` 冒泡。
+
+**新增用例（10 条）**：引擎 weightsFor / scoreProfile / estimateReserve；端点 recommend 基本（quality→m-high、budget→m-low，过 `dispatchDecisionSchema`）、约束排除（member_unavailable + excluded）、任务锁定、manual 策略、预算阻断（hard_cap 500 / reserved 450 → 全部 budget_exceeded，available 50）、团队策略 API（默认视图/PATCH/权重全 0→400/ghost→404）、404 与 401 鉴权。
+
+**验收（真实输出）**
+- `contracts test`：ℹ tests 28 / pass 28 / fail 0（duration_ms 166.7171）
+- `server typecheck`：exit 0
+- `server test` 第 1 遍：ℹ tests 424 / suites 107 / pass 424 / fail 0 / duration_ms 13262.856
+- `server test` 第 2 遍：ℹ tests 424 / suites 107 / pass 424 / fail 0 / duration_ms 14903.4876
+- `server build`：exit 0（基线 414 + 新增 10）
+
+**未验证项 / 说明**
+- 未做真实 harness 真测（按工单用 mock 适配器 + 临时目录）；未跑 `pnpm install`、未联网。
+- 未知 task_id 的实际契约错误码为 `NXC-TEAM-TASK_NOT_FOUND`（工单文本写作带连字符版本），实现按 contracts 返回，未改 contracts。
+- `service` / `newId` 字段本单未使用，按工单保留给 M4-BE-03b；worker 与 teams/service 未改动。

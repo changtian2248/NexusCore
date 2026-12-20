@@ -1,0 +1,831 @@
+/**
+ * UI 包后端服务（D-045 / docs/UI_PACK_SPEC.md §2、§3、§7、§9）。
+ * 负责 UI 包索引（<dataDir>/ui-packs/index.json）、ZIP/目录导入校验、
+ * 激活/重载/删除、以及包内静态资源解析（防目录穿越）。
+ */
+import {
+  BUILTIN_UI_PACK_ENTRY_URL,
+  BUILTIN_UI_PACK_ID,
+  BUILTIN_UI_PACK_VERSION,
+  ERROR_CODES,
+  UI_PACK_CAPABILITIES,
+  UI_PACK_MANIFEST_FILE,
+  UI_PACK_PROTOCOL_VERSION,
+  UI_PACK_SCHEMA_VERSION,
+  uiPackActiveResponseSchema,
+  uiPackActiveSchema,
+  uiPackDeleteResponseSchema,
+  uiPackListResponseSchema,
+  uiPackManifestSchema,
+  uiPackViewSchema,
+  type UiPackActive,
+  type UiPackActiveResponse,
+  type UiPackDeleteResponse,
+  type UiPackImportResponse,
+  type UiPackListResponse,
+  type UiPackManifest,
+  type UiPackReloadResponse,
+  type UiPackView,
+} from "@nexuscore/contracts";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { HttpError } from "../errors.js";
+import { NEXUS_UI_SDK_SOURCE } from "./sdk-source.js";
+import { ZipError, extractZip, type ZipEntry } from "./zip.js";
+
+export interface UiPackLimits {
+  maxEntries?: number;
+  maxFileBytes?: number;
+  maxTotalBytes?: number;
+}
+
+export interface UiPackServiceOptions {
+  dataDir: string;
+  now?: () => string;
+  sdkSource?: string;
+  limits?: UiPackLimits;
+}
+
+/** 索引中的已安装包记录：视图 + 相对 root 的目录 + 原始清单对象。 */
+interface UiPackRecord extends UiPackView {
+  dir: string;
+  manifest: UiPackManifest;
+}
+
+interface UiPackIndex {
+  schema_version: typeof UI_PACK_SCHEMA_VERSION;
+  active_id: string;
+  packs: UiPackRecord[];
+  updated_at: string;
+}
+
+const DEFAULT_MAX_ENTRIES = 2000;
+const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
+const DEFAULT_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const DEFAULT_BOOT_TIMEOUT_MS = 15000;
+const DEFAULT_BOOT_BACKGROUND = "#0b0f14";
+const BUILTIN_UPDATED_AT = "2026-12-19T00:00:00.000Z";
+
+/** 禁止的可执行/脚本宿主文件扩展名（docs/UI_PACK_SPEC.md §3.3，大小写不敏感）。 */
+const FORBIDDEN_EXTENSIONS = new Set([
+  ".exe",
+  ".dll",
+  ".com",
+  ".bat",
+  ".cmd",
+  ".ps1",
+  ".psm1",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".vbs",
+  ".jse",
+  ".wsf",
+  ".msi",
+  ".scr",
+  ".so",
+  ".dylib",
+  ".jar",
+  ".node",
+]);
+
+/** 按扩展名映射 Content-Type；未知类型回退 application/octet-stream。 */
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".cjs": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".map": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
+  ".wasm": "application/wasm",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".xml": "application/xml",
+  ".webmanifest": "application/manifest+json",
+  ".mp3": "audio/mpeg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".ogg": "audio/ogg",
+  ".wav": "audio/wav",
+  ".glsl": "text/plain",
+  ".vert": "text/plain",
+  ".frag": "text/plain",
+};
+
+function invalidPack(message: string, hint?: string | null, details?: Record<string, unknown>): HttpError {
+  return new HttpError(ERROR_CODES.UI_PACK_INVALID, message, hint ?? null, details);
+}
+
+function notFoundPack(id: string): HttpError {
+  return new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, `UI 包不存在: ${id}`, null);
+}
+
+/** 校验条目/相对路径：非绝对、无 `\`/NUL/盘符/`.`/`..`/空段。 */
+function assertSafeRelativePath(name: string, what: string): void {
+  if (name.length === 0) throw invalidPack(`${what}名称为空`);
+  if (name.startsWith("/")) throw invalidPack(`${what}不得为绝对路径: ${name}`);
+  if (name.includes("\\")) throw invalidPack(`${what}不得包含反斜杠: ${name}`);
+  if (name.includes("\0")) throw invalidPack(`${what}包含 NUL 字符`);
+  if (/^[A-Za-z]:/.test(name)) throw invalidPack(`${what}不得包含盘符: ${name}`);
+  const trimmed = name.endsWith("/") ? name.slice(0, -1) : name;
+  if (trimmed.length === 0) throw invalidPack(`${what}名称不合法: ${name}`);
+  for (const segment of trimmed.split("/")) {
+    if (segment.length === 0 || segment === "." || segment === "..") {
+      throw invalidPack(`${what}路径不安全: ${name}`);
+    }
+  }
+}
+
+/** macOS/压缩工具产生的元数据文件：忽略而非拒绝。 */
+function isIgnoredEntry(name: string): boolean {
+  const segments = name.split("/");
+  const base = segments[segments.length - 1] ?? "";
+  if (base === ".DS_Store") return true;
+  return segments.includes("__MACOSX");
+}
+
+function contentTypeFor(filePath: string): string {
+  return MIME_TYPES[extname(filePath).toLowerCase()] ?? "application/octet-stream";
+}
+
+export class UiPackService {
+  private readonly root: string;
+  private readonly packsRoot: string;
+  private readonly indexFile: string;
+  private readonly now: () => string;
+  private readonly sdk: string;
+  private readonly limits: UiPackLimits;
+  private index: UiPackIndex;
+
+  constructor(options: UiPackServiceOptions) {
+    this.root = join(options.dataDir, "ui-packs");
+    this.packsRoot = join(this.root, "packs");
+    this.indexFile = join(this.root, "index.json");
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.sdk = options.sdkSource ?? NEXUS_UI_SDK_SOURCE;
+    this.limits = { ...(options.limits ?? {}) };
+    mkdirSync(this.packsRoot, { recursive: true });
+    this.index = this.loadIndex();
+  }
+
+  // ── 索引读写 ─────────────────────────────────────────────────────────
+
+  private loadIndex(): UiPackIndex {
+    const fresh = (): UiPackIndex => ({
+      schema_version: UI_PACK_SCHEMA_VERSION,
+      active_id: BUILTIN_UI_PACK_ID,
+      packs: [],
+      updated_at: this.now(),
+    });
+    if (!existsSync(this.indexFile)) return fresh();
+    let raw: unknown;
+    try {
+      raw = JSON.parse(readFileSync(this.indexFile, "utf8").replace(/^\uFEFF/, ""));
+    } catch {
+      // 索引损坏：重置为空（保持服务可用；下次写入覆盖）。
+      return fresh();
+    }
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fresh();
+    const obj = raw as Record<string, unknown>;
+    if (obj["schema_version"] !== UI_PACK_SCHEMA_VERSION) return fresh();
+    if (typeof obj["active_id"] !== "string") return fresh();
+    if (!Array.isArray(obj["packs"])) return fresh();
+    const packs: UiPackRecord[] = [];
+    const seen = new Set<string>();
+    for (const item of obj["packs"]) {
+      if (item === null || typeof item !== "object" || Array.isArray(item)) return fresh();
+      const { dir, manifest, ...viewRaw } = item as Record<string, unknown>;
+      const viewParsed = uiPackViewSchema.safeParse(viewRaw);
+      const manifestParsed = uiPackManifestSchema.safeParse(manifest);
+      if (!viewParsed.success || !manifestParsed.success) return fresh();
+      const view = viewParsed.data;
+      // dir 必须位于 packsRoot 内；ZIP reload 只递增 generation 而文件目录保持不变，故不要求两者相等。
+      if (view.builtin || typeof dir !== "string" || dir.length === 0 || seen.has(view.id)) {
+        return fresh();
+      }
+      const dirAbs = resolve(this.root, dir);
+      if (!dirAbs.startsWith(this.packsRoot + sep)) return fresh();
+      seen.add(view.id);
+      packs.push({ ...view, dir, manifest: manifestParsed.data });
+    }
+    const updatedAt = typeof obj["updated_at"] === "string" ? obj["updated_at"] : this.now();
+    return {
+      schema_version: UI_PACK_SCHEMA_VERSION,
+      active_id: obj["active_id"],
+      packs,
+      updated_at: updatedAt,
+    };
+  }
+
+  /** 索引原子写：先写临时文件，再 rename 覆盖，成功后更新内存。 */
+  private writeIndex(next: UiPackIndex): void {
+    mkdirSync(this.root, { recursive: true });
+    const tmp = `${this.indexFile}.tmp`;
+    writeFileSync(tmp, JSON.stringify(next, null, 2), "utf8");
+    renameSync(tmp, this.indexFile);
+    this.index = next;
+  }
+
+  // ── 视图转换 ─────────────────────────────────────────────────────────
+
+  private builtinView(): UiPackView {
+    return uiPackViewSchema.parse({
+      id: BUILTIN_UI_PACK_ID,
+      name: "默认界面（内置）",
+      version: BUILTIN_UI_PACK_VERSION,
+      description: "NexusCore 内置默认界面（现有 renderer）",
+      author: "NexusCore",
+      builtin: true,
+      entry: "index.html",
+      ui_protocol: UI_PACK_PROTOCOL_VERSION,
+      capabilities: [...UI_PACK_CAPABILITIES],
+      boot: { timeout_ms: DEFAULT_BOOT_TIMEOUT_MS, background: DEFAULT_BOOT_BACKGROUND },
+      start_path: null,
+      icon: null,
+      source: "builtin",
+      size_bytes: 0,
+      generation: 1,
+      installed_at: null,
+      updated_at: BUILTIN_UPDATED_AT,
+      source_path: null,
+    });
+  }
+
+  private builtinActive(): UiPackActive {
+    return uiPackActiveSchema.parse({
+      id: BUILTIN_UI_PACK_ID,
+      builtin: true,
+      name: "默认界面（内置）",
+      version: BUILTIN_UI_PACK_VERSION,
+      description: "NexusCore 内置默认界面（现有 renderer）",
+      entry_url: BUILTIN_UI_PACK_ENTRY_URL,
+      generation: 1,
+      ui_protocol: UI_PACK_PROTOCOL_VERSION,
+      capabilities: [...UI_PACK_CAPABILITIES],
+      boot: { timeout_ms: DEFAULT_BOOT_TIMEOUT_MS, background: DEFAULT_BOOT_BACKGROUND },
+      start_path: null,
+      source: "builtin",
+      size_bytes: 0,
+      updated_at: BUILTIN_UPDATED_AT,
+      manifest: null,
+    });
+  }
+
+  private activeFromRecord(record: UiPackRecord): UiPackActive {
+    return uiPackActiveSchema.parse({
+      id: record.id,
+      builtin: false,
+      name: record.name,
+      version: record.version,
+      description: record.description,
+      entry_url: `/api/v1/ui-packs/${record.id}/files/${record.entry}?gen=${record.generation}`,
+      generation: record.generation,
+      ui_protocol: record.ui_protocol,
+      capabilities: record.capabilities,
+      boot: record.boot,
+      start_path: record.start_path,
+      source: record.source,
+      size_bytes: record.size_bytes,
+      updated_at: record.updated_at,
+      manifest: record.manifest,
+    });
+  }
+
+  private viewOf(record: UiPackRecord): UiPackView {
+    return uiPackViewSchema.parse({
+      id: record.id,
+      name: record.name,
+      version: record.version,
+      description: record.description,
+      author: record.author,
+      builtin: record.builtin,
+      entry: record.entry,
+      ui_protocol: record.ui_protocol,
+      capabilities: record.capabilities,
+      boot: record.boot,
+      start_path: record.start_path,
+      icon: record.icon,
+      source: record.source,
+      size_bytes: record.size_bytes,
+      generation: record.generation,
+      installed_at: record.installed_at,
+      updated_at: record.updated_at,
+      source_path: record.source_path,
+    });
+  }
+
+  // ── 查询 ─────────────────────────────────────────────────────────────
+
+  list(): UiPackListResponse {
+    const installed = this.index.packs.slice().sort((a, b) => {
+      if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? 1 : -1;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    return uiPackListResponseSchema.parse({
+      active_id: this.index.active_id,
+      packs: [this.builtinView(), ...installed.map((record) => this.viewOf(record))],
+    });
+  }
+
+  getActive(): UiPackActiveResponse {
+    if (this.index.active_id === BUILTIN_UI_PACK_ID) {
+      return uiPackActiveResponseSchema.parse({ active: this.builtinActive() });
+    }
+    const record = this.index.packs.find((item) => item.id === this.index.active_id);
+    if (record === undefined) {
+      return uiPackActiveResponseSchema.parse({ active: this.builtinActive() });
+    }
+    return uiPackActiveResponseSchema.parse({ active: this.activeFromRecord(record) });
+  }
+
+  getPack(id: string): UiPackView | undefined {
+    if (id === BUILTIN_UI_PACK_ID) return this.builtinView();
+    const record = this.index.packs.find((item) => item.id === id);
+    return record === undefined ? undefined : this.viewOf(record);
+  }
+
+  sdkSource(): string {
+    return this.sdk;
+  }
+
+  // ── 导入 ─────────────────────────────────────────────────────────────
+
+  importZip(buffer: Buffer): { pack: UiPackView; replaced: boolean } {
+    const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw invalidPack("ZIP 内容为空或不合法");
+    }
+    if (buffer.length > maxTotalBytes) {
+      throw invalidPack(`ZIP 体积超过限制（最大 ${maxTotalBytes} 字节）`);
+    }
+    let entries: ZipEntry[];
+    try {
+      entries = extractZip(buffer, this.limits);
+    } catch (error) {
+      if (error instanceof ZipError) {
+        throw new HttpError(
+          ERROR_CODES.UI_PACK_INVALID,
+          `ZIP 不合法/不支持: ${error.code}（${error.message}）`,
+          "仅支持未加密、非 ZIP64 的 store/deflate ZIP 包",
+          { zip_code: error.code },
+        );
+      }
+      throw error;
+    }
+    return this.importFromEntries(
+      entries.map((entry) => ({ name: entry.name, data: entry.data })),
+      { source: "zip", sourcePath: null },
+    );
+  }
+
+  importDirectory(sourcePath: string): { pack: UiPackView; replaced: boolean } {
+    const resolved = resolve(sourcePath);
+    let st;
+    try {
+      st = statSync(resolved);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "ENOENT" || code === "ENOTDIR") {
+        throw new HttpError(
+          ERROR_CODES.UI_PACK_NOT_FOUND,
+          `目录不存在: ${resolved}`,
+          "提供本机已存在的 UI 包目录绝对路径",
+          { source_path: sourcePath },
+        );
+      }
+      throw invalidPack(`无法读取源目录: ${resolved}`);
+    }
+    if (!st.isDirectory()) {
+      throw invalidPack(`不是目录: ${resolved}`, "source_path 必须指向一个文件夹");
+    }
+    if (lstatSync(resolved).isSymbolicLink()) {
+      throw invalidPack(`源目录不能是符号链接: ${resolved}`);
+    }
+
+    const maxEntries = this.limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
+    const maxFileBytes = this.limits.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+    const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
+    const entries: { name: string; data: Buffer }[] = [];
+    let totalBytes = 0;
+
+    const walk = (dir: string): void => {
+      const items = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+      for (const item of items) {
+        const full = join(dir, item.name);
+        const lst = lstatSync(full);
+        if (lst.isSymbolicLink()) {
+          throw invalidPack(`源目录包含符号链接: ${relative(resolved, full).split(sep).join("/")}`);
+        }
+        const rel = relative(resolved, full).split(sep).join("/");
+        if (lst.isDirectory()) {
+          if (isIgnoredEntry(rel)) continue;
+          walk(full);
+          continue;
+        }
+        if (!lst.isFile()) {
+          throw invalidPack(`源目录包含非普通文件: ${rel}`);
+        }
+        if (isIgnoredEntry(rel)) continue;
+        if (entries.length >= maxEntries) {
+          throw invalidPack(`文件条目数超过限制（最多 ${maxEntries} 个）`);
+        }
+        if (lst.size > maxFileBytes) {
+          throw invalidPack(`单文件超过大小限制（最大 ${maxFileBytes} 字节）: ${rel}`);
+        }
+        totalBytes += lst.size;
+        if (totalBytes > maxTotalBytes) {
+          throw invalidPack(`UI 包总大小超过限制（最大 ${maxTotalBytes} 字节）`);
+        }
+        entries.push({ name: rel, data: readFileSync(full) });
+      }
+    };
+
+    try {
+      walk(resolved);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw invalidPack(`读取源目录失败: ${(error as Error).message}`);
+    }
+
+    return this.importFromEntries(entries, { source: "directory", sourcePath: resolved });
+  }
+
+  importFromEntries(
+    entries: { name: string; data: Buffer }[],
+    meta: { source: "zip" | "directory"; sourcePath: string | null },
+  ): { pack: UiPackView; replaced: boolean } {
+    const maxEntries = this.limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
+    const maxFileBytes = this.limits.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
+    const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
+
+    if (!Array.isArray(entries)) throw invalidPack("UI 包条目列表不合法");
+
+    const files: { name: string; data: Buffer }[] = [];
+    const seen = new Set<string>();
+    let totalBytes = 0;
+
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== "object" || typeof entry.name !== "string") {
+        throw invalidPack("UI 包条目名称不合法");
+      }
+      const name = entry.name;
+      assertSafeRelativePath(name, "UI 包条目");
+      // 目录条目跳过；工具生成的元数据文件忽略。
+      if (name.endsWith("/")) continue;
+      if (isIgnoredEntry(name)) continue;
+      if (!Buffer.isBuffer(entry.data)) throw invalidPack(`条目内容不是 Buffer: ${name}`);
+      if (seen.has(name)) throw invalidPack(`UI 包含重复条目: ${name}`);
+      if (files.length >= maxEntries) {
+        throw invalidPack(`文件条目数超过限制（最多 ${maxEntries} 个）`);
+      }
+      const trimmed = name.replace(/[. ]+$/g, "");
+      const ext = extname(trimmed).toLowerCase();
+      if (FORBIDDEN_EXTENSIONS.has(ext)) {
+        throw invalidPack(`包含禁止的可执行/脚本文件: ${name}`, `移除 ${ext} 文件后重试`);
+      }
+      if (entry.data.length > maxFileBytes) {
+        throw invalidPack(`单文件超过大小限制（最大 ${maxFileBytes} 字节）: ${name}`);
+      }
+      totalBytes += entry.data.length;
+      if (totalBytes > maxTotalBytes) {
+        throw invalidPack(`UI 包总大小超过限制（最大 ${maxTotalBytes} 字节）`);
+      }
+      seen.add(name);
+      files.push({ name, data: entry.data });
+    }
+
+    if (files.length === 0) throw invalidPack("UI 包为空（没有任何文件）");
+
+    // 定位清单：根目录 nexus-ui-pack.json，或唯一顶层目录 <top>/nexus-ui-pack.json。
+    let rootPrefix = "";
+    let manifestEntry: { name: string; data: Buffer } | undefined;
+    const rootManifest = files.find((file) => file.name === UI_PACK_MANIFEST_FILE);
+    if (rootManifest !== undefined) {
+      manifestEntry = rootManifest;
+    } else {
+      const candidates = files.filter((file) => {
+        const segments = file.name.split("/");
+        return segments.length === 2 && segments[1] === UI_PACK_MANIFEST_FILE;
+      });
+      if (candidates.length === 0) {
+        throw invalidPack(
+          `缺少清单文件 ${UI_PACK_MANIFEST_FILE}（必须在包根目录或唯一顶层目录下）`,
+          "按 docs/UI_PACK_SPEC.md §3.2 在包根放置 nexus-ui-pack.json",
+        );
+      }
+      if (candidates.length > 1) {
+        throw invalidPack(`发现多个清单文件 ${UI_PACK_MANIFEST_FILE}，只允许一个包根`);
+      }
+      const candidate = candidates[0];
+      if (candidate === undefined) throw invalidPack(`缺少清单文件 ${UI_PACK_MANIFEST_FILE}`);
+      const top = candidate.name.split("/")[0] ?? "";
+      if (top === "") throw invalidPack("清单路径不合法");
+      rootPrefix = `${top}/`;
+      manifestEntry = candidate;
+    }
+
+    // 以清单所在目录为包根：所有条目必须位于该根下，并剥离顶层目录前缀。
+    const normalized: { name: string; data: Buffer }[] = [];
+    for (const file of files) {
+      if (rootPrefix === "") {
+        normalized.push(file);
+        continue;
+      }
+      if (!file.name.startsWith(rootPrefix)) {
+        throw invalidPack(`顶层包装目录 ${rootPrefix.slice(0, -1)} 之外存在文件: ${file.name}`);
+      }
+      const rel = file.name.slice(rootPrefix.length);
+      if (rel === "") throw invalidPack(`条目名称不合法: ${file.name}`);
+      normalized.push({ name: rel, data: file.data });
+    }
+
+    // 解析并校验清单（严格 JSON + zod）。
+    let manifestRaw: unknown;
+    try {
+      manifestRaw = JSON.parse(manifestEntry.data.toString("utf8").replace(/^\uFEFF/, ""));
+    } catch (error) {
+      throw invalidPack(
+        `清单不是合法 JSON: ${(error as Error).message}`,
+        "nexus-ui-pack.json 必须是严格 UTF-8 JSON",
+      );
+    }
+    const manifestParsed = uiPackManifestSchema.safeParse(manifestRaw);
+    if (!manifestParsed.success) {
+      const issues = manifestParsed.error.issues.map(
+        (issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`,
+      );
+      throw invalidPack(
+        `清单不合法: ${issues.slice(0, 5).join("；")}`,
+        "按 docs/UI_PACK_SPEC.md §3.2 修正 nexus-ui-pack.json",
+        { issues },
+      );
+    }
+    const manifest = manifestParsed.data;
+    if (manifest.id === BUILTIN_UI_PACK_ID) {
+      throw invalidPack(`id 不能使用保留的内置标识 ${BUILTIN_UI_PACK_ID}`, "请更换包 id");
+    }
+
+    const normalizedMap = new Map<string, { name: string; data: Buffer }>();
+    for (const file of normalized) {
+      if (normalizedMap.has(file.name)) throw invalidPack(`UI 包含重复条目: ${file.name}`);
+      normalizedMap.set(file.name, file);
+    }
+    const entryFile = normalizedMap.get(manifest.entry);
+    if (entryFile === undefined) {
+      throw invalidPack(`入口文件不存在: ${manifest.entry}`, "entry 必须指向包内实际存在的 .html 文件");
+    }
+    if (entryFile.data.length === 0) {
+      throw invalidPack(`入口文件为空: ${manifest.entry}`);
+    }
+    if (manifest.icon !== undefined && !normalizedMap.has(manifest.icon)) {
+      throw invalidPack(`清单声明的 icon 文件不存在: ${manifest.icon}`);
+    }
+
+    const existing = this.index.packs.find((item) => item.id === manifest.id);
+    const replaced = existing !== undefined;
+    const generation = existing === undefined ? 1 : existing.generation + 1;
+    const now = this.now();
+    const staging = join(this.packsRoot, `_staging-${manifest.id}`);
+    const idDir = join(this.packsRoot, manifest.id);
+    const finalDir = join(idDir, String(generation));
+    const oldDir = existing === undefined ? undefined : resolve(this.root, existing.dir);
+
+    const record: UiPackRecord = {
+      id: manifest.id,
+      name: manifest.name,
+      version: manifest.version,
+      description: manifest.description ?? null,
+      author: manifest.author ?? null,
+      builtin: false,
+      entry: manifest.entry,
+      ui_protocol: UI_PACK_PROTOCOL_VERSION,
+      capabilities: manifest.capabilities ? [...manifest.capabilities] : [...UI_PACK_CAPABILITIES],
+      boot: {
+        timeout_ms: manifest.boot?.timeout_ms ?? DEFAULT_BOOT_TIMEOUT_MS,
+        background: manifest.boot?.background ?? null,
+      },
+      start_path: manifest.start_path ?? null,
+      icon: manifest.icon ?? null,
+      source: meta.source,
+      size_bytes: totalBytes,
+      generation,
+      installed_at: existing === undefined ? now : existing.installed_at,
+      updated_at: now,
+      source_path: meta.sourcePath,
+      dir: `packs/${manifest.id}/${generation}`,
+      manifest,
+    };
+    // 先按视图 schema 自检，失败不落盘。
+    const view = this.viewOf(record);
+
+    let moved = false;
+    try {
+      if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+      mkdirSync(staging, { recursive: true });
+      for (const file of normalized) {
+        const target = resolve(staging, file.name);
+        if (!target.startsWith(staging + sep)) {
+          throw invalidPack(`条目路径越界: ${file.name}`);
+        }
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, file.data);
+      }
+      mkdirSync(idDir, { recursive: true });
+      if (finalDir !== oldDir && existsSync(finalDir)) {
+        rmSync(finalDir, { recursive: true, force: true });
+      }
+      renameSync(staging, finalDir);
+      moved = true;
+      const nextPacks = existing === undefined
+        ? [...this.index.packs, record]
+        : this.index.packs.map((item) => (item.id === manifest.id ? record : item));
+      this.writeIndex({
+        schema_version: UI_PACK_SCHEMA_VERSION,
+        active_id: this.index.active_id,
+        packs: nextPacks,
+        updated_at: now,
+      });
+    } catch (error) {
+      try {
+        if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+      } catch {
+        // 清理 staging 失败不覆盖原始错误。
+      }
+      if (moved) {
+        try {
+          if (existsSync(finalDir)) rmSync(finalDir, { recursive: true, force: true });
+        } catch {
+          // 同上。
+        }
+      }
+      throw error;
+    }
+
+    // 新版本已生效后再清理旧 generation 目录（仅限 packsRoot 内）。
+    if (existing !== undefined && oldDir !== undefined && oldDir !== finalDir) {
+      try {
+        if (oldDir.startsWith(this.packsRoot + sep) && existsSync(oldDir)) {
+          rmSync(oldDir, { recursive: true, force: true });
+        }
+      } catch {
+        // 旧目录清理失败不影响新版本。
+      }
+    }
+
+    return { pack: view, replaced };
+  }
+
+  // ── 激活 / 重载 / 删除 ───────────────────────────────────────────────
+
+  activate(id: string): UiPackActiveResponse {
+    if (id !== BUILTIN_UI_PACK_ID && !this.index.packs.some((item) => item.id === id)) {
+      throw notFoundPack(id);
+    }
+    this.writeIndex({
+      schema_version: UI_PACK_SCHEMA_VERSION,
+      active_id: id,
+      packs: this.index.packs,
+      updated_at: this.now(),
+    });
+    return this.getActive();
+  }
+
+  reload(id: string): UiPackReloadResponse {
+    if (id === BUILTIN_UI_PACK_ID) {
+      throw invalidPack("内置界面不支持服务端重载", "内置包始终跟随 renderer 当前版本");
+    }
+    const record = this.index.packs.find((item) => item.id === id);
+    if (record === undefined) throw notFoundPack(id);
+
+    if (record.source === "directory" && record.source_path !== null) {
+      try {
+        const result = this.importDirectory(record.source_path);
+        return { pack: result.pack };
+      } catch (error) {
+        if (error instanceof HttpError && error.code === ERROR_CODES.UI_PACK_NOT_FOUND) {
+          throw invalidPack(
+            `目录来源已不可用，无法重载: ${record.source_path}`,
+            "源目录被移动或删除后只能重新导入该包",
+            { source_path: record.source_path },
+          );
+        }
+        if (error instanceof HttpError) throw error;
+        throw invalidPack(`重载目录来源失败: ${(error as Error).message}`);
+      }
+    }
+
+    // ZIP 来源：仅递增 generation（文件目录不变，entry_url ?gen= 更新）。
+    const now = this.now();
+    const updated: UiPackRecord = {
+      ...record,
+      generation: record.generation + 1,
+      updated_at: now,
+    };
+    this.writeIndex({
+      schema_version: UI_PACK_SCHEMA_VERSION,
+      active_id: this.index.active_id,
+      packs: this.index.packs.map((item) => (item.id === id ? updated : item)),
+      updated_at: now,
+    });
+    return { pack: this.viewOf(updated) };
+  }
+
+  remove(id: string): UiPackDeleteResponse {
+    if (id === BUILTIN_UI_PACK_ID) {
+      throw invalidPack("内置界面不可删除", "内置包 nexus-default 始终可用");
+    }
+    const record = this.index.packs.find((item) => item.id === id);
+    if (record === undefined) throw notFoundPack(id);
+
+    const activeId = this.index.active_id === id ? BUILTIN_UI_PACK_ID : this.index.active_id;
+    this.writeIndex({
+      schema_version: UI_PACK_SCHEMA_VERSION,
+      active_id: activeId,
+      packs: this.index.packs.filter((item) => item.id !== id),
+      updated_at: this.now(),
+    });
+
+    // 仅删除 packsRoot 内该包目录；失败不影响索引删除结果。
+    const packDir = join(this.packsRoot, record.id);
+    const targetDir = resolve(this.root, record.dir);
+    try {
+      if (packDir.startsWith(this.packsRoot + sep) && existsSync(packDir)) {
+        rmSync(packDir, { recursive: true, force: true });
+      }
+      if (
+        targetDir !== packDir &&
+        targetDir.startsWith(this.packsRoot + sep) &&
+        existsSync(targetDir)
+      ) {
+        rmSync(targetDir, { recursive: true, force: true });
+      }
+    } catch {
+      // 文件被占用时索引已移除，目录残留不阻塞响应。
+    }
+
+    return uiPackDeleteResponseSchema.parse({ deleted: true, active_id: activeId });
+  }
+
+  // ── 静态资源解析 ─────────────────────────────────────────────────────
+
+  resolveFile(
+    id: string,
+    relativePath: string,
+  ): { filePath: string; contentType: string; size: number } | null {
+    if (id === BUILTIN_UI_PACK_ID) return null;
+    const record = this.index.packs.find((item) => item.id === id);
+    if (record === undefined) return null;
+    if (typeof relativePath !== "string" || relativePath.length === 0) return null;
+    if (
+      relativePath.includes("\0") ||
+      relativePath.includes("\\") ||
+      relativePath.startsWith("/") ||
+      /^[A-Za-z]:/.test(relativePath)
+    ) {
+      return null;
+    }
+    const segments = relativePath.split("/");
+    if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
+      return null;
+    }
+    const dir = resolve(this.root, record.dir);
+    if (!dir.startsWith(this.packsRoot + sep)) return null;
+    const full = resolve(dir, relativePath);
+    if (!full.startsWith(dir + sep)) return null;
+    let st;
+    try {
+      st = statSync(full);
+    } catch {
+      return null;
+    }
+    if (!st.isFile()) return null;
+    return { filePath: full, contentType: contentTypeFor(relativePath), size: st.size };
+  }
+}

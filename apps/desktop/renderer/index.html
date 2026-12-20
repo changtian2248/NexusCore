@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="NexusCore · 枢核工作台 — 把多个 AI 编程执行器收进一个工作台" />
+    <title>NexusCore · 枢核工作台</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f1219'/%3E%3Cpath d='M16 5.5 25 10.75v10.5L16 26.5 7 21.25v-10.5L16 5.5Z' fill='none' stroke='%236b9bff' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%236b9bff'/%3E%3C/svg%3E"
+    />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem("nexuscore.theme") || "system";
+          var systemDark =
+            window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var dark = pref === "dark" || (pref !== "light" && systemDark);
+          document.documentElement.dataset.theme = dark ? "dark" : "light";
+        } catch (error) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

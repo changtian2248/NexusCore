@@ -1,0 +1,171 @@
+# 小浣熊工单报告：CT1-BE-03
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 14:10:56
+- 耗时：513.2s
+- stopReason：end_turn
+- SessionId：01a28cec-cd5d-7812-a5b3-fcafc9080c58
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT1-BE-03.md（4063 字符）
+- 完整日志：logs/raccoon/CT1-BE-03.log
+- 工具调用记录：143 条；权限放行：0，拒绝：0，合计：0
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem -Nam)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT1_SPEC.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=310, offset=500)
+- tool [completed]
+- 🔧 search_files(context=3, limit=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 search_files(context=4, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ht)
+- 🔧 search_files(context=2, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=92, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
+- tool [completed]
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Write-Output "=== )
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem apps)
+- tool [completed]
+- 🔧 search_files(context=14, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
+- 🔧 search_files(context=3, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [failed]
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=10, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
+- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=22, offset=608)
+- tool [completed]
+- 🔧 read_file(limit=20, offset=575)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=735)
+- tool [completed]
+- 🔧 search_files(context=2, limit=30)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=15, offset=140)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=272, path='C:\\chang_tian_\\NexusCore\\README.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='使命 HTTP 路由、调度器、策略引擎、预算引擎、记忆检索与审查服务、使命 UI，以及 WS `m, old_str='使命 HTTP 路由、调度器、策略引擎、预算引擎、记忆检索与审查服务、使命 UI，以及 WS `m)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='使命 HTTP 路由、调度器、策略引擎、预算引擎、记忆检索与审查服务、使命 UI，以及 WS `m, old_str='使命 HTTP 路由、调度器、策略引擎、预算引擎、记忆检索与审查服务、使命 UI，以及 WS `m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='- 创建（201）副作用：使命 `status:"draft"`、`current_version, old_str='- 创建（201）副作用：使命 `status:"draft"`、`current_version)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='| `NXC-MISSION-VERSION-CONFLICT` | 409 | `PATCH /, old_str='| `NXC-MISSION-VERSION-CONFLICT` | 409 | `PATCH /)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='从 `manual_only` 切出且无 active wake schedule → 插入一条 , old_str='从 `manual_only` 切出且无 active wake schedule → 插入一条 )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='- `recover()` 不跑周期；恢复后首次 `tick()` 处理 pending trig, old_str='- `recover()` 不跑周期；恢复后首次 `tick()` 处理 pending trig)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='- 远程 TLS、多设备配对、离线通知留 CT5/CT6。\n\n## CT1：使命生命周期与持久, old_str='- 远程 TLS、多设备配对、离线通知留 CT5/CT6。')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --porce)
+- tool [failed]
+- 🔧 read_file(offset=758, path='C:\\chang_tian_\\NexusCore\\docs\\contracts\\API_)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=284, path='C:\\chang_tian_\\NexusCore\\README.md')
+- tool [completed]
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT1-BE-03 完成：仅文档改动。docs/contracts/API_v1.md 末尾追加「)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先读取规范与已验收实现，再动文档。实现已核对完毕，现在跑测试取真实数字。现在追加 API 文档节。Now the README section.CT1-BE-03 完成（只改文档）。
+
+**改动**
+- `docs/contracts/API_v1.md` 末尾追加 `## v1 追加：CT1 使命生命周期与调度（Mission Lifecycle）`（第 762–985 行，既有节未动）：兼容声明（`API_VERSION="1.0.0"`/`ADAPTER_PROTOCOL_VERSION=1` 不变、`interval_seconds` 可选默认 null、`cycle.cancelled` 共 31 个、新模块 `ct/mission-api.ts`、WS `mission.event`、无新迁移沿用 v5）、9 个端点表 + 事件端点（201/200/202、query 默认 50/0/100 与上限 200/500、示例与 6 个错误码）、状态机表、调度与占位周期语义（唯一 active wake schedule、interval/agent_decides(3600)/manual_only 下次唤醒与 clamp、`leaseMs=300000`、去重键 `schedule:<id>:<scheduled_for>`、错过只补一次 + `skipped_count`、`coalesced`、pause/resume/stop、`recover()` 规则、占位周期不调模型不建任务）、事件类型与 data 形状 + WS 只实时广播、未包含（CT2–CT5）。
+- `README.md` 末尾追加 `## CT1：使命生命周期与持久调度（2026-12-19）`（第 288–309 行）。
+
+**测试（本次实际运行，exit 0）**
+- `pnpm --filter @nexuscore/contracts test` → tests 73 / suites 28 / pass 73 / fail 0
+- `pnpm --filter @nexuscore/server test` → tests 503 / suites 123 / pass 503 / fail 0
+
+**两点如实标注**：规格 §4.5 写 `recovery.completed` 为 `interrupted_cycle_id`，实现为 `interrupted_cycle_ids`（文档按实现）；`NXC-MISSION-INVALID-CONTRACT`(400) 在 CT1 路由层不抛出，请求体非法统一为 400 `NXC-VALIDATION-INVALID_REQUEST`。未改任何代码/测试/其它 docs，未联网、未装依赖、未触碰 `~/.nexuscore`。

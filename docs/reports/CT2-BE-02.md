@@ -1,0 +1,297 @@
+# 小浣熊工单报告：CT2-BE-02
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 14:35:56
+- 耗时：713.7s
+- stopReason：end_turn
+- SessionId：01a28d03-b037-7ad4-bfb8-0b4b4225dd0e
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT2-BE-02.md（13672 字符）
+- 完整日志：logs/raccoon/CT2-BE-02.log
+- 工具调用记录：279 条；权限放行：1，拒绝：2，合计：3
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 get_skill(skill_name='code-engineering')
+- tool [failed]
+- 🔧 search_files(limit=100, path='.')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name; Write-Output "---"; Get-Chil)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem apps/server/src/missions -Name; Wri)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/policy.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/ct/decision.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/presets.ts')
+- tool [completed]
+- 🔧 bash(command='Get-Content docs/CT2_SPEC.md -TotalCount 400 | Se)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/missions/service.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/errors.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path apps/server/src/db.ts -Patter)
+- tool [failed]
+- 🔧 bash(command='Select-String -Path packages/contracts/src/errors)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(limit=80, path='apps/server/src/db.ts')
+- 🔧 search_files(limit=80, path='packages/contracts/src/errors.ts')
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=50, offset=355)
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/routes.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=595, path='apps/server/src/routes.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/app.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/http.ts')
+- tool [completed]
+- 🔧 read_file(limit=120, path='apps/server/test/mission-lifecycle.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/index.ts')
+- tool [completed]
+- 🔧 search_files(limit=60, path='packages/contracts/src/ct/mission-events.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/package.json')
+- tool [completed]
+- 🔧 search_files(limit=20, path='packages/contracts/src/ct/mission.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=10)
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/ct/mission-api.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT2 策略引擎（CT2-BE-02）：纯函数判定 + 策略配置读取。\n// 规格：doc, path='apps/server/src/missions/policy.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  // 未知动作在硬规则命中时也需要一个合法 action 承载判定（风险按 critical）, old_str='  if (ctx.modify_control_plane === true) {\n    r)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  if (ctx.self_approved === true && SELF_ESCALATI, old_str='  if (ctx.self_approved === true && SELF_ESCALATI)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='// CT2 决策中心（CT2-BE-02）：决策请求 / 列表 / 回复（版本、过期、防重放）。, path='apps/server/src/missions/decisions.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  missionActionBodySchema,\n  missionEventsQueryS, old_str='  missionActionBodySchema,\n  missionEventsQueryS)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { MissionService } from "./missions/s, old_str='import type { MissionService } from "./missions/s)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  missions?: MissionService,\n  ct2?: { decisions, old_str='  missions?: MissionService,\n): Promise<void> {')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  if (missions) registerMissionRoutes(app, missio, old_str='  if (missions) registerMissionRoutes(app, missio)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=80)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='function registerMissionRoutes(\n  app: FastifyIn, old_str='function registerMissionRoutes(app: FastifyInstan)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    return missions.listEvents(request.params.id,, old_str='    return missions.listEvents(request.params.id,)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { MissionService } from "./missions/s, old_str='import type { MissionService } from "./missions/s)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    missions?: MissionService;\n    ct2?: { decis, old_str='    missions?: MissionService;\n  } = {},')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  await registerRoutes(app, runtime, config, opti, old_str='  await registerRoutes(app, runtime, config, opti)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { MissionService, type MissionWiringOption, old_str='import { MissionService, type MissionWiringOption)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  missions: MissionService;\n  missionWorker: Mis, old_str='  missions: MissionService;\n  missionWorker: Mis)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      /** 默认 true；测试可传 false 手动调用 missionWorker.t, old_str='      /** 默认 true；测试可传 false 手动调用 missionWorker.t)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const missionWorker = new MissionWorker({\n    , old_str='  const missionWorker = new MissionWorker({\n    )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    missions,\n    ct2: { decisions },\n  });\n  , old_str='    missions,\n  });\n  return {\n    server,\n  )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(path='apps/server/tsconfig.test.json')
+- tool [completed]
+- 🔧 search_files(limit=40, path='apps/server/src/missions/service.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=570)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT2-BE-02：策略引擎（纯函数 + API）与决策中心（创建/列表/回复/版本/过期/, path='apps/server/test/policy-decisions.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='function configOf(\n  preset: PolicyConfig["decis, old_str='function configOf(\n  preset: PolicyConfig["decis)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/server typecheck 2>&1 | , timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  store: Store;\n  service: MissionService;\n  no, old_str='  store: Store;\n  service: MissionService;\n  no)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  listDecisions(missionId: string, query?: { stat, old_str='  listDecisions(missionId: string, query?: { stat)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server typecheck, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/typecheck.log')
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(path='typecheck.log')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/contracts test >, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "type server-test-1.log | findstr /C:\\"te)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(limit=30, path='server-test-1.log')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "findstr /C:\\"tests \\" /C:\\"pass \\" /C)
+- tool [failed]
+- tool
+- tool
+- 🔧 execute_code(code='p=r"C:\\chang_tian_\\NexusCore\\server-test-1.log)
+- tool [failed]
+- tool
+- tool
+- 🔧 read_file(path='server-test-1.log')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=700, path='server-test-1.log')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=30, path='server-test-1.log')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=20, offset=576)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/server test > se, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(offset=765, path='server-test-2.log')
+- tool [completed]
+- 🔧 read_file(path='contracts-test.log')
+- tool [completed]
+
+## 模型最终答复
+
+Now app.ts wiring.Now run typecheck and tests.All 12 pass. Now second run + build.Error: 当前服务暂时不可用（服务端错误）。请稍后重试。

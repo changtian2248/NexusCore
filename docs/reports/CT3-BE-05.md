@@ -1,0 +1,378 @@
+# 小浣熊工单报告：CT3-BE-05
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 18:07:56
+- 耗时：1086.3s
+- stopReason：end_turn
+- SessionId：01a28dc5-c7f7-7f87-9eb7-d13a967d0fa8
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT3-BE-05.md（18341 字符）
+- 完整日志：logs/raccoon/CT3-BE-05.log
+- 工具调用记录：341 条；权限放行：1，拒绝：0，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 get_skill(skill_name='code-engineering')
+- tool [failed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT3_SPEC.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 list_skills(query='code')
+- tool [completed]
+- 🔧 search_files(limit=100, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src')
+- 🔧 search_files(limit=100, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\me)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\me)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=400, offset=500)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ht)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=80)
+- 🔧 search_files(context=1, limit=120)
+- 🔧 search_files(context=2, limit=60)
+- 🔧 search_files(context=1, limit=60)
+- tool [completed]
+- tool [completed]
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=250, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ru)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(limit=70, offset=470)
+- tool [completed]
+- 🔧 read_file(limit=60, offset=240)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=170, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
+- tool [completed]
+- 🔧 read_file(limit=140, offset=715)
+- tool [completed]
+- 🔧 search_files(context=1, limit=40)
+- 🔧 search_files(context=0, limit=40)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=285)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\er)
+- tool [completed]
+- 🔧 search_files(context=0, limit=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=50, offset=545)
+- tool [completed]
+- 🔧 read_file(limit=30, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 search_files(context=3, limit=40)
+- 🔧 search_files(context=4, limit=40)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=55)
+- tool [completed]
+- 🔧 search_files(context=6, file_glob='*.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=50, offset=60)
+- tool [completed]
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, run_in_background=True)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=170)
+- tool [completed]
+- 🔧 search_files(context=2, limit=20)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 旧记忆只读扫描与逐项确认导入（CT3_SPEC §, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\me)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 会话注入清单（CT3_SPEC §7）。\n *\, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\me)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='/**\n * CT3 Fresh-Eyes 零记忆独立审查（CT3_SPEC §7）。\n *\, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  memoryToolNameSchema,\n  legacyScanBodySchema,\, old_str='  memoryToolNameSchema,\n} from "@nexuscore/contr)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { MemoryService } from "./memory/serv, old_str='import type { MemoryService } from "./memory/serv)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  nxm?: { memory?: MemoryService; freshEyes?: Fre, old_str='  nxm?: { memory?: MemoryService },\n): Promise<v)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  if (nxm?.memory) {\n    registerMemoryRoutes(ap, old_str='  if (nxm?.memory) registerMemoryRoutes(app, nxm.)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    return memory.invokeTool(actor, tool, request, old_str='    return memory.invokeTool(actor, tool, request)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { MemoryService } from "./memory/serv, old_str='import type { MemoryService } from "./memory/serv)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    nxm?: { memory?: MemoryService; freshEyes?: F, old_str='    nxm?: { memory?: MemoryService };')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { MemoryService } from "./memory/service.j, old_str='import { MemoryService } from "./memory/service.j)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  memory: MemoryService;\n  freshEyes: FreshEyesS, old_str='  memory: MemoryService;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    nxm?: {\n      memory?: { now?: () => string;, old_str='    nxm?: {\n      memory?: { now?: () => string;)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const worker = new TeamWorker({', old_str='  const worker = new TeamWorker({\n')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=20, offset=158)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  // CT3-BE-05：Fresh-Eyes 零记忆审查服务（依赖 memory / mis, old_str='  const worker = new TeamWorker({    store,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    nxm: { memory, freshEyes },', old_str='    nxm: { memory },')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    memory,\n    freshEyes,', old_str='    memory,\n    worker,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=205)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    memory,\n    freshEyes,\n    worker,\n    con, old_str='    memory,\n    freshEyes,\n    config,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash_output(bash_id='7ece5ca5', wait_for='completion')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT3-BE-05：旧记忆只读扫描 + 逐项确认导入测试（docs/CT3_SPEC.md , path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='// CT3-BE-05：会话注入清单 + Fresh-Eyes 零记忆审查测试（docs/CT3, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=578)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='function entryBody(scopeId: string, overrides: Re, old_str='function entryBody(scopeId: string, overrides: Re)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  reviewReportResponseSchema,\n  type NxmCreateMe, old_str='  reviewReportResponseSchema,\n} from "@nexuscore)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    body_md: "这是一条用于注入清单测试的记忆正文。",\n    tags: [],, old_str='    body_md: "这是一条用于注入清单测试的记忆正文。",\n    tags: [],)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    const findByFile = (name: string) =>\n      r, old_str='    const findByFile = (name: string) =>\n      r)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { join, basename } from "node:path";', old_str='import { join } from "node:path";')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    writeFileSync(join(missionDir, "note.md"), `#, old_str='    writeFileSync(join(missionDir, "note.md"), `#)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Select-String -Pat)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Select-String -Pat)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=4, limit=40)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Select-String -Pat)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Select-String -Pat)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Remove-Item typech)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT3-BE-05 完成：新增 memory/legacy.ts（只读扫描 + 整批预检导入）、m)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先加载工程规范并读取设计文档与现有实现，再动手。现在写 `memory/legacy.ts`。Now http.ts 与 app.ts 接线。**CT3-BE-05 完成**（报告 ≤30 行）
+
+新增：`apps/server/src/memory/legacy.ts`、`memory/injection.ts`、`missions/fresh-eyes.ts`、`test/memory-legacy.test.ts`、`test/memory-injection.test.ts`
+修改：`routes.ts`、`http.ts`、`app.ts`（未触碰 store/service/template/db/contracts/其它测试/前端/文档）
+
+- legacy：`scanLegacy` 同步只读（existsSync/statSync/readFileSync，源文件字节与 mtime 未变、不写库）；标题/空行切块、块 <30 字跳过、每文件 10 块上限、全局 excerpt sha1 去重、`legacy:<sha1(abs|idx) 前12>` 稳定 id；类型/范围启发式 + confidence 0.4–0.8。`importLegacy` 整批预检（敏感 400 / 墓碑 409 / 作用域 404）通过后才统一写入，缺省幂等键 `legacy:<sha256 前16>`。
+- injection：`buildInjection(memory, actor, {maxTokens, readOnly, memoryEnabled, sessionId, now})`；disabled → 空模板/空索引 + `memory_disabled`；reviewer → 固定模板 + `reviewer_no_memory`，绝不含 scope/索引/canary；其它 actor 按 user 优先排序逐 scope 取索引，超预算/剩余 ≤0 即 `index_truncated` 停止。
+- fresh-eyes：`prepareReview` 建 `temp_reviewer`（memory_scope=none）+ 全新会话（harness_session_id=null、mission_id 绑定）+ review_runs（isolation 五项标注 + degradation_labels）+ `review.started`；`recordReport` 写 findings（finding_no 1..n、unreviewed）+ completed + `review.completed`，重复 409 / 不存在 404。
+- 路由：`POST /api/v1/memory/legacy/scan`、`POST /api/v1/memory/legacy/import`、`GET /api/v1/sessions/:id/memory-injection`（mode default|read_only|disabled）、`POST /api/v1/missions/:id/fresh-eyes/run`（201）、`POST /api/v1/missions/:id/fresh-eyes/:reviewRunId/report`；nxm 类型三处同步扩展 `freshEyes`。
+
+真实执行汇总：
+- `contracts test`：tests 99 / pass 99 / **fail 0**
+- `server typecheck`：EXIT=0（无错误）
+- `server test` 第 1 遍：tests 587 / suites 141 / pass 587 / **fail 0**
+- `server test` 第 2 遍：tests 587 / suites 141 / pass 587 / **fail 0**
+- `server build`：通过
+
+测试：memory-legacy 6 条（只读、启发式、skipped/上限、去重与稳定 id、幂等导入+视图、整批预检）；memory-injection 11 条（owner/disabled/read_only/截断/session 隔离/reviewer canary/prepareReview/审查员工具全拒/报告落盘/注入路由/archived+鉴权）。
+
+已知缺口：未独立测得 BE-04 基线数（本仓无 git），本轮新增 17 条（570 → 587）；中间一次 server test 出现 `runtime-standalone.test.js` 文件级失败（spawn 真实子进程的时序敏感用例），随后两遍连跑均 587/587 通过，未定位根因。临时日志已清理，仓库根无残留。

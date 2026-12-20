@@ -1,0 +1,6 @@
+{"schemaVersion":1,"sequence":1,"timestampMs":1,"runId":"run-2","sessionId":"session-xyz","turnId":"t-2","type":"exec.started"}
+{"schemaVersion":1,"sequence":2,"timestampMs":2,"runId":"run-2","sessionId":"session-xyz","turnId":"t-2","type":"session.started"}
+{"schemaVersion":1,"sequence":3,"timestampMs":3,"runId":"run-2","sessionId":"session-xyz","turnId":"t-2","type":"turn.started"}
+{"schemaVersion":1,"sequence":4,"timestampMs":4,"runId":"run-2","sessionId":"session-xyz","turnId":"t-2","type":"item.started","item":{"id":"m2:message","type":"agent_message","contentDelta":"先试一下"}}
+{"schemaVersion":1,"sequence":5,"timestampMs":5,"runId":"run-2","sessionId":"session-xyz","turnId":"t-2","type":"turn.failed","status":"failed","error":{"category":"runtime","code":"QUOTA","message":"额度不足"},"durationMs":4}
+{"schemaVersion":1,"sequence":6,"timestampMs":6,"runId":"run-2","sessionId":"session-xyz","turnId":"t-2","type":"exec.completed","result":{"schemaVersion":1,"type":"exec.result","runId":"run-2","sessionId":"session-xyz","turnId":"t-2","status":"failed","durationMs":4,"error":{"category":"runtime","code":"QUOTA","message":"额度不足"}}}

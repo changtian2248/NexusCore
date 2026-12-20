@@ -1,0 +1,837 @@
+/**
+ * CT5 前端纯逻辑模块（不依赖 React / DOM / fetch，供组件与单测复用）。
+ * 校验规则与请求体形状以 `@nexuscore/contracts`（ct5/ct6/nxm/ct）为准。
+ */
+import {
+  BEHAVIOR_TENDENCIES,
+  DECISION_AUTHORITY_PRESETS,
+  MEMORY_ENTRY_TYPES,
+  MEMORY_SCOPE_PRINCIPAL_KINDS,
+  RESOURCE_STRATEGIES,
+  WAKE_POLICY_MODES,
+  createMissionBodySchema,
+  grantMemoryScopeBodySchema,
+  legacyImportItemSchema,
+  memoryImportBodySchema,
+  nxmCreateMemoryEntryBodySchema,
+  updateMemoryEntryBodySchema,
+} from "@nexuscore/contracts";
+import type {
+  BehaviorTendency,
+  CreateMissionBody,
+  DecisionAuthorityPreset,
+  GrantMemoryScopeBody,
+  LegacyCandidate,
+  LegacyImportItem,
+  MemoryEntryType,
+  MemoryExport,
+  MemoryImportBody,
+  MissionBudgetView,
+  NxmCreateMemoryEntryBody,
+  NxmEntry,
+  ResourceStrategy,
+  UpdateMemoryEntryBody,
+  WakePolicyMode,
+} from "@nexuscore/contracts";
+
+// 展示映射统一从 strings.ts 再导出，组件与单测只依赖 logic.ts 即可。
+export {
+  AUTOMATION_POLICY_NOTE,
+  BEHAVIOR_TENDENCY_LABELS,
+  DECISION_AUTHORITY_LABELS,
+  DECISION_KIND_LABELS,
+  DECISION_REVERSIBILITY_LABELS,
+  DECISION_STATUS_LABELS,
+  DISPOSITION_ACTIONS,
+  DISPOSITION_LABELS,
+  MEMORY_DREAM_STATUS_LABELS,
+  MEMORY_ENTRY_STATUS_LABELS,
+  MEMORY_ENTRY_TYPE_LABELS,
+  MEMORY_JOB_KIND_LABELS,
+  MEMORY_JOB_STATUS_LABELS,
+  MEMORY_MODE_LABELS,
+  MEMORY_TAKEOVER_MATRIX,
+  MISSION_ACTION_LABELS,
+  MISSION_STATUS_LABELS,
+  NOTIFICATION_KIND_LABELS,
+  NOTIFICATION_STATUS_LABELS,
+  NXM_VALIDATION_STATUS_LABELS,
+  PRINCIPAL_KIND_LABELS,
+  RESOURCE_STRATEGY_LABELS,
+  REVIEW_RUN_STATUS_LABELS,
+  REVIEW_SEVERITY_LABELS,
+  RULE_PROPOSAL_STATUS_LABELS,
+  SCOPE_ACCESS_POLICY_LABELS,
+  SCOPE_KIND_LABELS,
+  TAKEOVER_FOOTER_NOTE,
+  WAKE_MODE_LABELS,
+  behaviorTendencyLabel,
+  decisionAuthorityLabel,
+  decisionKindLabel,
+  decisionReversibilityLabel,
+  decisionStatusLabel,
+  dispositionLabel,
+  memoryDreamStatusLabel,
+  memoryEntryStatusLabel,
+  memoryEntryTypeLabel,
+  memoryJobKindLabel,
+  memoryJobStatusLabel,
+  memoryModeLabel,
+  missionActionLabel,
+  missionStatusLabel,
+  notificationKindLabel,
+  notificationStatusLabel,
+  nxmValidationStatusLabel,
+  principalKindLabel,
+  resourceStrategyHint,
+  resourceStrategyLabel,
+  reviewRunStatusLabel,
+  reviewSeverityLabel,
+  ruleProposalStatusLabel,
+  scopeAccessPolicyLabel,
+  scopeDisplayName,
+  scopeKindLabel,
+  wakeModeLabel,
+} from "./strings.js";
+export type {
+  FindingDispositionLabelKey,
+  MissionActionKey,
+  PrincipalKindKey,
+  ReviewRunStatusKey,
+  ReviewSeverityKey,
+  RuleProposalStatusKey,
+  TakeoverRow,
+} from "./strings.js";
+
+/** 作用域授权主体种类（contracts 未单独导出该类型别名，由枚举数组推导）。 */
+export type MemoryScopePrincipalKind = (typeof MEMORY_SCOPE_PRINCIPAL_KINDS)[number];
+
+// ---------------------------------------------------------------------------
+// 通用结果类型与工具
+// ---------------------------------------------------------------------------
+
+/** 逻辑函数统一返回：成功带 body；失败带 errors。 */
+export type LogicResult<T> =
+  | { readonly ok: true; readonly body: T; readonly errors: readonly string[] }
+  | { readonly ok: false; readonly errors: readonly string[] };
+
+type SchemaLike<T> = {
+  safeParse(input: unknown):
+    | { readonly success: true; readonly data: T }
+    | {
+        readonly success: false;
+        readonly error: {
+          readonly issues: ReadonlyArray<{
+            readonly path: ReadonlyArray<string | number>;
+            readonly message: string;
+          }>;
+        };
+      };
+};
+
+function formatIssues(
+  issues: ReadonlyArray<{ readonly path: ReadonlyArray<string | number>; readonly message: string }>,
+): string {
+  return issues
+    .slice(0, 5)
+    .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`)
+    .join("；");
+}
+
+/** 用契约 schema 做最终校验，给出可读错误列表。 */
+function validateWithSchema<T>(
+  schema: SchemaLike<T>,
+  value: unknown,
+  label: string,
+): { readonly ok: true; readonly data: T } | { readonly ok: false; readonly errors: string[] } {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return { ok: true, data: parsed.data };
+  return { ok: false, errors: [`${label}：${formatIssues(parsed.error.issues)}`] };
+}
+
+function includesValue<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (list as readonly string[]).includes(value);
+}
+
+function clampPositiveInt(value: number, fallbackMax = 2_147_483_647): number {
+  const truncated = Math.trunc(value);
+  if (truncated < 1) return 1;
+  return Math.min(truncated, fallbackMax);
+}
+
+/** 按字符（Unicode 码点）截断并追加省略号；不超过 maxChars。 */
+export function truncateWithEllipsis(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  if (maxChars === 1) return "…";
+  return `${chars.slice(0, maxChars - 1).join("")}…`;
+}
+
+/** 把任意 JSON 值压成单行摘要并截断（事件/任务结果展示用）。 */
+export function summarizeJson(value: unknown, maxChars = 140): string {
+  if (maxChars <= 0) return "";
+  let text: string;
+  if (value === undefined) {
+    text = "undefined";
+  } else if (typeof value === "string") {
+    text = value;
+  } else {
+    try {
+      const out = JSON.stringify(value);
+      text = out === undefined ? String(value) : out;
+    } catch {
+      text = String(value);
+    }
+  }
+  return truncateWithEllipsis(text.replace(/\s+/g, " ").trim(), maxChars);
+}
+
+// ---------------------------------------------------------------------------
+// 使命
+// ---------------------------------------------------------------------------
+
+/** 新建使命表单输入（字符串来自表单控件，逻辑层做校验与归一化）。 */
+export interface MissionFormInput {
+  readonly title: string;
+  readonly purpose: string;
+  readonly objective: string;
+  readonly intervalSeconds: string | number;
+  readonly wakeMode: WakePolicyMode | string;
+  readonly decisionAuthority: DecisionAuthorityPreset | string;
+  readonly behaviorTendency: BehaviorTendency | string;
+  readonly resourceStrategy: ResourceStrategy | string;
+}
+
+const MISSION_TITLE_MAX = 200;
+
+/**
+ * 由表单构造合法 `CreateMissionBody`：
+ * - metrics/deadline/review_interval/scope/non_goals/resource_refs 按工单固定为空；
+ * - wake_policy 固定 min_cooldown_seconds=0 / max_next_wake_days=30 / timezone="UTC"，
+ *   interval_seconds 仅在 interval 模式下为正整数，其余模式为 null；
+ * - completion_policy 固定 maintain / replan / report；
+ * - 预设枚举校验以 contracts ct/presets.ts 为准。
+ */
+export function buildMissionBody(form: MissionFormInput, _now?: string): LogicResult<CreateMissionBody> {
+  void _now; // 预留给未来时间相关默认值；当前契约无需 now
+  const errors: string[] = [];
+
+  const title = form.title.trim();
+  if (title.length === 0) errors.push("标题不能为空");
+  else if (title.length > MISSION_TITLE_MAX) errors.push(`标题不能超过 ${MISSION_TITLE_MAX} 字`);
+
+  const purpose = form.purpose.trim();
+  if (purpose.length === 0) errors.push("使命目的不能为空");
+
+  const objective = form.objective.trim();
+  if (objective.length === 0) errors.push("使命目标不能为空");
+
+  if (!includesValue(WAKE_POLICY_MODES, form.wakeMode)) {
+    errors.push("唤醒模式不合法（应为 agent_decides / interval / manual_only）");
+  }
+  if (!includesValue(DECISION_AUTHORITY_PRESETS, form.decisionAuthority)) {
+    errors.push("决策权限预设不合法");
+  }
+  if (!includesValue(BEHAVIOR_TENDENCIES, form.behaviorTendency)) {
+    errors.push("行为倾向不合法");
+  }
+  if (!includesValue(RESOURCE_STRATEGIES, form.resourceStrategy)) {
+    errors.push("资源策略不合法");
+  }
+
+  let intervalSeconds: number | null = null;
+  if (form.wakeMode === "interval") {
+    const raw = typeof form.intervalSeconds === "number" ? form.intervalSeconds : form.intervalSeconds.trim();
+    const parsed = typeof raw === "number" ? raw : raw.length > 0 && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+      errors.push("唤醒间隔秒数必须是正整数");
+    } else {
+      intervalSeconds = clampPositiveInt(parsed);
+    }
+  }
+
+  if (errors.length > 0) return { ok: false, errors };
+
+  const body = {
+    title,
+    purpose,
+    objective,
+    metrics: [],
+    deadline: null,
+    review_interval: null,
+    scope: [],
+    non_goals: [],
+    resource_refs: [],
+    wake_policy: {
+      mode: form.wakeMode as WakePolicyMode,
+      min_cooldown_seconds: 0,
+      interval_seconds: intervalSeconds,
+      max_next_wake_days: 30,
+      timezone: "UTC",
+    },
+    completion_policy: {
+      on_target: "maintain",
+      on_behind: "replan",
+      on_deadline: "report",
+    },
+    decision_authority: form.decisionAuthority as DecisionAuthorityPreset,
+    behavior_tendency: form.behaviorTendency as BehaviorTendency,
+    resource_strategy: form.resourceStrategy as ResourceStrategy,
+  };
+  const checked = validateWithSchema(createMissionBodySchema, body, "使命契约不合法");
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  return { ok: true, body: checked.data, errors: [] };
+}
+
+/** `describeBudget` 所需的最小预算字段集合（完整 MissionBudgetView 直接满足）。 */
+export type BudgetViewInput = Pick<
+  MissionBudgetView,
+  | "strategy"
+  | "hard_limit_tokens"
+  | "used_tokens"
+  | "reserved_tokens"
+  | "available_tokens"
+  | "unknown_usage_tokens"
+  | "granted_extra_tokens"
+>;
+
+/** 预算展示结构（D-046 本地台账口径）。 */
+export interface BudgetDescription {
+  readonly used: number;
+  readonly reserved: number;
+  /** frontier 或 hard 为 null 时恒为 null（UI 展示「无上限（极限探索）」）。 */
+  readonly available: number | null;
+  readonly hard: number | null;
+  readonly unknown: number;
+  readonly granted: number;
+  /** 来源标签：官方用量（provider）/ 手填预算 / 未知估算 / 批准增额。 */
+  readonly sourceLabels: readonly string[];
+  /** 标记：含未知估算 / 含用户批准增额。 */
+  readonly flags: readonly string[];
+}
+
+function nonNegativeInt(value: number | null | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return 0;
+  return Math.trunc(value);
+}
+
+/**
+ * 描述使命预算：
+ * - frontier（极限探索）无上限：available 恒为 null、hard 为 null；
+ * - lean 且有硬上限：available 优先取服务端计算值，缺失时按 hard-used-reserved 估算；
+ * - 来源标签：官方用量（provider）始终展示，手填预算（有硬上限）、未知估算（>0）、批准增额（>0）。
+ */
+export function describeBudget(view: BudgetViewInput): BudgetDescription {
+  const used = nonNegativeInt(view.used_tokens);
+  const reserved = nonNegativeInt(view.reserved_tokens);
+  const unknown = nonNegativeInt(view.unknown_usage_tokens);
+  const granted = nonNegativeInt(view.granted_extra_tokens);
+  const hard =
+    typeof view.hard_limit_tokens === "number" && Number.isFinite(view.hard_limit_tokens)
+      ? Math.max(0, Math.trunc(view.hard_limit_tokens))
+      : null;
+  const unlimited = view.strategy === "frontier" || hard === null;
+  let available: number | null;
+  if (unlimited) {
+    available = null;
+  } else if (typeof view.available_tokens === "number" && Number.isFinite(view.available_tokens)) {
+    available = Math.max(0, Math.trunc(view.available_tokens));
+  } else {
+    available = Math.max(0, hard - used - reserved);
+  }
+
+  const sourceLabels: string[] = ["官方用量（provider）"];
+  if (hard !== null) sourceLabels.push("手填预算");
+  if (unknown > 0) sourceLabels.push("未知估算");
+  if (granted > 0) sourceLabels.push("批准增额");
+
+  const flags: string[] = [];
+  if (unknown > 0) flags.push("含未知估算");
+  if (granted > 0) flags.push("含用户批准增额");
+
+  return { used, reserved, available, hard, unknown, granted, sourceLabels, flags };
+}
+
+/** 可用额度展示文本（null → 无上限（极限探索））。 */
+export function budgetAvailableLabel(description: BudgetDescription): string {
+  if (description.available === null) return "无上限（极限探索）";
+  return formatTokenCount(description.available);
+}
+
+/** 硬上限展示文本。 */
+export function budgetHardLabel(description: BudgetDescription): string {
+  if (description.hard === null) return "无上限";
+  return formatTokenCount(description.hard);
+}
+
+// ---------------------------------------------------------------------------
+// 格式化工具
+// ---------------------------------------------------------------------------
+
+function trimFixed(value: number, digits: number): string {
+  const fixed = value.toFixed(digits);
+  if (!fixed.includes(".")) return fixed;
+  return fixed.replace(/\.?0+$/, "");
+}
+
+/**
+ * token 数量的中文可读格式：
+ * null / 非有限数 / 负数 → 「—」；0 → 「0」；≥1 亿 → x 亿；≥1 万 → x 万；其余千分位整数。
+ */
+export function formatTokenCount(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n < 0) return "—";
+  if (n === 0) return "0";
+  if (n >= 100_000_000) return `${trimFixed(n / 100_000_000, 2)} 亿`;
+  if (n >= 10_000) return `${trimFixed(n / 10_000, 1)} 万`;
+  return Math.trunc(n).toLocaleString("en-US");
+}
+
+/**
+ * 时长格式化：null / 非有限数 / 负数 → 「—」；0 → 「0 秒」；
+ * <1s → 毫秒；<1min → 秒；<1h → 分秒；<1d → 时分；否则天/小时。
+ */
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
+  const total = Math.round(ms);
+  if (total === 0) return "0 秒";
+  if (total < 1000) return `${total} 毫秒`;
+  if (total < 60_000) return `${trimFixed(total / 1000, 1)} 秒`;
+  if (total < 3_600_000) {
+    const minutes = Math.floor(total / 60_000);
+    const seconds = Math.floor((total % 60_000) / 1000);
+    return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
+  }
+  if (total < 86_400_000) {
+    const hours = Math.floor(total / 3_600_000);
+    const minutes = Math.floor((total % 3_600_000) / 60_000);
+    return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
+  }
+  const days = Math.floor(total / 86_400_000);
+  const hours = Math.floor((total % 86_400_000) / 3_600_000);
+  return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`;
+}
+
+/**
+ * ISO 时间 → 本地 `YYYY-MM-DD HH:mm`；null / 空串 / 非法日期 → 「—」。
+ */
+export function formatTime(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined) return "—";
+  const trimmed = iso.trim();
+  if (trimmed.length === 0) return "—";
+  const ts = Date.parse(trimmed);
+  if (!Number.isFinite(ts)) return "—";
+  const date = new Date(ts);
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+}
+
+// ---------------------------------------------------------------------------
+// 记忆条目：新建 / 编辑 / 授权
+// ---------------------------------------------------------------------------
+
+const ENTRY_TITLE_MAX = 200;
+const ENTRY_SUMMARY_MAX = 600;
+
+/** 解析逗号（英文/中文）或换行分隔的标签；去空白、去重、保序。 */
+export function parseTagsInput(input: string | readonly string[] | null | undefined): string[] {
+  if (input === null || input === undefined) return [];
+  const parts = typeof input === "string" ? input.split(/[,，\n]+/) : input;
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of parts) {
+    if (typeof part !== "string") continue;
+    const tag = part.trim();
+    if (tag.length === 0 || seen.has(tag)) continue;
+    seen.add(tag);
+    result.push(tag);
+  }
+  return result;
+}
+
+/** 标签按集合比较（顺序不同不算修改；调用前已去重）。 */
+function sameTagSet(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const sortedA = [...a].sort();
+  const sortedB = [...b].sort();
+  for (let i = 0; i < sortedA.length; i += 1) {
+    if (sortedA[i] !== sortedB[i]) return false;
+  }
+  return true;
+}
+
+/** 新建记忆条目表单输入。 */
+export interface EntryCreateFormInput {
+  readonly type: MemoryEntryType | string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly body_md: string;
+  readonly tags?: string | readonly string[];
+  readonly idempotency_key?: string;
+  readonly change_reason?: string;
+}
+
+/**
+ * 构造新建条目请求体：
+ * - title/body_md 非空，title ≤200；tags 支持英文/中文逗号或换行分隔；
+ * - summary 截断 ≤600；scope_id 固定为入参 scopeId。
+ */
+export function buildEntryCreateBody(
+  scopeId: string,
+  form: EntryCreateFormInput,
+): LogicResult<NxmCreateMemoryEntryBody> {
+  const errors: string[] = [];
+  const scope = scopeId.trim();
+  if (scope.length === 0) errors.push("作用域 ID 不能为空");
+  if (!includesValue(MEMORY_ENTRY_TYPES, form.type)) {
+    errors.push("条目类型不合法（应为 user / feedback / project / reference）");
+  }
+  const title = form.title.trim();
+  if (title.length === 0) errors.push("标题不能为空");
+  else if (title.length > ENTRY_TITLE_MAX) errors.push(`标题不能超过 ${ENTRY_TITLE_MAX} 字`);
+  if (form.body_md.trim().length === 0) errors.push("正文（body_md）不能为空");
+
+  if (errors.length > 0) return { ok: false, errors };
+
+  const summary = (form.summary ?? "").trim().slice(0, ENTRY_SUMMARY_MAX);
+  const body: Record<string, unknown> = {
+    scope_id: scope,
+    type: form.type,
+    title,
+    summary,
+    body_md: form.body_md,
+    tags: parseTagsInput(form.tags),
+  };
+  const idempotencyKey = form.idempotency_key?.trim();
+  if (idempotencyKey !== undefined && idempotencyKey.length > 0) body["idempotency_key"] = idempotencyKey;
+  const changeReason = form.change_reason?.trim();
+  if (changeReason !== undefined && changeReason.length > 0) body["change_reason"] = changeReason;
+
+  const checked = validateWithSchema(nxmCreateMemoryEntryBodySchema, body, "条目请求体不合法");
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  return { ok: true, body: checked.data, errors: [] };
+}
+
+/** 编辑记忆条目表单输入。 */
+export interface EntryPatchFormInput {
+  readonly type: MemoryEntryType | string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly body_md: string;
+  readonly tags?: string | readonly string[];
+}
+
+/**
+ * 构造更新条目请求体：
+ * - 带 `expected_revision: entry.revision`；
+ * - 仅输出与当前条目不同的字段；无改动时返回错误（提示用户）。
+ */
+export function buildEntryPatchBody(
+  entry: Pick<NxmEntry, "type" | "title" | "summary" | "body_md" | "tags" | "revision">,
+  form: EntryPatchFormInput,
+): LogicResult<UpdateMemoryEntryBody> {
+  const errors: string[] = [];
+  if (!includesValue(MEMORY_ENTRY_TYPES, form.type)) {
+    errors.push("条目类型不合法（应为 user / feedback / project / reference）");
+  }
+  const title = form.title.trim();
+  if (title.length === 0) errors.push("标题不能为空");
+  else if (title.length > ENTRY_TITLE_MAX) errors.push(`标题不能超过 ${ENTRY_TITLE_MAX} 字`);
+  const bodyMd = form.body_md;
+  if (bodyMd.trim().length === 0) errors.push("正文（body_md）不能为空");
+  if (errors.length > 0) return { ok: false, errors };
+
+  const summary = (form.summary ?? "").trim().slice(0, ENTRY_SUMMARY_MAX);
+  const tags = parseTagsInput(form.tags !== undefined ? form.tags : entry.tags);
+
+  const patch: Record<string, unknown> = { expected_revision: entry.revision };
+  if (title !== entry.title) patch["title"] = title;
+  if (summary !== entry.summary) patch["summary"] = summary;
+  if (bodyMd !== entry.body_md) patch["body_md"] = bodyMd;
+  if (form.type !== entry.type) patch["type"] = form.type;
+  if (!sameTagSet(tags, entry.tags)) patch["tags"] = tags;
+
+  if (Object.keys(patch).length <= 1) {
+    return { ok: false, errors: ["没有任何改动，无需保存"] };
+  }
+  const checked = validateWithSchema(updateMemoryEntryBodySchema, patch, "更新请求体不合法");
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  return { ok: true, body: checked.data, errors: [] };
+}
+
+/** 新增作用域授权表单输入。 */
+export interface GrantFormInput {
+  readonly principal_kind: MemoryScopePrincipalKind | string;
+  readonly principal_id: string;
+  readonly can_read: boolean;
+  readonly can_write: boolean;
+  readonly can_forget: boolean;
+}
+
+/** 构造作用域授权请求体：principal_kind ∈ owner/session/agent/team/mission，principal_id 非空。 */
+export function buildGrantBody(form: GrantFormInput): LogicResult<GrantMemoryScopeBody> {
+  const errors: string[] = [];
+  if (!includesValue(MEMORY_SCOPE_PRINCIPAL_KINDS, form.principal_kind)) {
+    errors.push("授权主体种类不合法（应为 owner / session / agent / team / mission）");
+  }
+  const principalId = form.principal_id.trim();
+  if (principalId.length === 0) errors.push("授权主体 ID 不能为空");
+  else if (principalId.length > 120) errors.push("授权主体 ID 不能超过 120 字");
+  if (errors.length > 0) return { ok: false, errors };
+
+  const body = {
+    principal_kind: form.principal_kind as MemoryScopePrincipalKind,
+    principal_id: principalId,
+    can_read: form.can_read === true,
+    can_write: form.can_write === true,
+    can_forget: form.can_forget === true,
+  };
+  const checked = validateWithSchema(grantMemoryScopeBodySchema, body, "授权请求体不合法");
+  if (!checked.ok) return { ok: false, errors: checked.errors };
+  return { ok: true, body: checked.data, errors: [] };
+}
+
+// ---------------------------------------------------------------------------
+// 导出 / 导入 / 旧记忆导入
+// ---------------------------------------------------------------------------
+
+/** 导出下载内容。 */
+export interface ExportDownload {
+  readonly filename: string;
+  readonly text: string;
+}
+
+function sanitizeFilenamePart(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
+  return (cleaned.length > 0 ? cleaned : "scope").slice(0, 60);
+}
+
+/** 由导出包构造下载文件名与 JSON 文本（text 恒可 JSON.parse）。 */
+export function buildExportDownload(exportJson: MemoryExport): ExportDownload {
+  const scopeId = sanitizeFilenamePart(exportJson.scope.id);
+  const exportedAt =
+    typeof exportJson.exported_at === "string" && Number.isFinite(Date.parse(exportJson.exported_at))
+      ? exportJson.exported_at
+      : new Date().toISOString();
+  const stamp = exportedAt.replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z").slice(0, 15);
+  let text: string;
+  try {
+    text = JSON.stringify(exportJson, null, 2);
+  } catch {
+    text = "{}";
+  }
+  return { filename: `nexus-memory-${scopeId}-${stamp}.json`, text };
+}
+
+/** `parseImportJson` 返回值（失败时 body 为 null）。 */
+export type ImportParseResult =
+  | { readonly ok: true; readonly body: MemoryImportBody; readonly errors: readonly string[] }
+  | { readonly ok: false; readonly body: null; readonly errors: readonly string[] };
+
+/** 导入时允许透传的可写字段（只读字段 id/status/revision/created_at/updated_at/verified_at 等一律剔除）。 */
+const IMPORTABLE_ENTRY_KEYS = [
+  "type",
+  "title",
+  "summary",
+  "body_md",
+  "tags",
+  "source_refs",
+  "confidence",
+  "expires_at",
+  "idempotency_key",
+  "change_reason",
+  "experience",
+] as const;
+
+const IMPORT_MAX_ENTRIES = 500;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 解析要导入的 JSON 文本：
+ * - 支持 `memoryExportSchema` 导出包格式，或 `{ entries: [...] }`；
+ * - 每条只保留可写字段，`scope_id` 一律改为 targetScopeId，保留 `idempotency_key`；
+ * - 非法 JSON / 缺 entries / 空 entries / 超过 500 条 / 任一条校验失败 → `{ ok:false, body:null, errors }`。
+ */
+export function parseImportJson(text: string, targetScopeId: string): ImportParseResult {
+  const errors: string[] = [];
+  const target = targetScopeId.trim();
+  if (target.length === 0) errors.push("目标作用域 ID 不能为空");
+  if (text.trim().length === 0) {
+    errors.push("请粘贴要导入的 JSON 文本");
+    return { ok: false, body: null, errors };
+  }
+  if (errors.length > 0) return { ok: false, body: null, errors };
+
+  let root: unknown;
+  try {
+    root = JSON.parse(text) as unknown;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    return { ok: false, body: null, errors: [`JSON 解析失败：${message}`] };
+  }
+  if (!isPlainRecord(root)) {
+    return { ok: false, body: null, errors: ["导入 JSON 顶层必须是对象"] };
+  }
+  const rawEntries = root["entries"];
+  if (!Array.isArray(rawEntries)) {
+    return { ok: false, body: null, errors: ["导入 JSON 缺少 entries 数组"] };
+  }
+  if (rawEntries.length === 0) {
+    return { ok: false, body: null, errors: ["entries 为空，没有可导入的条目"] };
+  }
+  if (rawEntries.length > IMPORT_MAX_ENTRIES) {
+    return {
+      ok: false,
+      body: null,
+      errors: [`单次最多导入 ${IMPORT_MAX_ENTRIES} 条（当前 ${rawEntries.length} 条）`],
+    };
+  }
+
+  const entries: NxmCreateMemoryEntryBody[] = [];
+  for (let index = 0; index < rawEntries.length; index += 1) {
+    const raw: unknown = rawEntries[index];
+    if (!isPlainRecord(raw)) {
+      errors.push(`第 ${index + 1} 条不是对象`);
+      continue;
+    }
+    const picked: Record<string, unknown> = { scope_id: target };
+    for (const key of IMPORTABLE_ENTRY_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined) {
+        picked[key] = raw[key];
+      }
+    }
+    const checked = nxmCreateMemoryEntryBodySchema.safeParse(picked);
+    if (!checked.success) {
+      errors.push(`第 ${index + 1} 条校验失败：${formatIssues(checked.error.issues)}`);
+      continue;
+    }
+    entries.push(checked.data);
+  }
+  if (errors.length > 0) return { ok: false, body: null, errors };
+
+  const bodyChecked = validateWithSchema(
+    memoryImportBodySchema,
+    { target_scope_id: target, entries },
+    "导入请求体不合法",
+  );
+  if (!bodyChecked.ok) return { ok: false, body: null, errors: bodyChecked.errors };
+  return { ok: true, body: bodyChecked.data, errors: [] };
+}
+
+/** 旧记忆候选导入的可覆盖字段（可选 UI 修正）。 */
+export interface LegacyImportOverrides {
+  readonly type?: MemoryEntryType;
+  readonly title?: string;
+  readonly summary?: string;
+  readonly body_md?: string;
+  readonly tags?: readonly string[];
+  readonly idempotency_key?: string;
+}
+
+/**
+ * 旧记忆扫描候选 → `LegacyImportItem`。
+ *
+ * 注意：`legacyImportItemSchema` 是 strict 结构，只接受
+ * `{ candidate_id, source_path, type, title, summary, body_md, tags, idempotency_key }`；
+ * `scope_id` 在 `POST /api/v1/memory/legacy/import` 顶层传入，`source_refs: [source_path]`
+ * 与 `change_reason: "legacy import"` 由后端 `importLegacy` 统一补齐（避免 strict 校验拒绝额外字段）。
+ */
+export function legacyCandidateToImportItem(
+  candidate: LegacyCandidate,
+  scopeId: string,
+  overrides?: LegacyImportOverrides,
+): LegacyImportItem {
+  void scopeId; // 作用域在 legacyImport 请求体顶层传递（契约 strict 不接受 item.scope_id）
+  const excerpt = typeof candidate.excerpt === "string" ? candidate.excerpt : "";
+  const firstLine =
+    excerpt
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^[\s#>*-]+/, "").trim())
+      .find((line) => line.length > 0) ?? "";
+  const fallbackTitle = firstLine.length > 0 ? firstLine : `旧记忆 ${candidate.candidate_id}`;
+  const title = truncateWithEllipsis((overrides?.title ?? fallbackTitle).trim() || fallbackTitle, 80);
+  const summarySource = excerpt.replace(/\s+/g, " ").trim();
+  const summary = truncateWithEllipsis(overrides?.summary ?? summarySource, 280);
+  const bodySource = excerpt.trim().length > 0 ? excerpt : title;
+  const bodyMd = overrides?.body_md ?? bodySource;
+  const tags =
+    overrides?.tags !== undefined
+      ? parseTagsInput(overrides.tags)
+      : ["legacy"];
+  const idempotencyKey = (overrides?.idempotency_key ?? candidate.candidate_id).slice(0, 120);
+
+  const item: LegacyImportItem = {
+    candidate_id: candidate.candidate_id,
+    source_path: candidate.source_path,
+    type: overrides?.type ?? candidate.suggested_type,
+    title,
+    summary,
+    body_md: bodyMd.trim().length > 0 ? bodyMd : title,
+    tags: tags.length > 0 ? tags : ["legacy"],
+    idempotency_key: idempotencyKey,
+  };
+  // 构造结果必须满足契约；若外部传入不合法 override 导致失败，回退最小合法映射。
+  const checked = legacyImportItemSchema.safeParse(item);
+  if (checked.success) return checked.data;
+  return {
+    candidate_id: candidate.candidate_id,
+    source_path: candidate.source_path,
+    type: candidate.suggested_type,
+    title: fallbackTitle.slice(0, 80),
+    summary: summarySource.slice(0, 280),
+    body_md: excerpt.trim().length > 0 ? excerpt : fallbackTitle,
+    tags: ["legacy"],
+    idempotency_key: candidate.candidate_id.slice(0, 120),
+  };
+}
+
+/** 旧记忆候选的展示标题（与导入映射一致）。 */
+export function legacyCandidateDisplayTitle(candidate: LegacyCandidate): string {
+  return legacyCandidateToImportItem(candidate, "").title;
+}
+
+// ---------------------------------------------------------------------------
+// 通知摘要
+// ---------------------------------------------------------------------------
+
+const DIGEST_MAX = 96;
+
+/**
+ * 把通知 payload 压成简短中文摘要（用于通知列表单行展示）。
+ * 只取摘要字段（title/message/reason/decision_id/amount_tokens/review_run_id/findings_count），
+ * 不展示记忆正文。
+ */
+export function notificationDigest(payload: Record<string, unknown> | null | undefined): string {
+  if (payload === null || payload === undefined) return "（无摘要）";
+  const parts: string[] = [];
+  const push = (value: unknown): void => {
+    if (typeof value === "string" && value.trim().length > 0) parts.push(value.trim());
+  };
+  if (typeof payload["title"] === "string" && payload["title"].trim().length > 0) {
+    push(payload["title"]);
+  }
+  push(payload["message"]);
+  if (typeof payload["amount_tokens"] === "number" && Number.isFinite(payload["amount_tokens"])) {
+    parts.push(`申请增额 ${formatTokenCount(payload["amount_tokens"])} token`);
+  }
+  if (typeof payload["decision_id"] === "string" && payload["decision_id"].trim().length > 0) {
+    parts.push(`决策 ${payload["decision_id"].trim()}`);
+  }
+  if (typeof payload["findings_count"] === "number" && Number.isFinite(payload["findings_count"])) {
+    parts.push(`${Math.trunc(payload["findings_count"])} 条审查发现`);
+  }
+  if (typeof payload["review_run_id"] === "string" && payload["review_run_id"].trim().length > 0) {
+    parts.push(`审查 ${payload["review_run_id"].trim()}`);
+  }
+  push(payload["reason"]);
+  if (parts.length === 0) {
+    const compact = summarizeJson(payload, DIGEST_MAX);
+    return compact.length > 0 && compact !== "{}" ? compact : "（无摘要）";
+  }
+  return truncateWithEllipsis(parts.join(" · "), DIGEST_MAX);
+}

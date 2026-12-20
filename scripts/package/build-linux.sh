@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# NexusCore Linux (x86_64) 打包脚本：生成 .deb（appimagetool 存在时另出 AppImage）。
+# 目标环境：Ubuntu 22.04 x86_64（GitHub Actions ubuntu-22.04 或本机 Linux）。
+#
+# 重要说明：
+#   - 本脚本在 Windows 开发机上没有执行验证（见 docs/M6_PACKAGING.md 的本机限制记录）；
+#     只做了 `bash -n` 语法检查。
+#   - 默认允许 cargo 在需要时联网拉取依赖；设置 TAURI_OFFLINE=1 时追加 --offline 与
+#     CARGO_NET_OFFLINE=true（要求本机已有完整 crate 缓存）。
+#   - 产物：dist-package/linux/NexusCore-0.1.0-linux-x64.deb
+#           dist-package/linux/NexusCore-0.1.0-linux-x64.AppImage（可选，需要 appimagetool）
+#   - 安装布局：/opt/nexuscore（NexusCore + resources/）、/usr/bin/nexuscore 启动脚本、
+#     /usr/share/applications/nexuscore.desktop、/usr/share/icons/hicolor/128x128/apps/nexuscore.png。
+set -euo pipefail
+
+VERSION="0.1.0"
+ARCH="amd64"
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+
+log() { printf '[build-linux] %s\n' "$*"; }
+die() { printf '[build-linux] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ---- 0. 环境检查 ----
+[ "$(uname -s)" = "Linux" ] || die "this script must run on Linux (got $(uname -s)); use scripts/package/build-windows.ps1 on Windows"
+[ "$(uname -m)" = "x86_64" ] || die "only x86_64 is supported (got $(uname -m))"
+
+command -v node >/dev/null 2>&1 || die "node not found; install Node.js 24+"
+command -v pnpm >/dev/null 2>&1 || die "pnpm not found; install pnpm 12 (corepack enable, or npm i -g pnpm@12.26.0)"
+command -v cargo >/dev/null 2>&1 || die "cargo not found; install Rust stable (https://rustup.rs)"
+command -v dpkg-deb >/dev/null 2>&1 || die "dpkg-deb not found; install dpkg-dev (apt-get install -y dpkg-dev)"
+
+NODE_VERSION_RAW="$(node -v)"
+NODE_MAJOR="${NODE_VERSION_RAW#v}"
+NODE_MAJOR="${NODE_MAJOR%%.*}"
+if ! [ "$NODE_MAJOR" -ge 24 ] 2>/dev/null; then
+  die "Node.js 24+ required (found $NODE_VERSION_RAW)"
+fi
+log "node $NODE_VERSION_RAW, pnpm $(pnpm -v), cargo $(cargo --version | awk '{print $2}')"
+
+TAURI_OFFLINE="${TAURI_OFFLINE:-0}"
+CARGO_TARGET_DIR="${NEXUSCORE_CARGO_TARGET_DIR:-$ROOT/.dispatch/cargo-target}"
+OUT_DIR="$ROOT/dist-package/linux"
+STAGE="$OUT_DIR/stage"
+DEB_ROOT="$OUT_DIR/NexusCore"
+APPDIR="$OUT_DIR/NexusCore.AppDir"
+DEB_FILE="$OUT_DIR/NexusCore-${VERSION}-linux-x64.deb"
+APPIMAGE_FILE="$OUT_DIR/NexusCore-${VERSION}-linux-x64.AppImage"
+
+# 只清理本脚本自己的输出目录（全部位于 dist-package/linux 下）
+rm -rf "$STAGE" "$DEB_ROOT" "$APPDIR"
+mkdir -p "$STAGE" \
+  "$DEB_ROOT/DEBIAN" \
+  "$DEB_ROOT/opt" \
+  "$DEB_ROOT/usr/bin" \
+  "$DEB_ROOT/usr/share/applications" \
+  "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps"
+
+# ---- 1. 构建 workspace 三个包 ----
+log "building @nexuscore/contracts, @nexuscore/server, @nexuscore/renderer"
+pnpm --filter @nexuscore/contracts build
+pnpm --filter @nexuscore/server build
+pnpm --filter @nexuscore/renderer build
+
+[ -f "apps/server/dist/main.js" ] || die "missing apps/server/dist/main.js after build"
+[ -f "apps/desktop/renderer/dist/host.html" ] || die "missing apps/desktop/renderer/dist/host.html after build"
+[ -f "apps/desktop/renderer/dist/index.html" ] || die "missing apps/desktop/renderer/dist/index.html after build"
+[ -f "apps/desktop/gateway/server.mjs" ] || die "missing apps/desktop/gateway/server.mjs (produced by M6-BE-01)"
+[ -f "apps/desktop/src-tauri/Cargo.toml" ] || die "missing apps/desktop/src-tauri/Cargo.toml (produced by M6-BE-01)"
+[ -f "docs/使用手册_zh-CN.md" ] || die "missing docs/使用手册_zh-CN.md"
+[ -f "docs/LICENSES.md" ] || die "missing docs/LICENSES.md"
+[ -f "packaging/linux/nexuscore.desktop" ] || die "missing packaging/linux/nexuscore.desktop"
+
+# ---- 2. 运行时（pnpm deploy，hoisted node_modules） ----
+RES="$STAGE/resources"
+APP="$RES/app"
+mkdir -p "$APP/gateway" "$APP/renderer" "$RES/node" "$RES/docs"
+log "deploying @nexuscore/server runtime -> $APP/runtime"
+pnpm --filter @nexuscore/server deploy --prod --config.node-linker=hoisted "$APP/runtime"
+[ -f "$APP/runtime/dist/main.js" ] || die "runtime deploy incomplete: missing dist/main.js"
+[ -f "$APP/runtime/node_modules/fastify/fastify.js" ] || die "runtime deploy incomplete: missing node_modules/fastify/fastify.js"
+[ -f "$APP/runtime/package.json" ] || die "runtime deploy incomplete: missing package.json"
+
+# ---- 3. 网关 / 渲染界面 / 随包 Node ----
+cp "apps/desktop/gateway/server.mjs" "$APP/gateway/server.mjs"
+cp -R "apps/desktop/renderer/dist/." "$APP/renderer/"
+[ -f "$APP/renderer/host.html" ] || die "renderer copy incomplete: missing host.html"
+[ -f "$APP/renderer/index.html" ] || die "renderer copy incomplete: missing index.html"
+
+NODE_BIN="$(command -v node)"
+cp "$NODE_BIN" "$RES/node/node"
+chmod 0755 "$RES/node/node"
+# 说明：随包 node 与目标机 glibc 版本相关；启动脚本优先使用它（NEXUSCORE_NODE_EXE）。
+log "bundled node from $NODE_BIN"
+
+# ---- 4. 文档 ----
+cp "docs/使用手册_zh-CN.md" "$RES/docs/使用手册.md"
+cp "docs/LICENSES.md" "$RES/docs/LICENSES.md"
+if [ -f "README.md" ]; then
+  cp "README.md" "$RES/README.md"
+fi
+
+# ---- 5. 构建 Tauri 壳（cargo；默认允许联网，TAURI_OFFLINE=1 时强制离线） ----
+CARGO_ARGS=(build --release --manifest-path apps/desktop/src-tauri/Cargo.toml --target-dir "$CARGO_TARGET_DIR")
+if [ -f "apps/desktop/src-tauri/Cargo.lock" ]; then
+  CARGO_ARGS+=(--locked)
+fi
+if [ "$TAURI_OFFLINE" = "1" ]; then
+  log "cargo build --release (offline; TAURI_OFFLINE=1)"
+  CARGO_ARGS+=(--offline)
+  CARGO_NET_OFFLINE=true cargo "${CARGO_ARGS[@]}"
+else
+  log "cargo build --release (online fetch allowed; set TAURI_OFFLINE=1 to force --offline)"
+  cargo "${CARGO_ARGS[@]}"
+fi
+TAURI_BIN="$CARGO_TARGET_DIR/release/nexuscore-desktop"
+[ -f "$TAURI_BIN" ] || die "Tauri shell binary not found: $TAURI_BIN"
+
+# ---- 6. 组装 deb 根目录 ----
+APP_INSTALL="$DEB_ROOT/opt/nexuscore"
+mkdir -p "$APP_INSTALL"
+cp "$TAURI_BIN" "$APP_INSTALL/NexusCore"
+chmod 0755 "$APP_INSTALL/NexusCore"
+cp -R "$RES" "$APP_INSTALL/resources"
+
+# 图标来自 M6-BE-01 产物（apps/desktop/src-tauri/icons）
+ICON_SRC=""
+for cand in "apps/desktop/src-tauri/icons/128x128.png" "apps/desktop/src-tauri/icons/icon.png" "apps/desktop/src-tauri/icons/32x32.png"; do
+  if [ -f "$cand" ]; then
+    ICON_SRC="$cand"
+    break
+  fi
+done
+[ -n "$ICON_SRC" ] || die "no Tauri icon found under apps/desktop/src-tauri/icons (128x128.png / icon.png); finish M6-BE-01 icons first"
+log "using icon $ICON_SRC"
+cp "$ICON_SRC" "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps/nexuscore.png"
+cp "packaging/linux/nexuscore.desktop" "$DEB_ROOT/usr/share/applications/nexuscore.desktop"
+chmod 0644 "$DEB_ROOT/usr/share/applications/nexuscore.desktop" "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps/nexuscore.png"
+
+# /usr/bin/nexuscore：启动脚本显式传入资源位置（不依赖 Tauri resource_dir() 的平台推断）
+cat > "$DEB_ROOT/usr/bin/nexuscore" <<'LAUNCHER'
+#!/bin/sh
+# NexusCore launcher installed by the .deb package.
+set -eu
+APP_DIR="/opt/nexuscore"
+export NEXUSCORE_DATA_DIR="${NEXUSCORE_DATA_DIR:-$HOME/.nexuscore}"
+export NEXUSCORE_GATEWAY_ENTRY="$APP_DIR/resources/app/gateway/server.mjs"
+export NEXUSCORE_RENDERER_DIR="$APP_DIR/resources/app/renderer"
+export NEXUSCORE_RUNTIME_DIR="$APP_DIR/resources/app/runtime"
+export NEXUSCORE_NODE_EXE="$APP_DIR/resources/node/node"
+exec "$APP_DIR/NexusCore" "$@"
+LAUNCHER
+chmod 0755 "$DEB_ROOT/usr/bin/nexuscore"
+
+INSTALLED_SIZE="$(du -sk "$DEB_ROOT/opt" "$DEB_ROOT/usr" | awk '{sum += $1} END {print sum}')"
+cat > "$DEB_ROOT/DEBIAN/control" <<EOF
+Package: nexuscore
+Version: ${VERSION}
+Section: devel
+Priority: optional
+Architecture: ${ARCH}
+Installed-Size: ${INSTALLED_SIZE}
+Maintainer: NexusCore <noreply@nexuscore.local>
+Depends: libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libgtk-3-0
+Description: NexusCore multi-harness AI coding workbench
+ NexusCore bundles multiple AI coding harnesses into one local desktop workbench:
+ sessions, teams, missions, unified memory (NexusMemory), UI packs and backup.
+ Runtime data is stored in ~/.nexuscore by default and is kept on uninstall.
+ The Linux packages are built by scripts/CI and are NOT code-signed; they have
+ not been verified on the Windows build machine.
+EOF
+chmod 0644 "$DEB_ROOT/DEBIAN/control"
+
+log "building .deb -> $DEB_FILE"
+DPKG_HELP="$(dpkg-deb --help 2>&1 || true)"
+if printf '%s' "$DPKG_HELP" | grep -q -- '--root-owner-group'; then
+  dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB_FILE"
+else
+  dpkg-deb --build "$DEB_ROOT" "$DEB_FILE"
+fi
+[ -f "$DEB_FILE" ] || die ".deb was not produced: $DEB_FILE"
+log ".deb built: $DEB_FILE ($(du -h "$DEB_FILE" | awk '{print $1}'))"
+
+# ---- 7. 可选 AppImage ----
+if command -v appimagetool >/dev/null 2>&1; then
+  log "appimagetool found; building AppImage"
+  mkdir -p "$APPDIR/opt"
+  cp -R "$APP_INSTALL" "$APPDIR/opt/nexuscore"
+  cp "packaging/linux/nexuscore.desktop" "$APPDIR/nexuscore.desktop"
+  cp "$ICON_SRC" "$APPDIR/nexuscore.png"
+  ln -sf "nexuscore.png" "$APPDIR/.DirIcon"
+  cat > "$APPDIR/AppRun" <<'APPRUN'
+#!/bin/sh
+set -eu
+HERE="$(dirname "$(readlink -f "$0")")"
+export NEXUSCORE_DATA_DIR="${NEXUSCORE_DATA_DIR:-$HOME/.nexuscore}"
+export NEXUSCORE_GATEWAY_ENTRY="$HERE/opt/nexuscore/resources/app/gateway/server.mjs"
+export NEXUSCORE_RENDERER_DIR="$HERE/opt/nexuscore/resources/app/renderer"
+export NEXUSCORE_RUNTIME_DIR="$HERE/opt/nexuscore/resources/app/runtime"
+export NEXUSCORE_NODE_EXE="$HERE/opt/nexuscore/resources/node/node"
+exec "$HERE/opt/nexuscore/NexusCore" "$@"
+APPRUN
+  chmod 0755 "$APPDIR/AppRun"
+  if ARCH=x86_64 appimagetool "$APPDIR" "$APPIMAGE_FILE"; then
+    log "AppImage built: $APPIMAGE_FILE"
+  else
+    log "WARNING: appimagetool failed; AppImage skipped (.deb is still available)"
+  fi
+else
+  log "appimagetool not found; skipping AppImage (install appimagetool to enable it). The .deb is the primary Linux artifact."
+fi
+
+log "done. artifacts in $OUT_DIR"
+ls -lh "$OUT_DIR"/*.deb 2>/dev/null || true

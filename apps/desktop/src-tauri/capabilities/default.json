@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "NexusCore 最低核心能力（无自定义 IPC）",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

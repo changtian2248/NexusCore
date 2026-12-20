@@ -1,0 +1,547 @@
+import { useEffect, useRef, useState } from "react";
+import type {
+  HarnessModel,
+  InstallJob,
+  InstallOverview,
+  InstallVersions,
+} from "@nexuscore/contracts";
+import { m5Api, m5ErrorMessage } from "../api.js";
+import {
+  INSTALL_NOTICE,
+  authStateLabel,
+  availabilityLabel,
+  buildInstallJobBody,
+  describeInstallJob,
+  detectedViaLabel,
+  formatDateTime,
+  installableLabel,
+  selectInstallVersions,
+} from "../logic.js";
+import type { M5ToastFn } from "../strings.js";
+import { ErrorLine, Notice, type UiNotice } from "../ui.js";
+
+export interface ExecutorsPanelProps {
+  readonly refreshNonce?: number | undefined;
+  readonly onToast?: M5ToastFn | undefined;
+}
+
+interface VersionState {
+  readonly loading: boolean;
+  readonly data: InstallVersions | null;
+  readonly error: string | null;
+  readonly selected: string;
+  readonly slotId: string;
+  readonly creating: boolean;
+  readonly createError: string | null;
+}
+
+const EMPTY_VERSION_STATE: VersionState = {
+  loading: false,
+  data: null,
+  error: null,
+  selected: "",
+  slotId: "",
+  creating: false,
+  createError: null,
+};
+
+interface ModelState {
+  readonly loading: boolean;
+  readonly models: readonly HarnessModel[] | null;
+  readonly error: string | null;
+}
+
+function isActiveJob(job: InstallJob): boolean {
+  return job.status === "queued" || job.status === "running";
+}
+
+function jobStatusTone(status: InstallJob["status"]): "ok" | "warn" | "bad" | "muted" {
+  if (status === "succeeded") return "ok";
+  if (status === "failed") return "bad";
+  if (status === "cancelled") return "muted";
+  return "warn";
+}
+
+/**
+ * 执行器面板（安装中心）：
+ * - installOverview 卡片列表（installed / availability / auth_state / version / detected_via / installable / manual_hint / source）；
+ * - 每项「检查版本」→ installVersions → 版本下拉 + 可选 slot_id + 「安装」（window.confirm 后 createInstallJob）；
+ * - 安装任务列表 listInstallJobs：有 queued/running 时 1.5s 轮询至终态；支持取消、log_tail 折叠、error 展示；
+ * - 按需查看 harnessModels(harness_id)；不静默安装。
+ */
+export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProps) {
+  const [overview, setOverview] = useState<InstallOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [jobs, setJobs] = useState<readonly InstallJob[]>([]);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<UiNotice | null>(null);
+  const [versionStates, setVersionStates] = useState<Readonly<Record<string, VersionState>>>({});
+  const [modelStates, setModelStates] = useState<Readonly<Record<string, ModelState>>>({});
+  const [cancelBusyId, setCancelBusyId] = useState<string | null>(null);
+  const [openLogs, setOpenLogs] = useState<Readonly<Record<string, boolean>>>({});
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  // 加载安装总览
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(null);
+    m5Api
+      .installOverview()
+      .then((next) => {
+        if (!alive) return;
+        setOverview(next);
+        setLoading(false);
+      })
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setError(m5ErrorMessage(cause));
+        setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [refreshNonce, reloadNonce]);
+
+  // 加载安装任务列表
+  useEffect(() => {
+    let alive = true;
+    setJobsError(null);
+    m5Api
+      .listInstallJobs()
+      .then((next) => {
+        if (!alive) return;
+        setJobs(next);
+      })
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        setJobsError(m5ErrorMessage(cause));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [refreshNonce, reloadNonce]);
+
+  const activeCount = jobs.filter(isActiveJob).length;
+  const activeCountRef = useRef(0);
+
+  // 有活动任务时每 1.5s 轮询至终态
+  useEffect(() => {
+    if (activeCount === 0) return;
+    let alive = true;
+    const timer = setInterval(() => {
+      m5Api
+        .listInstallJobs()
+        .then((next) => {
+          if (!alive) return;
+          setJobs(next);
+          setJobsError(null);
+        })
+        .catch((cause: unknown) => {
+          if (!alive) return;
+          setJobsError(m5ErrorMessage(cause));
+        });
+    }, 1500);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [activeCount]);
+
+  // 任务从活动态回到终态后刷新总览与任务列表
+  useEffect(() => {
+    const previous = activeCountRef.current;
+    activeCountRef.current = activeCount;
+    if (previous > 0 && activeCount === 0) {
+      setReloadNonce((value) => value + 1);
+    }
+  }, [activeCount]);
+
+  const reload = (): void => {
+    setReloadNonce((value) => value + 1);
+  };
+
+  const report = (kind: UiNotice["kind"], message: string): void => {
+    setNotice({ kind, message });
+    onToast?.(kind, message);
+  };
+
+  const patchVersionState = (harnessId: string, patch: Partial<VersionState>): void => {
+    setVersionStates((previous) => {
+      const base = previous[harnessId] ?? EMPTY_VERSION_STATE;
+      return { ...previous, [harnessId]: { ...base, ...patch } };
+    });
+  };
+
+  const handleCheckVersions = async (harnessId: string): Promise<void> => {
+    const current = versionStates[harnessId] ?? EMPTY_VERSION_STATE;
+    if (current.loading) return;
+    patchVersionState(harnessId, { loading: true, error: null, createError: null, data: null });
+    try {
+      const data = await m5Api.installVersions(harnessId);
+      if (!mountedRef.current) return;
+      const options = selectInstallVersions(data, "latest");
+      const selected = options.find((option) => option.isLatest)?.value ?? options[0]?.value ?? "";
+      patchVersionState(harnessId, { loading: false, data, selected, error: null });
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      patchVersionState(harnessId, { loading: false, data: null, error: m5ErrorMessage(cause) });
+    }
+  };
+
+  const handleInstall = async (harnessId: string, name: string): Promise<void> => {
+    const state = versionStates[harnessId] ?? EMPTY_VERSION_STATE;
+    if (state.creating) return;
+    const built = buildInstallJobBody(harnessId, state.selected, state.slotId);
+    if (!built.ok) {
+      patchVersionState(harnessId, { createError: built.errors.join("；") });
+      return;
+    }
+    if (!window.confirm(`将运行安装任务（不静默安装）：${name}`)) return;
+    patchVersionState(harnessId, { creating: true, createError: null });
+    try {
+      const job = await m5Api.createInstallJob(built.body);
+      if (!mountedRef.current) return;
+      setJobs((previous) => [job, ...previous.filter((item) => item.id !== job.id)]);
+      patchVersionState(harnessId, { creating: false, createError: null });
+      report("success", `已创建安装任务：${job.harness_id}@${job.version}（槽位 ${job.slot_id}）`);
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      patchVersionState(harnessId, { creating: false, createError: m5ErrorMessage(cause) });
+    }
+  };
+
+  const handleCancel = async (job: InstallJob): Promise<void> => {
+    if (cancelBusyId !== null) return;
+    setCancelBusyId(job.id);
+    try {
+      const next = await m5Api.cancelInstallJob(job.id);
+      if (!mountedRef.current) return;
+      setJobs((previous) => previous.map((item) => (item.id === next.id ? next : item)));
+      report("info", `已请求取消安装任务：${next.harness_id}@${next.version}`);
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      report("error", `取消失败：${m5ErrorMessage(cause)}`);
+    } finally {
+      if (mountedRef.current) setCancelBusyId(null);
+    }
+  };
+
+  const handleModels = async (harnessId: string): Promise<void> => {
+    const current = modelStates[harnessId];
+    if (current?.loading === true) return;
+    setModelStates((previous) => ({
+      ...previous,
+      [harnessId]: { loading: true, models: null, error: null },
+    }));
+    try {
+      const models = await m5Api.harnessModels(harnessId);
+      if (!mountedRef.current) return;
+      setModelStates((previous) => ({
+        ...previous,
+        [harnessId]: { loading: false, models, error: null },
+      }));
+    } catch (cause) {
+      if (!mountedRef.current) return;
+      setModelStates((previous) => ({
+        ...previous,
+        [harnessId]: { loading: false, models: null, error: m5ErrorMessage(cause) },
+      }));
+    }
+  };
+
+  return (
+    <section className="m5-panel" aria-label="执行器与安装">
+      <div className="m5-panel-head">
+        <div>
+          <h3 className="m5-panel-title">执行器与安装</h3>
+          <p className="m5-hint">{INSTALL_NOTICE}</p>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={reload} disabled={loading}>
+          刷新
+        </button>
+      </div>
+
+      <Notice notice={notice} onDismiss={() => setNotice(null)} />
+
+      {error !== null && (
+        <div className="m5-error-block" role="alert">
+          <p>加载安装总览失败：{error}</p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
+            重试
+          </button>
+        </div>
+      )}
+
+      {loading && overview === null && error === null && (
+        <p className="m5-muted">正在扫描本机执行器…</p>
+      )}
+
+      {overview !== null && (
+        <>
+          <div className="m5-card-grid">
+            {overview.harnesses.map((item) => {
+              const vs = versionStates[item.harness_id] ?? EMPTY_VERSION_STATE;
+              const ms = modelStates[item.harness_id];
+              const options = selectInstallVersions(vs.data);
+              const canOneClick = item.installable === "one_click";
+              return (
+                <article className="m5-card" key={item.harness_id} data-harness={item.harness_id}>
+                  <div className="m5-card-head">
+                    <div className="m5-title-row">
+                      <h4 className="m5-card-title">{item.name}</h4>
+                      <span className="m5-tag m5-mono">{item.harness_id}</span>
+                      {item.recommended && <span className="m5-badge m5-badge-accent">推荐</span>}
+                    </div>
+                    <div className="m5-badge-row">
+                      <span className={`m5-badge ${item.installed ? "m5-badge-ok" : "m5-badge-muted"}`}>
+                        {item.installed ? "已安装" : "未安装"}
+                      </span>
+                      <span className="m5-badge">{installableLabel(item.installable)}</span>
+                    </div>
+                  </div>
+
+                  <dl className="m5-kv">
+                    <div>
+                      <dt>可用性</dt>
+                      <dd>{availabilityLabel(item.availability)}</dd>
+                    </div>
+                    <div>
+                      <dt>登录/配置</dt>
+                      <dd>{authStateLabel(item.auth_state)}</dd>
+                    </div>
+                    <div>
+                      <dt>版本</dt>
+                      <dd className="m5-mono">{item.version ?? "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>检测途径</dt>
+                      <dd>{detectedViaLabel(item.detected_via)}</dd>
+                    </div>
+                    <div>
+                      <dt>托管槽位</dt>
+                      <dd>{item.slots.length} 个</dd>
+                    </div>
+                    <div>
+                      <dt>来源</dt>
+                      <dd className="m5-mono">
+                        {item.source === null
+                          ? "—"
+                          : item.source.package !== undefined && item.source.package !== null
+                            ? `${item.source.kind}: ${item.source.package}`
+                            : item.source.kind}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {item.manual_hint !== null && item.manual_hint.length > 0 && (
+                    <p className="m5-warn-text">手动提示：{item.manual_hint}</p>
+                  )}
+
+                  <div className="m5-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleCheckVersions(item.harness_id)}
+                      disabled={!canOneClick || vs.loading}
+                      title={canOneClick ? "从 npm registry 查询可用版本" : "仅一键安装执行器可查询版本"}
+                    >
+                      {vs.loading ? "查询版本中…" : "检查版本"}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleModels(item.harness_id)}
+                      disabled={ms?.loading === true}
+                    >
+                      {ms?.loading === true ? "加载模型中…" : ms !== undefined && ms.models !== null ? "刷新模型" : "模型列表"}
+                    </button>
+                  </div>
+
+                  {vs.error !== null && <ErrorLine message={`查询版本失败：${vs.error}`} />}
+
+                  {vs.data !== null && (
+                    <div className="m5-subcard">
+                      <p className="m5-meta-line">
+                        包：<code className="m5-code">{vs.data.package}</code>
+                      </p>
+                      <p className="m5-meta-line m5-mono">
+                        dist_tags：
+                        {Object.keys(vs.data.dist_tags).length === 0
+                          ? "（无）"
+                          : Object.entries(vs.data.dist_tags)
+                              .map(([tag, version]) => `${tag}=${version}`)
+                              .join("，")}
+                      </p>
+                      {options.length === 0 ? (
+                        <p className="m5-warn-text">未查询到可用版本</p>
+                      ) : (
+                        <>
+                          <div className="m5-form-row">
+                            <label className="m5-field">
+                              <span className="m5-field-label">版本</span>
+                              <select
+                                className="m5-select"
+                                value={vs.selected}
+                                onChange={(event) =>
+                                  patchVersionState(item.harness_id, { selected: event.target.value })
+                                }
+                              >
+                                {options.map((option) => (
+                                  <option key={option.value} value={option.value}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="m5-field">
+                              <span className="m5-field-label">槽位 ID（可选）</span>
+                              <input
+                                className="m5-input"
+                                type="text"
+                                value={vs.slotId}
+                                placeholder="留空自动分配"
+                                onChange={(event) =>
+                                  patchVersionState(item.harness_id, { slotId: event.target.value })
+                                }
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => void handleInstall(item.harness_id, item.name)}
+                              disabled={vs.creating || vs.selected.length === 0}
+                            >
+                              {vs.creating ? "正在创建任务…" : "安装"}
+                            </button>
+                          </div>
+                          <ErrorLine message={vs.createError} />
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {ms !== undefined && (
+                    <div className="m5-subcard">
+                      <p className="m5-field-label">模型列表（参考）</p>
+                      {ms.error !== null && <ErrorLine message={ms.error} />}
+                      {ms.models !== null &&
+                        (ms.models.length === 0 ? (
+                          <p className="m5-muted">该执行器没有可选模型或未探测到模型。</p>
+                        ) : (
+                          <div className="m5-tag-row">
+                            {ms.models.map((model) => (
+                              <span className="m5-tag" key={model.id}>
+                                {model.label}（{model.id}）
+                                {model.is_default === true ? " · 默认" : ""}
+                              </span>
+                            ))}
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      <div className="m5-section-head">
+        <h4 className="m5-section-title">安装任务</h4>
+        <span className="m5-muted">
+          {activeCount > 0 ? `有 ${activeCount} 个进行中的任务（每 1.5 秒刷新）` : "暂无进行中的任务"}
+        </span>
+      </div>
+      {jobsError !== null && <ErrorLine message={`加载安装任务失败：${jobsError}`} />}
+      {jobs.length === 0 ? (
+        <p className="m5-empty">暂无安装任务。</p>
+      ) : (
+        <ul className="m5-list">
+          {jobs.map((job) => {
+            const desc = describeInstallJob(job);
+            const logOpen = openLogs[job.id] === true;
+            return (
+              <li className="m5-item" key={job.id}>
+                <div className="m5-item-head">
+                  <div className="m5-title-row">
+                    <span className="m5-item-title m5-mono">
+                      {job.harness_id}@{job.version}
+                    </span>
+                    <span className={`m5-badge m5-badge-${jobStatusTone(job.status)}`}>
+                      {desc.statusLabel}
+                    </span>
+                    <span className="m5-badge">{desc.phaseLabel}</span>
+                    <span className="m5-badge">{desc.percent}%</span>
+                  </div>
+                  {desc.canCancel && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleCancel(job)}
+                      disabled={cancelBusyId === job.id}
+                    >
+                      {cancelBusyId === job.id ? "取消中…" : "取消"}
+                    </button>
+                  )}
+                </div>
+                <div
+                  className="m5-progress"
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={desc.percent}
+                  aria-label={`${job.harness_id}@${job.version} 安装进度`}
+                >
+                  <span style={{ width: `${desc.percent}%` }} />
+                </div>
+                <p className="m5-text">{desc.summary}</p>
+                <p className="m5-meta-line m5-muted">
+                  槽位：{job.slot_id} · 创建：{formatDateTime(job.created_at)}
+                  {job.started_at !== null ? ` · 开始：${formatDateTime(job.started_at)}` : ""}
+                  {job.ended_at !== null ? ` · 结束：${formatDateTime(job.ended_at)}` : ""}
+                </p>
+                {job.progress_message !== null && job.progress_message.length > 0 && (
+                  <p className="m5-meta-line">进度消息：{job.progress_message}</p>
+                )}
+                {job.error !== null && (
+                  <div className="m5-error-block" role="alert">
+                    <p>
+                      <code className="m5-code">{job.error.code}</code>：{job.error.message}
+                    </p>
+                    {job.error.hint !== null && job.error.hint.length > 0 && (
+                      <p className="m5-muted">提示：{job.error.hint}</p>
+                    )}
+                  </div>
+                )}
+                {job.log_tail.length > 0 && (
+                  <div className="m5-log-wrap">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() =>
+                        setOpenLogs((previous) => ({ ...previous, [job.id]: !logOpen }))
+                      }
+                    >
+                      {logOpen ? "收起日志" : `展开日志（${job.log_tail.length} 行）`}
+                    </button>
+                    {logOpen && <pre className="m5-pre">{job.log_tail.join("\n")}</pre>}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,3 @@
+{"type":"session","sessionId":"session-err","cwd":"/work"}
+{"type":"thinking","text":"准备动手"}
+{"type":"error","message":"登录失效，token=sk-supersecretvalue"}

@@ -1,0 +1,250 @@
+# 小浣熊工单报告：CT0-BE-03
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 12:29:33
+- 耗时：805.6s
+- stopReason：end_turn
+- SessionId：01a28c90-06b5-73bb-bd49-a7865e6c6e51
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT0-BE-03.md（5776 字符）
+- 完整日志：logs/raccoon/CT0-BE-03.log
+- 工具调用记录：217 条；权限放行：0，拒绝：2，合计：2
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name; Write-Output "---"; Get-Chil)
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/config.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/http.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content docs/CT0_SPEC.md -TotalCount 400 | Se)
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/main.ts')
+- tool [completed]
+- 🔧 read_file(limit=120, path='apps/server/test/support.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/app.ts')
+- tool [completed]
+- 🔧 bash(command='Get-Content apps/server/package.json; Write-Outpu)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content apps/server/src/adapters/index.ts; Wr)
+- tool [failed]
+- 🔧 bash(command='Get-Content apps/server/test/api.test.ts -TotalCo)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/adapters/index.ts')
+- tool [completed]
+- 🔧 bash(command='Get-Content apps/server/src/routes.ts | Select-Ob)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='export interface ServerConfig {\n  host: string;', old_str='export interface ServerConfig {\n  host: "127.0.0)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='/** 回环地址白名单：只有这些 host 允许在没有显式 token 时启动。 */\nexpo, old_str='export function resolveConfig(')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const fromEnv = env["NEXUSCORE_AUTH_TOKEN"];\n , old_str='  const fromEnv = env["NEXUSCORE_AUTH_TOKEN"];\n )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { ADAPTER_PROTOCOL_VERSION, API_VERSION, t, old_str='import { API_VERSION, type WsServerMessage } from)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  await registerRoutes(app, runtime, config, opti, old_str='  await registerRoutes(app, runtime, config, opti)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const address = app.server.address();\n  actual, old_str='  writeRuntimeFile(config);\n\n  return {\n    ap)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='function writeRuntimeFile(config: ServerConfig, a, old_str='function writeRuntimeFile(config: ServerConfig): )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path packages/contracts/src/events)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=30)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='apps/server/test/runtime-standalone.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path apps/server/test/*.ts -Patter)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path apps/server/test/persist.test)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    if (status !== "running") {\n      assert.equ, old_str='    if (status === "idle") return;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/contracts test 2>&1 | Se, timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=900)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test > $en, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck > $, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > $env:T, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='$p=\'apps/server/test/runtime-standalone.test.ts\)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='import { spawn, spawnSync, type ChildProcessByStd, old_str='import { spawn, spawnSync, type ChildProcessWitho)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='const TOKEN = "standalone-token";\n\n/** 子进程：stdi, old_str='const TOKEN = "standalone-token";')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='$p=\'apps/server/test/runtime-standalone.test.ts\)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='StandaloneChild', old_str='ChildProcessWithoutNullStreams')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    stdio: ["ignore", "pipe", "pipe"],\n  });', old_str='    stdio: ["ignore", "pipe", "pipe"],\n  }) as S)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > $env:T, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path packages/contracts/src/sessio)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=18, offset=155)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(created.status, 201, `创建会话失败：$, old_str='      assert.equal(created.status, 201);')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd apps/server; npx.cmd tsc -p tsconfig.test.json, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server exec tsc -p t, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='node --test apps/server/dist-test/test/runtime-st, timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > $env:T, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      const created = await api(base, TOKEN, "POS, old_str='      const created = await api(base, TOKEN, "POS)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      const sent = await api(base, TOKEN, "POST",, old_str='      const sent = await api(base, TOKEN, "POST",)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > $env:T, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test > $env:T, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server build > $env:, timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path $env:TEMP\\ct0_st2.log -Patte)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Select-String -Path $env:TEMP\\ct0_st2.log -Patte)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/config.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT0-BE-03 完成：config.ts 支持 NEXUSCORE_HOST + 非回环无显式)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先读取规范与现有实现，再动手改动。现在修改 `config.ts` 与 `http.ts`。Now running the acceptance commands.CT0-BE-03 完成，四条验收命令均已实际运行。
+
+**config.ts**：`host: string`；新增 `isLoopbackHost()`（127.0.0.1/localhost/::1，trim+小写）；`NEXUSCORE_HOST` 未设→回环，含空白/`/`/`://` 抛错（不含 token）；非回环 + `tokenGenerated` → 抛「必须显式设置 NEXUSCORE_AUTH_TOKEN」。
+
+**http.ts**：`registerRoutes` 之后注册 `GET /api/v1/runtime`（含 `ADAPTER_PROTOCOL_VERSION`、实际端口、started_at），`listen` 成功后从 `app.server.address()` 回填 `actualPort`；`writeRuntimeFile(config, actualPort, startedAt)` 写出完整 7 字段（严格符合 `runtimeServerFileSchema`，0600）；`url` 用实际端口，IPv6 加方括号。WS/事件广播/其它路由未动。
+
+**runtime-standalone.test.ts（3 条）**：①独立启动→server.json 校验→health 200→`/api/v1/runtime` 200 且 `runtimeInfoSchema.parse` 通过→无 token 401→mock 会话发消息→idle→`turn.completed=succeeded`→重启（同 dataDir，新 pid）后会话与历史事件仍在；②`NEXUSCORE_HOST=0.0.0.0` 且删除 token → 10s 内非 0 退出、输出含 `NEXUSCORE_AUTH_TOKEN`/非回环、不含 token、无 server.json；③回环未给 token 仍可启动（随机 token 写入 server.json）。
+
+**真实汇总**
+- `contracts test`：tests 63 / pass 63 / fail 0（exit 0）
+- `server typecheck`：exit 0，无错误
+- `server test` 第 1 遍：tests 476 / suites 120 / pass 476 / fail 0（exit 0）
+- `server test` 第 2 遍：tests 476 / suites 120 / pass 476 / fail 0（exit 0）
+- `server build`：exit 0
+
+子进程只按自己 spawn 的 pid 终止（win32 `taskkill /pid <pid> /T /F`，其它平台 SIGKILL/SIGTERM），未按镜像名杀进程；全部用临时数据目录并在 `after` 清理，未写 `~/.nexuscore`。仅修改了允许的 3 个文件。

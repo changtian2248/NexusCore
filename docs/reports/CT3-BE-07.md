@@ -1,0 +1,214 @@
+# 小浣熊工单报告：CT3-BE-07
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 18:55:31
+- 耗时：474.2s
+- stopReason：end_turn
+- SessionId：01a28df1-589a-78dd-a9cc-bb46826e3e33
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT3-BE-07.md（8949 字符）
+- 完整日志：logs/raccoon/CT3-BE-07.log
+- 工具调用记录：187 条；权限放行：0，拒绝：3，合计：3
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem -Name; echo ---; Get-ChildItem docs)
+- tool [completed]
+- 🔧 read_file(limit=120, path='docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem pack)
+- tool [failed]
+- 🔧 read_file(path='packages/contracts/src/nxm/scopes.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/nxm/entries.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/nxm/tools.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/nxm/legacy.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/nxm/fresh-eyes.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/errors.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/adapter.ts')
+- tool [completed]
+- 🔧 search_files(limit=200, path='apps/server/src/routes.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=190, offset=750)
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/memory/service.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=400, offset=501)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/memory/injection.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/memory/legacy.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/memory/harness-control.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/missions/fresh-eyes.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/memory/template.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=3, limit=150)
+- 🔧 search_files(context=3, limit=150)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=740)
+- tool [completed]
+- 🔧 search_files(context=4, limit=120)
+- 🔧 search_files(context=4, limit=120)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=6, limit=120)
+- 🔧 search_files(context=2, limit=120)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/ct/review.ts')
+- tool [completed]
+- 🔧 search_files(context=3, limit=60)
+- 🔧 search_files(context=6, limit=60)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/contracts test', run_in_background=True)
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/version.ts')
+- tool [completed]
+- 🔧 search_files(limit=60, path='docs/contracts/API_v1.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=987)
+- tool [completed]
+- 🔧 bash(command='Get-Content docs/contracts/API_v1.md -Tail 12; ec)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash_output(bash_id='9aea9884', wait_for='completion')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test; "===, run_in_background=True)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=8, limit=30)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=18, offset=739)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(chunk_index=0, content='\n## v1 追加：CT3 NexusMemory 统一记忆引擎与 Fresh-Eyes（Nex)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(chunk_index=1, content='\n#### 3.7 `POST /api/v1/memory/tools/:tool`（统一工具)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(chunk_index=2, content='\n### 4. 工具协议语义（`nexus_memory.*`）\n\n| 工具 | 输入 sc)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash_output(bash_id='01550791', wait_for='completion')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='\n## CT3：NexusMemory 统一记忆引擎（NM0–NM2 + Fresh-Eyes , path='.box-agent-scratch/ct3-readme-section.md')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 execute_code(code='from pathlib import Path\nroot = Path(r"C:\\chang)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='$ErrorActionPreference=\'Stop\'; $root=\'C:\\chan)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command="$enc=New-Object System.Text.UTF8Encoding($false);)
+- tool [failed]
+- tool
+- tool
+- 🔧 tool_search(queries=['append file content', 'append_file'], query='append text to file')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command="Get-Content -Raw -Encoding UTF8 'C:\\chang_tian_\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=1)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command="Get-Content -Raw -Encoding UTF8 'C:\\chang_tian_\)
+- tool [completed]
+- 🔧 search_files(context=2, limit=10)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=1300)
+- tool [completed]
+- 🔧 search_files(limit=10, path='docs/contracts/API_v1.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=25, offset=1685)
+- tool [completed]
+- 🔧 bash(command='git -C C:\\chang_tian_\\NexusCore status --porcel)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command="Remove-Item -LiteralPath 'C:\\chang_tian_\\NexusC)
+- tool [failed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='按工单 CT3-BE-07 只改文档：docs/contracts/API_v1.md 末尾追加「)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先读依据文档与实现源码，再写文档。测试已跑完（contracts 99/40/0，server 603/146/0）。现在写 README 章节并追加两个文件。CT3-BE-07 完成，仅改两个文档（均为末尾追加，未动既有内容与任何代码/测试）。
+
+1. `docs/contracts/API_v1.md` 末尾追加 `## v1 追加：CT3 NexusMemory 统一记忆引擎与 Fresh-Eyes（NexusMemory & Fresh-Eyes）`（第 1306 行起，§1–§8）：兼容声明（`API_VERSION="1.0.0"`、`ADAPTER_PROTOCOL_VERSION=1` 不变；`nxm/*` 与旧 `ct/memory` 分离；MEMORY 分区 9 码含旧 2 码；独立 `memory/memory.sqlite3`、`memory_migrations` v1、7 表；视图可重建）、权限与身份（owner/session/reviewer、grant 默认只读、`access_policy`、access events 不含正文）、14 个端点表 + 精简示例与实际错误码、6 工具语义（索引预算 1500 tokens/200 行/25KB、LIKE 转义、幂等/CAS/revision `content_hash`、7 类敏感模式、archive/delete 墓碑防复活、propose_rule 仅 `pending_approval`）、Fresh-Eyes 零记忆隔离（reviewer 403 `reviewer_no_memory`、isolation 标注与 `isolation_unverified`/`native_memory_disable_pending`）、事件（`review.started`/`review.completed`；memory 审计走 `memory_access_events`）、NM2 注入与 D-042 隔离（cc-haha/codex 开关与受管 home、manifest 字段、其余 5 家如实待办）、未包含/后续。
+2. `README.md` 末尾追加 `## CT3：NexusMemory 统一记忆引擎（NM0–NM2 + Fresh-Eyes + Harness 运行时隔离）（2026-12-19）`（第 337 行起）：一句话总结、模块/文件、实测数字、已知/未验证（矩阵未标 `verified` 不写已验证；AI 归类仅启发式）。
+
+实际运行的测试汇总（已写入 README）：
+- `pnpm --filter @nexuscore/contracts test` → tests 99 / suites 40 / pass 99 / fail 0
+- `pnpm --filter @nexuscore/server test` → tests 603 / suites 146 / pass 603 / fail 0
+
+未跑 `pnpm install`、未联网、未调用真实 harness、未写 `~/.nexuscore`；`.box-agent-scratch` 下两份临时章节文件受宿主保护未删除，不影响交付物。

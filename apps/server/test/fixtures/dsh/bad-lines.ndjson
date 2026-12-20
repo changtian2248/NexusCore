@@ -1,0 +1,6 @@
+not json at all
+{"type":"session","sessionId":"session-bad","cwd":"/work"}
+plain text in the middle
+{"type":"text","text":"还能继续"}
+{"type":"mystery","foo":1}
+{"type":"final","sessionId":"session-bad","reason":"stop","text":"还能继续"}

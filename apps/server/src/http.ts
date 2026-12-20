@@ -1,0 +1,315 @@
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ADAPTER_PROTOCOL_VERSION, API_VERSION, type WsServerMessage } from "@nexuscore/contracts";
+import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { WebSocketServer, type WebSocket } from "ws";
+import type { ServerConfig } from "./config.js";
+import { SERVER_VERSION } from "./config.js";
+import { HttpError } from "./errors.js";
+import type { BackupCenter } from "./backup/service.js";
+import type { DispatchService } from "./dispatch/service.js";
+import type { BudgetService } from "./budget/service.js";
+import type { InstallCenter } from "./install/engine.js";
+import type { IsolationService } from "./isolation/service.js";
+import type { MissionService } from "./missions/service.js";
+import type { DecisionService } from "./missions/decisions.js";
+import type { MissionBudgetService } from "./missions/budget.js";
+import type { MemoryService } from "./memory/service.js";
+import type { MemoryAutomationService } from "./memory/automation.js";
+import type { FreshEyesService } from "./missions/fresh-eyes.js";
+import type { AgentService } from "./missions/agents.js";
+import type { AgentDerivationService } from "./missions/inheritance.js";
+import type { ImprovementProposalService } from "./improvements/service.js";
+import type { InsightsService } from "./missions/insights.js";
+import type { NotificationService } from "./notifications/service.js";
+import type { ProfileService } from "./profiles/service.js";
+import { registerRoutes } from "./routes.js";
+import type { SessionRuntime } from "./runtime.js";
+import type { TeamService } from "./teams/service.js";
+import type { UiPackService } from "./ui-packs/service.js";
+
+export interface RunningServer {
+  app: FastifyInstance;
+  url: string;
+  close(): Promise<void>;
+}
+
+interface LiveSocket {
+  ws: WebSocket;
+  /** 已经发给这个连接的最大 seq。 */
+  sentUpTo: number;
+}
+
+export async function startServer(
+  config: ServerConfig,
+  runtime: SessionRuntime,
+  options: {
+    log?: FastifyServerOptions["logger"];
+    install?: InstallCenter;
+    backup?: BackupCenter;
+    teams?: TeamService;
+    m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService };
+    missions?: MissionService;
+    ct2?: { decisions?: DecisionService; budget?: MissionBudgetService };
+    nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService };
+    ct4?: { agents?: AgentService };
+    /** D-045：可替换 UI 包服务。 */
+    uiPacks?: UiPackService;
+    /** D-046：软件内通知服务（CT5）。 */
+    ct5?: { notifications?: NotificationService };
+    /** CT6：Agent 派生/显式继承、自我改进提案、使命洞察。 */
+    ct6?: {
+      inheritance?: AgentDerivationService;
+      improvements?: ImprovementProposalService;
+      insights?: InsightsService;
+    };
+  } = {},
+): Promise<RunningServer> {
+  const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
+
+  app.addHook("onRequest", async (request) => {
+    (request as { nxcStarted?: number }).nxcStarted = Date.now();
+  });
+
+  app.addHook("onResponse", async (request, reply) => {
+    const started = (request as { nxcStarted?: number }).nxcStarted ?? Date.now();
+    // 方法 + 路径 + 状态 + 耗时。不记 query（里面有 token）、不记 Authorization、不记 body。
+    request.log.info(
+      { status: reply.statusCode, ms: Date.now() - started },
+      `${request.method} ${request.url.split("?")[0]}`,
+    );
+  });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof HttpError) {
+      void reply.status(error.status).send(error.toEnvelope());
+      return;
+    }
+    const httpError = error as { statusCode?: number; code?: string };
+    if (httpError.statusCode === 400 || httpError.code === "FST_ERR_CTP_INVALID_JSON_BODY") {
+      void reply.status(400).send({
+        error: {
+          code: "NXC-VALIDATION-INVALID_REQUEST",
+          message: "请求体不是合法 JSON",
+          hint: "检查 Content-Type 与 JSON 语法",
+          details: {},
+        },
+      });
+      return;
+    }
+    void reply.status(500).send({
+      error: {
+        code: "NXC-INTERNAL-ERROR",
+        message: "服务器内部错误",
+        hint: null,
+        details: {},
+      },
+    });
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    void reply.status(404).send({
+      error: {
+        code: "NXC-NOT_FOUND-ROUTE",
+        message: `没有这个接口：${request.method} ${request.url.split("?")[0]}`,
+        hint: "接口都在 /api/v1 下",
+        details: {},
+      },
+    });
+  });
+
+  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6);
+
+  // 本轮启动时间：runtime 信息端点与 runtime/server.json 共用同一个值。
+  const startedAt = new Date().toISOString();
+  // listen 成功后回填真实端口（config.port 可能是 0，由系统分配）。
+  let actualPort = config.port;
+
+  // 必须在 registerRoutes 之后注册：/api/ 的 Bearer 校验 onRequest 钩子才已生效。
+  app.get("/api/v1/runtime", async () => ({
+    name: "nexuscore-runtime" as const,
+    server_version: SERVER_VERSION,
+    api_version: API_VERSION,
+    adapter_protocol_version: ADAPTER_PROTOCOL_VERSION,
+    pid: process.pid,
+    host: config.host,
+    port: actualPort,
+    started_at: startedAt,
+    ws_path: "/ws" as const,
+  }));
+
+  const sockets = new Set<LiveSocket>();
+  const wss = new WebSocketServer({ noServer: true });
+
+  app.server.on("upgrade", (request, socket, head) => {
+    const url = new URL(request.url ?? "/", `http://${config.host}`);
+    if (url.pathname !== "/ws") {
+      socket.destroy();
+      return;
+    }
+    if (url.searchParams.get("token") !== config.token) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    const afterRaw = url.searchParams.get("after_seq") ?? "0";
+    const afterSeq = Number(afterRaw);
+    if (!Number.isInteger(afterSeq) || afterSeq < 0) {
+      socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      // 客户端在服务关闭瞬间被强制断开时 ws 可能发出 error；没有监听会变成未捕获异常。
+      ws.on("error", () => {
+        // 客户端异常断开不应让进程崩溃。
+      });
+      const live: LiveSocket = { ws, sentUpTo: afterSeq };
+      sockets.add(live);
+      ws.on("close", () => sockets.delete(live));
+      replay(live, runtime);
+      ws.on("message", (data) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(data));
+        } catch {
+          return;
+        }
+        if (
+          parsed !== null &&
+          typeof parsed === "object" &&
+          (parsed as { type?: unknown }).type === "ping"
+        ) {
+          ws.send(JSON.stringify({ type: "pong" } satisfies WsServerMessage));
+        }
+      });
+    });
+  });
+
+  // 唯一的推送点。sentUpTo 挡住重放窗口里已经发过的事件。
+  // 安装任务只实时广播，不进 events 表，也不动 sentUpTo / seq。
+  const unsubJobs = options.install?.subscribe((job) => {
+    const payload = JSON.stringify({ type: "install.job", job } satisfies WsServerMessage);
+    for (const live of sockets) {
+      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+    }
+  });
+
+  // 备份任务同样只实时广播，不进 events 表，也不动 sentUpTo / seq。
+  const unsubBackup = options.backup?.subscribe((job) => {
+    const payload = JSON.stringify({ type: "backup.job", job } satisfies WsServerMessage);
+    for (const live of sockets) {
+      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+    }
+  });
+
+  // 团队事件同样只实时广播，不进 events 表，也不动 sentUpTo / seq。
+  const unsubTeam = options.teams?.subscribe((event) => {
+    const payload = JSON.stringify({ type: "team.event", event } satisfies WsServerMessage);
+    for (const live of sockets) {
+      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+    }
+  });
+
+  // 使命事件同样只实时广播，不进 events 表，也不动 sentUpTo / seq。
+  const unsubMission = options.missions?.subscribe((event) => {
+    const payload = JSON.stringify({ type: "mission.event", event } satisfies WsServerMessage);
+    for (const live of sockets) {
+      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+    }
+  });
+
+  const unsubscribe = runtime.subscribe((event) => {
+    const payload = JSON.stringify({ type: "event", event } satisfies WsServerMessage);
+    for (const live of sockets) {
+      if (event.seq <= live.sentUpTo) continue;
+      if (live.ws.readyState !== live.ws.OPEN) continue;
+      live.ws.send(payload);
+      live.sentUpTo = event.seq;
+    }
+  });
+
+  try {
+    await app.listen({ host: config.host, port: config.port });
+  } catch (error) {
+    unsubscribe();
+    unsubJobs?.();
+    unsubBackup?.();
+    unsubTeam?.();
+    unsubMission?.();
+    wss.close();
+    const code = (error as { code?: string }).code;
+    if (code === "EADDRINUSE") {
+      throw new Error(`端口 ${config.port} 已被占用，换一个 NEXUSCORE_PORT`);
+    }
+    throw error;
+  }
+
+  const address = app.server.address();
+  actualPort = typeof address === "object" && address !== null ? address.port : config.port;
+
+  writeRuntimeFile(config, actualPort, startedAt);
+
+  // host 含 ":"（IPv6）时用方括号包裹，否则 URL 无法解析。
+  const hostInUrl = config.host.includes(":") ? `[${config.host}]` : config.host;
+
+  return {
+    app,
+    url: `http://${hostInUrl}:${actualPort}`,
+    close: async () => {
+      unsubscribe();
+      unsubJobs?.();
+      unsubBackup?.();
+      unsubTeam?.();
+      unsubMission?.();
+      for (const live of sockets) live.ws.close(1001);
+      wss.close();
+      await app.close();
+    },
+  };
+}
+
+function replay(live: LiveSocket, runtime: SessionRuntime): void {
+  let page = runtime.eventsPage(live.sentUpTo, 1000);
+  while (page.events.length > 0) {
+    for (const event of page.events) {
+      live.ws.send(JSON.stringify({ type: "event", event } satisfies WsServerMessage));
+      live.sentUpTo = event.seq;
+    }
+    page = runtime.eventsPage(live.sentUpTo, 1000);
+  }
+  live.ws.send(
+    JSON.stringify({ type: "ready", head_seq: page.head_seq } satisfies WsServerMessage),
+  );
+}
+
+function writeRuntimeFile(config: ServerConfig, actualPort: number, startedAt: string): void {
+  const dir = join(config.dataDir, "runtime");
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, "server.json");
+  writeFileSync(
+    file,
+    JSON.stringify(
+      {
+        host: config.host,
+        port: actualPort,
+        token: config.token,
+        pid: process.pid,
+        started_at: startedAt,
+        api_version: API_VERSION,
+        server_version: SERVER_VERSION,
+      },
+      null,
+      2,
+    ),
+    { encoding: "utf8", mode: 0o600 },
+  );
+  try {
+    chmodSync(file, 0o600);
+  } catch {
+    // Windows 上 chmod 只动只读位，尽力即可。
+  }
+}
+
+export { SERVER_VERSION };

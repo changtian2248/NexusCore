@@ -1,0 +1,28 @@
+{
+  "script": [
+    {
+      "method": "session.create",
+      "result": { "session_id": "sid-1" }
+    },
+    {
+      "method": "prompt.submit",
+      "result": { "accepted": true },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "message.delta", "session_id": "sid-1", "payload": { "text": "开始了" } }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": {
+            "type": "error",
+            "session_id": "sid-1",
+            "payload": { "message": "供应商拒绝 sk-supersecretkey 请求" }
+          }
+        }
+      ]
+    }
+  ]
+}

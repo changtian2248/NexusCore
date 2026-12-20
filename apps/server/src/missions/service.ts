@@ -1,0 +1,965 @@
+// CT1 使命服务（CT1-BE-02a）：生命周期 / 契约版本 / 事件与视图。
+// 规格：docs/CT1_SPEC.md §1（状态机）、§3.1（视图与事件）、§3.2（生命周期）、§3.3（供 worker 的辅助方法）。
+// 本单不含 worker（CT1-BE-02b）；周期相关方法先实现并导出，供 worker 直接调用。
+import { randomUUID } from "node:crypto";
+import {
+  ERROR_CODES,
+  agentSchema,
+  missionContractSchema,
+  missionCycleSchema,
+  missionDetailSchema,
+  missionEventSchema,
+  missionEventsPageSchema,
+  missionRevisionSchema,
+  missionSchema,
+  policyRevisionSchema,
+  scheduleSchema,
+  triggerEventSchema,
+  type CreateMissionBody,
+  type Mission,
+  type MissionActionBody,
+  type MissionContract,
+  type MissionCycle,
+  type MissionDetail,
+  type MissionEvent,
+  type MissionEventsPage,
+  type MissionEventType,
+  type MissionRevision,
+  type MissionStatus,
+  type PatchMissionContractBody,
+  type PolicyRevision,
+  type Schedule,
+  type TriggerEvent,
+  type WakeMissionBody,
+  type WakeMissionResponse,
+} from "@nexuscore/contracts";
+import type {
+  MissionCycleRow,
+  MissionEventRow,
+  MissionRevisionRow,
+  MissionRow,
+  PolicyRevisionRow,
+  ScheduleRow,
+  Store,
+  TriggerEventRow,
+} from "../db.js";
+import { HttpError } from "../errors.js";
+
+/** 供 app 选项注入的可控时钟 / id 生成器（与 M4 服务同风格）。 */
+export interface MissionWiringOptions {
+  now?: () => string;
+  newId?: () => string;
+}
+
+/** MissionService 构造参数。 */
+export interface MissionWiring extends MissionWiringOptions {
+  store: Store;
+  dataDir: string;
+}
+
+/** 追加事件的可选项。 */
+export interface AppendEventOptions {
+  cycleId?: string;
+  taskId?: string;
+  agentId?: string;
+  dedupeKey?: string;
+  visibility?: "mission" | "user";
+}
+
+function parseJson(raw: string): unknown {
+  return JSON.parse(raw) as unknown;
+}
+
+/** 使命行 → 契约视图（contract_json 经 missionContractSchema 解析）。 */
+export function missionView(row: MissionRow): Mission {
+  const contract = missionContractSchema.parse(parseJson(row.contract_json));
+  return missionSchema.parse({
+    id: row.id,
+    owner_id: row.owner_id,
+    title: row.title,
+    status: row.status,
+    current_version: row.current_version,
+    contract,
+    lead_agent_id: row.lead_agent_id,
+    team_id: row.team_id,
+    next_wake_at: row.next_wake_at,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    archived_at: row.archived_at,
+  });
+}
+
+/** 契约修订行 → 视图。 */
+export function revisionView(row: MissionRevisionRow): MissionRevision {
+  return missionRevisionSchema.parse({
+    id: row.id,
+    mission_id: row.mission_id,
+    version: row.version,
+    contract: parseJson(row.contract_json),
+    change_summary: row.change_summary,
+    approved_by: row.approved_by,
+    effective_at: row.effective_at,
+    created_at: row.created_at,
+  });
+}
+
+/** 周期行 → 视图（checkpoint_json 不在契约里，不外泄）。 */
+export function cycleView(row: MissionCycleRow): MissionCycle {
+  return missionCycleSchema.parse({
+    id: row.id,
+    mission_id: row.mission_id,
+    cycle_no: row.cycle_no,
+    trigger_kind: row.trigger_kind,
+    trigger_event_id: row.trigger_event_id,
+    status: row.status,
+    summary: row.summary,
+    lease_owner: row.lease_owner,
+    lease_expires_at: row.lease_expires_at,
+    started_at: row.started_at,
+    ended_at: row.ended_at,
+    created_at: row.created_at,
+  });
+}
+
+/** 调度行 → 视图。 */
+export function scheduleView(row: ScheduleRow): Schedule {
+  return scheduleSchema.parse({
+    id: row.id,
+    mission_id: row.mission_id,
+    kind: row.kind,
+    status: row.status,
+    next_wake_at: row.next_wake_at,
+    timezone: row.timezone,
+    interval_seconds: row.interval_seconds,
+    reason: row.reason,
+    created_by_agent_id: row.created_by_agent_id,
+    dedupe_key: row.dedupe_key,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  });
+}
+
+/** 触发事件行 → 视图（payload_json 解析为 payload）。 */
+export function triggerView(row: TriggerEventRow): TriggerEvent {
+  return triggerEventSchema.parse({
+    id: row.id,
+    mission_id: row.mission_id,
+    kind: row.kind,
+    source: row.source,
+    dedupe_key: row.dedupe_key,
+    payload: parseJson(row.payload_json),
+    status: row.status,
+    cycle_id: row.cycle_id,
+    received_at: row.received_at,
+    processed_at: row.processed_at,
+  });
+}
+
+/** 策略修订行 → 视图。 */
+export function policyView(row: PolicyRevisionRow): PolicyRevision {
+  return policyRevisionSchema.parse({
+    id: row.id,
+    mission_id: row.mission_id,
+    version: row.version,
+    config: parseJson(row.config_json),
+    created_by: row.created_by,
+    effective_at: row.effective_at,
+    created_at: row.created_at,
+  });
+}
+
+/** 使命事件行 → 视图。 */
+export function missionEventView(row: MissionEventRow): MissionEvent {
+  return missionEventSchema.parse({
+    id: row.id,
+    mission_id: row.mission_id,
+    seq: row.seq,
+    cycle_id: row.cycle_id,
+    task_id: row.task_id,
+    agent_id: row.agent_id,
+    type: row.type,
+    data: parseJson(row.data_json),
+    dedupe_key: row.dedupe_key,
+    schema_version: row.schema_version,
+    visibility: row.visibility,
+    created_at: row.created_at,
+  });
+}
+
+/** 允许 PATCH 契约的状态。 */
+const PATCHABLE_STATES: readonly MissionStatus[] = ["draft", "ready", "sleeping", "paused"];
+/** 允许 pause 的状态。 */
+const PAUSABLE_STATES: readonly MissionStatus[] = [
+  "ready",
+  "running",
+  "sleeping",
+  "waiting_approval",
+  "budget_blocked",
+];
+/** 允许 wake 的状态。 */
+const WAKEABLE_STATES: readonly MissionStatus[] = ["ready", "sleeping"];
+
+export class MissionService {
+  private readonly store: Store;
+  private readonly dataDir: string;
+  private readonly now: () => string;
+  private readonly newId: () => string;
+  private readonly listeners = new Set<(event: MissionEvent) => void>();
+
+  constructor(options: MissionWiring) {
+    this.store = options.store;
+    this.dataDir = options.dataDir;
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.newId = options.newId ?? (() => randomUUID());
+  }
+
+  /** 数据目录（worker 后续可能需要；本单只保存）。 */
+  get dir(): string {
+    return this.dataDir;
+  }
+
+  // ── 行访问 ──────────────────────────────────────────────────────────
+
+  getMissionRow(id: string): MissionRow | undefined {
+    return this.store.getMission(id);
+  }
+
+  requireMissionRow(id: string): MissionRow {
+    const row = this.store.getMission(id);
+    if (row === undefined) {
+      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, `使命不存在: ${id}`);
+    }
+    return row;
+  }
+
+  private requireState(row: MissionRow, allowed: readonly MissionStatus[], action: string): void {
+    if (!(allowed as readonly string[]).includes(row.status)) {
+      throw new HttpError(
+        ERROR_CODES.MISSION_INVALID_STATE,
+        `使命当前状态 ${row.status} 不允许 ${action}`,
+        `允许的状态：${allowed.join("/")}`,
+      );
+    }
+  }
+
+  private latestMissionRow(id: string): MissionRow {
+    return this.requireMissionRow(id);
+  }
+
+  // ── 事件 ────────────────────────────────────────────────────────────
+
+  /** 追加一条使命事件；dedupeKey 命中时返回既有事件（不写不广播）。 */
+  appendEvent(
+    missionId: string,
+    type: MissionEventType,
+    data: Record<string, unknown>,
+    opts?: AppendEventOptions,
+  ): MissionEvent {
+    if (opts?.dedupeKey !== undefined) {
+      const existing = this.store.findMissionEventByDedupe(missionId, opts.dedupeKey);
+      if (existing !== undefined) return missionEventView(existing);
+    }
+    const seq = this.store.headMissionEventSeq(missionId) + 1;
+    const row: MissionEventRow = {
+      id: this.newId(),
+      mission_id: missionId,
+      seq,
+      cycle_id: opts?.cycleId ?? null,
+      task_id: opts?.taskId ?? null,
+      agent_id: opts?.agentId ?? null,
+      type,
+      data_json: JSON.stringify(data),
+      dedupe_key: opts?.dedupeKey ?? null,
+      schema_version: 1,
+      visibility: opts?.visibility ?? "mission",
+      created_at: this.now(),
+    };
+    this.store.insertMissionEvent(row);
+    const view = missionEventView(row);
+    for (const listener of this.listeners) listener(view);
+    return view;
+  }
+
+  /** 订阅使命事件；返回取消订阅函数。 */
+  subscribe(listener: (event: MissionEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** 事件分页（after_seq 之后 limit 条；多取一条判断 has_more）。 */
+  listEvents(missionId: string, query: { after_seq: number; limit: number }): MissionEventsPage {
+    this.requireMissionRow(missionId);
+    const rows = this.store.listMissionEvents(missionId, query.after_seq, query.limit + 1);
+    const hasMore = rows.length > query.limit;
+    const slice = rows.slice(0, query.limit);
+    const lastSeq = slice.length > 0 ? slice[slice.length - 1]!.seq : query.after_seq;
+    const headSeq = this.store.headMissionEventSeq(missionId);
+    return missionEventsPageSchema.parse({
+      events: slice.map((row) => missionEventView(row)),
+      last_seq: lastSeq,
+      head_seq: headSeq,
+      has_more: hasMore,
+    });
+  }
+
+  // ── 详情 ────────────────────────────────────────────────────────────
+
+  getDetail(id: string): MissionDetail {
+    const row = this.requireMissionRow(id);
+    const agents = this.store.listAgents(id).map((agent) =>
+      agentSchema.parse({
+        id: agent.id,
+        mission_id: agent.mission_id,
+        role: agent.role,
+        name: agent.name,
+        status: agent.status,
+        behavior_tendency: agent.behavior_tendency ?? null,
+        memory_scope: agent.memory_scope,
+        current_binding_id: agent.current_binding_id ?? null,
+        created_at: agent.created_at,
+        updated_at: agent.updated_at,
+      }),
+    );
+    const schedules = this.store.listSchedules(id).map((schedule) => scheduleView(schedule));
+    const cycles = this.store.listMissionCycles(id);
+    const running = cycles.filter((cycle) => cycle.status === "running");
+    const activeCycle = running.length > 0 ? running[running.length - 1]! : null;
+    const latestCycle = cycles.length > 0 ? cycles[cycles.length - 1]! : null;
+    return missionDetailSchema.parse({
+      mission: missionView(row),
+      agents,
+      schedules,
+      active_cycle: activeCycle === null ? null : cycleView(activeCycle),
+      latest_cycle: latestCycle === null ? null : cycleView(latestCycle),
+    });
+  }
+
+  listMissions(query?: { status?: MissionStatus; limit?: number }): Mission[] {
+    const rows = this.store.listMissions(query?.status !== undefined ? { status: query.status } : undefined);
+    return rows.slice(0, query?.limit ?? 50).map((row) => missionView(row));
+  }
+
+  // ── 创建 ────────────────────────────────────────────────────────────
+
+  createMission(body: CreateMissionBody): MissionDetail {
+    const contract = missionContractSchema.parse(body);
+    const id = this.newId();
+    const ts = this.now();
+    const contractJson = JSON.stringify(contract);
+
+    this.store.insertMission({
+      id,
+      owner_id: "owner",
+      title: contract.title,
+      status: "draft",
+      current_version: 1,
+      contract_json: contractJson,
+      lead_agent_id: null,
+      team_id: null,
+      next_wake_at: null,
+      created_at: ts,
+      updated_at: ts,
+      archived_at: null,
+    });
+
+    const leadAgentId = this.newId();
+    this.store.insertAgent({
+      id: leadAgentId,
+      mission_id: id,
+      role: "lead",
+      name: "主 Agent",
+      status: "active",
+      behavior_tendency: contract.behavior_tendency,
+      memory_scope: "mission",
+      current_binding_id: null,
+      created_at: ts,
+      updated_at: ts,
+    });
+    this.store.updateMission(id, { lead_agent_id: leadAgentId });
+
+    this.store.insertMissionRevision({
+      id: this.newId(),
+      mission_id: id,
+      version: 1,
+      contract_json: contractJson,
+      change_summary: "初始契约",
+      approved_by: null,
+      effective_at: ts,
+      created_at: ts,
+    });
+
+    this.store.insertPolicyRevision({
+      id: this.newId(),
+      mission_id: id,
+      version: 1,
+      config_json: JSON.stringify(this.policyConfigOf(contract)),
+      created_by: "user",
+      effective_at: ts,
+      created_at: ts,
+    });
+
+    this.appendEvent(id, "mission.created", { mission: missionView(this.latestMissionRow(id)) });
+    return this.getDetail(id);
+  }
+
+  private policyConfigOf(contract: MissionContract): Record<string, unknown> {
+    return {
+      decision_authority: contract.decision_authority,
+      behavior_tendency: contract.behavior_tendency,
+      resource_strategy: contract.resource_strategy,
+      overrides: {},
+    };
+  }
+
+  // ── 契约修订 ────────────────────────────────────────────────────────
+
+  patchContract(id: string, body: PatchMissionContractBody): MissionDetail {
+    const row = this.requireMissionRow(id);
+    this.requireState(row, PATCHABLE_STATES, "修订契约");
+    if (body.base_version !== row.current_version) {
+      throw new HttpError(
+        ERROR_CODES.MISSION_VERSION_CONFLICT,
+        `契约版本冲突：base_version=${body.base_version}，当前版本=${row.current_version}`,
+        "先 GET 详情取最新 current_version 再提交",
+      );
+    }
+    const contract = missionContractSchema.parse(body.contract);
+    const ts = this.now();
+    const contractJson = JSON.stringify(contract);
+    const newVersion = row.current_version + 1;
+
+    this.store.updateMission(id, {
+      title: contract.title,
+      contract_json: contractJson,
+      current_version: newVersion,
+      updated_at: ts,
+    });
+
+    const revision: MissionRevisionRow = {
+      id: this.newId(),
+      mission_id: id,
+      version: newVersion,
+      contract_json: contractJson,
+      change_summary: body.change_summary ?? "契约更新",
+      approved_by: body.approved_by ?? null,
+      effective_at: ts,
+      created_at: ts,
+    };
+    this.store.insertMissionRevision(revision);
+
+    // 预设三件套任一变化 → 追加一条 policy_revisions 并 emit policy.updated。
+    const policies = this.store.listPolicyRevisions(id);
+    const last = policies.length > 0 ? policies[policies.length - 1]! : null;
+    if (last !== null) {
+      const lastConfig = parseJson(last.config_json) as Record<string, unknown>;
+      const changed =
+        lastConfig["decision_authority"] !== contract.decision_authority ||
+        lastConfig["behavior_tendency"] !== contract.behavior_tendency ||
+        lastConfig["resource_strategy"] !== contract.resource_strategy;
+      if (changed) {
+        const newPolicy: PolicyRevisionRow = {
+          id: this.newId(),
+          mission_id: id,
+          version: last.version + 1,
+          config_json: JSON.stringify(this.policyConfigOf(contract)),
+          created_by: body.approved_by ?? "user",
+          effective_at: ts,
+          created_at: ts,
+        };
+        this.store.insertPolicyRevision(newPolicy);
+        this.appendEvent(id, "policy.updated", { policy: policyView(newPolicy) });
+      }
+    }
+
+    // wake schedule 同步（§4.4）：manual_only → 取消；否则确保存在一条 active。
+    const mission = this.latestMissionRow(id);
+    if (contract.wake_policy.mode === "manual_only") {
+      this.cancelWakeSchedules(id, ts);
+      this.store.updateMission(id, { next_wake_at: null, updated_at: ts });
+    } else {
+      this.ensureWakeSchedule(mission, contract, "contract_updated", ts);
+    }
+
+    this.appendEvent(id, "mission.contract_updated", {
+      mission: missionView(this.latestMissionRow(id)),
+      revision: revisionView(revision),
+    });
+    return this.getDetail(id);
+  }
+
+  // ── 生命周期 ────────────────────────────────────────────────────────
+
+  start(id: string, body?: MissionActionBody): MissionDetail {
+    const row = this.requireMissionRow(id);
+    this.requireState(row, ["draft"], "start");
+    const ts = this.now();
+    const contract = missionContractSchema.parse(parseJson(row.contract_json));
+
+    this.store.updateMission(id, { status: "ready", updated_at: ts });
+
+    this.store.insertTriggerEvent({
+      id: this.newId(),
+      mission_id: id,
+      kind: "manual",
+      source: "mission.start",
+      dedupe_key: `start:${id}:v${row.current_version}`,
+      payload_json: JSON.stringify({ reason: body?.reason ?? null }),
+      status: "pending",
+      cycle_id: null,
+      received_at: ts,
+      processed_at: null,
+    });
+
+    const mission = this.latestMissionRow(id);
+    if (contract.wake_policy.mode !== "manual_only") {
+      this.ensureWakeSchedule(mission, contract, "mission_started", ts);
+    }
+
+    this.appendEvent(id, "mission.started", { mission: missionView(this.latestMissionRow(id)) });
+    return this.getDetail(id);
+  }
+
+  wake(id: string, body?: WakeMissionBody): WakeMissionResponse {
+    const row = this.requireMissionRow(id);
+    this.requireState(row, WAKEABLE_STATES, "wake");
+    const dedupeKey = body?.client_request_id !== undefined
+      ? `api:${body.client_request_id}`
+      : `api:${this.newId()}`;
+    const existing = this.store.findTriggerEventByDedupe(id, dedupeKey);
+    if (existing !== undefined) {
+      return { mission: missionView(row), trigger: triggerView(existing) };
+    }
+    const ts = this.now();
+    const trigger: TriggerEventRow = {
+      id: this.newId(),
+      mission_id: id,
+      kind: "manual",
+      source: "api.wake",
+      dedupe_key: dedupeKey,
+      payload_json: JSON.stringify({ reason: body?.reason ?? null }),
+      status: "pending",
+      cycle_id: null,
+      received_at: ts,
+      processed_at: null,
+    };
+    this.store.insertTriggerEvent(trigger);
+    this.appendEvent(id, "wake.triggered", { trigger: triggerView(trigger), source: "api.wake" });
+    return { mission: missionView(row), trigger: triggerView(trigger) };
+  }
+
+  pause(id: string, body?: MissionActionBody): MissionDetail {
+    const row = this.requireMissionRow(id);
+    this.requireState(row, PAUSABLE_STATES, "pause");
+    const ts = this.now();
+    const reason = body?.reason ?? "paused";
+    this.cancelRunningCycles(id, reason, ts);
+    this.store.updateMission(id, { status: "paused", updated_at: ts });
+    this.appendEvent(id, "mission.paused", {
+      mission: missionView(this.latestMissionRow(id)),
+      reason: body?.reason ?? null,
+    });
+    return this.getDetail(id);
+  }
+
+  resume(id: string, body?: MissionActionBody): MissionDetail {
+    const row = this.requireMissionRow(id);
+    this.requireState(row, ["paused"], "resume");
+    const ts = this.now();
+    this.store.updateMission(id, { status: "ready", updated_at: ts });
+    this.appendEvent(id, "mission.resumed", {
+      mission: missionView(this.latestMissionRow(id)),
+      reason: body?.reason ?? null,
+    });
+    return this.getDetail(id);
+  }
+
+  stop(id: string, body?: MissionActionBody): MissionDetail {
+    const row = this.requireMissionRow(id);
+    if (row.status === "archived") {
+      throw new HttpError(
+        ERROR_CODES.MISSION_INVALID_STATE,
+        `使命当前状态 ${row.status} 不允许 stop`,
+        "已归档的使命只读",
+      );
+    }
+    const ts = this.now();
+    this.cancelRunningCycles(id, body?.reason ?? "stopped", ts);
+
+    for (const schedule of this.store.listSchedules(id)) {
+      if (schedule.status === "active" || schedule.status === "paused") {
+        this.store.updateSchedule(schedule.id, { status: "cancelled", updated_at: ts });
+      }
+    }
+
+    for (const trigger of this.store.listTriggerEvents(id, { status: "pending" })) {
+      this.store.updateTriggerEvent(trigger.id, { status: "skipped", processed_at: ts });
+      this.appendEvent(id, "wake.skipped", { trigger_id: trigger.id, reason: "mission_stopped" });
+    }
+
+    this.store.updateMission(id, {
+      status: "archived",
+      next_wake_at: null,
+      archived_at: ts,
+      updated_at: ts,
+    });
+    this.appendEvent(id, "mission.stopped", { mission: missionView(this.latestMissionRow(id)) });
+    this.appendEvent(id, "mission.archived", { mission: missionView(this.latestMissionRow(id)) });
+    return this.getDetail(id);
+  }
+
+  // ── 内部 helper ─────────────────────────────────────────────────────
+
+  /** 取消该使命所有 running 周期并 emit cycle.cancelled。 */
+  private cancelRunningCycles(missionId: string, reason: string, ts: string): void {
+    for (const cycle of this.store.listMissionCycles(missionId)) {
+      if (cycle.status !== "running") continue;
+      this.store.updateMissionCycle(cycle.id, {
+        status: "cancelled",
+        summary: reason,
+        lease_owner: null,
+        lease_expires_at: null,
+        ended_at: ts,
+      });
+      const latest = this.store.getMissionCycle(cycle.id);
+      if (latest === undefined) continue;
+      this.appendEvent(missionId, "cycle.cancelled", { cycle: cycleView(latest), reason });
+    }
+  }
+
+  /** 若不存在 active 的 wake schedule 则插入一条（next_wake_at 留空，等周期完成回填）。 */
+  private ensureWakeSchedule(
+    mission: MissionRow,
+    contract: MissionContract,
+    reason: string,
+    ts: string,
+  ): void {
+    const hasActive = this.store
+      .listSchedules(mission.id)
+      .some((schedule) => schedule.kind === "wake" && schedule.status === "active");
+    if (hasActive) return;
+    this.store.insertSchedule({
+      id: this.newId(),
+      mission_id: mission.id,
+      kind: "wake",
+      status: "active",
+      next_wake_at: null,
+      timezone: contract.wake_policy.timezone,
+      interval_seconds: null,
+      reason,
+      created_by_agent_id: mission.lead_agent_id,
+      dedupe_key: null,
+      created_at: ts,
+      updated_at: ts,
+    });
+  }
+
+  /** 把该使命所有 active/paused 的 wake schedule 置 cancelled。 */
+  private cancelWakeSchedules(missionId: string, ts: string): void {
+    for (const schedule of this.store.listSchedules(missionId)) {
+      if (schedule.kind !== "wake") continue;
+      if (schedule.status !== "active" && schedule.status !== "paused") continue;
+      this.store.updateSchedule(schedule.id, { status: "cancelled", updated_at: ts });
+    }
+  }
+
+  // ── 供 CT1-BE-02b worker 使用 ───────────────────────────────────────
+
+  /** 开始一个周期：插入 running cycle（带租约），mission → running，emit cycle.started。 */
+  beginCycle(
+    missionId: string,
+    trigger: TriggerEventRow,
+    leaseOwner: string,
+    leaseMs: number,
+  ): { cycle: MissionCycleRow; mission: MissionRow } {
+    this.requireMissionRow(missionId);
+    const ts = this.now();
+    const cycles = this.store.listMissionCycles(missionId);
+    const cycleNo = cycles.reduce((max, cycle) => Math.max(max, cycle.cycle_no), 0) + 1;
+    const row: MissionCycleRow = {
+      id: this.newId(),
+      mission_id: missionId,
+      cycle_no: cycleNo,
+      trigger_kind: trigger.kind,
+      trigger_event_id: trigger.id,
+      status: "running",
+      summary: null,
+      checkpoint_json: null,
+      lease_owner: leaseOwner,
+      lease_expires_at: new Date(Date.parse(ts) + leaseMs).toISOString(),
+      started_at: ts,
+      ended_at: null,
+      created_at: ts,
+    };
+    this.store.insertMissionCycle(row);
+    this.store.updateMission(missionId, { status: "running", updated_at: ts });
+    this.appendEvent(missionId, "cycle.started", { cycle: cycleView(row) });
+    return { cycle: row, mission: this.latestMissionRow(missionId) };
+  }
+
+  /** 写周期检查点并 emit cycle.checkpointed。 */
+  checkpointCycle(cycleId: string, state: Record<string, unknown>): void {
+    const cycle = this.store.getMissionCycle(cycleId);
+    if (cycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    const ts = this.now();
+    this.store.insertMissionCheckpoint({
+      id: this.newId(),
+      mission_id: cycle.mission_id,
+      cycle_id: cycleId,
+      state_json: JSON.stringify(state),
+      created_at: ts,
+    });
+    this.store.updateMissionCycle(cycleId, {
+      checkpoint_json: JSON.stringify({ ...state, saved_at: ts }),
+    });
+    const latest = this.store.getMissionCycle(cycleId);
+    if (latest === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    this.appendEvent(cycle.mission_id, "cycle.checkpointed", {
+      cycle: cycleView(latest),
+      checkpoint: state,
+    }, { cycleId });
+  }
+
+  /** 完成周期：cycle → completed，mission → sleeping，emit cycle.completed（+ wake.scheduled）。 */
+  completeCycle(
+    cycleId: string,
+    input: { summary: string; nextWakeAt: string | null },
+  ): { cycle: MissionCycleRow; mission: MissionRow } {
+    const cycle = this.store.getMissionCycle(cycleId);
+    if (cycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    const ts = this.now();
+    this.store.updateMissionCycle(cycleId, {
+      status: "completed",
+      summary: input.summary,
+      lease_owner: null,
+      lease_expires_at: null,
+      ended_at: ts,
+    });
+    this.store.updateMission(cycle.mission_id, {
+      status: "sleeping",
+      next_wake_at: input.nextWakeAt,
+      updated_at: ts,
+    });
+    const latestCycle = this.store.getMissionCycle(cycleId);
+    if (latestCycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    this.appendEvent(cycle.mission_id, "cycle.completed", {
+      cycle: cycleView(latestCycle),
+      summary: input.summary,
+    }, { cycleId });
+    if (input.nextWakeAt !== null) {
+      this.appendEvent(cycle.mission_id, "wake.scheduled", {
+        mission_id: cycle.mission_id,
+        next_wake_at: input.nextWakeAt,
+        reason: "cycle_completed",
+      }, { cycleId });
+    }
+    return { cycle: latestCycle, mission: this.latestMissionRow(cycle.mission_id) };
+  }
+
+  /** 中断周期（worker recover 用）：cycle → interrupted/failed，清租约，emit cycle.failed。 */
+  interruptCycle(
+    cycleId: string,
+    input: {
+      reason: string;
+      toStatus?: "interrupted" | "failed";
+      missionStatus?: MissionStatus;
+      summary?: string;
+    },
+  ): { cycle: MissionCycleRow; mission: MissionRow } {
+    const cycle = this.store.getMissionCycle(cycleId);
+    if (cycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    const ts = this.now();
+    this.store.updateMissionCycle(cycleId, {
+      status: input.toStatus ?? "interrupted",
+      summary: input.summary ?? input.reason,
+      lease_owner: null,
+      lease_expires_at: null,
+      ended_at: ts,
+    });
+    if (input.missionStatus !== undefined) {
+      this.store.updateMission(cycle.mission_id, { status: input.missionStatus, updated_at: ts });
+    }
+    const latestCycle = this.store.getMissionCycle(cycleId);
+    if (latestCycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    this.appendEvent(cycle.mission_id, "cycle.failed", {
+      cycle: cycleView(latestCycle),
+      reason: input.reason,
+    }, { cycleId });
+    return { cycle: latestCycle, mission: this.latestMissionRow(cycle.mission_id) };
+  }
+
+  // ── 供 CT4-BE-06 worker / 真实执行器使用 ────────────────────────────
+
+  /**
+   * 同步 wake schedule（§4.4）：每个使命最多一条 active 的 wake schedule。
+   * manual_only 取消所有 active/paused wake；否则保留一条 active 并更新
+   * next_wake_at/interval_seconds/timezone/updated_at，没有则插入
+   *（reason `cycle_completed`、created_by_agent_id = mission.lead_agent_id）。
+   */
+  syncWakeSchedule(
+    mission: MissionRow,
+    manualOnly: boolean,
+    next: string | null,
+    intervalSeconds: number | null,
+    timezone: string,
+  ): void {
+    const ts = this.now();
+    const wakeSchedules = this.store
+      .listSchedules(mission.id)
+      .filter(
+        (schedule) =>
+          schedule.kind === "wake" &&
+          (schedule.status === "active" || schedule.status === "paused"),
+      );
+
+    if (manualOnly) {
+      for (const schedule of wakeSchedules) {
+        this.store.updateSchedule(schedule.id, { status: "cancelled", updated_at: ts });
+      }
+      return;
+    }
+
+    const actives = wakeSchedules.filter((schedule) => schedule.status === "active");
+    const keep: ScheduleRow | null = actives.length > 0 ? actives[actives.length - 1]! : null;
+
+    for (const schedule of wakeSchedules) {
+      if (keep !== null && schedule.id === keep.id) continue;
+      this.store.updateSchedule(schedule.id, { status: "cancelled", updated_at: ts });
+    }
+
+    if (keep === null) {
+      this.store.insertSchedule({
+        id: this.newId(),
+        mission_id: mission.id,
+        kind: "wake",
+        status: "active",
+        next_wake_at: next,
+        timezone,
+        interval_seconds: intervalSeconds,
+        reason: "cycle_completed",
+        created_by_agent_id: mission.lead_agent_id,
+        dedupe_key: null,
+        created_at: ts,
+        updated_at: ts,
+      });
+      return;
+    }
+
+    this.store.updateSchedule(keep.id, {
+      status: "active",
+      next_wake_at: next,
+      interval_seconds: intervalSeconds,
+      timezone,
+      updated_at: ts,
+    });
+  }
+
+  /**
+   * 失败周期：cycle → failed（清租约、summary 缺省取 reason），
+   * 可选更新使命状态/next_wake_at（跳过 archived/completed），emit cycle.failed；
+   * nextWakeAt 非 null 时追加 wake.scheduled（reason `cycle_failed`）。
+   */
+  failCycle(
+    cycleId: string,
+    input: {
+      reason: string;
+      summary?: string;
+      missionStatus?: MissionStatus;
+      nextWakeAt?: string | null;
+    },
+  ): { cycle: MissionCycleRow; mission: MissionRow } {
+    const cycle = this.store.getMissionCycle(cycleId);
+    if (cycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    const ts = this.now();
+    this.store.updateMissionCycle(cycleId, {
+      status: "failed",
+      summary: input.summary ?? input.reason,
+      lease_owner: null,
+      lease_expires_at: null,
+      ended_at: ts,
+    });
+    if (input.missionStatus !== undefined) {
+      const mission = this.store.getMission(cycle.mission_id);
+      if (
+        mission !== undefined &&
+        mission.status !== "archived" &&
+        mission.status !== "completed"
+      ) {
+        this.store.updateMission(mission.id, {
+          status: input.missionStatus,
+          ...(input.nextWakeAt !== undefined ? { next_wake_at: input.nextWakeAt } : {}),
+          updated_at: ts,
+        });
+      }
+    }
+    const latestCycle = this.store.getMissionCycle(cycleId);
+    if (latestCycle === undefined) {
+      throw new Error(`周期不存在: ${cycleId}`);
+    }
+    this.appendEvent(
+      cycle.mission_id,
+      "cycle.failed",
+      { cycle: cycleView(latestCycle), reason: input.reason },
+      { cycleId },
+    );
+    if (input.nextWakeAt !== undefined && input.nextWakeAt !== null) {
+      this.appendEvent(
+        cycle.mission_id,
+        "wake.scheduled",
+        {
+          mission_id: cycle.mission_id,
+          next_wake_at: input.nextWakeAt,
+          reason: "cycle_failed",
+        },
+        { cycleId },
+      );
+    }
+    return { cycle: latestCycle, mission: this.latestMissionRow(cycle.mission_id) };
+  }
+
+  /**
+   * 完成使命：非 archived → completed、next_wake_at=null，取消全部 active/paused
+   * schedule（含 wake/review/monitor），emit mission.completed。
+   */
+  completeMission(missionId: string, input?: { reason?: string }): MissionRow {
+    const mission = this.requireMissionRow(missionId);
+    if (mission.status === "archived") {
+      throw new HttpError(
+        ERROR_CODES.MISSION_INVALID_STATE,
+        `使命当前状态 ${mission.status} 不允许完成`,
+        "已归档的使命只读",
+      );
+    }
+    const ts = this.now();
+    this.store.updateMission(missionId, {
+      status: "completed",
+      next_wake_at: null,
+      updated_at: ts,
+    });
+    for (const schedule of this.store.listSchedules(missionId)) {
+      if (schedule.status === "active" || schedule.status === "paused") {
+        this.store.updateSchedule(schedule.id, { status: "cancelled", updated_at: ts });
+      }
+    }
+    this.appendEvent(missionId, "mission.completed", {
+      mission: missionView(this.latestMissionRow(missionId)),
+      reason: input?.reason ?? null,
+    });
+    return this.latestMissionRow(missionId);
+  }
+}

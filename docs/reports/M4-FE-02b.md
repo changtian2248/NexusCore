@@ -1,0 +1,279 @@
+# 小浣熊工单报告：M4-FE-02b
+
+- 状态：✅ 成功
+- 开始时间：2026/12/18 23:17:27
+- 耗时：559.7s
+- stopReason：end_turn
+- SessionId：01a289ba-c933-72eb-b8f0-0ebfaad1763f
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/M4-FE-02b.md（9614 字符）
+- 完整日志：logs/raccoon/M4-FE-02b.log
+- 工具调用记录：235 条；权限放行：1，拒绝：1，合计：2
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(path='apps/desktop/renderer/src/components/team/TeamTas)
+- tool [completed]
+- 🔧 read_file(path='apps/desktop/renderer/src/components/team/TeamWor)
+- tool [completed]
+- 🔧 read_file(path='apps/desktop/renderer/src/components/team/TeamMes)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/desktop/renderer/src/lib/m4Logic.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/desktop/renderer/src/lib/teamFormat.ts')
+- tool [completed]
+- 🔧 search_files(context=6, limit=80)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=60, path='packages')
+- 🔧 search_files(file_glob='*.ts*', limit=40)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=30, path='.')
+- 🔧 search_files(limit=20, path='packages/contracts/src')
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/budget.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/isolation.ts')
+- tool [completed]
+- 🔧 read_file(limit=60, offset=120)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=3, limit=60)
+- 🔧 search_files(context=4, limit=40)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=180, offset=290)
+- tool [completed]
+- 🔧 read_file(limit=60, offset=100)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=180, offset=470)
+- tool [completed]
+- 🔧 bash(command='Get-Content apps/desktop/renderer/src/styles/app.)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=80, offset=100)
+- tool [completed]
+- 🔧 search_files(context=10, limit=10)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      dispatch: "派单",\n      profiles: "画像",\n   , old_str='      dispatch: "派单",\n      profiles: "画像",\n   )
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='      inboxRepaired: "收件箱已修复",\n      limitReache, old_str='      inboxRepaired: "收件箱已修复",\n      limitReache)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='        ratingInvalid: "评分需为 1 到 5 的整数",\n      }, old_str='        ratingInvalid: "评分需为 1 到 5 的整数",\n      })
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { TeamBudgetPanel } from "./TeamBudgetPane, old_str='import { TeamDispatchPanel } from "./TeamDispatch)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='type TabKey = "members" | "tasks" | "messages" | , old_str='type TabKey = "members" | "tasks" | "messages" | )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      ) : tab === "profiles" ? (\n        <TeamPr, old_str='      ) : tab === "profiles" ? (\n        <TeamPr)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 search_files(context=6, limit=10)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='import { useEffect, useRef, useState, type FormEv, path='apps/desktop/renderer/src/components/team/TeamBud)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const handleRefreshReservations = async (): Pro, old_str='  const handleSave = async (event: FormEvent<HTML)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='            onClick={() => void handleRefreshRese, old_str='            onClick={() => setRefreshNonce((value)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='            data-testid="m4-budget-reservations-r, old_str='            data-testid="m4-budget-reservations-r)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { useState, type FormEvent } from "react";, old_str='import { useState, type FormEvent } from "react";)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='type AttemptState =\n  | { readonly phase: "loadi, old_str='type AttemptState =\n  | { readonly phase: "loadi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  const [maxAttempts, setMaxAttempts] = useState(, old_str='  const [maxAttempts, setMaxAttempts] = useState()
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      max_attempts: parsedMax,\n      auto_dispat, old_str='      max_attempts: parsedMax,\n    };')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    setMaxAttempts("3");\n    setAutoDispatch(fal, old_str='    setMaxAttempts("3");\n    void notify; // 保留统)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 加载（或重新加载）某任务的隔离记录；失败不阻塞尝试记录显示。 */\n  const , old_str='  const handleToggleAttempts = async (task: TeamT)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='        </div>\n\n        <label className="team-, old_str='        </div>\n\n        <label className="field)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=300)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=340)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='        </label>\n\n        <label className="fie, old_str='        </label>\n\n          <textarea\n        )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=120, offset=415)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='            const isExpanded = expanded[task.id] , old_str='            const isExpanded = expanded[task.id] )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='                {task.result_summary !== null && , old_str='                {task.result_summary !== null && )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='                  )}\n                  {reassign, old_str='                  )}\n                </div>\n')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='                      ))\n                    )}\, old_str='                      ))\n                    )}\)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command="Select-String -Path apps/desktop/renderer/src/sty)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command="Select-String -Path apps/desktop/renderer/src/sty)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-ChildItem apps/desktop/renderer/src/styles -N)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(file_glob='*.css', limit=40)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=70, offset=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command="$css = @'\n\n/* ---------- M4-FE-02b：预算面板 / 任务扩展 )
+- tool [failed]
+- tool
+- tool
+- 🔧 execute_code(code="css = r'''\n\n/* ---------- M4-FE-02b：预算面板 / 任务扩展)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='@media (max-width: 640px) {\n  .m4-profiles-list , old_str='@media (max-width: 640px) {\n  .m4-profiles-list )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/renderer typeche, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/renderer test"', timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cmd /c "pnpm --filter @nexuscore/renderer build"', timeout=900)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='M4-FE-02b：新增 TeamBudgetPanel 预算标签页，并在任务面板追加自动派单勾选)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+先读任务面板、工作区、消息面板、api、m4Logic、teamFormat、i18n 与样式，确认既有写法后动手。工单 M4-FE-02b 已实现完成。
+
+**改动文件**
+- 新增 `components/team/TeamBudgetPanel.tsx`
+- 改 `components/team/TeamTasksPanel.tsx`、`TeamWorkspace.tsx`、`i18n/zh-CN.ts`、`styles/app.css`（末尾追加）
+
+**预算面板要点**（代次号 + alive 双重防旧响应）
+- 汇总 `m4-budget-panel` / `m4-budget-summary`（硬上限 null→不设上限、软上限、未知预留、已用、已预留、可用）
+- 进度条 `m4-budget-bar`（class 含 `m4-budget-tone-${budgetTone}`）与 `m4-budget-bar-used` / `m4-budget-bar-reserved`（宽度取自 `budgetRatios`，不设上限时只显示文案）
+- 提示条 `m4-budget-hard` / `m4-budget-soft`；加载失败 `m4-budget-retry`
+- 表单 `m4-budget-form` + `m4-budget-hard-cap` / `-soft-cap` / `-unknown-reserve` / `-save`，行内错误 `m4-budget-form-error`（不合法不发请求），归档/完成只读
+- 成员 `m4-budget-members`；预留记录 `m4-budget-reservations` + `-refresh`，每条 `m4-budget-reservation`
+
+**任务面板扩展**
+- 表单新增 `team-task-auto-dispatch`（默认不勾选），body 带 `auto_dispatch`，创建后复位
+- 卡片：`team-task-auto-dispatch-badge`、`team-task-dispatch`、`team-task-dispatch-blockers`、`team-task-artifacts`
+- 重派：`team-task-reassign-toggle` / `-member`（首项自动按策略）/ `-submit`；auto 返回 `decision === null` 或有 blockers 时 info 提示
+- 隔离：展开尝试时懒加载 `team-task-isolations`、`-refresh`、`team-task-isolation`、`-conflicts`、`-merge`（active）、`-rollback`（merged），冲突只展示文件；失败不阻塞尝试记录
+
+**验收（真实输出）**
+- typecheck：`$ tsc --noEmit`，无错误，exit 0
+- test：`Test Files 14 passed (14)` / `Tests 129 passed (129)`
+- build：`✓ 81 modules transformed`，`dist/assets/index-C3FvW8eE.css 62.32 kB`、`index-CgcGoyP-.js 486.11 kB`，`✓ built in 184ms`，exit 0
+
+**未验证**
+- 未运行浏览器脚本：`interact-teams.mjs` 既有断言与 M4-FE-03 需主控实测；既有 testid 与默认不自动派单行为按“仅追加”实现，但未经真实浏览器确认。
+- 隔离模式/状态中文新增了 `m4.tasks.isolationModes/isolationStatuses/isolationLoading/isolationLoadFailed`，预留记录金额加了 `reservationReserved/settlementSettled` 两个标签键以避免硬编码文案。

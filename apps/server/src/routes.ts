@@ -1,0 +1,1406 @@
+import { createReadStream, readFileSync } from "node:fs";
+import {
+  API_VERSION,
+  ERROR_CODES,
+  createBackupBodySchema,
+  createInstallJobBodySchema,
+  createRestoreBodySchema,
+  createSessionBodySchema,
+  deleteSlotBodySchema,
+  eventsQuerySchema,
+  importBackupBodySchema,
+  patchSessionBodySchema,
+  postMessageBodySchema,
+  restorePreviewBodySchema,
+  saveUserPresetBodySchema,
+  addTeamMemberBodySchema,
+  createTeamBodySchema,
+  createTeamTaskBodySchema,
+  patchTeamMemberBodySchema,
+  patchTeamTaskBodySchema,
+  sendTeamMessageBodySchema,
+  createProfileBodySchema,
+  patchProfileBodySchema,
+  dispatchRecommendBodySchema,
+  patchTeamPolicyBodySchema,
+  reassignTeamTaskBodySchema,
+  patchTeamBudgetBodySchema,
+  budgetReservationsQuerySchema,
+  mergeIsolationBodySchema,
+  rollbackIsolationBodySchema,
+  missionActionBodySchema,
+  missionEventsQuerySchema,
+  missionListQuerySchema,
+  wakeMissionBodySchema,
+  patchMissionContractBodySchema,
+  createMissionBodySchema,
+  policyEvaluationRequestSchema,
+  createDecisionBodySchema,
+  decisionListQuerySchema,
+  decisionRespondBodySchema,
+  patchMissionBudgetBodySchema,
+  budgetIncreaseRequestBodySchema,
+  teamEventsQuerySchema,
+  TEAM_DELIVERY_STATUSES,
+  type TeamDeliveryStatus,
+  // CT3 NexusMemory 契约（docs/CT3_SPEC.md §2）
+  createMemoryScopeBodySchema,
+  grantMemoryScopeBodySchema,
+  nxmCreateMemoryEntryBodySchema,
+  updateMemoryEntryBodySchema,
+  forgetEntryBodySchema,
+  memoryToolNameSchema,
+  legacyScanBodySchema,
+  legacyImportBodySchema,
+  freshEyesRunBodySchema,
+  reviewReportBodySchema,
+  // CT4-BE-05：审查发现处置与沉淀契约（docs/CT4_SPEC.md §2.4、§4.3）
+  disposeReviewFindingBodySchema,
+  // CT4 Agent 身份/绑定契约（docs/CT4_SPEC.md §2.2、§2.3）
+  changeAgentBindingBodySchema,
+  agentDetailResponseSchema,
+  agentBindingChangeResponseSchema,
+  // CT4 NM3 记忆自动化契约（docs/CT4_SPEC.md §2.6）
+  createDreamBodySchema,
+  memoryAutomationSettingsPatchSchema,
+  memoryDreamRunListResponseSchema,
+  memoryDreamRunResponseSchema,
+  memoryJobsListResponseSchema,
+  memoryJobsQuerySchema,
+  memorySettingsResponseSchema,
+  // D-045 可替换 UI 包契约（docs/UI_PACK_SPEC.md §9）
+  uiPackActivateResponseSchema,
+  uiPackDeleteResponseSchema,
+  uiPackImportBodySchema,
+  uiPackImportResponseSchema,
+  uiPackListResponseSchema,
+  uiPackReloadResponseSchema,
+  // CT5 契约（D-046）：软件内通知 / 会话记忆设置 / 记忆导出导入与规则提案 / 审查列表
+  freshEyesListResponseSchema,
+  memoryImportBodySchema,
+  memoryRuleProposalListResponseSchema,
+  memoryRuleProposalResponseSchema,
+  memoryScopeGrantsResponseSchema,
+  notificationListQuerySchema,
+  notificationReadAllResponseSchema,
+  notificationReadResponseSchema,
+  patchSessionMemorySettingsBodySchema,
+  respondMemoryRuleProposalBodySchema,
+  reviewFindingsResponseSchema,
+  sessionMemorySettingsResponseSchema,
+  // CT6 契约：Agent 派生与显式继承 / 自我改进提案 / 使命洞察
+  agentActivateResponseSchema,
+  agentDeriveResponseSchema,
+  createImprovementProposalBodySchema,
+  deriveAgentBodySchema,
+  improvementProposalListQuerySchema,
+  improvementProposalListResponseSchema,
+  improvementProposalResponseSchema,
+  missionInsightsResponseSchema,
+  respondImprovementProposalBodySchema,
+} from "@nexuscore/contracts";
+import type { FastifyInstance } from "fastify";
+import type { BackupCenter } from "./backup/service.js";
+import type { ServerConfig } from "./config.js";
+import { SERVER_VERSION } from "./config.js";
+import type { DispatchService } from "./dispatch/service.js";
+import type { BudgetService } from "./budget/service.js";
+import type { IsolationService } from "./isolation/service.js";
+import { HttpError } from "./errors.js";
+import type { InstallCenter } from "./install/engine.js";
+import type { ProfileService } from "./profiles/service.js";
+import type { MissionService } from "./missions/service.js";
+import type { DecisionService } from "./missions/decisions.js";
+import type { MissionBudgetService } from "./missions/budget.js";
+import type { MemoryService } from "./memory/service.js";
+import type { MemoryAutomationService } from "./memory/automation.js";
+import { importLegacy, scanLegacy } from "./memory/legacy.js";
+import { buildInjection } from "./memory/injection.js";
+import type { FreshEyesService } from "./missions/fresh-eyes.js";
+import type { AgentService } from "./missions/agents.js";
+import type { AgentDerivationService } from "./missions/inheritance.js";
+import type { ImprovementProposalService } from "./improvements/service.js";
+import type { InsightsService } from "./missions/insights.js";
+import type { NotificationService } from "./notifications/service.js";
+import type { SessionRuntime } from "./runtime.js";
+import type { TeamService } from "./teams/service.js";
+import type { UiPackService } from "./ui-packs/service.js";
+
+export async function registerRoutes(
+  app: FastifyInstance,
+  runtime: SessionRuntime,
+  config: ServerConfig,
+  install?: InstallCenter,
+  backup?: BackupCenter,
+  teams?: TeamService,
+  m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService },
+  missions?: MissionService,
+  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
+  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService },
+  ct4?: { agents?: AgentService },
+  uiPacks?: UiPackService,
+  ct5?: { notifications?: NotificationService },
+  ct6?: {
+    inheritance?: AgentDerivationService;
+    improvements?: ImprovementProposalService;
+    insights?: InsightsService;
+  },
+): Promise<void> {
+  // D-045：UI 包导入支持原始 ZIP 二进制（application/zip 或 application/octet-stream）。
+  app.addContentTypeParser(
+    ["application/zip", "application/octet-stream"],
+    { parseAs: "buffer", bodyLimit: 100 * 1024 * 1024 },
+    (_request, body, done) => {
+      done(null, body);
+    },
+  );
+
+  app.addHook("onRequest", async (request) => {
+    if (!request.url.startsWith("/api/")) return;
+    // D-045：仅 GET 的 SDK 脚本与已安装包静态资源免 Bearer（iframe 加载）；其余 /api/ 一律鉴权。
+    const pathname = request.url.split("?")[0] ?? "";
+    if (
+      request.method === "GET" &&
+      (pathname === "/api/v1/ui-packs/_sdk/nexus-ui.js" ||
+        /^\/api\/v1\/ui-packs\/[a-z0-9][a-z0-9._-]*\/files\/.+/.test(pathname))
+    ) {
+      return;
+    }
+    const header = request.headers.authorization;
+    const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
+    if (token !== config.token) {
+      throw new HttpError(
+        ERROR_CODES.AUTH_UNAUTHORIZED,
+        "未授权",
+        "带上 Authorization: Bearer <token>",
+      );
+    }
+  });
+
+  app.get("/api/v1/health", async () => ({
+    status: "ok" as const,
+    api_version: API_VERSION,
+    server_version: SERVER_VERSION,
+    server_time: new Date().toISOString(),
+  }));
+
+  app.get("/api/v1/harnesses", async () => ({
+    harnesses: await runtime.listHarnesses(),
+  }));
+
+  app.get<{ Params: { id: string } }>("/api/v1/harnesses/:id/models", async (request) =>
+    runtime.harnessModels(request.params.id),
+  );
+
+  app.get("/api/v1/sessions", async (request) => {
+    // 默认只含普通会话；include_mission=1/true 时带上使命内部会话。
+    const includeMission = (request.query as Record<string, unknown>)["include_mission"];
+    const all = includeMission === "1" || includeMission === "true";
+    return { sessions: all ? runtime.listAllSessions() : runtime.listSessions() };
+  });
+
+  app.post("/api/v1/sessions", async (request, reply) => {
+    const body = parseBody(createSessionBodySchema, request.body);
+    const session = await runtime.createSession(body);
+    return reply.status(201).send({ session });
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/sessions/:id", async (request) => ({
+    session: runtime.getSession(request.params.id),
+  }));
+
+  app.patch<{ Params: { id: string } }>("/api/v1/sessions/:id", async (request) => ({
+    session: await runtime.patchSession(request.params.id, {
+      ...parseBody(patchSessionBodySchema, request.body),
+    }),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/messages", async (request, reply) => {
+    const body = parseBody(postMessageBodySchema, request.body);
+    const result = await runtime.postMessage(request.params.id, body.text);
+    return reply.status(202).send(result);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/cancel", async (request, reply) => {
+    const result = await runtime.cancel(request.params.id);
+    return reply.status(202).send(result);
+  });
+
+  app.get("/api/v1/events", async (request) => {
+    const query = eventsQuerySchema.safeParse(request.query);
+    if (!query.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "after_seq >= 0，limit 取 1..1000",
+        { issues: query.error.issues.map((issue) => issue.message) },
+      );
+    }
+    return runtime.eventsPage(query.data.after_seq, query.data.limit, query.data.session_id);
+  });
+
+  if (install) registerInstallRoutes(app, install);
+  if (backup) registerBackupRoutes(app, backup);
+  if (teams) registerTeamRoutes(app, teams);
+  if (m4?.profiles) registerProfileRoutes(app, m4.profiles);
+  if (m4?.dispatch) registerDispatchRoutes(app, m4.dispatch);
+  if (m4?.budget) registerBudgetRoutes(app, m4.budget);
+  if (m4?.isolation) registerIsolationRoutes(app, m4.isolation);
+  if (missions) registerMissionRoutes(app, missions, ct2);
+  if (nxm?.memory) {
+    registerMemoryRoutes(app, nxm.memory);
+    registerInjectionRoutes(app, runtime, nxm.memory);
+  }
+  if (nxm?.freshEyes) registerFreshEyesRoutes(app, nxm.freshEyes);
+  if (nxm?.automation) registerMemoryAutomationRoutes(app, nxm.automation);
+  if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance);
+  if (uiPacks) registerUiPackRoutes(app, uiPacks);
+  if (ct5?.notifications) registerNotificationRoutes(app, ct5.notifications);
+  // CT6：自我改进提案（四层，仅提案与人工审批）与使命洞察。
+  if (ct6?.improvements) registerImprovementRoutes(app, ct6.improvements);
+  if (ct6?.insights) registerInsightRoutes(app, ct6.insights);
+}
+
+/**
+ * CT6：自我改进提案端点（D-035：skill/workflow/plugin/system 仅提案与人工审批，不自动应用）。
+ * 全部在 /api/ 下，受 Bearer 钩子保护；错误由 HttpError 冒泡。
+ */
+function registerImprovementRoutes(
+  app: FastifyInstance,
+  improvements: ImprovementProposalService,
+): void {
+  app.post("/api/v1/improvement-proposals", async (request, reply) => {
+    const body = parseBody(createImprovementProposalBodySchema, request.body);
+    const proposal = improvements.create(body);
+    return reply.status(201).send(improvementProposalResponseSchema.parse({ proposal }));
+  });
+
+  app.get("/api/v1/improvement-proposals", async (request) => {
+    const parsed = improvementProposalListQuerySchema.safeParse(request.query ?? {});
+    if (!parsed.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "status 取提案状态枚举，layer 取提案层级枚举，mission_id 非空，limit 取 1..200",
+        { issues: parsed.error.issues.map((issue) => issue.message) },
+      );
+    }
+    return improvementProposalListResponseSchema.parse({
+      proposals: improvements.list(parsed.data),
+    });
+  });
+
+  app.post<{ Params: { proposalId: string } }>(
+    "/api/v1/improvement-proposals/:proposalId/respond",
+    async (request) => {
+      const body = parseBody(respondImprovementProposalBodySchema, request.body);
+      return improvementProposalResponseSchema.parse({
+        proposal: improvements.respond(request.params.proposalId, body),
+      });
+    },
+  );
+}
+
+/** CT6：使命洞察端点（周期/任务/预算/记忆/审查/决策摘要；使命不存在 404）。 */
+function registerInsightRoutes(app: FastifyInstance, insights: InsightsService): void {
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/insights", async (request) =>
+    missionInsightsResponseSchema.parse({ insights: insights.get(request.params.id) }),
+  );
+}
+
+/**
+ * CT5：软件内通知中心端点（D-046 ①）；全部在 /api/ 下，受 Bearer 钩子保护。
+ * 列表/单条已读/全部已读；错误由 HttpError 冒泡（NOTIFICATION_NOT_FOUND → 404）。
+ */
+function registerNotificationRoutes(app: FastifyInstance, notifications: NotificationService): void {
+  app.get("/api/v1/notifications", async (request) => {
+    const parsed = notificationListQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "unread 取 1/0/true/false，mission_id 非空，limit 取 1..200",
+        { issues: parsed.error.issues.map((issue) => issue.message) },
+      );
+    }
+    return notifications.list(parsed.data);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/notifications/:id/read", async (request) =>
+    notificationReadResponseSchema.parse({ notification: notifications.markRead(request.params.id) }),
+  );
+
+  app.post("/api/v1/notifications/read-all", async () =>
+    notificationReadAllResponseSchema.parse(notifications.markAllRead()),
+  );
+}
+
+/** CT1 使命生命周期端点（docs/CT1_SPEC.md §5.1）；全部在 /api/ 下，受 Bearer 钩子保护。 */
+function registerMissionRoutes(
+  app: FastifyInstance,
+  missions: MissionService,
+  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
+): void {
+  app.post("/api/v1/missions", async (request, reply) => {
+    const body = parseBody(createMissionBodySchema, request.body);
+    return reply.status(201).send(missions.createMission(body));
+  });
+
+  app.get("/api/v1/missions", async (request) => {
+    // schema 是 strict：只取已知字段，忽略其它 query 参数。
+    const raw = (request.query ?? {}) as Record<string, unknown>;
+    const query = missionListQuerySchema.safeParse({ status: raw["status"], limit: raw["limit"] });
+    if (!query.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "status 取使命状态枚举，limit 取 1..200",
+        { issues: query.error.issues.map((issue) => issue.message) },
+      );
+    }
+    const opts: { status?: NonNullable<(typeof query.data)["status"]>; limit?: number } = {
+      limit: query.data.limit,
+    };
+    if (query.data.status !== undefined) opts.status = query.data.status;
+    return { missions: missions.listMissions(opts) };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id", async (request) =>
+    missions.getDetail(request.params.id),
+  );
+
+  app.patch<{ Params: { id: string } }>("/api/v1/missions/:id/contract", async (request) => {
+    const body = parseBody(patchMissionContractBodySchema, request.body);
+    return missions.patchContract(request.params.id, body);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/start", async (request) => {
+    const body = parseBody(missionActionBodySchema, request.body ?? {});
+    return missions.start(request.params.id, body);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/wake", async (request, reply) => {
+    const body = parseBody(wakeMissionBodySchema, request.body ?? {});
+    return reply.status(202).send(missions.wake(request.params.id, body));
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/pause", async (request) => {
+    const body = parseBody(missionActionBodySchema, request.body ?? {});
+    return missions.pause(request.params.id, body);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/resume", async (request) => {
+    const body = parseBody(missionActionBodySchema, request.body ?? {});
+    return missions.resume(request.params.id, body);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/stop", async (request) => {
+    const body = parseBody(missionActionBodySchema, request.body ?? {});
+    return missions.stop(request.params.id, body);
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/events", async (request) => {
+    const raw = (request.query ?? {}) as Record<string, unknown>;
+    const query = missionEventsQuerySchema.safeParse({
+      after_seq: raw["after_seq"],
+      limit: raw["limit"],
+    });
+    if (!query.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "after_seq >= 0，limit 取 1..500",
+        { issues: query.error.issues.map((issue) => issue.message) },
+      );
+    }
+    return missions.listEvents(request.params.id, query.data);
+  });
+
+  // ── CT2 策略引擎 / 决策中心（docs/CT2_SPEC.md §2、§3） ──────────────
+  // createApp 一定会注入 decisions；缺失时按 500 处理（防御）。
+  const requireDecisions = (): DecisionService => {
+    const decisions = ct2?.decisions;
+    if (decisions === undefined) throw new Error("决策服务未接线（ct2.decisions 缺失）");
+    return decisions;
+  };
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/missions/:id/policy/evaluate",
+    async (request) => {
+      const body = parseBody(policyEvaluationRequestSchema, request.body);
+      if (body.mission_id !== request.params.id) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          "mission_id 与路径不一致",
+          null,
+        );
+      }
+      const verdict = requireDecisions().evaluateForMission(request.params.id, body);
+      return { verdict };
+    },
+  );
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/missions/:id/decisions",
+    async (request, reply) => {
+      const body = parseBody(createDecisionBodySchema, request.body);
+      const decision = requireDecisions().createDecision(request.params.id, body);
+      return reply.status(201).send({ decision });
+    },
+  );
+
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/missions/:id/decisions",
+    async (request) => {
+      const raw = (request.query ?? {}) as Record<string, unknown>;
+      const parsed = decisionListQuerySchema.safeParse({ status: raw["status"] });
+      if (!parsed.success) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          "查询参数不合法",
+          "status 取决策状态枚举",
+          { issues: parsed.error.issues.map((issue) => issue.message) },
+        );
+      }
+      return { decisions: requireDecisions().listDecisions(request.params.id, parsed.data) };
+    },
+  );
+
+  app.post<{ Params: { id: string; decisionId: string } }>(
+    "/api/v1/missions/:id/decisions/:decisionId/respond",
+    async (request) => {
+      const body = parseBody(decisionRespondBodySchema, request.body);
+      return requireDecisions().respondDecision(
+        request.params.id,
+        request.params.decisionId,
+        body,
+      );
+    },
+  );
+
+  // ── CT2 使命预算池（docs/CT2_SPEC.md §4.5） ──────────────────────────
+  // createApp 一定会注入 budget；缺失时按 500 处理（防御）。
+  const requireBudget = (): MissionBudgetService => {
+    const budget = ct2?.budget;
+    if (budget === undefined) throw new Error("预算服务未接线（ct2.budget 缺失）");
+    return budget;
+  };
+
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/budget", async (request) =>
+    requireBudget().getView(request.params.id),
+  );
+
+  app.patch<{ Params: { id: string } }>("/api/v1/missions/:id/budget", async (request) => {
+    const body = parseBody(patchMissionBudgetBodySchema, request.body);
+    return requireBudget().patchConfig(request.params.id, body);
+  });
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/missions/:id/budget/increase",
+    async (request, reply) => {
+      const body = parseBody(budgetIncreaseRequestBodySchema, request.body);
+      const decision = requireBudget().requestIncrease(request.params.id, body);
+      return reply.status(201).send({ decision });
+    },
+  );
+}
+
+/** M4 隔离端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_TASK_NOT_FOUND → 404）。 */
+function registerIsolationRoutes(app: FastifyInstance, isolation: IsolationService): void {
+  app.get<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/isolations",
+    async (request) => ({
+      isolations: isolation.listIsolations(request.params.id, request.params.tid),
+    }),
+  );
+
+  app.post<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/merge",
+    async (request) => {
+      const body = parseBody(mergeIsolationBodySchema, request.body);
+      return isolation.mergeIsolation(request.params.id, request.params.tid, body);
+    },
+  );
+
+  app.post<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/rollback",
+    async (request) => {
+      const body = parseBody(rollbackIsolationBodySchema, request.body);
+      return isolation.rollbackIsolation(request.params.id, request.params.tid, body);
+    },
+  );
+}
+
+/** M4 预算端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_MEMBER_NOT_FOUND → 404）。 */
+function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService): void {
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/budget", async (request) => ({
+    budget: budget.getStatus(request.params.id),
+  }));
+
+  app.patch<{ Params: { id: string } }>("/api/v1/teams/:id/budget", async (request) => {
+    const body = parseBody(patchTeamBudgetBodySchema, request.body);
+    return { budget: budget.patch(request.params.id, body) };
+  });
+
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/teams/:id/budget/reservations",
+    async (request) => {
+      const query = budgetReservationsQuerySchema.safeParse(request.query);
+      if (!query.success) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          "查询参数不合法",
+          "status 取 reserved/settled/released，limit 取 1..500",
+          { issues: query.error.issues.map((issue) => issue.message) },
+        );
+      }
+      const opts: { status?: string; limit?: number } = { limit: query.data.limit };
+      if (query.data.status !== undefined) opts.status = query.data.status;
+      return { reservations: budget.listReservations(request.params.id, opts) };
+    },
+  );
+}
+
+/** M4 派单端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_TASK_NOT_FOUND → 404）。 */
+function registerDispatchRoutes(app: FastifyInstance, dispatch: DispatchService): void {
+  app.post("/api/v1/dispatch/recommend", async (request) => {
+    const body = parseBody(dispatchRecommendBodySchema, request.body);
+    return { decision: await dispatch.recommend(body) };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/policy", async (request) => ({
+    policy: dispatch.getPolicy(request.params.id),
+  }));
+
+  app.patch<{ Params: { id: string } }>("/api/v1/teams/:id/policy", async (request) => {
+    const body = parseBody(patchTeamPolicyBodySchema, request.body);
+    return { policy: dispatch.patchPolicy(request.params.id, body) };
+  });
+
+  app.post<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/reassign",
+    async (request) => {
+      const body = parseBody(reassignTeamTaskBodySchema, request.body);
+      return dispatch.reassignTask(request.params.id, request.params.tid, body);
+    },
+  );
+}
+
+/** M4 能力画像端点；错误一律由 HttpError 冒泡（PROFILE_NOT_FOUND → 404）。 */
+function registerProfileRoutes(app: FastifyInstance, profiles: ProfileService): void {
+  app.get("/api/v1/profiles", async (request) => {
+    const query = (request.query ?? {}) as { harness_id?: unknown; include_observed?: unknown };
+    const harnessId = typeof query.harness_id === "string" && query.harness_id !== "" ? query.harness_id : undefined;
+    const rawInclude = query.include_observed;
+    const includeObserved = !(rawInclude === "0" || rawInclude === "false");
+    return { profiles: profiles.listProfiles({ harnessId, includeObserved }) };
+  });
+
+  app.post("/api/v1/profiles", async (request, reply) => {
+    const body = parseBody(createProfileBodySchema, request.body);
+    return reply.status(201).send({ profile: profiles.createProfile(body) });
+  });
+
+  app.patch<{ Params: { id: string } }>("/api/v1/profiles/:id", async (request) => {
+    const body = parseBody(patchProfileBodySchema, request.body);
+    return { profile: profiles.patchProfile(request.params.id, body) };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/profiles/:id/reset", async (request) => ({
+    profile: profiles.resetProfile(request.params.id),
+  }));
+}
+
+/** 团队运行时 20 个端点（规格 docs/TEAM_RUNTIME_SPEC.md §5）；错误一律由 HttpError 冒泡。 */
+function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
+  app.post("/api/v1/teams", async (request, reply) => {
+    const body = parseBody(createTeamBodySchema, request.body);
+    const created = await teams.createTeam(body);
+    return reply.status(201).send(created);
+  });
+
+  app.get("/api/v1/teams", async (request) => {
+    const parent = (request.query as { parent_session_id?: unknown }).parent_session_id;
+    if (typeof parent === "string" && parent !== "") return { teams: teams.listTeams(parent) };
+    return { teams: teams.listTeams() };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id", async (request) =>
+    teams.getTeamDetail(request.params.id),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/pause", async (request) => ({
+    team: await teams.pauseTeam(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/resume", async (request) => ({
+    team: teams.resumeTeam(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/archive", async (request) => ({
+    team: await teams.archiveTeam(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/members", async (request, reply) => {
+    const body = parseBody(addTeamMemberBodySchema, request.body);
+    const member = await teams.addMember(request.params.id, body);
+    return reply.status(201).send({ member });
+  });
+
+  app.patch<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid",
+    async (request) => {
+      const body = parseBody(patchTeamMemberBodySchema, request.body);
+      return { member: await teams.patchMember(request.params.id, request.params.mid, body) };
+    },
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/pause",
+    async (request) => ({
+      member: await teams.pauseMember(request.params.id, request.params.mid),
+    }),
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/resume",
+    async (request) => ({
+      member: teams.resumeMember(request.params.id, request.params.mid),
+    }),
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/reset",
+    async (request) => ({
+      member: teams.resetMember(request.params.id, request.params.mid),
+    }),
+  );
+
+  app.get<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/inbox",
+    async (request) => {
+      const status = (request.query as { status?: unknown }).status;
+      if (status === undefined) return teams.getInbox(request.params.id, request.params.mid);
+      if (typeof status !== "string" || !(TEAM_DELIVERY_STATUSES as readonly string[]).includes(status)) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          "status 查询参数不合法",
+          "可选值：pending/delivered/quarantined",
+        );
+      }
+      return teams.getInbox(request.params.id, request.params.mid, {
+        status: status as TeamDeliveryStatus,
+      });
+    },
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/inbox/repair",
+    async (request) => teams.repairInbox(request.params.id, request.params.mid),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/tasks", async (request, reply) => {
+    const body = parseBody(createTeamTaskBodySchema, request.body);
+    const task = teams.createTask(request.params.id, body);
+    return reply.status(201).send({ task });
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/tasks", async (request) => ({
+    tasks: teams.listTasks(request.params.id),
+  }));
+
+  app.patch<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid",
+    async (request) => {
+      const body = parseBody(patchTeamTaskBodySchema, request.body);
+      return { task: teams.updateTask(request.params.id, request.params.tid, body) };
+    },
+  );
+
+  app.post<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/cancel",
+    async (request) => ({
+      task: await teams.cancelTask(request.params.id, request.params.tid),
+    }),
+  );
+
+  app.get<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/attempts",
+    async (request) => ({
+      attempts: teams.listAttempts(request.params.id, request.params.tid),
+    }),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/messages", async (request, reply) => {
+    const body = parseBody(sendTeamMessageBodySchema, request.body);
+    const result = teams.sendMessage(request.params.id, body);
+    return reply.status(result.deduped ? 200 : 201).send(result);
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/events", async (request) => {
+    const query = teamEventsQuerySchema.safeParse(request.query);
+    if (!query.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "after_seq >= 0，limit 取 1..1000",
+        { issues: query.error.issues.map((issue) => issue.message) },
+      );
+    }
+    return teams.listEvents(request.params.id, query.data.after_seq, query.data.limit);
+  });
+}
+
+function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void {
+  app.get("/api/v1/backup/presets", async () => backup.listPresets());
+
+  app.post("/api/v1/backup/presets", async (request, reply) => {
+    const body = parseBody(saveUserPresetBodySchema, request.body);
+    const input = { name: body.name, categories: body.categories };
+    return reply.status(201).send({
+      preset: backup.saveUserPreset(body.id === undefined ? input : { ...input, id: body.id }),
+    });
+  });
+
+  app.delete<{ Params: { id: string } }>("/api/v1/backup/presets/:id", async (request) => {
+    const id = request.params.id;
+    const removed = backup.deleteUserPreset(id);
+    if (!removed) {
+      throw new HttpError(
+        ERROR_CODES.BACKUP_NOT_FOUND,
+        `找不到备份预设: ${id}`,
+        "内置预设不可删除，只能删除「我的预设」",
+      );
+    }
+    return { removed: true };
+  });
+
+  app.get("/api/v1/backups", async () => ({ backups: backup.listBackups() }));
+
+  // 静态路径先注册：/backups/import 与 /backups/:id 共存时静态优先。
+  app.post("/api/v1/backups/import", async (request, reply) => {
+    const body = parseBody(importBackupBodySchema, request.body);
+    return reply.status(201).send({ backup: backup.importBackup(body.path) });
+  });
+
+  app.post("/api/v1/backups", async (request, reply) => {
+    const body = parseBody(createBackupBodySchema, request.body);
+    const job = await backup.createBackupJob(body);
+    return reply.status(202).send({ job });
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/backups/:id", async (request) => ({
+    backup: backup.getBackup(request.params.id),
+  }));
+
+  app.delete<{ Params: { id: string } }>("/api/v1/backups/:id", async (request) =>
+    backup.deleteBackup(request.params.id),
+  );
+
+  // 只回文件字节：服务器绝对路径不发给客户端。
+  app.get<{ Params: { id: string } }>("/api/v1/backups/:id/export", async (request, reply) => {
+    const info = backup.exportInfo(request.params.id);
+    const buf = readFileSync(info.filePath);
+    return reply
+      .header("content-type", "application/octet-stream")
+      .header("content-disposition", `attachment; filename="${info.filename}"`)
+      .header("content-length", String(buf.length))
+      .send(buf);
+  });
+
+  // 密码只走请求体：不进 query、不进日志、不进响应。
+  app.post<{ Params: { id: string } }>("/api/v1/backups/:id/restore/preview", async (request) => {
+    const body = parseBody(restorePreviewBodySchema, request.body);
+    return backup.previewRestore(
+      request.params.id,
+      body.password === undefined ? {} : { password: body.password },
+    );
+  });
+
+  app.post<{ Params: { id: string } }>("/api/v1/backups/:id/restore", async (request, reply) => {
+    const body = parseBody(createRestoreBodySchema, request.body);
+    const job = await backup.createRestoreJob(
+      request.params.id,
+      body.password === undefined
+        ? { confirm: body.confirm }
+        : { confirm: body.confirm, password: body.password },
+    );
+    return reply.status(202).send({ job });
+  });
+
+  app.get("/api/v1/backup/jobs", async () => ({ jobs: backup.listJobs() }));
+
+  app.get<{ Params: { id: string } }>("/api/v1/backup/jobs/:id", async (request) => ({
+    job: backup.getJob(request.params.id),
+  }));
+}
+
+function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): void {
+  app.get("/api/v1/install/overview", async () => install.overview());
+
+  app.get("/api/v1/onboarding", async () => install.onboarding());
+
+  app.post("/api/v1/onboarding/dismiss", async () => install.dismissOnboarding());
+
+  app.get<{ Params: { harness: string } }>(
+    "/api/v1/install/catalog/:harness/versions",
+    async (request) => install.versions(request.params.harness),
+  );
+
+  app.post("/api/v1/install/jobs", async (request, reply) => {
+    const body = parseBody(createInstallJobBodySchema, request.body);
+    const input = { harness: body.harness, version: body.version };
+    const job = await install.createJob(body.slot_id === undefined ? input : { ...input, slot_id: body.slot_id });
+    return reply.status(202).send({ job });
+  });
+
+  app.get("/api/v1/install/jobs", async () => ({ jobs: install.listJobs() }));
+
+  app.get<{ Params: { id: string } }>("/api/v1/install/jobs/:id", async (request) => ({
+    job: install.getJob(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/install/jobs/:id/cancel", async (request, reply) => {
+    const job = await install.cancel(request.params.id);
+    return reply.status(202).send({ job });
+  });
+
+  app.get("/api/v1/slots", async (request) => {
+    const harness = (request.query as { harness?: unknown }).harness;
+    if (typeof harness !== "string" || harness === "") {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "缺少 harness 查询参数",
+        "带上 ?harness=dsh",
+      );
+    }
+    return { slots: install.listSlots(harness) };
+  });
+
+  app.delete<{ Params: { harness: string; id: string } }>(
+    "/api/v1/slots/:harness/:id",
+    async (request) => {
+      const body = parseBody(deleteSlotBodySchema, request.body);
+      return install.deleteSlot(request.params.harness, request.params.id, body.purge === true);
+    },
+  );
+}
+
+function parseBody<T>(
+  schema: {
+    safeParse: (
+      value: unknown,
+    ) =>
+      | { success: true; data: T }
+      | { success: false; error: { issues: { message: string }[] } };
+  },
+  body: unknown,
+): T {
+  const parsed = schema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw new HttpError(
+      ERROR_CODES.VALIDATION_INVALID_REQUEST,
+      "请求体不合法",
+      parsed.error.issues.map((issue) => issue.message).join("；"),
+      { issues: parsed.error.issues.map((issue) => issue.message) },
+    );
+  }
+  return parsed.data;
+}
+
+/**
+ * CT3 NexusMemory HTTP 端点（docs/CT3_SPEC.md §3、§4）；全部在 /api/ 下，受 Bearer 钩子保护。
+ * 管理类端点（作用域/授权/条目）一律按 owner 身份调用；统一工具桥按受信任请求头解析 actor。
+ */
+function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void {
+  app.get("/api/v1/memory/scopes", async () => ({ scopes: memory.listScopes({ kind: "owner" }) }));
+
+  app.post("/api/v1/memory/scopes", async (request, reply) => {
+    const body = parseBody(createMemoryScopeBodySchema, request.body);
+    const scope = memory.createScope({ kind: "owner" }, body);
+    return reply.status(201).send({ scope });
+  });
+
+  app.post<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/grants",
+    async (request, reply) => {
+      const body = parseBody(grantMemoryScopeBodySchema, request.body);
+      const grant = memory.grantScope({ kind: "owner" }, request.params.scopeId, body);
+      return reply.status(201).send({ grant });
+    },
+  );
+
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/index",
+    async (request) => {
+      const raw = (request.query ?? {}) as Record<string, unknown>;
+      let maxTokens: number | undefined;
+      if (raw["max_tokens"] !== undefined) {
+        const parsed = Number(raw["max_tokens"]);
+        if (!Number.isInteger(parsed) || parsed < 100 || parsed > 8000) {
+          throw new HttpError(
+            ERROR_CODES.VALIDATION_INVALID_REQUEST,
+            "max_tokens 不合法",
+            "max_tokens 取 100..8000 的整数",
+          );
+        }
+        maxTokens = parsed;
+      }
+      return memory.index(
+        { kind: "owner" },
+        request.params.scopeId,
+        maxTokens !== undefined ? { maxTokens } : undefined,
+      );
+    },
+  );
+
+  app.post<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/entries",
+    async (request, reply) => {
+      const body = parseBody(nxmCreateMemoryEntryBodySchema, request.body);
+      if (body.scope_id !== request.params.scopeId) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          "scope_id 与路径不一致",
+          "请求体 scope_id 必须与路径作用域一致",
+        );
+      }
+      return reply.status(201).send(memory.upsertEntry({ kind: "owner" }, body));
+    },
+  );
+
+  app.patch<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/entries/:entryId",
+    async (request) => {
+      const body = parseBody(updateMemoryEntryBodySchema, request.body);
+      return memory.updateEntry(
+        { kind: "owner" },
+        request.params.scopeId,
+        request.params.entryId,
+        body,
+      );
+    },
+  );
+
+  app.get<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/entries/:entryId",
+    async (request) =>
+      memory.readEntry({ kind: "owner" }, request.params.scopeId, request.params.entryId),
+  );
+
+  app.post<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/entries/:entryId/forget",
+    async (request) => {
+      const body = parseBody(forgetEntryBodySchema, request.body ?? {});
+      return memory.forget(
+        { kind: "owner" },
+        request.params.scopeId,
+        request.params.entryId,
+        body,
+      );
+    },
+  );
+
+  // 统一工具桥：工具名先校验；身份只来自受信任请求头，不信任工具入参自称。
+  app.post<{ Params: { tool: string } }>("/api/v1/memory/tools/:tool", async (request) => {
+    const tool = request.params.tool;
+    if (!memoryToolNameSchema.safeParse(tool).success) {
+      throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
+    }
+    const reviewerHeader = request.headers["x-nexus-reviewer-id"];
+    const sessionHeader = request.headers["x-nexus-session-id"];
+    const reviewerId = typeof reviewerHeader === "string" && reviewerHeader !== "" ? reviewerHeader : undefined;
+    const sessionId = typeof sessionHeader === "string" && sessionHeader !== "" ? sessionHeader : undefined;
+    const actor =
+      reviewerId !== undefined
+        ? ({ kind: "reviewer", id: reviewerId } as const)
+        : sessionId !== undefined
+          ? ({ kind: "session", id: sessionId } as const)
+          : ({ kind: "owner" } as const);
+    return memory.invokeTool(actor, tool, request.body ?? {});
+  });
+
+  // CT3-BE-05：旧记忆只读扫描（不改源文件、不写库）与逐项确认导入。
+  app.post("/api/v1/memory/legacy/scan", async (request) => {
+    const body = parseBody(legacyScanBodySchema, request.body);
+    return scanLegacy(body.paths);
+  });
+
+  app.post("/api/v1/memory/legacy/import", async (request) => {
+    const body = parseBody(legacyImportBodySchema, request.body);
+    return importLegacy(memory, body.scope_id, body);
+  });
+
+  // CT5：记忆导出 / 导入（D-046；actor 一律 owner）。
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/export",
+    async (request) => memory.exportScope({ kind: "owner" }, request.params.scopeId),
+  );
+
+  app.post("/api/v1/memory/import", async (request) => {
+    const body = parseBody(memoryImportBodySchema, request.body);
+    return memory.importEntries({ kind: "owner" }, body);
+  });
+
+  // CT5：规则提案列表与人工审批处置（仅 owner）。
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/rule-proposals",
+    async (request) =>
+      memoryRuleProposalListResponseSchema.parse({
+        proposals: memory.listRuleProposals({ kind: "owner" }, request.params.scopeId),
+      }),
+  );
+
+  app.post<{ Params: { proposalId: string } }>(
+    "/api/v1/memory/rule-proposals/:proposalId/respond",
+    async (request) => {
+      const body = parseBody(respondMemoryRuleProposalBodySchema, request.body);
+      return memoryRuleProposalResponseSchema.parse({
+        proposal: memory.respondRuleProposal({ kind: "owner" }, request.params.proposalId, body),
+      });
+    },
+  );
+
+  // CT5：作用域授权列表（owner 读）。
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/grants",
+    async (request) =>
+      memoryScopeGrantsResponseSchema.parse({
+        grants: memory.listGrants({ kind: "owner" }, request.params.scopeId),
+      }),
+  );
+}
+
+/**
+ * CT3-BE-05：会话注入清单端点（docs/CT3_SPEC.md §7）；actor 一律按 session 身份计算授权范围。
+ */
+function registerInjectionRoutes(
+  app: FastifyInstance,
+  runtime: SessionRuntime,
+  memory: MemoryService,
+): void {
+  app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/memory-injection", async (request) => {
+    const id = request.params.id;
+    // 会话不存在时按既有错误抛 404（SESSION_NOT_FOUND）。
+    runtime.getSession(id);
+    const raw = (request.query ?? {}) as Record<string, unknown>;
+    // CT5：未显式指定 mode 时取会话记忆设置（无设置行即 default，既有行为不变）。
+    const mode = raw["mode"] ?? memory.getSessionMemorySettings(id).mode;
+    if (mode !== "default" && mode !== "read_only" && mode !== "disabled") {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "mode 不合法",
+        "mode 取 default / read_only / disabled",
+      );
+    }
+    return buildInjection(
+      memory,
+      { kind: "session", id },
+      {
+        sessionId: id,
+        readOnly: mode === "read_only",
+        memoryEnabled: mode !== "disabled",
+      },
+    );
+  });
+
+  // CT5：会话记忆设置（D-046）：GET 读设置（无记录返回 default），PATCH 合并补丁并持久化。
+  app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/memory-settings", async (request) => {
+    const id = request.params.id;
+    // 会话不存在时按既有错误抛 404（SESSION_NOT_FOUND）。
+    runtime.getSession(id);
+    return sessionMemorySettingsResponseSchema.parse({
+      settings: memory.getSessionMemorySettings(id),
+    });
+  });
+
+  app.patch<{ Params: { id: string } }>("/api/v1/sessions/:id/memory-settings", async (request) => {
+    const id = request.params.id;
+    runtime.getSession(id);
+    const body = parseBody(patchSessionMemorySettingsBodySchema, request.body);
+    return sessionMemorySettingsResponseSchema.parse({
+      settings: memory.patchSessionMemorySettings(id, body),
+    });
+  });
+}
+
+/**
+ * CT3-BE-05：Fresh-Eyes 零记忆审查端点（docs/CT3_SPEC.md §7）；全部受 Bearer 钩子保护。
+ */
+function registerFreshEyesRoutes(app: FastifyInstance, freshEyes: FreshEyesService): void {
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/fresh-eyes/run", async (request, reply) => {
+    const body = parseBody(freshEyesRunBodySchema, request.body);
+    const result = await freshEyes.prepareReview(request.params.id, body);
+    return reply.status(201).send(result);
+  });
+
+  app.post<{ Params: { id: string; reviewRunId: string } }>(
+    "/api/v1/missions/:id/fresh-eyes/:reviewRunId/report",
+    async (request) => {
+      const body = parseBody(reviewReportBodySchema, request.body);
+      return freshEyes.recordReport(request.params.id, request.params.reviewRunId, body);
+    },
+  );
+
+  // CT4-BE-05：审查发现处置；sediment_to_memory=true 时经主 Agent 审核沉淀到使命记忆。
+  app.post<{ Params: { id: string; reviewRunId: string; findingId: string } }>(
+    "/api/v1/missions/:id/fresh-eyes/:reviewRunId/findings/:findingId/disposition",
+    async (request) => {
+      const body = parseBody(disposeReviewFindingBodySchema, request.body);
+      return freshEyes.disposeFinding(
+        request.params.id,
+        request.params.reviewRunId,
+        request.params.findingId,
+        body,
+      );
+    },
+  );
+
+  // CT5：审查运行列表与发现项列表（使命工作空间 UI 用；D-046）。
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/fresh-eyes", async (request) =>
+    freshEyesListResponseSchema.parse({ review_runs: freshEyes.listRuns(request.params.id) }),
+  );
+
+  app.get<{ Params: { id: string; reviewRunId: string } }>(
+    "/api/v1/missions/:id/fresh-eyes/:reviewRunId/findings",
+    async (request) =>
+      reviewFindingsResponseSchema.parse({
+        findings: freshEyes.listFindings(request.params.id, request.params.reviewRunId),
+      }),
+  );
+}
+
+/**
+ * CT4-BE-04：NM3 记忆自动化端点（docs/CT4_SPEC.md §5.4）；全部受 Bearer 钩子保护。
+ * 设置/任务列表、手跑 AutoDream、运行查询/取消/回滚；错误由 HttpError 冒泡。
+ */
+function registerMemoryAutomationRoutes(
+  app: FastifyInstance,
+  automation: MemoryAutomationService,
+): void {
+  app.get("/api/v1/memory/automation/settings", async () =>
+    memorySettingsResponseSchema.parse({ settings: automation.getSettings() }),
+  );
+
+  app.patch("/api/v1/memory/automation/settings", async (request) => {
+    const body = parseBody(memoryAutomationSettingsPatchSchema, request.body);
+    const settings = automation.patchSettings(body);
+    return memorySettingsResponseSchema.parse({ settings });
+  });
+
+  app.get("/api/v1/memory/automation/jobs", async (request) => {
+    const raw = (request.query ?? {}) as Record<string, unknown>;
+    const query = memoryJobsQuerySchema.safeParse({
+      kind: raw["kind"],
+      status: raw["status"],
+      scope_id: raw["scope_id"],
+      limit: raw["limit"],
+    });
+    if (!query.success) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "查询参数不合法",
+        "kind 取 extract/dream，status 取任务状态枚举，limit 取 1..200",
+        { issues: query.error.issues.map((issue) => issue.message) },
+      );
+    }
+    return memoryJobsListResponseSchema.parse({ jobs: automation.listJobs(query.data) });
+  });
+
+  app.post<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/dreams",
+    async (request, reply) => {
+      const body = parseBody(createDreamBodySchema, request.body ?? {});
+      const run = automation.requestDream(request.params.scopeId, body);
+      return reply.status(202).send(memoryDreamRunResponseSchema.parse({ dream_run: run }));
+    },
+  );
+
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/dreams",
+    async (request) => {
+      const raw = (request.query ?? {}) as Record<string, unknown>;
+      let limit = 20;
+      if (raw["limit"] !== undefined) {
+        const rawLimit = raw["limit"];
+        const parsed = typeof rawLimit === "string" ? Number(rawLimit) : Number.NaN;
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+          throw new HttpError(
+            ERROR_CODES.VALIDATION_INVALID_REQUEST,
+            "limit 不合法",
+            "limit 取 1..100 的整数",
+          );
+        }
+        limit = parsed;
+      }
+      const dreamRuns = automation.listDreams(request.params.scopeId, limit);
+      return memoryDreamRunListResponseSchema.parse({ dream_runs: dreamRuns });
+    },
+  );
+
+  app.get<{ Params: { dreamId: string } }>("/api/v1/memory/dreams/:dreamId", async (request) =>
+    memoryDreamRunResponseSchema.parse({ dream_run: automation.getDream(request.params.dreamId) }),
+  );
+
+  app.post<{ Params: { dreamId: string } }>(
+    "/api/v1/memory/dreams/:dreamId/cancel",
+    async (request) =>
+      memoryDreamRunResponseSchema.parse({
+        dream_run: automation.cancelDream(request.params.dreamId),
+      }),
+  );
+
+  app.post<{ Params: { dreamId: string } }>(
+    "/api/v1/memory/dreams/:dreamId/rollback",
+    async (request) =>
+      memoryDreamRunResponseSchema.parse({
+        dream_run: automation.rollbackDream(request.params.dreamId),
+      }),
+  );
+}
+
+/**
+ * CT4-BE-03：Agent 身份/绑定端点（docs/CT4_SPEC.md §4.1、§5.4）；全部受 Bearer 钩子保护。
+ * 错误一律由 HttpError 冒泡（AGENT_NOT_FOUND → 404、MISSION_INVALID_STATE → 409）。
+ */
+function registerAgentRoutes(
+  app: FastifyInstance,
+  agents: AgentService,
+  inheritance?: AgentDerivationService,
+): void {
+  app.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId", async (request) => {
+    const detail = agents.getAgentDetail(request.params.agentId);
+    return agentDetailResponseSchema.parse(detail);
+  });
+
+  app.patch<{ Params: { agentId: string } }>(
+    "/api/v1/agents/:agentId/binding",
+    async (request) => {
+      const body = parseBody(changeAgentBindingBodySchema, request.body);
+      const result = await agents.changeBinding(request.params.agentId, body);
+      return agentBindingChangeResponseSchema.parse(result);
+    },
+  );
+
+  // CT6：Agent 派生与显式继承 / 显式启用（D-046 ②：不复制权限、不自动启用）。
+  if (inheritance !== undefined) {
+    app.post<{ Params: { agentId: string } }>(
+      "/api/v1/agents/:agentId/derive",
+      async (request, reply) => {
+        const body = parseBody(deriveAgentBodySchema, request.body);
+        const result = inheritance.derive(request.params.agentId, body);
+        return reply.status(201).send(agentDeriveResponseSchema.parse(result));
+      },
+    );
+
+    app.post<{ Params: { agentId: string } }>(
+      "/api/v1/agents/:agentId/activate",
+      async (request) =>
+        agentActivateResponseSchema.parse({
+          agent: inheritance.activate(request.params.agentId),
+        }),
+    );
+  }
+}
+
+/**
+ * D-045：可替换 UI 包管理端点 + 免令牌静态资源/SDK（docs/UI_PACK_SPEC.md §9）。
+ * 管理端点受 Bearer 钩子保护；_sdk 与 :id/files/* 由钩子显式豁免（仅 GET）。
+ */
+function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): void {
+  app.get("/api/v1/ui-packs", async () => uiPackListResponseSchema.parse(uiPacks.list()));
+
+  app.get("/api/v1/ui-packs/active", async () => uiPacks.getActive());
+
+  app.post(
+    "/api/v1/ui-packs/import",
+    {
+      bodyLimit: 100 * 1024 * 1024,
+      // 解析请求体前拦截不支持的 Content-Type，统一返回 400 NXC-UI_PACK-INVALID。
+      onRequest: async (request) => {
+        const contentType = String(request.headers["content-type"] ?? "").toLowerCase();
+        if (
+          !contentType.includes("application/json") &&
+          !contentType.includes("application/zip") &&
+          !contentType.includes("application/octet-stream")
+        ) {
+          throw new HttpError(
+            ERROR_CODES.UI_PACK_INVALID,
+            "不支持的 Content-Type",
+            "使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）",
+          );
+        }
+      },
+    },
+    async (request, reply) => {
+      const contentType = String(request.headers["content-type"] ?? "").toLowerCase();
+      let result;
+      if (contentType.includes("application/json")) {
+        const body = parseBody(uiPackImportBodySchema, request.body);
+        result = uiPacks.importDirectory(body.source_path);
+      } else if (
+        contentType.includes("application/zip") ||
+        contentType.includes("application/octet-stream")
+      ) {
+        if (!Buffer.isBuffer(request.body)) {
+          throw new HttpError(
+            ERROR_CODES.UI_PACK_INVALID,
+            "请求体必须是 ZIP 二进制",
+            "Content-Type 设为 application/zip 并上传 ZIP 文件",
+          );
+        }
+        result = uiPacks.importZip(request.body);
+      } else {
+        throw new HttpError(
+          ERROR_CODES.UI_PACK_INVALID,
+          "不支持的 Content-Type",
+          "使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）",
+        );
+      }
+      return reply
+        .status(result.replaced ? 200 : 201)
+        .send(uiPackImportResponseSchema.parse(result));
+    },
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/activate", async (request) =>
+    uiPackActivateResponseSchema.parse(uiPacks.activate(request.params.id)),
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/reload", async (request) =>
+    uiPackReloadResponseSchema.parse(uiPacks.reload(request.params.id)),
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/v1/ui-packs/:id", async (request) =>
+    uiPackDeleteResponseSchema.parse(uiPacks.remove(request.params.id)),
+  );
+
+  // 先注册 _sdk 路由，避免 _sdk 被当作 :id；此路由免 Bearer。
+  app.get("/api/v1/ui-packs/_sdk/nexus-ui.js", async (_request, reply) =>
+    reply
+      .header("Content-Type", "text/javascript; charset=utf-8")
+      .header("Cache-Control", "no-store")
+      .header("Access-Control-Allow-Origin", "*")
+      .header("X-Content-Type-Options", "nosniff")
+      .send(uiPacks.sdkSource()),
+  );
+
+  app.get<{ Params: { id: string; "*": string } }>(
+    "/api/v1/ui-packs/:id/files/*",
+    async (request, reply) => {
+      const rel = request.params["*"];
+      const file = uiPacks.resolveFile(request.params.id, rel);
+      if (file === null) {
+        throw new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, "UI 包资源不存在", null);
+      }
+      return reply
+        .header("Content-Type", file.contentType)
+        .header("Content-Length", String(file.size))
+        .header("Cache-Control", "no-store")
+        .header("Access-Control-Allow-Origin", "*")
+        .header("Cross-Origin-Resource-Policy", "cross-origin")
+        .header("X-Content-Type-Options", "nosniff")
+        .send(createReadStream(file.filePath));
+    },
+  );
+}

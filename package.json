@@ -1,0 +1,17 @@
+{
+  "name": "nexuscore",
+  "private": true,
+  "version": "0.1.0",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "build": "pnpm -r build",
+    "dev": "pnpm --filter @nexuscore/server dev"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

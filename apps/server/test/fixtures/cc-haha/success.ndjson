@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"sess-fixture-1","tools":["bash"]}
+noise line that is not json
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"先看目录。"},{"type":"text","text":"我来列一下。"},{"type":"tool_use","id":"call_1","name":"bash","input":{"command":"ls"}}]}}
+{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"不要重复发出"}}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","is_error":false,"content":[{"type":"text","text":"a.txt"},{"type":"text","text":"\nb.txt"}]}]}}
+{"type":"result","session_id":"sess-fixture-1","result":"列完了","is_error":false,"duration_ms":12,"num_turns":1,"usage":{"input_tokens":11,"output_tokens":7,"cache_read_input_tokens":3,"cache_creation_input_tokens":2}}

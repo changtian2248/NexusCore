@@ -1,0 +1,376 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type {
+  CreateSessionBody,
+  HarnessDescriptor,
+  NexusEvent,
+  PatchSessionBody,
+  SessionView,
+  TeamEvent,
+} from "@nexuscore/contracts";
+import { zhCN } from "../i18n/zh-CN.js";
+import { api, toApiError } from "./api.js";
+import {
+  createInitialEventState,
+  eventStoreReducer,
+  sortSessionViews,
+  type EventStoreState,
+} from "./eventStore.js";
+import { NexusSocket, type ConnectionStatus } from "./ws.js";
+
+/** 首次连接失败后的自动重试间隔（每 2s 轮询一次）。 */
+export const BOOTSTRAP_RETRY_MS = 2000;
+const PAGE_LIMIT = 500;
+const MAX_PAGES = 100_000;
+const PING_INTERVAL_MS = 25_000;
+
+export type Phase = "booting" | "offline" | "ready";
+
+export interface ToastItem {
+  readonly id: number;
+  readonly kind: "error" | "warning" | "success" | "info";
+  readonly title: string | null;
+  readonly message: string;
+  readonly hint: string | null;
+  readonly code: string | null;
+}
+
+export interface ToastInput {
+  readonly kind: ToastItem["kind"];
+  readonly title?: string | null;
+  readonly message: string;
+  readonly hint?: string | null;
+  readonly code?: string | null;
+}
+
+export interface NexusHook {
+  readonly store: EventStoreState;
+  readonly phase: Phase;
+  readonly wsStatus: ConnectionStatus;
+  readonly hasConnectedOnce: boolean;
+  readonly harnesses: readonly HarnessDescriptor[];
+  readonly harnessesLoading: boolean;
+  readonly harnessesError: string | null;
+  readonly selectedSessionId: string | null;
+  readonly toasts: readonly ToastItem[];
+  readonly selectSession: (id: string | null) => void;
+  readonly pushToast: (input: ToastInput) => void;
+  readonly dismissToast: (id: number) => void;
+  readonly retryConnect: () => void;
+  readonly refreshHarnesses: () => Promise<void>;
+  readonly createSession: (body: CreateSessionBody) => Promise<SessionView>;
+  readonly patchSession: (
+    id: string,
+    patch: PatchSessionBody,
+    failureTitle?: string,
+  ) => Promise<boolean>;
+  readonly sendMessage: (id: string, text: string) => Promise<boolean>;
+  readonly cancelTurn: (id: string) => Promise<boolean>;
+  /** 订阅团队事件；返回取消订阅函数。 */
+  readonly onTeamEvent: (listener: (event: TeamEvent) => void) => () => void;
+}
+
+export function useNexus(): NexusHook {
+  const [store, dispatch] = useReducer(eventStoreReducer, undefined, createInitialEventState);
+  const storeRef = useRef(store);
+  storeRef.current = store;
+
+  const [phase, setPhase] = useState<Phase>("booting");
+  const [wsStatus, setWsStatus] = useState<ConnectionStatus>("disconnected");
+  const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
+  const [harnesses, setHarnesses] = useState<readonly HarnessDescriptor[]>([]);
+  const [harnessesLoading, setHarnessesLoading] = useState(true);
+  const [harnessesError, setHarnessesError] = useState<string | null>(null);
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const selectedIdRef = useRef<string | null>(null);
+  const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
+  const toastSeqRef = useRef(0);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const teamListenersRef = useRef<Set<(event: TeamEvent) => void>>(new Set());
+
+  const onTeamEvent = useCallback((listener: (event: TeamEvent) => void) => {
+    teamListenersRef.current.add(listener);
+    return () => {
+      teamListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const selectSession = useCallback((id: string | null) => {
+    selectedIdRef.current = id;
+    setSelectedSessionId(id);
+  }, []);
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((previous) => previous.filter((toast) => toast.id !== id));
+  }, []);
+
+  const pushToast = useCallback((input: ToastInput) => {
+    toastSeqRef.current += 1;
+    const toast: ToastItem = {
+      id: toastSeqRef.current,
+      kind: input.kind,
+      title: input.title ?? null,
+      message: input.message,
+      hint: input.hint ?? null,
+      code: input.code ?? null,
+    };
+    setToasts((previous) => [...previous.slice(-3), toast]);
+  }, []);
+
+  const reportError = useCallback(
+    (error: unknown, title: string) => {
+      const apiError = toApiError(error);
+      pushToast({
+        kind: "error",
+        title,
+        message: apiError.message,
+        hint: apiError.hint,
+        code: apiError.code,
+      });
+    },
+    [pushToast],
+  );
+
+  const retryConnect = useCallback(() => {
+    setPhase("booting");
+    setRetryNonce((value) => value + 1);
+  }, []);
+
+  // 连接生命周期：初始化（REST 快照 + 事件历史分页）→ WebSocket → 断线重连 + ready 校准。
+  useEffect(() => {
+    let disposed = false;
+    let socket: NexusSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let cursor = storeRef.current.lastSeq;
+    let resyncInFlight = false;
+
+    const clearTimers = (): void => {
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (pingTimer !== null) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+    };
+
+    const applyEvents = (events: readonly NexusEvent[]): void => {
+      if (events.length === 0) return;
+      for (const event of events) {
+        if (event.seq > cursor) cursor = event.seq;
+      }
+      dispatch({ type: "events", events });
+    };
+
+    const fetchHistory = async (): Promise<void> => {
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const result = await api.listEvents(cursor, PAGE_LIMIT);
+        if (disposed) return;
+        applyEvents(result.events);
+        if (result.events.length === 0 || !result.has_more) return;
+      }
+    };
+
+    const chooseDefaultSelection = (sessions: readonly SessionView[]): void => {
+      if (selectedIdRef.current !== null) return;
+      const first = sortSessionViews(sessions)[0];
+      if (first !== undefined) {
+        selectedIdRef.current = first.id;
+        setSelectedSessionId(first.id);
+      }
+    };
+
+    const refreshHarnessesSilently = async (): Promise<void> => {
+      try {
+        const list = await api.listHarnesses();
+        if (!disposed) {
+          setHarnesses(list);
+          setHarnessesError(null);
+        }
+      } catch {
+        /* 静默失败：保留旧列表；手动刷新会提示错误 */
+      }
+    };
+
+    const resyncAfterReady = async (headSeq: number): Promise<void> => {
+      if (disposed || resyncInFlight) return;
+      resyncInFlight = true;
+      try {
+        const sessions = await api.listSessions();
+        if (disposed) return;
+        dispatch({ type: "sessions.snapshot", sessions });
+        chooseDefaultSelection(sessions);
+        // 兜底：若服务端 head_seq 仍高于本地游标（例如重放与连接之间的间隙），补拉缺失事件。
+        if (headSeq > cursor) {
+          await fetchHistory();
+        }
+        void refreshHarnessesSilently();
+      } catch {
+        /* 校准失败不致命：WS 仍会推送；下次重连或手动刷新会再校准 */
+      } finally {
+        resyncInFlight = false;
+      }
+    };
+
+    const scheduleBootstrapRetry = (): void => {
+      if (disposed || retryTimer !== null) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        void bootstrap();
+      }, BOOTSTRAP_RETRY_MS);
+    };
+
+    const bootstrap = async (): Promise<void> => {
+      if (disposed) return;
+      try {
+        // 1. 并行拉取执行器描述与会话快照
+        const [harnessList, sessions] = await Promise.all([
+          api.listHarnesses(),
+          api.listSessions(),
+        ]);
+        if (disposed) return;
+        setHarnesses(harnessList);
+        setHarnessesError(null);
+        setHarnessesLoading(false);
+        dispatch({ type: "sessions.snapshot", sessions });
+        chooseDefaultSelection(sessions);
+
+        // 2. 分页回放历史事件，重建所有会话的时间线
+        cursor = Math.max(cursor, storeRef.current.lastSeq);
+        await fetchHistory();
+        if (disposed) return;
+
+        // 3. 建立 WebSocket：after_seq = 已应用的最大 seq，之后只补增量
+        setPhase("ready");
+        const link = new NexusSocket({
+          getLastSeq: () => Math.max(storeRef.current.lastSeq, cursor),
+          onEvent: (event) => applyEvents([event]),
+          onReady: (info) => {
+            setHasConnectedOnce(true);
+            void resyncAfterReady(info.head_seq);
+          },
+          onStatus: (status) => {
+            if (!disposed) setWsStatus(status);
+          },
+          onTeamEvent: (event) => {
+            for (const listener of teamListenersRef.current) {
+              try {
+                listener(event);
+              } catch {
+                /* 订阅者异常不影响 WS */
+              }
+            }
+          },
+        });
+        socket = link;
+        link.start();
+        pingTimer = setInterval(() => link.sendPing(), PING_INTERVAL_MS);
+      } catch (error) {
+        if (disposed) return;
+        // 后端未启动 / server.json 不存在（代理 502）等：进入离线态并每 2s 重试
+        setPhase("offline");
+        setHarnessesLoading(false);
+        setHarnessesError(toApiError(error).message);
+        scheduleBootstrapRetry();
+      }
+    };
+
+    void bootstrap();
+
+    return () => {
+      disposed = true;
+      clearTimers();
+      if (socket !== null) {
+        socket.stop();
+        socket = null;
+      }
+    };
+  }, [retryNonce]);
+
+  const refreshHarnesses = useCallback(async () => {
+    setHarnessesLoading(true);
+    setHarnessesError(null);
+    try {
+      const list = await api.listHarnesses();
+      setHarnesses(list);
+      setHarnessesError(null);
+    } catch (error) {
+      setHarnessesError(toApiError(error).message);
+      reportError(error, zhCN.toasts.harnessRefreshFailed);
+    } finally {
+      setHarnessesLoading(false);
+    }
+  }, [reportError]);
+
+  const createSession = useCallback(async (body: CreateSessionBody): Promise<SessionView> => {
+    const session = await api.createSession(body);
+    dispatch({ type: "session.upsert", session });
+    selectedIdRef.current = session.id;
+    setSelectedSessionId(session.id);
+    return session;
+  }, []);
+
+  const patchSession = useCallback(
+    async (id: string, patch: PatchSessionBody, failureTitle?: string): Promise<boolean> => {
+      try {
+        const session = await api.patchSession(id, patch);
+        dispatch({ type: "session.upsert", session });
+        return true;
+      } catch (error) {
+        reportError(error, failureTitle ?? zhCN.toasts.patchFailed);
+        return false;
+      }
+    },
+    [reportError],
+  );
+
+  const sendMessage = useCallback(
+    async (id: string, text: string): Promise<boolean> => {
+      try {
+        const result = await api.postMessage(id, text);
+        dispatch({ type: "session.upsert", session: result.session });
+        return true;
+      } catch (error) {
+        reportError(error, zhCN.toasts.sendFailed);
+        return false;
+      }
+    },
+    [reportError],
+  );
+
+  const cancelTurn = useCallback(
+    async (id: string): Promise<boolean> => {
+      try {
+        await api.cancelSession(id);
+        return true;
+      } catch (error) {
+        reportError(error, zhCN.toasts.cancelFailed);
+        return false;
+      }
+    },
+    [reportError],
+  );
+
+  return {
+    store,
+    phase,
+    wsStatus,
+    hasConnectedOnce,
+    harnesses,
+    harnessesLoading,
+    harnessesError,
+    selectedSessionId,
+    toasts,
+    selectSession,
+    pushToast,
+    dismissToast,
+    retryConnect,
+    refreshHarnesses,
+    createSession,
+    patchSession,
+    sendMessage,
+    cancelTurn,
+    onTeamEvent,
+  };
+}

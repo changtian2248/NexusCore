@@ -1,0 +1,33 @@
+# NexusCore 远程 Runtime 的 systemd unit（Ubuntu 22.04+ / Debian 系）
+# 由 scripts/remote/install-remote.sh 安装到 /etc/systemd/system/nexuscore.service
+# （install-remote.sh 使用自定义 --data-dir 时会把下面的 /var/lib/nexuscore 同步替换为实际数据目录）。
+# 前提：
+#   - /usr/bin/node 为 Node.js >= 24；
+#   - /opt/nexuscore/runtime 为 pnpm deploy 产物（含 dist/main.js、package.json 与 hoisted node_modules）；
+#   - /etc/nexuscore/nexuscore.env 存在（0600 root:nexuscore，含 NEXUSCORE_AUTH_TOKEN）。
+[Unit]
+Description=NexusCore Runtime (remote backend on 127.0.0.1:43110 behind TLS reverse proxy)
+After=network.target
+
+[Service]
+Type=simple
+User=nexuscore
+Group=nexuscore
+EnvironmentFile=/etc/nexuscore/nexuscore.env
+ExecStart=/usr/bin/node /opt/nexuscore/runtime/dist/main.js
+WorkingDirectory=/opt/nexuscore/runtime
+Restart=on-failure
+RestartSec=3
+# 安全加固：禁止提权、独立临时目录、系统目录只读（仅数据目录可写）、不暴露用户家目录。
+# 如需让 Runtime 读取 harness 配置/用户家目录（例如某些 harness 的登录态或配置目录），
+# 请按需调整 ProtectHome / ReadWritePaths（详见 docs/REMOTE_DEPLOY.md「安全清单」与「故障排查」）。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/nexuscore
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

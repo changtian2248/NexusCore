@@ -1,0 +1,153 @@
+/* ==========================================================================
+   NexusCore 设计令牌
+   - 默认跟随系统：index.html 内联脚本 + useTheme 会在 <html data-theme> 上写入 light / dark
+   - 深色为默认回退；浅色为另一套完整变量
+   ========================================================================== */
+
+:root {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", "Hiragino Sans GB", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono",
+    Menlo, monospace;
+
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+
+  --sidebar-width: 292px;
+  --content-max: 900px;
+
+  --transition-fast: 120ms cubic-bezier(0.2, 0.6, 0.3, 1);
+  --transition-med: 180ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+/* ---------- 深色主题 ---------- */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-app: #0a0c11;
+  --bg-main: #0c0f15;
+  --bg-sidebar: #0e1118;
+  --surface-1: #12161f;
+  --surface-2: #171c27;
+  --surface-3: #1e2432;
+  --surface-inset: #0b0e14;
+  --surface-hover: rgba(255, 255, 255, 0.045);
+  --surface-active: rgba(255, 255, 255, 0.075);
+
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-default: rgba(255, 255, 255, 0.105);
+  --border-strong: rgba(255, 255, 255, 0.17);
+
+  --text-primary: #e9ecf3;
+  --text-secondary: #a4adbe;
+  --text-tertiary: #6d7689;
+  --text-inverse: #0a0c11;
+
+  --accent: #6f9bff;
+  --accent-strong: #8db1ff;
+  --accent-contrast: #081020;
+  --accent-soft: rgba(111, 155, 255, 0.13);
+  --accent-soft-strong: rgba(111, 155, 255, 0.2);
+  --accent-border: rgba(111, 155, 255, 0.38);
+
+  --success: #45c184;
+  --success-soft: rgba(69, 193, 132, 0.13);
+  --success-border: rgba(69, 193, 132, 0.32);
+
+  --warning: #e2a94a;
+  --warning-soft: rgba(226, 169, 74, 0.12);
+  --warning-border: rgba(226, 169, 74, 0.32);
+
+  --danger: #ee6a64;
+  --danger-soft: rgba(238, 106, 100, 0.12);
+  --danger-border: rgba(238, 106, 100, 0.34);
+
+  --tone-amber: #e0a13f;
+  --tone-violet: #a58bff;
+  --tone-teal: #3cc7b8;
+  --tone-rose: #ee7a9c;
+  --tone-sky: #62a8ff;
+  --tone-lime: #9ac74f;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.42);
+  --shadow-md: 0 10px 28px -12px rgba(0, 0, 0, 0.62);
+  --shadow-pop: 0 16px 40px -12px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-modal: 0 30px 80px -20px rgba(0, 0, 0, 0.82);
+
+  --user-bubble-bg: linear-gradient(180deg, rgba(111, 155, 255, 0.17), rgba(111, 155, 255, 0.09));
+  --user-bubble-border: rgba(111, 155, 255, 0.25);
+  --code-bg: #0a0d13;
+  --code-head-bg: #10141c;
+  --overlay-bg: rgba(4, 6, 11, 0.6);
+  --glow: radial-gradient(620px 320px at 82% -12%, rgba(111, 155, 255, 0.09), transparent 70%);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.13);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.22);
+}
+
+/* ---------- 浅色主题 ---------- */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-app: #f2f3f6;
+  --bg-main: #fafbfc;
+  --bg-sidebar: #eef0f4;
+  --surface-1: #ffffff;
+  --surface-2: #f7f8fa;
+  --surface-3: #eceef2;
+  --surface-inset: #f3f5f8;
+  --surface-hover: rgba(15, 23, 42, 0.045);
+  --surface-active: rgba(15, 23, 42, 0.075);
+
+  --border-subtle: rgba(15, 23, 42, 0.075);
+  --border-default: rgba(15, 23, 42, 0.125);
+  --border-strong: rgba(15, 23, 42, 0.2);
+
+  --text-primary: #161a22;
+  --text-secondary: #545c6d;
+  --text-tertiary: #858d9e;
+  --text-inverse: #ffffff;
+
+  --accent: #2f5fe6;
+  --accent-strong: #234dc7;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(47, 95, 230, 0.09);
+  --accent-soft-strong: rgba(47, 95, 230, 0.15);
+  --accent-border: rgba(47, 95, 230, 0.32);
+
+  --success: #1f9d63;
+  --success-soft: rgba(31, 157, 99, 0.1);
+  --success-border: rgba(31, 157, 99, 0.28);
+
+  --warning: #b0741a;
+  --warning-soft: rgba(183, 121, 31, 0.1);
+  --warning-border: rgba(183, 121, 31, 0.3);
+
+  --danger: #cf3f39;
+  --danger-soft: rgba(207, 63, 57, 0.08);
+  --danger-border: rgba(207, 63, 57, 0.28);
+
+  --tone-amber: #a8690f;
+  --tone-violet: #6f51cc;
+  --tone-teal: #12857b;
+  --tone-rose: #c6436b;
+  --tone-sky: #2570c8;
+  --tone-lime: #5b8a19;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 10px 26px -14px rgba(15, 23, 42, 0.2);
+  --shadow-pop: 0 16px 38px -14px rgba(15, 23, 42, 0.24), 0 0 0 1px rgba(15, 23, 42, 0.05);
+  --shadow-modal: 0 30px 80px -24px rgba(15, 23, 42, 0.34);
+
+  --user-bubble-bg: linear-gradient(180deg, rgba(47, 95, 230, 0.1), rgba(47, 95, 230, 0.055));
+  --user-bubble-border: rgba(47, 95, 230, 0.2);
+  --code-bg: #f5f6f9;
+  --code-head-bg: #eceef3;
+  --overlay-bg: rgba(15, 23, 42, 0.34);
+  --glow: radial-gradient(620px 320px at 82% -12%, rgba(47, 95, 230, 0.06), transparent 70%);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
+}

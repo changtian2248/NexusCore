@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Hello Pack</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- 全屏启动动画：由 UI 包自己掌控，宿主不会覆盖 -->
+  <div id="boot" class="boot" role="status" aria-live="polite">
+    <div class="logo" aria-hidden="true">N</div>
+    <div class="bar" aria-hidden="true"><i></i></div>
+    <p class="tip">正在载入 Hello Pack…</p>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <a class="brand" href="#/home" aria-label="Hello Pack 首页">
+        <span class="brand-mark" aria-hidden="true">N</span>
+        <strong>Hello Pack</strong>
+      </a>
+      <nav class="nav" aria-label="主导航">
+        <a href="#/home" data-route="home">首页</a>
+        <a href="#/sessions" data-route="sessions">会话</a>
+        <a href="#/dynamic" data-route="dynamic">动态模块</a>
+      </nav>
+      <button id="open-manager" class="btn" type="button">UI 管理器</button>
+    </header>
+
+    <main id="view" class="view"></main>
+
+    <footer class="footer">
+      <span id="last-event">最近事件：尚未收到会话事件</span>
+      <span id="last-turn">最近完成轮次：—</span>
+    </footer>
+  </div>
+
+  <!-- 官方 SDK（由宿主提供，免令牌） -->
+  <script src="/api/v1/ui-packs/_sdk/nexus-ui.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Hello Pack">
+  <defs>
+    <linearGradient id="hello-pack-gradient" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6b9bff" />
+      <stop offset="1" stop-color="#9d7bff" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#0b0f14" />
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="none" stroke="url(#hello-pack-gradient)" stroke-width="3" />
+  <path d="M19 45V19h6.2L38 36.6V19h6v26h-6.2L25 27.4V45z" fill="url(#hello-pack-gradient)" />
+  <circle cx="47" cy="17" r="4" fill="#3ddc97" />
+</svg>

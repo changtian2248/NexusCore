@@ -1,0 +1,9 @@
+{
+  "notes": [
+    { "method": "item/agentMessage/delta", "params": { "delta": "半截" } },
+    {
+      "method": "turn/completed",
+      "params": { "turn": { "id": "codex-turn-x", "status": "failed", "error": { "message": "上游挂了" } } }
+    }
+  ]
+}

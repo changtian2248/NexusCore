@@ -1,0 +1,17 @@
+# NexusCore 远程部署 Caddy 反代示例（Caddy 2，Ubuntu 22.04+ / Debian 系）
+# 作用：在 443 提供 HTTPS（自动申请/续期 Let's Encrypt 证书），把 /api/* 与 /ws 反代到本机回环的 Runtime；
+#       Caddy 的 reverse_proxy 原生支持 WebSocket 升级，无需额外配置 Upgrade/Connection。
+# 用法：
+#   1. 把下面的 your.domain.example 替换为真实域名；
+#   2. 确保域名 A/AAAA 解析到本服务器，且公网 80/443 可达（Caddy 自动完成 ACME 校验）；
+#   3. 复制为 /etc/caddy/Caddyfile（或并入现有 Caddyfile），执行：sudo systemctl reload caddy
+# 注意：只反代 443；不要把 Runtime 的 43110 端口直接暴露公网。
+# 访问日志：Caddy 默认不为站点写访问日志（不落 Authorization 头/查询串）；如自行开启 log，
+#           请勿记录 Authorization 请求头与 /ws?token=... 查询串（见 docs/REMOTE_DEPLOY.md 安全清单）。
+
+your.domain.example {
+	reverse_proxy 127.0.0.1:43110 {
+		# 保留客户端原始 Host（与桌面端 remote.json 中的域名一致，便于排障与审计）
+		header_up Host {host}
+	}
+}

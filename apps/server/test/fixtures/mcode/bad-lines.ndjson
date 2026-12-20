@@ -1,0 +1,4 @@
+这不是 json
+{"schemaVersion":1,"sequence":1,"timestampMs":1,"runId":"run-3","sessionId":"session-bad","turnId":"t-3","type":"session.started"}
+{坏掉的
+{"schemaVersion":1,"sequence":2,"timestampMs":2,"runId":"run-3","sessionId":"session-bad","turnId":"t-3","type":"exec.completed","result":{"schemaVersion":1,"type":"exec.result","runId":"run-3","sessionId":"session-bad","turnId":"t-3","status":"succeeded","durationMs":1,"usage":{"input_tokens":7,"output_tokens":8,"total_tokens":15},"usageIncomplete":true}}

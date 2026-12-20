@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"sess-cc-plain"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"直接答。"},{"type":"text","text":"没有增量，整段发出。"},{"type":"tool_use","id":"call_9","name":"bash","input":{"command":"pwd"}}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_9","is_error":false,"content":"/tmp/work"}]}}
+{"type":"result","session_id":"sess-cc-plain","result":"好了","is_error":false,"usage":{"input_tokens":5,"output_tokens":3,"cache_read_input_tokens":0,"cache_creation_input_tokens":1}}

@@ -1,0 +1,31 @@
+{
+  "script": [
+    {
+      "method": "session.create",
+      "result": { "session_id": "sid-1" },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "skin.changed", "payload": { "skin": "neon" } }
+        }
+      ]
+    },
+    {
+      "method": "prompt.submit",
+      "result": { "accepted": true },
+      "events": [
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "message.delta", "session_id": "sid-1", "payload": { "text": "好" } }
+        },
+        {
+          "jsonrpc": "2.0",
+          "method": "event",
+          "params": { "type": "message.complete", "session_id": "sid-1", "payload": { "status": "complete" } }
+        }
+      ]
+    }
+  ]
+}

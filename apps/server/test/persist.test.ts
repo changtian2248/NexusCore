@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { ERROR_CODES } from "@nexuscore/contracts";
+import { createApp } from "../src/app.js";
+import { api, boot, errorCode, sessionOf, type TestApp } from "./support.js";
+
+describe("persistence and recovery", () => {
+  const apps: TestApp[] = [];
+  after(async () => {
+    for (const app of apps) await app.close();
+  });
+
+  it("keeps sessions and events across a restart", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nexuscore-persist-"));
+    const env = {
+      ...process.env,
+      NEXUSCORE_DATA_DIR: dir,
+      NEXUSCORE_PORT: "0",
+      NEXUSCORE_AUTH_TOKEN: "persist-token",
+    };
+    const first = await createApp(env);
+    const firstTest = asTest(first, dir);
+    apps.push(firstTest);
+    const created = await api(firstTest, "POST", "/api/v1/sessions", {
+      body: { harness: "mock", title: "留下" },
+    });
+    const id = sessionOf(created.json).id;
+    await api(firstTest, "POST", `/api/v1/sessions/${id}/messages`, {
+      body: { text: "记住 [notool]" },
+    });
+    await waitIdle(firstTest, id);
+    const before = await api(firstTest, "GET", `/api/v1/events?session_id=${id}`);
+    const beforeCount = (before.json as { events: unknown[] }).events.length;
+    await first.close();
+
+    const second = await createApp(env);
+    apps.push(asTest(second, dir));
+    const view = sessionOf(
+      (await api(asTest(second, dir), "GET", `/api/v1/sessions/${id}`)).json,
+    );
+    assert.equal(view.title, "留下");
+    assert.equal(view.harness_locked, true);
+    assert.ok(view.harness_session_id?.startsWith("mock-"));
+    const afterPage = await api(asTest(second, dir), "GET", `/api/v1/events?session_id=${id}`);
+    assert.equal((afterPage.json as { events: unknown[] }).events.length, beforeCount);
+
+    const runtime = JSON.parse(readFileSync(join(dir, "runtime", "server.json"), "utf8")) as {
+      token: string;
+      api_version: string;
+    };
+    assert.equal(runtime.token, "persist-token");
+    assert.equal(runtime.api_version, "1.0.0");
+  });
+
+  it("interrupts a turn that was running when the process died", async () => {
+    const app = await boot();
+    apps.push(app);
+    const created = await api(app, "POST", "/api/v1/sessions", {
+      body: { harness: "mock", title: "崩溃" },
+    });
+    const session = sessionOf(created.json);
+    const sent = await api(app, "POST", `/api/v1/sessions/${session.id}/messages`, {
+      body: { text: "慢 [slow]" },
+    });
+    const turnId = (sent.json as { turn_id: string }).turn_id;
+    await app.close();
+
+    const dir = app.dir;
+    const restarted = await createApp({
+      ...process.env,
+      NEXUSCORE_DATA_DIR: dir,
+      NEXUSCORE_PORT: "0",
+      NEXUSCORE_AUTH_TOKEN: "test-token",
+    });
+    apps.push(asTest(restarted, dir));
+
+    const view = sessionOf(
+      (await api(asTest(restarted, dir), "GET", `/api/v1/sessions/${session.id}`)).json,
+    );
+    assert.equal(view.status, "idle");
+
+    const page = await api(
+      asTest(restarted, dir),
+      "GET",
+      `/api/v1/events?session_id=${session.id}`,
+    );
+    const completed = (
+      page.json as { events: { type: string; data: { turn_id?: string; status?: string; error?: { code: string } } }[] }
+    ).events.filter((event) => event.type === "turn.completed");
+    const interrupted = completed.find((event) => event.data.turn_id === turnId);
+    assert.equal(interrupted!.data.status, "interrupted");
+    assert.equal(interrupted!.data.error!.code, ERROR_CODES.SESSION_INTERRUPTED);
+  });
+});
+
+function asTest(app: Awaited<ReturnType<typeof createApp>>, dir: string): TestApp {
+  const address = app.server.app.server.address();
+  if (address === null || typeof address === "string") throw new Error("没绑上端口");
+  return { ...app, token: app.config.token, base: `http://127.0.0.1:${address.port}`, dir };
+}
+
+async function waitIdle(app: TestApp, id: string): Promise<void> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const status = sessionOf((await api(app, "GET", `/api/v1/sessions/${id}`)).json).status;
+    if (status !== "running") return;
+    if (Date.now() > deadline) throw new Error("轮次没结束");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  }
+}
+
+void errorCode;

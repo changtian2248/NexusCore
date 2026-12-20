@@ -1,0 +1,317 @@
+# 小浣熊工单报告：CT2-BE-03
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 14:50:29
+- 耗时：930.9s
+- stopReason：end_turn
+- SessionId：01a28d11-01b6-7b30-9ef7-bffd1798ae2d
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT2-BE-03.md（20160 字符）
+- 完整日志：logs/raccoon/CT2-BE-03.log
+- 工具调用记录：273 条；权限放行：0，拒绝：1，合计：1
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=400, path='C:\\chang_tian_\\NexusCore\\docs\\CT2_SPEC.md')
+- tool [completed]
+- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=80, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=190, offset=255)
+- tool [completed]
+- 🔧 search_files(limit=80, offset=80)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=150, offset=2440)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\p)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ht)
+- tool [completed]
+- 🔧 search_files(context=4, limit=40)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
+- tool [completed]
+- 🔧 read_file(limit=70, offset=236)
+- tool [completed]
+- 🔧 search_files(limit=40, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=1, limit=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=248)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=30)
+- 🔧 search_files(context=2, limit=30)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=3232)
+- tool [completed]
+- 🔧 read_file(limit=65, offset=346)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=6, limit=20)
+- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\er)
+- tool [completed]
+- 🔧 search_files(context=10, limit=10)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, run_in_background=True)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str="    return Number(row.total);\n  }\n\n  /** 全局共享池, old_str='    return Number(row.total);\n  }\n\n  // 记忆条目与来)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='// CT2 使命预算池（CT2-BE-03）：周期 / 预留 / 结算 / 释放 / 增额审批 , path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  createDecisionBodySchema,\n  decisionListQueryS, old_str='  createDecisionBodySchema,\n  decisionListQueryS)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='import type { DecisionService } from "./missions/, old_str='import type { DecisionService } from "./missions/)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  ct2?: { decisions?: DecisionService; budget?: M, old_str='  ct2?: { decisions?: DecisionService },\n): Prom)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  ct2?: { decisions?: DecisionService; budget?: M, old_str='  ct2?: { decisions?: DecisionService },\n): void)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      return requireDecisions().respondDecision(\, old_str='      return requireDecisions().respondDecision(\)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='import type { DecisionService } from "./missions/, old_str='import type { DecisionService } from "./missions/)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    ct2?: { decisions?: DecisionService; budget?:, old_str='    ct2?: { decisions?: DecisionService };')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { DecisionService, type DecisionWiringOpti, old_str='import { DecisionService, type DecisionWiringOpti)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  decisions: DecisionService;\n  missionBudget: M, old_str='  decisions: DecisionService;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    /** CT2-BE-02：决策中心（store / service 由 createAp, old_str='    /** CT2-BE-02：决策中心（store / service 由 createAp)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  // CT2：决策中心与使命预算池互相依赖（预算的 createDecision ↔ 决策的 , old_str='  // CT2：决策中心（预算服务的 onDecisionResolved 由 CT2-BE-0)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    ct2: { decisions, budget: missionBudget },', old_str='    ct2: { decisions },')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    decisions,\n    missionBudget,', old_str='    decisions,')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash_output(bash_id='85281f7f', wait_seconds=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; (Get-Command pnpm.)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=40, offset=494)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=36, offset=578)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT2-BE-03：使命预算池（周期 / 预留 / 结算 / 释放 / 增额审批 / 全局池, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\typecheck.log')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(onArchived.json), "NXC-, old_str='      assert.equal(codeOf(onArchived.json), "NXC-)
+- tool [completed]
+- 🔧 edit_file(new_str='      assert.equal(codeOf(missing.json), "NXC-MIS, old_str='      assert.equal(codeOf(missing.json), "NXC-MIS)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=1, limit=20)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(onArchived.json), "NXC-, old_str='      assert.equal(codeOf(onArchived.json), "NXC-)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      assert.equal(codeOf(missing.json), "NXC-MIS, old_str='      assert.equal(codeOf(missing.json), "NXC-MIS)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 search_files(limit=10, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; foreach ($f in @(")
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --porce)
+- tool [failed]
+- tool
+- tool
+- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore')
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT2-BE-03 完成：新增 missions/budget.ts（MissionBudgetS)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先阅读规格与现有代码，再动手实现。先跑一遍基线，同时开始写代码。Now append the three budget routes at the end of `registerMissionRoutes`.Now app.ts wiring.CT2-BE-03 完成，四条命令全部 exit 0。
+
+**新增/修改文件**
+- 新增 `apps/server/src/missions/budget.ts`、`apps/server/test/mission-budget-ct2.test.ts`
+- 修改 `db.ts`（仅追加 `sumGlobalLedger()`）、`routes.ts`（3 路由 + ct2 类型）、`http.ts`（ct2 类型）、`app.ts`（构造 + 接线 + `AppHandle.missionBudget`）
+- 未改 service.ts / policy.ts / decisions.ts / contracts / 既有测试
+
+**MissionBudgetService 方法**：`ensurePool`、`ensurePeriod`、`getView`、`getSummary`、`patchConfig`、`requestIncrease`、`onDecisionResolved`、`reserve`、`settle`、`release`、`markUpstreamExhausted`（导出 `SOFT_RATIO=0.8`、`periodWindow`）
+
+**路由**：`GET /api/v1/missions/:id/budget`、`PATCH /api/v1/missions/:id/budget`、`POST /api/v1/missions/:id/budget/increase`（201 `{ decision }`）
+
+**接线顺序**：`let decisionsRef=null` → 构造 `missionBudget`（`createDecision` 闭包延迟读 `decisionsRef`）→ 构造 `decisions`（`onDecisionResolved → missionBudget.onDecisionResolved`）→ `decisionsRef=decisions`；`startServer` 传 `ct2:{decisions, budget}`。
+
+**测试**：13 条（默认视图 / PATCH / 预留结算 / 释放 / 未知用量保守结算 / 超硬上限 / 软提醒 / 周期重置 / 增额批准 / 拒绝-过期-重放 / 上游耗尽 / 全局池 / 401-404），对应 §5.1 第二项 1–13。
+
+**真实数字**
+- contracts test：tests 83 / pass 83 / fail 0
+- server typecheck：exit 0
+- server test 第 1 遍：tests 528 / pass 528 / fail 0
+- server test 第 2 遍：tests 528 / pass 528 / fail 0
+- server build：exit 0
+
+**偏差报告（2 处）**
+1. `sumGlobalLedger()` 的 SQL 用 `status='settled' AND kind != 'grant'` 代替工单给的 `kind IN ('settle','message_usage')`：预留行结算后 `kind` 仍为 `reserve`（台账 patch 白名单不允许改 kind），照原 SQL 会漏算已结算预留、全局 used 恒为 0，测试 12 无法成立；语义仍为「排除 grant」。
+2. `mission.resumed` 事件 data 统一用 `{ mission_id, reason }`（不改 service.ts 的私有视图）；`options.ct2.decisions.onDecisionResolved` 若外部传入会被预算 hook 覆盖。
+
+未单独复跑 02 后基线；528 条含本单新增 13 条。临时日志已清理。

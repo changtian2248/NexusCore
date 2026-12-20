@@ -1,0 +1,375 @@
+# 小浣熊工单报告：CT3-BE-06
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 18:28:55
+- 耗时：969.4s
+- stopReason：end_turn
+- SessionId：01a28dd8-fe25-7d30-8754-8998fa3cd494
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT3-BE-06.md（18903 字符）
+- 完整日志：logs/raccoon/CT3-BE-06.log
+- 工具调用记录：329 条；权限放行：0，拒绝：0，合计：0
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 get_skill(skill_name='code-engineering')
+- tool [failed]
+- 🔧 search_files(limit=80, path='apps/server/src')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/adapter.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/adapters/cc-haha.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/adapters/codex.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/adapters/index.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=280, offset=500)
+- tool [completed]
+- 🔧 read_file(limit=750, offset=500)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/runtime.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/app.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/src/memory/injection.ts')
+- tool [completed]
+- 🔧 read_file(path='packages/contracts/src/nxm/tools.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=3, path='apps/server/src/db.ts')
+- 🔧 search_files(context=6, path='docs/PRODUCT_DECISIONS.md')
+- 🔧 search_files(limit=40, path='apps/server/test')
+- tool [completed]
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=160, path='apps/server/test/cc-haha.test.ts')
+- tool [completed]
+- 🔧 read_file(limit=180, path='apps/server/test/codex.test.ts')
+- tool [completed]
+- 🔧 read_file(limit=120, path='apps/server/test/memory-injection.test.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/missions/fresh-eyes.ts')
+- tool [completed]
+- 🔧 read_file(limit=140, offset=440)
+- tool [completed]
+- 🔧 read_file(limit=200, offset=120)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content package.json -TotalCount 40; Get-Cont)
+- tool [completed]
+- 🔧 read_file(limit=80, path='apps/server/src/memory/service.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm --filter @nexuscore/contracts test 2>&1 | Se, run_in_background=True)
+- tool [completed]
+- 🔧 read_file(limit=120, offset=160)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content packages/contracts/src/index.ts; Get-)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='/**\n * CT3-BE-06：harness 受管注入的控制面工具（docs/CT3_SPE, path='apps/server/src/memory/harness-control.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import type { HarnessDescriptor } from "./harness, old_str='import type { HarnessDescriptor } from "./harness)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  signal: AbortSignal;\n  /**\n   * CT3-BE-06：Nex, old_str='  signal: AbortSignal;\n}')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  type Usage,\n} from "@nexuscore/contracts";\nim, old_str='  type Usage,\n} from "@nexuscore/contracts";')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  platform?: NodeJS.Platform;\n  spawnImpl?: Spaw, old_str='  platform?: NodeJS.Platform;\n  spawnImpl?: Spaw)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  private readonly dataDirOf: () => string;\n  pr, old_str='  private readonly dataDirOf: () => string;\n  pr)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const cwd = this.resolveCwd(input);\n    cons, old_str='    const cwd = this.resolveCwd(input);\n    cons)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    let child: SpawnedProcess;\n    // D-042：隔离独立, old_str='    let child: SpawnedProcess;\n    try {\n      )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 受管注入文本：未传 memory_injection 时为空串（既有行为不变）。 */, old_str='  private placePrompt(input: AdapterRunInput, sta)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  private placeRunSettings(\n    input: AdapterRu, old_str='  private placeRunSettings(input: AdapterRunInput)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='import { basename, join } from "node:path";', old_str='import { join } from "node:path";')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash_output(bash_id='27459725', wait_for='output')
+- tool [completed]
+- 🔧 search_files(path='apps/server/src', pattern='codexHome\\(\\)')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --version')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , run_in_background=True)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  type Usage,\n} from "@nexuscore/contracts";\nim, old_str='  type Usage,\n} from "@nexuscore/contracts";')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  /** 仅测试用：向指定 pid（含负 pid=进程组）发信号。默认走 process.kil, old_str='  /** 仅测试用：向指定 pid（含负 pid=进程组）发信号。默认走 process.kil)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  private readonly killProcess: (pid: number, sig, old_str='  private readonly killProcess: (pid: number, sig)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    this.injectedHome = options.codexHome;\n    t, old_str='    this.injectedHome = options.codexHome;')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const entry = this.resolveEntry();\n    const, old_str='    const entry = this.resolveEntry();\n    const)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  /** 生效的 CODEX_HOME：受管隔离目录优先，其次注入/配置，最后用户默认 ~/.c, old_str='  private codexHome(): string {\n    return this.)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    const cwd = this.resolveCwd(input);\n    cons, old_str='    const cwd = this.resolveCwd(input);\n    cons)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      const resume = input.harness_session_id !==, old_str='      const resume = input.harness_session_id !==)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  private launchSpec(\n    entry: ResolvedEntry,\, old_str='  private launchSpec(\n    entry: ResolvedEntry,\)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** 审计条目：只记录临时启动参数与哈希，绝不记录用户 auth.json 等文件。 */\, old_str='  private resolveCwd(input: AdapterRunInput): str)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  type HarnessDescriptor,\n  type MemoryInjection, old_str='  type HarnessDescriptor,\n  type NexusEvent,')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='  constructor(\n    private readonly store: Store, old_str='  constructor(\n    private readonly store: Store)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='      const abort = new AbortController();\n     , old_str='      const abort = new AbortController();\n     )
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  /**\n   * CT3-BE-06：取本轮的记忆注入清单。\n   * provider , old_str='  private requireAdapter(id: string): RegisteredA)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=2650)
+- tool [completed]
+- tool
+- tool
+- 🔧 edit_file(new_str='  /** CT3-BE-06：按审查员会话查最近一条审查运行（运行时注入 provider 判定, old_str='  updateReviewRun(id: string, patch: Partial<Revi)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  // CT3-BE-06：运行时记忆注入 provider 用延迟引用，避免 runtime , old_str='  const runtime = new SessionRuntime(store, regis)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='import { MemoryService } from "./memory/service.j, old_str='import { MemoryService } from "./memory/service.j)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='  // CT3-BE-05：Fresh-Eyes 零记忆审查服务（依赖 memory / mis, old_str='  // CT3-BE-05：Fresh-Eyes 零记忆审查服务（依赖 memory / mis)
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    new CcHahaAdapter({\n      dataDir: dir,\n   , old_str='    new CcHahaAdapter({ dataDir: dir }),')
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='    new CodexAdapter({\n      dataDir: dir,\n    , old_str='    new CodexAdapter({ dataDir: dir }),')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 search_files(context=4, path='apps/server/test')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash_output(bash_id='550ea82d', wait_for='output')
+- tool [completed]
+- 🔧 search_files(context=2, path='apps/server/test')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/adapters/mock.ts')
+- tool [completed]
+- 🔧 search_files(context=3, path='apps/server/src/missions/service.ts')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/src/registry.ts')
+- tool [completed]
+- 🔧 read_file(limit=120, offset=180)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='packages/contracts/src/nxm/fresh-eyes.ts')
+- tool [completed]
+- 🔧 read_file(path='apps/server/tsconfig.test.json')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='apps/server/tsconfig.json')
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='tsconfig.base.json')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT3-BE-06：NM2 真实 harness 受管注入 + 关闭原生记忆 + 注入 ma, path='apps/server/test/harness-memory-control.test.ts')
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 edit_file(new_str='    assert.equal(calls[0]!.env?.["CODEX_HOME"], i, old_str='    assert.equal(calls[0]!.env?.["CODEX_HOME"], i)
+- tool [completed]
+- tool
+- 🔧 read_file(limit=30, offset=1130)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=600)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server typecheck 2>&, timeout=600)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    const entry: InjectionManifestEntry = {\n    , old_str='    const entry = {\n      adapter: "cc-haha",\n )
+- tool [completed]
+- tool
+- 🔧 edit_file(new_str='import {\n  appendInjectionManifest,\n  composeMe, old_str='import {\n  appendInjectionManifest,\n  composeMe)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [failed]
+- tool
+- tool
+- 🔧 edit_file(new_str='    assert.deepEqual(args.slice(-4), ["--disable", old_str='    assert.deepEqual(args.slice(-5), ["--disable")
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='pnpm.cmd --filter @nexuscore/contracts test 2>&1 , timeout=1200)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='git status --porcelain; git diff --stat')
+- tool [failed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT3-BE-06 完成：新增 harness-control.ts（sha256Hex / co)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+我先加载工程规范并读取本单的设计依据与现有代码。先在后台跑一遍基线（改动前），同时开始写代码。现在写新模块 `harness-control.ts`。Now the contract change:Now `describe()` 与 `effectiveCodexHome()`：Now `launchSpec` 与 manifest 条目：Now app.ts 与默认注册表接线：CT3-BE-06 已完成，四条命令实际执行全部通过。
+
+**新增/修改文件**
+- 新增 `apps/server/src/memory/harness-control.ts`、`apps/server/test/harness-memory-control.test.ts`
+- 修改 `packages/contracts/src/adapter.ts`（仅 `AdapterRunInput` 追加可选 `memory_injection`）、`apps/server/src/adapters/{cc-haha,codex,index}.ts`、`runtime.ts`、`db.ts`（仅追加 `findReviewRunByReviewerSession`）、`app.ts`
+
+**受管注入与原生记忆关闭**
+- cc-haha：prompt 前缀（模板 + `## NexusMemory 索引` + `---` + 用户文本）；临时 settings 追加 `autoMemoryEnabled:false`、`autoDreamEnabled:false`、`env.CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"`；既有字段不变、不读 `grok-oauth.json`
+- codex：argv 追加 `--disable memories -c features.memories=false`（顺序固定，不改 `~/.codex/config.toml`）；`thread/start`/`thread/resume` 加 `developerInstructions`，绝不设 `baseInstructions`；`turn/start` 只带原用户文本
+
+**D-042 隔离**
+- cc-haha：`isolatedConfigDir` → spawn 前 mkdir + `env.CLAUDE_CONFIG_DIR`（未传时 env 仍是 `process.env` 本身）
+- codex：`isolatedHome` → mkdir + `env.CODE_HOME` 优先于 `codexHome`/config；`describe()` 只 stat 受管 home 的 `auth.json`，缺失时给出「`CODEX_HOME=<隔离目录> codex login`，不会影响 ~/.codex」提示
+- `defaultAdapters(dir)` 传 `<dataDir>/harness/{cc-haha,codex}/home`；其余 5 家未动
+
+**manifest**：`<dataDir>/memory/injection-manifest.json`，原子写入、保留最近 100 条；字段含 adapter/version/profile/method/target_paths/original_hash/generated_hash/injection|template|index_sha256/disabled_switches/isolation/global_config_touched:false/restore_action/applied_at；仅 spawn 成功后写，写失败吞掉
+
+**runtime/app 接线**：`new SessionRuntime(store, registry, { memoryInjection })`，reviewer 会话走零记忆、其余走 session 注入；provider 抛异常降级为 `memory_unavailable`（关闭原生记忆、不注入模板）；未提供 provider 时 `memory_injection` 为 null
+
+**测试**：`harness-memory-control.test.ts` 16 条（1–16 全覆盖）
+
+**真实数字**
+- `contracts test`：tests 99 / suites 40 / pass 99 / fail 0
+- `server typecheck`：0 错误
+- `server test` 第 1 遍：tests 603 / suites 146 / pass 603 / fail 0（基线 587 → +16）
+- `server test` 第 2 遍：tests 603 / suites 146 / pass 603 / fail 0
+- `server build`：0 错误
+
+**未做**：未调用真实 cc-haha / codex / 模型 / 网络（留给主控 canary，含隔离实测）；全部测试使用 `mkdtemp` 临时目录与假进程/假 app-server，未写 `~/.nexuscore`、`~/.codex`、`~/.claude`。

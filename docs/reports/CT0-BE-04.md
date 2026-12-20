@@ -1,0 +1,181 @@
+# 小浣熊工单报告：CT0-BE-04
+
+- 状态：✅ 成功
+- 开始时间：2026/12/19 12:46:34
+- 耗时：331.8s
+- stopReason：end_turn
+- SessionId：01a28c9f-924a-7f3d-94fa-4e6632a04555
+- 模型：小浣熊 ACP 默认模型（sn-minimax-m4-p，MiniMax M4）
+- 工单文件：docs/workorders/CT0-BE-04.md（3299 字符）
+- 完整日志：logs/raccoon/CT0-BE-04.log
+- 工具调用记录：152 条；权限放行：0，拒绝：3，合计：3
+
+## 工具调用摘要
+
+- tool
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --short)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT0_SPEC.md')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; echo "=== errors.t)
+- tool [failed]
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; echo "=== API_v1 h)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem pack)
+- tool [failed]
+- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\co)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(file_glob='*.ts', limit=200)
+- 🔧 search_files(context=3, file_glob='{http.ts,routes.ts,app.ts,runtime.ts}')
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=4, limit=100)
+- 🔧 search_files(context=3, limit=60)
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=60)
+- tool [completed]
+- 🔧 read_file(limit=50, offset=240)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=60, offset=55)
+- tool [completed]
+- 🔧 search_files(context=1, limit=80)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(context=2, limit=60)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, run_in_background=True)
+- tool [completed]
+- 🔧 read_file(limit=45, path='C:\\chang_tian_\\NexusCore\\docs\\CT_ADAPTER_CAPA)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=105, offset=380)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=155, offset=485)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=45, offset=100)
+- tool [completed]
+- 🔧 search_files(context=3, limit=40)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash_output(bash_id='f4bda1f6', wait_for='completion')
+- tool [completed]
+- 🔧 read_file(limit=40, offset=230)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , run_in_background=True)
+- tool [completed]
+- tool
+- tool
+- 🔧 execute_code(code='p = r"C:\\chang_tian_\\NexusCore\\docs\\contracts)
+- tool [failed]
+- tool
+- tool
+- 🔧 write_file(content='\n## v1 追加：CT 契约与 Runtime 信息（CT0）\n\n`API_VERSION, final=False)
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(chunk_index=1, content='\n### 会话可见性追加（T01）\n\n- `sessionViewSchema` 追加**可)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; $a=[IO.File]::Read)
+- tool [failed]
+- 🔧 bash_output(bash_id='7fd7150f', wait_for='completion')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , run_in_background=True)
+- tool [completed]
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; node -e "const fs=)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=30, offset=630)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=25, offset=736)
+- tool [completed]
+- 🔧 search_files(limit=20, output_mode='content')
+- tool [completed]
+- tool
+- tool
+- 🔧 bash_output(bash_id='ad99468d', wait_for='completion')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='\n## CT0：持续思考模式规格与 Runtime 抽离（2026-12-19）\n\nCT0 , path='C:\\chang_tian_\\NexusCore\\README_ct0_append.tmp)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; node -e "const fs=)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(limit=18, offset=258)
+- tool [completed]
+- 🔧 search_files(limit=30, path='C:\\chang_tian_\\NexusCore')
+- tool
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=50, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test')
+- tool [completed]
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Remove-Item docs\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 report_execution_result(outcome='completed', summary='CT0-BE-04 文档收尾完成：docs/contracts/API_v1.md 末尾追加「v1)
+- tool [completed]
+- tool
+- tool
+
+## 模型最终答复
+
+先读取规格与已验收实现，再动文档。CT0-BE-04 完成，只动了两个文档。
+
+**改动**
+- `docs/contracts/API_v1.md` 末尾追加 `## v1 追加：CT 契约与 Runtime 信息（CT0）`（行 639–760）：兼容声明、11 个 `ct/*.ts` 模块表（含 4 类永远需审批动作不可被 `overrides` 设为 allow）、8 分区 21 个错误码表（键/码/HTTP 照 `errors.ts` 实际值）、会话 `mission_id`/`include_mission` 说明与示例、`GET /api/v1/runtime` 字段表与示例、环境变量表与 `runtime/server.json` 字段表（0600、含 token 不进日志/响应）、未包含/后续。
+- `README.md` 末尾追加 `## CT0：持续思考模式规格与 Runtime 抽离（2026-12-19）`：一句话结论、模块/文件清单、迁移 v5 的 22 张表、唯一新端点与会话过滤、实测测试数字、已知/未验证。
+- 内容逐项对照 `errors.ts`、`ct/*.ts`、`session.ts`、`config.ts`、`http.ts`、`routes.ts`、`runtime.ts`、`db.ts`（v5）核对；引用的测试文件均确认存在。临时追加文件已删除，未改任何代码、测试或其它文档，未联网/未装依赖/未碰 `~/.nexuscore`。
+
+**实测汇总（真实运行，2026-12-19）**
+- `pnpm --filter @nexuscore/contracts test` → tests 63 / suites 23 / pass 63 / fail 0
+- `pnpm --filter @nexuscore/server test` → tests 476 / suites 120 / pass 476 / fail 0
+
+说明：两次均用管道取尾部输出，pnpm 包装命令返回码为 1，但 node:test 汇总 `fail 0`；README 开头的概览句按“可最小追加”未改。

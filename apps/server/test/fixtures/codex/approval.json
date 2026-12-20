@@ -1,0 +1,7 @@
+{
+  "notes": [
+    { "id": 77, "method": "item/commandExecution/requestApproval", "params": { "command": "rm -rf /", "cwd": "/work" } },
+    { "method": "item/agentMessage/delta", "params": { "delta": "已拒绝" } },
+    { "method": "turn/completed", "params": { "turn": { "id": "codex-turn-2", "status": "completed" } } }
+  ]
+}

@@ -1,0 +1,221 @@
+import { randomUUID } from "node:crypto";
+import {
+  ADAPTER_PROTOCOL_VERSION,
+  ERROR_CODES,
+  NxcError,
+  type AdapterEvent,
+  type AdapterRun,
+  type AdapterRunInput,
+  type HarnessAdapter,
+  type HarnessDescriptor,
+  type Usage,
+} from "@nexuscore/contracts";
+
+const SLOW_LIMIT_MS = 15_000;
+const STEP_MS = 40;
+/** CT4-BE-06：使命主控规划标记的最小合法计划（leadCyclePlanSchema）。 */
+const LEAD_PLAN_JSON =
+  '{"schema_version":1,"summary":"模拟规划完成","assessment":{"status":"on_track","progress_note":"mock","metric_updates":[]},"tasks":[],"decisions":[],"budget_increase_request":null,"memory_updates":[],"next_wake_seconds":null,"complete":false}';
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(abortError());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function abortError(): Error {
+  const error = new Error("aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function usageFor(text: string): Usage {
+  const input = Math.max(1, text.length);
+  const output = input + 12;
+  const reasoning = 4;
+  return {
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    reasoning_tokens: reasoning,
+    total_tokens: input + output,
+    source: "provider",
+    final: true,
+  };
+}
+
+export class MockAdapter implements HarnessAdapter {
+  readonly id = "mock";
+  readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+
+  async describe(): Promise<HarnessDescriptor> {
+    return {
+      id: "mock",
+      name: "模拟执行器 (Mock)",
+      description: "离线模拟执行器，用于开发与验收。不调用任何真实模型。",
+      installed: true,
+      version: "1.0.0",
+      auth_state: "configured",
+      availability: "ready",
+      unavailable_reason: null,
+      capabilities: {
+        streaming: true,
+        resume: true,
+        cancel: true,
+        models: true,
+        slots: false,
+        profiles: false,
+        permission_modes: ["default", "plan"],
+        efforts: ["low", "medium", "high"],
+      },
+      models: [
+        { id: "mock-fast", label: "Mock Fast", is_default: true },
+        { id: "mock-think", label: "Mock Think" },
+      ],
+    };
+  }
+
+  run(input: AdapterRunInput): AdapterRun {
+    const controller = new AbortController();
+    const onParentAbort = (): void => controller.abort();
+    if (input.signal.aborted) controller.abort();
+    else input.signal.addEventListener("abort", onParentAbort, { once: true });
+
+    const events = this.produce(input, controller.signal);
+    return {
+      events,
+      cancel: async () => {
+        controller.abort();
+      },
+    };
+  }
+
+  private async *produce(
+    input: AdapterRunInput,
+    signal: AbortSignal,
+  ): AsyncGenerator<AdapterEvent> {
+    const text = input.text;
+    const fail = text.includes("[fail]");
+    const slow = text.includes("[slow]");
+    const forceNew = text.includes("[new-session]");
+    const noTool = text.includes("[notool]");
+    // CT4-BE-04：NexusMemory 自动化内部标记（自动提取 / AutoDream）；无标记输出保持不变。
+    const memoryExtract = text.includes("NEXUSCORE_MEMORY_EXTRACT_V1");
+    const memoryDream = text.includes("NEXUSCORE_MEMORY_DREAM_V1");
+    // CT4-BE-06：使命主控周期规划标记（输出最小合法计划 + usage）。
+    const leadPlan = text.includes("NEXUSCORE_LEAD_PLAN_V1");
+
+    const harnessSessionId =
+      forceNew || input.harness_session_id === null
+        ? `mock-${randomUUID()}`
+        : input.harness_session_id;
+
+    if (harnessSessionId !== input.harness_session_id) {
+      yield { type: "harness.session", data: { harness_session_id: harnessSessionId } };
+    }
+
+    if (memoryExtract || memoryDream) {
+      const textId = `${input.turn_id}:text:0`;
+      yield {
+        type: "item.text.delta",
+        data: {
+          item_id: textId,
+          delta: memoryExtract
+            ? '{"candidates":[]}'
+            : '{"summary":"模拟整理完成","merged":[],"archived":[],"conflicts":[]}',
+        },
+      };
+      return;
+    }
+
+    if (leadPlan) {
+      yield {
+        type: "item.text.delta",
+        data: { item_id: `${input.turn_id}:text:0`, delta: LEAD_PLAN_JSON },
+      };
+      yield { type: "usage", data: { usage: usageFor(text) } };
+      return;
+    }
+
+    const reasoningId = `${input.turn_id}:reasoning:0`;
+    const textId = `${input.turn_id}:text:0`;
+    const reasoning = ["先看用户要什么。", "整理成回答。"];
+    const summary = text.replace(/\[[^\]]*\]/g, "").trim().slice(0, 80);
+    const answer = [`收到：${summary || "（空）"}。`, "模拟执行完成。"];
+
+    for (const delta of reasoning) {
+      await sleep(STEP_MS, signal);
+      yield { type: "item.reasoning.delta", data: { item_id: reasoningId, delta } };
+    }
+
+    if (fail) {
+      await sleep(STEP_MS, signal);
+      yield { type: "item.text.delta", data: { item_id: textId, delta: "准备失败。" } };
+      throw new NxcError(
+        ERROR_CODES.HARNESS_EXEC_FAILED,
+        "模拟执行失败（按指令触发）",
+        "可重试或更换执行器",
+      );
+    }
+
+    if (slow) {
+      const deadline = Date.now() + SLOW_LIMIT_MS;
+      let n = 0;
+      while (Date.now() < deadline) {
+        await sleep(200, signal);
+        n += 1;
+        yield {
+          type: "item.text.delta",
+          data: { item_id: textId, delta: `慢速片段 ${n}。` },
+        };
+      }
+      return;
+    }
+
+    for (const delta of answer) {
+      await sleep(STEP_MS, signal);
+      yield { type: "item.text.delta", data: { item_id: textId, delta } };
+    }
+
+    if (!noTool) {
+      const callId = `call-${input.turn_id}`;
+      await sleep(STEP_MS, signal);
+      yield {
+        type: "item.tool_call",
+        data: {
+          item_id: `${input.turn_id}:tool:0`,
+          call_id: callId,
+          tool: "mock_echo",
+          input: { text: summary },
+        },
+      };
+      await sleep(STEP_MS, signal);
+      yield {
+        type: "item.tool_result",
+        data: {
+          item_id: `${input.turn_id}:tool:0`,
+          call_id: callId,
+          status: "ok",
+          output: { echoed: summary },
+          error: null,
+        },
+      };
+    }
+
+    await sleep(STEP_MS, signal);
+    yield { type: "usage", data: { usage: usageFor(text) } };
+  }
+}

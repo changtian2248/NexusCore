@@ -1,0 +1,76 @@
+# NexusCore Windows 构建工作流（windows-latest x64，仅手动触发）
+# 产出：未签名的 NSIS 安装器、便携 zip 与 build-info.txt。
+#
+# 说明：
+#   - windows-latest runner 预装 NSIS 于 C:\Program Files (x86)\NSIS。
+#   - scripts/package/build-windows.ps1 默认以 cargo --offline 构建（依赖开发机预热缓存）；
+#     GitHub runner 没有该缓存，因此这里先用在线 cargo build 产出 .dispatch\cargo-target\release\nexuscore-desktop.exe，
+#     再以 -SkipBuild 复用已构建产物调用打包脚本。本机/主控真实打包仍使用不带 -SkipBuild 的离线流程。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (12.26.0, matches packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check NSIS
+        shell: pwsh
+        run: |
+          $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if (-not (Test-Path -LiteralPath $makensis)) { throw "NSIS not found: $makensis" }
+          & $makensis /VERSION
+
+      # CI runner 无本机离线 cargo 缓存：用在线 cargo 构建 Tauri 壳，写入与打包脚本相同的 target 目录。
+      - name: Build workspace packages and Tauri shell (online cargo for CI)
+        shell: pwsh
+        run: |
+          pnpm --filter @nexuscore/contracts build
+          pnpm --filter @nexuscore/server build
+          pnpm --filter @nexuscore/renderer build
+          cargo build --release --manifest-path apps\desktop\src-tauri\Cargo.toml --target-dir .dispatch\cargo-target
+
+      # setup-node 的 Node 24 位于 hostedtoolcache，不在默认 C:\Program Files\nodejs；
+      # 用当前 PATH 上的 node 路径覆盖 -NodeExe，确保随包 node.exe 为 24+。
+      - name: Resolve Node 24 path for packaging
+        shell: pwsh
+        run: |
+          $node = (Get-Command node).Source
+          Write-Output "Node for packaging: $node"
+          "NODE_EXE=$node" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Package Windows installer and portable zip (-SkipBuild reuses CI build output)
+        shell: pwsh
+        run: ./scripts/package/build-windows.ps1 -SkipBuild -NodeExe "$env:NODE_EXE"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuscore-windows-x64
+          if-no-files-found: error
+          path: |
+            dist-package/*.exe
+            dist-package/*.zip
+            dist-package/build-info.txt

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "com.nexuscore.example.hello",
+  "name": "Hello Pack",
+  "version": "1.0.0",
+  "description": "官方示例 UI 包：启动动画 + 自有路由 + 动态加载 + Bridge API",
+  "author": "NexusCore",
+  "entry": "index.html",
+  "icon": "icon.svg",
+  "ui_protocol": 1,
+  "min_host_version": "0.1.0",
+  "capabilities": ["api", "events", "storage", "notifications", "external-links"],
+  "boot": { "timeout_ms": 10000, "background": "#0b0f14" },
+  "start_path": "#/home"
+}

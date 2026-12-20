@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"NexusCore 最低核心能力（无自定义 IPC）","local":true,"windows":["main"],"permissions":["core:default"]}}

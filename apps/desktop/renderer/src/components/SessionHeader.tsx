@@ -1,0 +1,753 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import type {
+  HarnessDescriptor,
+  PatchSessionBody,
+  SessionStatus,
+  SessionView,
+} from "@nexuscore/contracts";
+import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { buildHarnessCorrection, resolveCapabilities } from "../lib/capabilities.js";
+import {
+  availabilityLabel,
+  harnessTone,
+  sessionStatusLabel,
+  truncate,
+} from "../lib/format.js";
+import {
+  CpuIcon,
+  FolderIcon,
+  GaugeIcon,
+  LayersIcon,
+  LockIcon,
+  PencilIcon,
+  ShieldIcon,
+  SparklesIcon,
+  StopIcon,
+} from "./Icons.js";
+import { Picker, type PickerOption } from "./Picker.js";
+
+export interface SessionHeaderProps {
+  readonly session: SessionView;
+  readonly harnesses: readonly HarnessDescriptor[];
+  readonly onPatch: (patch: PatchSessionBody, failureTitle?: string) => Promise<boolean>;
+  readonly onCancel: () => Promise<boolean>;
+}
+
+function EditableTitle({
+  title,
+  disabled,
+  onRename,
+}: {
+  readonly title: string;
+  readonly disabled: boolean;
+  readonly onRename: (next: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(title);
+  const cancelRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!editing) return;
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, [editing]);
+
+  const startEdit = (): void => {
+    if (disabled) return;
+    cancelRef.current = false;
+    setDraft(title);
+    setEditing(true);
+  };
+
+  const commit = (): void => {
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      setEditing(false);
+      return;
+    }
+    const next = draft.trim();
+    setEditing(false);
+    if (next.length > 0 && next !== title) onRename(next);
+  };
+
+  if (editing) {
+    return (
+      <input
+        ref={inputRef}
+        className="title-input"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelRef.current = true;
+            event.currentTarget.blur();
+          }
+        }}
+        aria-label={zhCN.header.renameInputLabel}
+        maxLength={120}
+      />
+    );
+  }
+
+  return (
+    <h1 className="session-title-heading">
+      <button
+        type="button"
+        className="title-button"
+        onClick={startEdit}
+        disabled={disabled}
+        aria-label={zhCN.header.renameLabel}
+        title={disabled ? zhCN.header.settingsDisabledRunning : zhCN.header.renameHint}
+      >
+        <span className="session-title">{title.length > 0 ? title : zhCN.header.untitled}</span>
+        {!disabled && <PencilIcon size={13} className="title-pencil" />}
+      </button>
+    </h1>
+  );
+}
+
+function StatusBadge({ status }: { readonly status: SessionStatus }) {
+  return (
+    <span className={`status-badge status-badge-${status}`}>
+      <span className={`status-dot status-dot-${status}`} aria-hidden="true" />
+      {sessionStatusLabel(status)}
+    </span>
+  );
+}
+
+function CustomModelForm({
+  initialValue,
+  onApply,
+}: {
+  readonly initialValue: string;
+  readonly onApply: (value: string) => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const inputId = useId();
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const next = value.trim();
+    if (next.length === 0) return;
+    onApply(next);
+  };
+  return (
+    <form className="picker-form" onSubmit={submit}>
+      <label className="picker-form-label" htmlFor={inputId}>
+        {zhCN.header.customModel}
+      </label>
+      <div className="picker-form-row">
+        <input
+          id={inputId}
+          className="text-input text-input-sm"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={zhCN.header.customModelPlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button
+          type="submit"
+          className="btn btn-secondary btn-sm"
+          disabled={value.trim().length === 0}
+        >
+          {zhCN.header.customModelApply}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function WorkspaceForm({
+  current,
+  onSave,
+}: {
+  readonly current: string | null;
+  readonly onSave: (value: string | null) => void;
+}) {
+  const [value, setValue] = useState(current ?? "");
+  const inputId = useId();
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const next = value.trim();
+    onSave(next.length === 0 ? null : next);
+  };
+  return (
+    <form className="picker-form" onSubmit={submit}>
+      <label className="picker-form-label" htmlFor={inputId}>
+        {zhCN.header.workspaceLabel}
+      </label>
+      <div className="picker-form-row">
+        <input
+          id={inputId}
+          className="text-input text-input-sm"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={zhCN.header.workspacePlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button type="submit" className="btn btn-secondary btn-sm">
+          {zhCN.header.workspaceSave}
+        </button>
+      </div>
+      {current !== null && current.length > 0 && (
+        <button type="button" className="text-btn" onClick={() => onSave(null)}>
+          {zhCN.header.workspaceClear}
+        </button>
+      )}
+    </form>
+  );
+}
+
+function HarnessFieldForm({
+  label,
+  current,
+  placeholder,
+  onSave,
+}: {
+  readonly label: string;
+  readonly current: string | null;
+  readonly placeholder: string;
+  readonly onSave: (value: string | null) => void;
+}) {
+  const [value, setValue] = useState(current ?? "");
+  const inputId = useId();
+  const submit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const next = value.trim();
+    onSave(next.length === 0 ? null : next);
+  };
+  return (
+    <form className="picker-form" onSubmit={submit}>
+      <label className="picker-form-label" htmlFor={inputId}>
+        {label}
+      </label>
+      <div className="picker-form-row">
+        <input
+          id={inputId}
+          className="text-input text-input-sm"
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={placeholder}
+          autoComplete="off"
+          spellCheck={false}
+        />
+        <button type="submit" className="btn btn-secondary btn-sm">
+          {zhCN.header.fieldSave}
+        </button>
+      </div>
+      {current !== null && current.length > 0 && (
+        <button type="button" className="text-btn" onClick={() => onSave(null)}>
+          {zhCN.header.fieldClear}
+        </button>
+      )}
+    </form>
+  );
+}
+
+function PillContent({
+  icon,
+  label,
+  value,
+  tone,
+  trailing,
+}: {
+  readonly icon?: ReactNode;
+  readonly label: string;
+  readonly value: string;
+  readonly tone?: string | undefined;
+  readonly trailing?: ReactNode;
+}) {
+  return (
+    <>
+      {tone !== undefined ? (
+        <span className={`tone-dot tone-${tone}`} aria-hidden="true" />
+      ) : icon !== undefined ? (
+        <span className="pill-icon" aria-hidden="true">
+          {icon}
+        </span>
+      ) : null}
+      <span className="pill-label">{label}</span>
+      <span className="pill-value">{value}</span>
+      {trailing}
+    </>
+  );
+}
+
+/**
+ * 会话顶栏：
+ *  - 标题（点击重命名 → PATCH title）、状态徽章、停止按钮（仅 running）；
+ *  - 草稿态可切换 harness（只允许 ready 项，不可用项展示原因且不可选）、模型（含自定义输入）、
+ *    effort、权限模式、槽位 / Profile（由 descriptor.capabilities 决定显隐）、工作目录；
+ *  - 模型 / effort / 权限模式选项全部来自 descriptor：能力关闭或列表为空时禁用并展示原因
+ *    （不硬编码任何执行器取值，权限不支持时明确提示无法保证只读隔离）；
+ *  - 切换 harness 后按新 descriptor 校正 PATCH 返回的会话快照：清空不适用的
+ *    model / effort / permission_mode / harness_slot / harness_profile；
+ *  - 已锁定（harness_locked）时 harness 控件禁用 + 锁图标 + 提示「首轮后已锁定执行器」，
+ *    模型 / effort / 权限仍可 PATCH；运行中所有设置控件禁用（后端会返回 409 BUSY）。
+ */
+export function SessionHeader({ session, harnesses, onPatch, onCancel }: SessionHeaderProps) {
+  const running = session.status === "running";
+  const locked = session.harness_locked;
+  const [cancelling, setCancelling] = useState(false);
+  const cancelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (running) return;
+    setCancelling(false);
+    if (cancelTimerRef.current !== null) {
+      clearTimeout(cancelTimerRef.current);
+      cancelTimerRef.current = null;
+    }
+  }, [running]);
+
+  useEffect(
+    () => () => {
+      if (cancelTimerRef.current !== null) clearTimeout(cancelTimerRef.current);
+    },
+    [],
+  );
+
+  const handleCancel = async (): Promise<void> => {
+    if (cancelling) return;
+    setCancelling(true);
+    const ok = await onCancel();
+    if (!ok) {
+      setCancelling(false);
+      return;
+    }
+    // 兜底：即使 WS 短暂断开未及时收到 turn.completed，也在 2.5s 后恢复按钮
+    cancelTimerRef.current = setTimeout(() => {
+      cancelTimerRef.current = null;
+      setCancelling(false);
+    }, 2500);
+  };
+
+  const descriptor = harnesses.find((item) => item.id === session.harness);
+  const harnessName = descriptor?.name ?? session.harness;
+  const harnessIdTone = harnessTone(session.harness);
+  const settingsLocked = running;
+  const caps = resolveCapabilities(descriptor);
+
+  // 草稿切换 harness 后，跟随 PATCH 返回的 session 快照按新 descriptor 校正字段：
+  // 清空新执行器不适用的 model / effort / permission_mode / harness_slot / harness_profile。
+  const reconciledHarnessRef = useRef(session.harness);
+  useEffect(() => {
+    if (reconciledHarnessRef.current === session.harness) return;
+    if (descriptor === undefined || descriptor.id !== session.harness) return;
+    reconciledHarnessRef.current = session.harness;
+    if (running || locked) return;
+    const correction = buildHarnessCorrection(session, descriptor);
+    if (correction !== null) void onPatch(correction);
+  }, [session, descriptor, running, locked, onPatch]);
+
+  // ---- 执行器选项：只允许 ready，不可用项展示原因且不可选 ----
+  const harnessOptions: PickerOption[] = harnesses.map((harness) => {
+    const ready = harness.availability === "ready";
+    return {
+      value: harness.id,
+      label: harness.name,
+      description: ready
+        ? harness.description
+        : fmt(zhCN.newSession.harnessReason, {
+            reason: harness.unavailable_reason ?? availabilityLabel(harness.availability),
+          }),
+      disabled: !ready,
+      active: harness.id === session.harness,
+      tone: harnessTone(harness.id),
+      badge: ready ? null : zhCN.header.picker.unavailableSuffix,
+    };
+  });
+  if (!harnesses.some((harness) => harness.id === session.harness)) {
+    harnessOptions.unshift({
+      value: session.harness,
+      label: session.harness,
+      description: zhCN.sidebar.noHarness,
+      active: true,
+      tone: harnessIdTone,
+    });
+  }
+
+  // ---- 模型选项：descriptor.models + 自定义模型 id + 默认 ----
+  const models = descriptor?.models ?? [];
+  const modelInList = session.model !== null && models.some((model) => model.id === session.model);
+  const modelOptions: PickerOption[] = [];
+  if (session.model === null) {
+    modelOptions.push({
+      value: null,
+      label: zhCN.header.defaultValue,
+      description: "使用执行器默认模型",
+      active: true,
+    });
+  } else if (!modelInList) {
+    modelOptions.push({
+      value: session.model,
+      label: session.model,
+      description: "自定义模型 ID",
+      active: true,
+    });
+  }
+  for (const model of models) {
+    modelOptions.push({
+      value: model.id,
+      label: model.label,
+      description: `${model.id}${model.is_default === true ? " · 默认模型" : ""}`,
+      active: model.id === session.model,
+    });
+  }
+  if (session.model !== null) {
+    modelOptions.push({
+      value: null,
+      label: zhCN.header.defaultValue,
+      description: "跟随执行器默认模型",
+      active: false,
+    });
+  }
+  const modelValueLabel =
+    session.model === null
+      ? zhCN.header.defaultValue
+      : (models.find((model) => model.id === session.model)?.label ?? session.model);
+  const modelTriggerValue = caps.modelsSupported
+    ? modelValueLabel
+    : (session.model ?? zhCN.header.unsupportedValue);
+
+  // ---- effort / 权限模式选项 ----
+  const efforts = descriptor?.capabilities.efforts ?? [];
+  const effortOptions: PickerOption[] = [
+    { value: null, label: zhCN.header.defaultValue, active: session.effort === null },
+    ...efforts.map((effort): PickerOption => ({
+      value: effort,
+      label: effort,
+      active: effort === session.effort,
+    })),
+  ];
+  if (session.effort !== null && !efforts.includes(session.effort)) {
+    effortOptions.splice(1, 0, {
+      value: session.effort,
+      label: session.effort,
+      description: "当前值",
+      active: true,
+    });
+  }
+  const effortTriggerValue = caps.effortsSupported
+    ? (session.effort ?? zhCN.header.defaultValue)
+    : (session.effort ?? zhCN.header.unsupportedValue);
+
+  const permissionModes = descriptor?.capabilities.permission_modes ?? [];
+  const permissionOptions: PickerOption[] = [
+    { value: null, label: zhCN.header.defaultValue, active: session.permission_mode === null },
+    ...permissionModes.map((mode): PickerOption => ({
+      value: mode,
+      label: mode,
+      active: mode === session.permission_mode,
+    })),
+  ];
+  if (session.permission_mode !== null && !permissionModes.includes(session.permission_mode)) {
+    permissionOptions.splice(1, 0, {
+      value: session.permission_mode,
+      label: session.permission_mode,
+      description: "当前值",
+      active: true,
+    });
+  }
+  const permissionTriggerValue = caps.permissionsSupported
+    ? (session.permission_mode ?? zhCN.header.defaultValue)
+    : (session.permission_mode ?? zhCN.header.unsupportedValue);
+
+  const workspaceValue = session.workspace_path;
+
+  return (
+    <header className="session-header">
+      <div className="session-header-inner">
+        <div className="session-header-top">
+          <EditableTitle
+            title={session.title}
+            disabled={running}
+            onRename={(next) => {
+              void onPatch({ title: next }, zhCN.toasts.renameFailed);
+            }}
+          />
+          <StatusBadge status={session.status} />
+          {session.harness_session_id !== null && (
+            <span
+              className="harness-session-chip"
+              title={`${zhCN.header.harnessSession}: ${session.harness_session_id}`}
+            >
+              {truncate(session.harness_session_id, 20)}
+            </span>
+          )}
+          <span className="header-spacer" />
+          {running && (
+            <button
+              type="button"
+              className="btn-stop"
+              onClick={() => void handleCancel()}
+              disabled={cancelling}
+              aria-label={zhCN.header.stopLabel}
+              title={zhCN.header.stopLabel}
+            >
+              <StopIcon size={13} />
+              <span>{cancelling ? zhCN.header.stopping : zhCN.header.stop}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="session-controls" role="group" aria-label="会话设置">
+          <Picker
+            ariaLabel={`${zhCN.header.harnessLabel}：${harnessName}`}
+            className="picker-harness"
+            triggerContent={
+              <PillContent
+                tone={harnessIdTone}
+                label={zhCN.header.harnessLabel}
+                value={harnessName}
+                trailing={locked ? <LockIcon size={12} className="pill-lock" /> : undefined}
+              />
+            }
+            options={harnessOptions}
+            disabled={settingsLocked || locked}
+            disabledHint={locked ? zhCN.header.lockedHarness : zhCN.header.settingsDisabledRunning}
+            note={locked ? zhCN.header.picker.lockedOptionHint : null}
+            onSelect={(value) => {
+              if (value !== null && value !== session.harness) {
+                void onPatch({ harness: value });
+              }
+            }}
+          />
+
+          {locked && (
+            <span className="lock-note" title={zhCN.header.lockedHarness}>
+              <LockIcon size={12} aria-hidden="true" />
+              <span>{zhCN.header.lockedHarness}</span>
+            </span>
+          )}
+
+          <Picker
+            ariaLabel={`${zhCN.header.modelLabel}：${modelTriggerValue}`}
+            triggerContent={
+              <PillContent
+                icon={<LayersIcon size={13} />}
+                label={zhCN.header.modelLabel}
+                value={modelTriggerValue}
+              />
+            }
+            options={caps.modelsSupported ? modelOptions : []}
+            disabled={settingsLocked || !caps.modelsSupported}
+            disabledHint={
+              settingsLocked ? zhCN.header.settingsDisabledRunning : caps.modelsReason
+            }
+            tooltip={
+              caps.modelsSupported ? (session.model ?? undefined) : (caps.modelsReason ?? undefined)
+            }
+            onSelect={(value) => {
+              if (value !== session.model) void onPatch({ model: value });
+            }}
+            footer={
+              caps.modelsSupported
+                ? (close) => (
+                    <CustomModelForm
+                      key={session.model ?? "__none__"}
+                      initialValue={session.model !== null && !modelInList ? session.model : ""}
+                      onApply={(value) => {
+                        void onPatch({ model: value });
+                        close();
+                      }}
+                    />
+                  )
+                : undefined
+            }
+          />
+          {!caps.modelsSupported && (
+            <span
+              className="control-reason"
+              data-testid="capability-reason-models"
+              title={caps.modelsReason ?? undefined}
+            >
+              {caps.modelsReason}
+            </span>
+          )}
+
+          <Picker
+            ariaLabel={`${zhCN.header.effortLabel}：${effortTriggerValue}`}
+            triggerContent={
+              <PillContent
+                icon={<GaugeIcon size={13} />}
+                label={zhCN.header.effortLabel}
+                value={effortTriggerValue}
+              />
+            }
+            options={caps.effortsSupported ? effortOptions : []}
+            disabled={settingsLocked || !caps.effortsSupported}
+            disabledHint={
+              settingsLocked ? zhCN.header.settingsDisabledRunning : caps.effortsReason
+            }
+            tooltip={caps.effortsSupported ? undefined : (caps.effortsReason ?? undefined)}
+            onSelect={(value) => {
+              if (value !== session.effort) void onPatch({ effort: value });
+            }}
+          />
+          {!caps.effortsSupported && (
+            <span
+              className="control-reason"
+              data-testid="capability-reason-efforts"
+              title={caps.effortsReason ?? undefined}
+            >
+              {caps.effortsReason}
+            </span>
+          )}
+
+          <Picker
+            ariaLabel={`${zhCN.header.permissionLabel}：${permissionTriggerValue}`}
+            triggerContent={
+              <PillContent
+                icon={<ShieldIcon size={13} />}
+                label={zhCN.header.permissionLabel}
+                value={permissionTriggerValue}
+              />
+            }
+            options={caps.permissionsSupported ? permissionOptions : []}
+            disabled={settingsLocked || !caps.permissionsSupported}
+            disabledHint={
+              settingsLocked ? zhCN.header.settingsDisabledRunning : caps.permissionsReason
+            }
+            tooltip={caps.permissionsSupported ? undefined : (caps.permissionsReason ?? undefined)}
+            onSelect={(value) => {
+              if (value !== session.permission_mode) void onPatch({ permission_mode: value });
+            }}
+          />
+          {!caps.permissionsSupported && (
+            <span
+              className="control-reason"
+              data-testid="capability-reason-permissions"
+              title={caps.permissionsReason ?? undefined}
+            >
+              {caps.permissionsReason}
+            </span>
+          )}
+
+          {caps.slotsSupported && (
+            <Picker
+              ariaLabel={`${zhCN.header.slotLabel}：${session.harness_slot ?? zhCN.header.slotDefault}`}
+              className="picker-slot"
+              triggerContent={
+                <PillContent
+                  icon={<CpuIcon size={13} />}
+                  label={zhCN.header.slotLabel}
+                  value={session.harness_slot ?? zhCN.header.slotDefault}
+                />
+              }
+              options={[]}
+              disabled={settingsLocked}
+              disabledHint={zhCN.header.settingsDisabledRunning}
+              tooltip={session.harness_slot ?? zhCN.header.slotDefault}
+              onSelect={() => {
+                /* 槽位通过底部表单保存 */
+              }}
+              footer={(close) => (
+                <HarnessFieldForm
+                  key={session.harness_slot ?? "__none__"}
+                  label={zhCN.header.slotLabel}
+                  current={session.harness_slot}
+                  placeholder={zhCN.header.slotPlaceholder}
+                  onSave={(value) => {
+                    void onPatch({ harness_slot: value });
+                    close();
+                  }}
+                />
+              )}
+            />
+          )}
+
+          {caps.profilesSupported && (
+            <Picker
+              ariaLabel={`${zhCN.header.profileLabel}：${session.harness_profile ?? zhCN.header.profileUnset}`}
+              className="picker-profile"
+              triggerContent={
+                <PillContent
+                  icon={<SparklesIcon size={13} />}
+                  label={zhCN.header.profileLabel}
+                  value={session.harness_profile ?? zhCN.header.profileUnset}
+                />
+              }
+              options={[]}
+              disabled={settingsLocked}
+              disabledHint={zhCN.header.settingsDisabledRunning}
+              tooltip={session.harness_profile ?? zhCN.header.profileUnset}
+              onSelect={() => {
+                /* Profile 通过底部表单保存 */
+              }}
+              footer={(close) => (
+                <HarnessFieldForm
+                  key={session.harness_profile ?? "__none__"}
+                  label={zhCN.header.profileLabel}
+                  current={session.harness_profile}
+                  placeholder={zhCN.header.profilePlaceholder}
+                  onSave={(value) => {
+                    void onPatch({ harness_profile: value });
+                    close();
+                  }}
+                />
+              )}
+            />
+          )}
+
+          <Picker
+            ariaLabel={
+              workspaceValue !== null
+                ? `${zhCN.header.workspaceLabel}：${workspaceValue}`
+                : zhCN.header.workspaceUnset
+            }
+            className="picker-workspace"
+            align="right"
+            triggerContent={
+              <PillContent
+                icon={<FolderIcon size={13} />}
+                label={zhCN.header.workspaceLabel}
+                value={workspaceValue !== null ? truncate(workspaceValue, 22) : zhCN.header.workspaceUnset}
+              />
+            }
+            options={[]}
+            disabled={settingsLocked}
+            disabledHint={zhCN.header.settingsDisabledRunning}
+            tooltip={workspaceValue ?? zhCN.header.workspaceUnset}
+            onSelect={() => {
+              /* 工作目录通过底部表单保存 */
+            }}
+            footer={(close) => (
+              <WorkspaceForm
+                key={workspaceValue ?? "__none__"}
+                current={workspaceValue}
+                onSave={(value) => {
+                  void onPatch({ workspace_path: value });
+                  close();
+                }}
+              />
+            )}
+          />
+
+          {running && (
+            <span className="session-controls-hint">{zhCN.header.settingsDisabledRunning}</span>
+          )}
+          {!running && !locked && (
+            <span className="session-controls-hint">{zhCN.header.draftEditable}</span>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

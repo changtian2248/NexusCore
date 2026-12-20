@@ -1,0 +1,314 @@
+export {
+  API_VERSION,
+  ADAPTER_PROTOCOL_VERSION,
+} from "./version.js";
+
+export {
+  ERROR_AREAS,
+  ERROR_CODES,
+  ERROR_HTTP_STATUS,
+  errorBodySchema,
+  errorEnvelopeSchema,
+  NxcError,
+} from "./errors.js";
+export type { ErrorArea, ErrorCode, ErrorBody, ErrorEnvelope } from "./errors.js";
+
+export {
+  SESSION_STATUSES,
+  sessionViewSchema,
+  createSessionBodySchema,
+  patchSessionBodySchema,
+  postMessageBodySchema,
+} from "./session.js";
+export type {
+  SessionStatus,
+  SessionView,
+  CreateSessionBody,
+  PatchSessionBody,
+  PostMessageBody,
+} from "./session.js";
+
+export {
+  AUTH_STATES,
+  AVAILABILITIES,
+  harnessCapabilitiesSchema,
+  harnessModelSchema,
+  harnessDescriptorSchema,
+} from "./harness.js";
+export type {
+  AuthState,
+  Availability,
+  HarnessCapabilities,
+  HarnessModel,
+  HarnessDescriptor,
+} from "./harness.js";
+
+export {
+  TURN_STATUSES,
+  usageSchema,
+  turnErrorSchema,
+  eventDataSchemas,
+  eventSchema,
+  eventsQuerySchema,
+  eventsPageSchema,
+  wsClientMessageSchema,
+} from "./events.js";
+export type {
+  TurnStatus,
+  Usage,
+  TurnError,
+  EventType,
+  EventDataMap,
+  NexusEvent,
+  EventsPage,
+  WsServerMessage,
+} from "./events.js";
+
+export {
+  INSTALLABLE_KINDS,
+  DETECTED_VIAS,
+  SLOT_STATUSES,
+  INSTALL_JOB_STATUSES,
+  INSTALL_JOB_PHASES,
+  slotSourceSchema,
+  slotInfoSchema,
+  installSourceSchema,
+  installOverviewItemSchema,
+  onboardingStateSchema,
+  installOverviewSchema,
+  installJobErrorSchema,
+  installJobSchema,
+  installVersionsSchema,
+  createInstallJobBodySchema,
+  deleteSlotBodySchema,
+} from "./install.js";
+export type {
+  InstallableKind,
+  DetectedVia,
+  SlotStatus,
+  InstallJobStatus,
+  InstallJobPhase,
+  SlotSource,
+  SlotInfo,
+  InstallSource,
+  InstallOverviewItem,
+  OnboardingState,
+  InstallOverview,
+  InstallJobError,
+  InstallJob,
+  InstallVersions,
+  CreateInstallJobBody,
+  DeleteSlotBody,
+} from "./install.js";
+
+export {
+  BACKUP_CATEGORIES,
+  BACKUP_PRESET_IDS,
+  BACKUP_JOB_STATUSES,
+  userBackupPresetSchema,
+  backupJobSchema,
+  backupSummarySchema,
+  restorePreviewSchema,
+  createBackupBodySchema,
+  saveUserPresetBodySchema,
+  importBackupBodySchema,
+  restorePreviewBodySchema,
+  createRestoreBodySchema,
+} from "./backup.js";
+export type {
+  BackupCategory,
+  BackupPresetId,
+  UserBackupPreset,
+  BackupJobStatus,
+  BackupJob,
+  BackupSummary,
+  RestorePreview,
+  CreateBackupBody,
+  SaveUserPresetBody,
+  ImportBackupBody,
+  RestorePreviewBody,
+  CreateRestoreBody,
+} from "./backup.js";
+
+export {
+  TEAM_STATUSES,
+  TEAM_MEMBER_ROLES,
+  TEAM_MEMBER_STATUSES,
+  TEAM_TASK_STATUSES,
+  TEAM_ATTEMPT_STATUSES,
+  TEAM_MESSAGE_KINDS,
+  TEAM_DELIVERY_STATUSES,
+  TEAM_EVENT_TYPES,
+  teamSchema,
+  teamMemberSchema,
+  teamArtifactSchema,
+  teamTaskSchema,
+  teamAttemptSchema,
+  teamMessageSchema,
+  teamDeliverySchema,
+  teamEventSchema,
+  teamMemberSpecSchema,
+  createTeamBodySchema,
+  addTeamMemberBodySchema,
+  patchTeamMemberBodySchema,
+  createTeamTaskBodySchema,
+  patchTeamTaskBodySchema,
+  sendTeamMessageBodySchema,
+  teamEventsQuerySchema,
+} from "./team.js";
+export type {
+  TeamStatus,
+  TeamMemberRole,
+  TeamMemberStatus,
+  TeamTaskStatus,
+  TeamAttemptStatus,
+  TeamMessageKind,
+  TeamDeliveryStatus,
+  TeamEventType,
+  Team,
+  TeamMemberSpec,
+  TeamMember,
+  TeamArtifact,
+  TeamTask,
+  TeamAttempt,
+  TeamMessage,
+  TeamDelivery,
+  TeamEvent,
+  CreateTeamBody,
+  AddTeamMemberBody,
+  PatchTeamMemberBody,
+  CreateTeamTaskBody,
+  PatchTeamTaskBody,
+  SendTeamMessageBody,
+  TeamEventsQuery,
+} from "./team.js";
+
+export { SERVER_OWNED_EVENT_TYPES } from "./adapter.js";
+export type {
+  ServerOwnedEventType,
+  AdapterEventType,
+  AdapterEvent,
+  AdapterRunInput,
+  AdapterRun,
+  HarnessAdapter,
+} from "./adapter.js";
+
+export {
+  PROFILE_SOURCES,
+  profileRatingsSchema,
+  profileSubjectiveSchema,
+  profileObservedSchema,
+  capabilityProfileSchema,
+  profileComboKey,
+  createProfileBodySchema,
+  patchProfileBodySchema,
+} from "./profile.js";
+export type {
+  ProfileSource,
+  ProfileRatings,
+  ProfileSubjective,
+  ProfileObserved,
+  CapabilityProfile,
+  ProfileKeyParts,
+  CreateProfileBody,
+  PatchProfileBody,
+} from "./profile.js";
+
+export {
+  ISOLATION_MODES,
+  ISOLATION_EFFECTIVE_MODES,
+  ISOLATION_STATUSES,
+  taskIsolationSchema,
+  mergeIsolationBodySchema,
+  rollbackIsolationBodySchema,
+} from "./isolation.js";
+export type {
+  IsolationMode,
+  IsolationEffectiveMode,
+  IsolationStatus,
+  TaskIsolation,
+  MergeIsolationBody,
+  RollbackIsolationBody,
+} from "./isolation.js";
+
+export {
+  BUDGET_RESERVATION_STATUSES,
+  DEFAULT_TEAM_HARD_CAP_TOKENS,
+  DEFAULT_UNKNOWN_RESERVE_TOKENS,
+  DEFAULT_SOFT_RATIO,
+  budgetReservationSchema,
+  teamMemberBudgetSchema,
+  teamBudgetStatusSchema,
+  patchTeamBudgetBodySchema,
+  budgetReservationsQuerySchema,
+} from "./budget.js";
+export type {
+  BudgetReservationStatus,
+  BudgetReservation,
+  TeamMemberBudget,
+  TeamBudgetStatus,
+  PatchTeamBudgetBody,
+  BudgetReservationsQuery,
+} from "./budget.js";
+
+export {
+  DISPATCH_STRATEGIES,
+  dispatchWeightsSchema,
+  DEFAULT_DISPATCH_WEIGHTS,
+  dispatchBlockerSchema,
+  dispatchEstimateSchema,
+  dispatchCandidateSchema,
+  dispatchBudgetSummarySchema,
+  dispatchDecisionSchema,
+  dispatchRecommendBodySchema,
+  dispatchRecordSchema,
+  reassignTeamTaskBodySchema,
+  teamPolicySchema,
+  patchTeamPolicyBodySchema,
+} from "./dispatch.js";
+export type {
+  DispatchStrategy,
+  DispatchWeights,
+  DispatchBlocker,
+  DispatchEstimate,
+  DispatchCandidate,
+  DispatchBudgetSummary,
+  DispatchDecision,
+  DispatchRecommendBody,
+  DispatchRecord,
+  ReassignTeamTaskBody,
+  TeamPolicy,
+  PatchTeamPolicyBody,
+} from "./dispatch.js";
+
+// CT0 追加：使命（CT）契约模块（值 + 类型全量导出）。
+export * from "./ct/presets.js";
+export * from "./ct/cycle.js";
+export * from "./ct/mission.js";
+export * from "./ct/agent.js";
+export * from "./ct/policy.js";
+export * from "./ct/decision.js";
+export * from "./ct/mission-events.js";
+export * from "./ct/runtime.js";
+export * from "./ct/mission-budget.js";
+export * from "./ct/memory.js";
+export * from "./ct/review.js";
+// CT4 追加：Lead 周期规划契约。
+export * from "./ct/lead-plan.js";
+// CT1 追加：使命 API 请求/响应契约（仅被 index 导出，其它模块不 import）。
+export * from "./ct/mission-api.js";
+// CT3 追加：NexusMemory 契约模块（nxm/*）。
+export * from "./nxm/scopes.js";
+export * from "./nxm/entries.js";
+export * from "./nxm/tools.js";
+export * from "./nxm/legacy.js";
+export * from "./nxm/fresh-eyes.js";
+// CT4 追加：NexusMemory 自动化契约（自动提取 / AutoDream）。
+export * from "./nxm/automation.js";
+// D-045 追加：可替换 UI 包契约（清单 / 视图 / 管理 API / 桥上下文）。
+export * from "./ui-pack.js";
+// CT5 追加：软件内通知 / 会话记忆设置 / 记忆导出导入与规则提案 / 审查列表契约。
+export * from "./ct5.js";
+// CT6 追加：Agent 派生与显式继承 / 自我改进提案 / 使命洞察契约。
+export * from "./ct6.js";
+

@@ -1,0 +1,493 @@
+/* UI Host 独立样式：仅定义 host 自己的类，不依赖 tokens.css / app.css（固定深色，保证可读性）。 */
+
+.host-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0f14;
+  color: #e6edf7;
+  font-family:
+    "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.host-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+}
+
+/* ---------- 加载遮罩 / 致命错误遮罩 ---------- */
+
+.host-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+  color: #f2f6fc;
+  background: #0b0f14;
+}
+
+.host-spinner {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #6b9bff;
+  animation: host-spin 0.9s linear infinite;
+}
+
+@keyframes host-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.host-overlay-text {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: #f2f6fc;
+}
+
+.host-overlay-pack {
+  margin: 0;
+  max-width: 80vw;
+  font-size: 12px;
+  color: rgba(242, 246, 252, 0.72);
+  overflow-wrap: anywhere;
+}
+
+.host-fatal {
+  background: #0b0f14;
+}
+
+.host-fatal-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: #f2f6fc;
+}
+
+.host-fatal-detail {
+  margin: 0;
+  max-width: 620px;
+  color: #ffb4b4;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.host-fatal-hint {
+  margin: 0;
+  max-width: 560px;
+  color: rgba(242, 246, 252, 0.68);
+  font-size: 12px;
+}
+
+.host-fatal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+/* ---------- 通用按钮 / 输入 ---------- */
+
+.host-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f2f6fc;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  padding: 8px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.host-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.host-btn:focus-visible {
+  outline: 2px solid #6b9bff;
+  outline-offset: 2px;
+}
+
+.host-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.host-btn-sm {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.host-btn-primary {
+  background: #3563d6;
+  border-color: #4d78e6;
+  color: #ffffff;
+}
+
+.host-btn-primary:hover:not(:disabled) {
+  background: #4472e6;
+  border-color: #6b9bff;
+}
+
+.host-btn-danger {
+  background: rgba(214, 69, 69, 0.24);
+  border-color: rgba(255, 120, 120, 0.45);
+  color: #ffd7d7;
+}
+
+.host-btn-danger:hover:not(:disabled) {
+  background: rgba(214, 69, 69, 0.4);
+  border-color: rgba(255, 140, 140, 0.65);
+}
+
+.host-input {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #f2f6fc;
+  font: inherit;
+  font-size: 12px;
+  padding: 7px 10px;
+}
+
+.host-input::placeholder {
+  color: rgba(242, 246, 252, 0.4);
+}
+
+.host-input:focus-visible {
+  outline: 2px solid #6b9bff;
+  outline-offset: 1px;
+}
+
+/* ---------- 恢复提示条 ---------- */
+
+.host-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 8000;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+  max-width: calc(100% - 32px);
+  box-sizing: border-box;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(22, 28, 39, 0.96);
+  color: #f2f6fc;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  font-size: 13px;
+}
+
+.host-bar-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.host-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+/* ---------- UI 包管理器 ---------- */
+
+.host-manager {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  box-sizing: border-box;
+  background: rgba(4, 7, 12, 0.74);
+  backdrop-filter: blur(4px);
+}
+
+.host-manager-panel {
+  width: 100%;
+  max-width: 860px;
+  max-height: 86vh;
+  overflow: auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px 24px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #111722;
+  color: #e6edf7;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.58);
+}
+
+.host-manager-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.host-manager-heading {
+  min-width: 0;
+}
+
+.host-manager-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: #f2f6fc;
+}
+
+.host-manager-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: rgba(230, 237, 247, 0.7);
+  overflow-wrap: anywhere;
+}
+
+.host-manager-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.host-manager-busy {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(107, 155, 255, 0.14);
+  border: 1px solid rgba(107, 155, 255, 0.32);
+  color: #cfe0ff;
+  font-size: 12px;
+}
+
+.host-manager-msg {
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.host-manager-msg-ok {
+  background: rgba(63, 185, 121, 0.14);
+  border: 1px solid rgba(63, 185, 121, 0.38);
+  color: #b9f0d0;
+}
+
+.host-manager-msg-error {
+  background: rgba(224, 84, 84, 0.16);
+  border: 1px solid rgba(255, 120, 120, 0.42);
+  color: #ffc9c9;
+}
+
+.host-manager-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.host-manager-section-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #f2f6fc;
+}
+
+.host-manager-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.host-manager-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(230, 237, 247, 0.78);
+  min-width: 0;
+}
+
+.host-manager-file .host-input {
+  max-width: 100%;
+}
+
+.host-manager-path {
+  flex: 1 1 320px;
+  width: 100%;
+}
+
+.host-manager-empty {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(230, 237, 247, 0.6);
+}
+
+.host-manager-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.host-manager-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.host-manager-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.host-manager-item-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.host-manager-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f2f6fc;
+  overflow-wrap: anywhere;
+}
+
+.host-manager-id {
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 11px;
+  color: rgba(230, 237, 247, 0.75);
+  background: rgba(0, 0, 0, 0.32);
+  padding: 2px 6px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.host-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(230, 237, 247, 0.85);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.host-badge-active {
+  border-color: rgba(107, 155, 255, 0.55);
+  background: rgba(107, 155, 255, 0.2);
+  color: #d7e5ff;
+}
+
+.host-manager-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.host-manager-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 12px;
+  color: rgba(230, 237, 247, 0.68);
+  overflow-wrap: anywhere;
+}
+
+.host-manager-desc {
+  margin: 0;
+  font-size: 12px;
+  color: rgba(230, 237, 247, 0.78);
+  overflow-wrap: anywhere;
+}
+
+.host-manager-details {
+  font-size: 12px;
+  color: rgba(230, 237, 247, 0.78);
+}
+
+.host-manager-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.host-manager-pre {
+  margin: 8px 0 0;
+  padding: 10px;
+  max-height: 220px;
+  overflow: auto;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.36);
+  color: #d6e2f5;
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .host-manager {
+    padding: 12px;
+  }
+
+  .host-manager-panel {
+    max-height: 92vh;
+    padding: 16px;
+  }
+}
