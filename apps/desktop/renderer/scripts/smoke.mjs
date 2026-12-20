@@ -394,7 +394,8 @@ async function main() {
 
     const seqBeforeTurn1 = Math.max(0, ...wsClient.events().map((e) => e.seq));
     const msg1 = await call("POST", `/api/v1/sessions/${sid}/messages`, { text: "请回显这段文字" });
-    check("POST messages（首轮）→ 202 {turn_id, user_item_id, session}", msg1.status === 202 && typeof msg1.json?.turn_id === "string" && msg1.json?.user_item_id === `${msg1.json?.turn_id}:user:0` && msg1.json?.session?.status === "running" && msg1.json?.session?.harness_locked === true);
+    // BUG-A3-4：发送不锁，202 快照是 running + 未锁定；拿到原生 ID / 轮次成功才锁，下面 idle 那条验锁定。
+    check("POST messages（首轮）→ 202 {turn_id, user_item_id, session}，发送那一刻还没锁定", msg1.status === 202 && typeof msg1.json?.turn_id === "string" && msg1.json?.user_item_id === `${msg1.json?.turn_id}:user:0` && msg1.json?.session?.status === "running" && msg1.json?.session?.harness_locked === false);
     const turn1 = msg1.json.turn_id;
     const completed1 = await wsClient.waitForEvent((e) => e.session_id === sid && e.type === "turn.completed" && e.data.turn_id === turn1, "turn1 completed");
     check("WS 收到 turn.completed(succeeded)", completed1.data.status === "succeeded" && completed1.data.error === null);
@@ -488,11 +489,11 @@ async function main() {
       check("无头浏览器成功加载页面并输出 DOM", dom.length > 5000 && dom.includes("app-shell"), `DOM ${dom.length} 字符${dump.error ? `，error=${String(dump.error)}` : ""}`);
       check("侧栏渲染：品牌名 + 会话列表项（标题 / harness 徽标 / 模型）", dom.includes("枢核工作台") && dom.includes("冒烟 · 重命名") && dom.includes("harness-badge tone-amber") && dom.includes("mock-fast"));
       check("执行器状态条渲染：模拟执行器 (Mock) + 就绪", dom.includes("模拟执行器 (Mock)") && dom.includes("state-ready") && dom.includes("就绪"));
-      check("草稿锁定后顶栏：锁图标提示「首轮后已锁定执行器」+ 状态徽章", dom.includes("首轮后已锁定执行器") && dom.includes("status-badge"));
+      check("草稿锁定后顶栏：锁图标提示「已建立原生上下文，执行器已锁定」+ 状态徽章", dom.includes("已建立原生上下文，执行器已锁定") && dom.includes("status-badge"));
       check("时间线渲染四轮用户消息 + 助手 Markdown 文本", dom.includes("请回显这段文字") && dom.includes("收到：请回显这段文字。") && dom.includes("模拟执行完成。") && dom.includes("慢一点 [slow]"));
       check("工具卡片渲染：mock_echo + 成功徽标", dom.includes("mock_echo") && dom.includes("tool-status-ok") && dom.includes("成功"));
       check("思考过程默认折叠渲染（只渲染标题按钮，不展开推理正文）", dom.includes("思考过程") && dom.includes("reasoning-toggle") && dom.includes("字") && !dom.includes("先看用户要什么"));
-      check("用量行渲染（null 语义用的 mock 真实数值）", dom.includes("输入 7 · 输出 19 · 缓存读 0 · 缓存写 0 · 总计 26 · 来源 provider"));
+      check("用量行渲染（mock 数值老实标模拟数字）", dom.includes("输入 7 · 输出 19 · 缓存读 0 · 缓存写 0 · 总计 26 · 来源 模拟数字"));
       check("失败错误卡片渲染（message / hint / code）", dom.includes("本轮执行失败") && dom.includes("模拟执行失败（按指令触发）") && dom.includes("可重试或更换执行器") && dom.includes("NXC-HARNESS-EXEC_FAILED"));
       check("取消状态条渲染 + 输入区 mock 指令 chips", dom.includes("本轮已取消") && dom.includes("[slow]") && dom.includes("[fail]") && dom.includes("[notool]") && dom.includes("composer-btn-send"));
       check(

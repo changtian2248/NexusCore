@@ -302,12 +302,17 @@ function PillContent({
  *    （不硬编码任何执行器取值，权限不支持时明确提示无法保证只读隔离）；
  *  - 切换 harness 后按新 descriptor 校正 PATCH 返回的会话快照：清空不适用的
  *    model / effort / permission_mode / harness_slot / harness_profile；
- *  - 已锁定（harness_locked）时 harness 控件禁用 + 锁图标 + 提示「首轮后已锁定执行器」，
+ *  - 已锁定（harness_locked，拿到原生 ID 或有一轮成功才锁，发送不锁）时 harness
+ *    控件禁用 + 锁图标；已有原生会话时槽位 / Profile 一并禁用（后端也会 409，
+ *    界面先说清，别让人填完才吃错误），
  *    模型 / effort / 权限仍可 PATCH；运行中所有设置控件禁用（后端会返回 409 BUSY）。
  */
 export function SessionHeader({ session, harnesses, onPatch, onCancel }: SessionHeaderProps) {
   const running = session.status === "running";
   const locked = session.harness_locked;
+  // BUG-A3-3：原生会话住在槽位/Profile 决定的 home 里，有了原生 ID 就不许
+  // 直接改这两个字段。后端 409 兜底，这里先禁用并说明。
+  const nativeBound = session.harness_session_id !== null;
   const [cancelling, setCancelling] = useState(false);
   const cancelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -674,8 +679,10 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
                 />
               }
               options={[]}
-              disabled={settingsLocked}
-              disabledHint={zhCN.header.settingsDisabledRunning}
+              disabled={settingsLocked || nativeBound}
+              disabledHint={
+                nativeBound ? zhCN.header.slotLocked : zhCN.header.settingsDisabledRunning
+              }
               tooltip={session.harness_slot ?? zhCN.header.slotDefault}
               onSelect={() => {
                 /* 槽位通过底部表单保存 */
@@ -707,8 +714,10 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
                 />
               }
               options={[]}
-              disabled={settingsLocked}
-              disabledHint={zhCN.header.settingsDisabledRunning}
+              disabled={settingsLocked || nativeBound}
+              disabledHint={
+                nativeBound ? zhCN.header.slotLocked : zhCN.header.settingsDisabledRunning
+              }
               tooltip={session.harness_profile ?? zhCN.header.profileUnset}
               onSelect={() => {
                 /* Profile 通过底部表单保存 */
@@ -768,7 +777,10 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
             <span className="session-controls-hint">{zhCN.header.settingsDisabledRunning}</span>
           )}
           {!running && !locked && (
-            <span className="session-controls-hint">{zhCN.header.draftEditable}</span>
+            <span className="session-controls-hint">
+              {/* 首轮失败/取消的会话也没锁定，但它不是草稿，别乱叫。 */}
+              {session.status === "draft" ? zhCN.header.draftEditable : zhCN.header.unlockedEditable}
+            </span>
           )}
         </div>
       </div>

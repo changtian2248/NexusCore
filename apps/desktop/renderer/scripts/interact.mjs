@@ -969,9 +969,9 @@ async function main() {
       firstTool?.slice(0, 120) ?? "",
     );
     check(
-      "用量行渲染（输入/输出/缓存读/缓存写/总计/来源 provider）",
+      "用量行渲染（输入/输出/缓存读/缓存写/总计/来源 模拟数字）",
       firstUsage !== null &&
-        /输入 \d+ · 输出 \d+ · 缓存读 \d+ · 缓存写 \d+ · 总计 \d+ · 来源 provider/.test(firstUsage),
+        /输入 \d+ · 输出 \d+ · 缓存读 \d+ · 缓存写 \d+ · 总计 \d+ · 来源 模拟数字/.test(firstUsage),
       firstUsage ?? "",
     );
 

@@ -218,7 +218,7 @@ export class SessionRuntime {
       if (row.harness_locked === 1) {
         throw new HttpError(
           ERROR_CODES.SESSION_HARNESS_LOCKED,
-          "首条消息已发送，不能更换执行器",
+          "会话已有原生上下文或成功轮次，不能更换执行器",
           "新建会话以使用别的执行器",
         );
       }
@@ -227,6 +227,56 @@ export class SessionRuntime {
       next.harness = patch.harness;
       next.harness_session_id = null;
       if (patch.model === undefined) next.model = defaultModel(descriptor);
+      // BUG-A3-2：槽位/Profile/effort/权限都属于旧家，四家都声明 slots:true
+      // 也不代表 DSH 的槽位 ID 对 codex 有意义。换家时默认全清；本次 patch
+      // 显式给的按新家的声明校验，不合法当场拒，别等子进程炸。v1 描述符不列
+      // 槽位 ID 清单，所以槽位/Profile 只能查「支不支持」，归属校验等实例模型。
+      next.harness_slot = null;
+      next.harness_profile = null;
+      next.effort = null;
+      next.permission_mode = null;
+      const caps = descriptor.capabilities;
+      const invalid = (field: string, value: string, allowed: string) =>
+        new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          `${field} ${value} 不属于 ${patch.harness}`,
+          allowed,
+        );
+      if (patch.harness_slot != null && !caps.slots)
+        throw invalid("槽位", patch.harness_slot, "这家没有槽位");
+      if (patch.harness_profile != null && !caps.profiles)
+        throw invalid("Profile", patch.harness_profile, "这家没有 Profile");
+      // 空列表是「这家不支持设置」（dsh/hermes 的 effort 就是 []），不是
+      // 「随便什么都行」：显式给值照样拒，不然旧家的 high 会原样跟过去。
+      if (patch.effort != null && !caps.efforts.includes(patch.effort))
+        throw invalid(
+          "effort",
+          patch.effort,
+          caps.efforts.length > 0 ? `合法值：${caps.efforts.join(", ")}` : "这家不支持设置 effort",
+        );
+      if (patch.permission_mode != null && !caps.permission_modes.includes(patch.permission_mode))
+        throw invalid(
+          "权限模式",
+          patch.permission_mode,
+          caps.permission_modes.length > 0
+            ? `合法值：${caps.permission_modes.join(", ")}`
+            : "这家不支持设置权限模式",
+        );
+    } else if (row.harness_session_id !== null) {
+      // BUG-A3-3：原生会话已经存在，槽位/Profile 决定它住哪个 home。直接改
+      // 会让下一轮拿旧 id 去新 home resume。显式迁移（新原生会话+交接）还没
+      // 建（契约 v2 草案 §3），现在先拒绝并指路，不许静默串会话。
+      const slotChanged =
+        patch.harness_slot !== undefined && patch.harness_slot !== row.harness_slot;
+      const profileChanged =
+        patch.harness_profile !== undefined && patch.harness_profile !== row.harness_profile;
+      if (slotChanged || profileChanged) {
+        throw new HttpError(
+          ERROR_CODES.SESSION_HARNESS_LOCKED,
+          "会话已有原生上下文，不能直接换槽位或 Profile",
+          "新建会话，或等显式迁移（新原生会话加交接）落地",
+        );
+      }
     }
 
     if (patch.title !== undefined) next.title = patch.title;
@@ -267,9 +317,11 @@ export class SessionRuntime {
       const userItemId = `${turnId}:user:0`;
       const ordinal = this.store.nextOrdinal(id);
 
+      // BUG-A3-4：发送不锁。干净环境里首轮最容易因未登录/槽位不存在失败，
+      // 那时原生 ID 从没拿到，会话必须还能换执行器。锁的时机是拿到原生会话
+      // ID 或有一轮真成功（见 applyAdapterEvent / finishTurn）。
       this.store.transaction(() => {
         this.store.updateSession(id, {
-          harness_locked: 1,
           status: "running",
           updated_at: now,
         });
@@ -395,8 +447,20 @@ export class SessionRuntime {
     if (event.type === "harness.session") {
       const harnessSessionId = (event.data as { harness_session_id: string }).harness_session_id;
       const now = new Date().toISOString();
+      const previous = this.store.getSession(sessionId)?.harness_session_id ?? null;
+      // BUG-A3-1：resume 失败、CLI 悄悄开了新原生会话时，上下文其实断了。
+      // 不许静默覆写：先发一条降级警告把旧 ID 留在事件史里，用户看得见
+      // 「续接失败、已新建」，再更新到新 ID。结构化的原生会话历史表归
+      // 契约 v2（harness.session_replaced 事件），这条警告是 v1 的诚实版。
+      if (previous !== null && previous !== harnessSessionId) {
+        this.emit(sessionId, turnId, "adapter.warning", {
+          code: "NATIVE_SESSION_REPLACED",
+          message: `原生续接失败，执行器新建了会话（旧 ${previous} → 新 ${harnessSessionId}），此前的原生上下文没有带过来`,
+        });
+      }
       this.store.updateSession(sessionId, {
         harness_session_id: harnessSessionId,
+        harness_locked: 1,
         updated_at: now,
       });
       this.store.updateTurn(turnId, { harness_session_id: harnessSessionId });
@@ -435,7 +499,12 @@ export class SessionRuntime {
         error_json: error ? JSON.stringify(error) : null,
         ended_at: now,
       });
-      this.store.updateSession(sessionId, { status: sessionStatus, updated_at: now });
+      // 有一轮真成功也锁：有的家成功轮次不回原生 ID，上下文照样已经在了。
+      this.store.updateSession(sessionId, {
+        status: sessionStatus,
+        updated_at: now,
+        ...(status === "succeeded" ? { harness_locked: 1 } : {}),
+      });
     });
     this.emit(sessionId, turnId, "turn.completed", { turn_id: turnId, status, error }, now);
     this.emitSession(sessionId);

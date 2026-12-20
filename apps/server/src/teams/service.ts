@@ -573,7 +573,10 @@ export class TeamService {
     if (sessionFields) {
       if (patch.harness_id !== undefined && patch.harness_id !== member.harness_id) {
         const session = this.runtime.getSession(member.session_id);
-        if (session.harness_locked) {
+        // 锁的时机改到了拿到原生 ID / 轮次成功（BUG-A3-4），所以正在跑
+        // 但还没锁的会话也要拦在这里，不然会先撞上新家的登录检查，
+        // 报错指错方向。
+        if (session.harness_locked || session.status === "running") {
           throw invalidTeamState("成员会话已开始使用，不能更换执行器", "新建成员代替");
         }
         await this.requireHarness(patch.harness_id);

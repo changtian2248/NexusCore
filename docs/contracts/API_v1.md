@@ -42,7 +42,7 @@ AREA ∈ `AUTH | VALIDATION | NOT_FOUND | SESSION | HARNESS | ADAPTER | INTERNAL
 | `NXC-VALIDATION-INVALID_REQUEST` | 400 | 请求体或查询参数不合法 |
 | `NXC-NOT_FOUND-ROUTE` | 404 | 没有这个接口 |
 | `NXC-SESSION-NOT_FOUND` | 404 | 会话不存在 |
-| `NXC-SESSION-HARNESS_LOCKED` | 409 | 首条消息已发送，不能换执行器 |
+| `NXC-SESSION-HARNESS_LOCKED` | 409 | 已有原生上下文或成功轮次，不能换执行器；已有原生会话时改槽位/Profile 也用这个码 |
 | `NXC-SESSION-BUSY` | 409 | 会话有轮次正在运行 |
 | `NXC-SESSION-NOT_RUNNING` | 409 | 没有可取消的轮次 |
 | `NXC-SESSION-INTERRUPTED` | — | 只出现在事件里：进程重启时中断了进行中的轮次 |
@@ -73,7 +73,7 @@ AREA ∈ `AUTH | VALIDATION | NOT_FOUND | SESSION | HARNESS | ADAPTER | INTERNAL
 
 - `status`：`draft | idle | running | error`。时间为 ISO 8601。
 - `last_seq`：该会话最新事件的全局 seq，没有事件时为 0。
-- 草稿可以换 harness；首条消息发出后 `harness_locked = true`，再改 harness 返回 409。
+- 没锁定的会话可以换 harness。发送不锁：拿到原生会话 ID、或有一轮真成功，`harness_locked` 才变 true，再改 harness 返回 409。首轮就失败（没登录、槽位不存在）的会话还能换执行器。
 - 列表与详情返回完全相同的字段，不删不折叠。
 
 ## HarnessDescriptor
@@ -173,13 +173,14 @@ body 与 POST 相同，字段都可选，但至少传一个。`{ session }`。
 
 - 运行中修改 → 409 `NXC-SESSION-BUSY`。
 - 已锁定后改成另一个 harness → 409 `NXC-SESSION-HARNESS_LOCKED`。
-- 草稿换 harness → 重新校验可用性，并清空 `harness_session_id`。
+- 未锁定会话换 harness → 重新校验可用性，清空 `harness_session_id`、`harness_slot`、`harness_profile`、`effort`、`permission_mode`（这些都属于旧家）；本次 patch 显式给的值按新家能力校验，非法（包括新家不支持设置却给了值）→ 400。
+- 已有原生会话（`harness_session_id` 非空）时改 `harness_slot`/`harness_profile` → 409 `NXC-SESSION-HARNESS_LOCKED`，显式迁移落地前请新建会话。
 
 ### `POST /api/v1/sessions/:id/messages`
 
 body `{ "text": "…" }`，去空白后不能为空。
 
-202 `{ turn_id, user_item_id, session }`。首条消息锁定 harness 并异步启动执行。
+202 `{ turn_id, user_item_id, session }`，异步启动执行。发送本身不锁定 harness，所以首轮的 202 快照是 `running` + `harness_locked: false`；适配器回原生 ID 或本轮成功时才锁。resume 时执行器悄悄换了原生会话，服务端会先发 `adapter.warning`（`NATIVE_SESSION_REPLACED`，带旧/新 ID）再更新，不静默覆写。
 运行中再发 → 409 `NXC-SESSION-BUSY`。
 
 ### `POST /api/v1/sessions/:id/cancel`

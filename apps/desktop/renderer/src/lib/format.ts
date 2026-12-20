@@ -21,7 +21,7 @@ export function formatTokenValue(value: number | null | undefined): string {
 
 /**
  * 每轮用量小字：
- * 输入 x · 输出 y · 缓存读 z · 缓存写 w · 总计 t · 来源 provider/unknown
+ * 输入 x · 输出 y · 缓存读 z · 缓存写 w · 总计 t · 来源 官方用量/本地估算/模拟数字/未知
  * 任一字段为 null 显示「—」，不补 0。
  */
 export function formatUsageLine(usage: Usage): string {
