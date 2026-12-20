@@ -91,7 +91,6 @@ import {
   sessionMemorySettingsResponseSchema,
   // C9/C1：会话隐私操作与每会话凭据
   deleteSessionBodySchema,
-  sessionCredentialResponseSchema,
   sessionDeletionPreviewSchema,
   sessionDeletionResultSchema,
   sessionForgetBodySchema,
@@ -143,10 +142,11 @@ import type { TeamService } from "./teams/service.js";
 import type { UiPackService } from "./ui-packs/service.js";
 import type { Store } from "./db.js";
 import {
-  sessionActorMayAccess,
+  toolActorMayAccess,
   type Actor,
   type IdentityService,
 } from "./identity.js";
+import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { SessionPrivacyService } from "./session-privacy.js";
 
 /** onRequest 鉴权后挂在请求上的真实身份。路由只许从这里取，别再读自报请求头。 */
@@ -175,7 +175,11 @@ export async function registerRoutes(
     improvements?: ImprovementProposalService;
     insights?: InsightsService;
   },
-  c1?: { identity?: IdentityService | undefined; store?: Store | undefined },
+  c1?: {
+    identity?: IdentityService | undefined;
+    store?: Store | undefined;
+    toolBridge?: ToolBridgeService | undefined;
+  },
 ): Promise<void> {
   // D-045：UI 包导入支持原始 ZIP 二进制（application/zip 或 application/octet-stream）。
   app.addContentTypeParser(
@@ -212,12 +216,22 @@ export async function registerRoutes(
         "带上服务端签发的凭据（Authorization: Bearer <credential>）",
       );
     }
-    if (actor.kind === "session" && !sessionActorMayAccess(actor, pathname)) {
+    if (actor.kind === "session") {
+      // A8：nxs_ 长效凭据不出服务端进程，HTTP 面一律不认。模型手边只有
+      // 轮次 capability，工具端点也只认那一份（和主人本人的令牌）。
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
-        "会话凭据只能调用记忆工具",
-        "决策审批、备份、事件和会话管理都是用户本人的事，会话身份碰不了",
+        "长效会话凭据不能直接调用 API",
+        "工具调用走本轮的工具桥（轮次 capability），长效凭据只留在服务端内部",
         { actor: `session:${actor.id}` },
+      );
+    }
+    if (actor.kind === "tool" && !toolActorMayAccess(actor, pathname)) {
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        "轮次工具凭据只能调用工具端点",
+        "决策审批、备份、事件、会话管理和预算都是用户本人的事，智能体碰不了，也不能自批",
+        { actor: `tool:${actor.id}` },
       );
     }
     (request as { nxcActor?: Actor }).nxcActor = actor;
@@ -294,10 +308,10 @@ export async function registerRoutes(
   if (m4?.isolation) registerIsolationRoutes(app, m4.isolation);
   if (missions) registerMissionRoutes(app, missions, ct2);
   if (nxm?.memory) {
-    registerMemoryRoutes(app, nxm.memory, nxm.scopeBinder);
+    registerMemoryRoutes(app, nxm.memory, nxm.scopeBinder, c1?.toolBridge);
     registerInjectionRoutes(app, runtime, nxm.memory);
     if (c1?.store !== undefined) {
-      registerSessionPrivacyRoutes(app, runtime, nxm.memory, c1.store, c1.identity);
+      registerSessionPrivacyRoutes(app, runtime, nxm.memory, c1.store, c1.identity, c1.toolBridge);
     }
   }
   if (nxm?.freshEyes) registerFreshEyesRoutes(app, nxm.freshEyes);
@@ -1028,6 +1042,7 @@ function registerMemoryRoutes(
   app: FastifyInstance,
   memory: MemoryService,
   scopeBinder?: SessionScopeBinder,
+  toolBridge?: ToolBridgeService,
 ): void {
   app.get("/api/v1/memory/scopes", async () => ({ scopes: memory.listScopes({ kind: "owner" }) }));
 
@@ -1150,19 +1165,26 @@ function registerMemoryRoutes(
     },
   );
 
-  // 统一工具桥：身份只来自凭据。以前没带自报头就默认 owner 全权，那个洞 C1 堵死了——
-  // x-nexus-session-id / x-nexus-reviewer-id 现在写什么都不影响授权。
+  // A8 工具端点只认轮次 capability 和主人本人。轮次凭据走桥的唯一调用
+  // 入口（清单判定+预算接点+审计一件不少）；x-nexus-session-id 这类
+  // 自报头写什么都不影响授权，C1 堵的洞桥没挖回来。
   app.post<{ Params: { tool: string } }>("/api/v1/memory/tools/:tool", async (request) => {
     const tool = request.params.tool;
+    const actor = actorOf(request as { nxcActor?: Actor });
+    if (actor.kind === "tool") {
+      if (toolBridge === undefined) {
+        throw new HttpError(ERROR_CODES.AUTH_FORBIDDEN, "工具桥没接进来");
+      }
+      const body =
+        request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      return toolBridge.callTool(actor.credential, tool, body, "http_api");
+    }
     if (!memoryToolNameSchema.safeParse(tool).success) {
       throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
     }
-    const actor = actorOf(request as { nxcActor?: Actor });
-    return memory.invokeTool(
-      actor.kind === "owner" ? { kind: "owner" } : { kind: "session", id: actor.id },
-      tool,
-      request.body ?? {},
-    );
+    return memory.invokeTool({ kind: "owner" }, tool, request.body ?? {});
   });
 
   // CT3-BE-05：旧记忆只读扫描（不改源文件、不写库）与逐项确认导入。
@@ -1558,8 +1580,9 @@ function registerSessionPrivacyRoutes(
   memory: MemoryService,
   store: Store,
   identity?: IdentityService,
+  toolBridge?: ToolBridgeService,
 ): void {
-  const privacy = new SessionPrivacyService(store, memory, runtime);
+  const privacy = new SessionPrivacyService(store, memory, runtime, toolBridge);
 
   app.get<{ Params: { id: string } }>(
     "/api/v1/sessions/:id/deletion-preview",
@@ -1584,27 +1607,26 @@ function registerSessionPrivacyRoutes(
     return privacy.forget(request.params.id, body);
   });
 
+  if (toolBridge !== undefined) {
+    // A8 工具调用审计（主人面）：谁、什么工具、脱敏参数摘要、结果、耗时。
+    app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/tool-audit", async (request) => {
+      runtime.getSession(request.params.id);
+      return { session_id: request.params.id, entries: toolBridge.store.listAudit({ sessionId: request.params.id }) };
+    });
+  }
+
   if (identity === undefined) return;
 
-  // 签发即轮换：旧凭据当场吊销。明文只在这一次响应里，服务端只留哈希。
-  app.post<{ Params: { id: string } }>(
-    "/api/v1/sessions/:id/credential",
-    async (request, reply) => {
-      const issued = identity.issueSessionCredential(request.params.id);
-      return reply.status(201).send(
-        sessionCredentialResponseSchema.parse({
-          session_id: request.params.id,
-          credential_id: issued.credentialId,
-          credential: issued.credential,
-          scopes: issued.scopes,
-          expires_at: issued.expiresAt,
-        }),
-      );
-    },
-  );
-
+  // A8：签发 nxs_ 明文的端点撤了。长效凭据不出服务端进程这句话要算数，
+  // 就不能留一个把明文递到进程外的口子，哪怕收的人是主人自己的 GUI。
+  // 吊销留着：旧版本签出去的凭据，用户得能一键作废。
   app.delete<{ Params: { id: string } }>("/api/v1/sessions/:id/credential", async (request) => {
     runtime.getSession(request.params.id);
-    return { session_id: request.params.id, revoked: identity.revokeSessionCredentials(request.params.id) };
+    return {
+      session_id: request.params.id,
+      revoked:
+        identity.revokeSessionCredentials(request.params.id) +
+        (toolBridge?.store.revokeSession(request.params.id, new Date().toISOString()) ?? 0),
+    };
   });
 }

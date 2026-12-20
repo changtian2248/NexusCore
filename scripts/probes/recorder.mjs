@@ -25,6 +25,8 @@ export class RedactionError extends Error {}
 // 模式表：[名称, 正则, 替换]。替换可以是字符串或函数。
 // assertClean 用同一张表复查，所以每条模式在替换后不得再命中自己。
 const SECRET_PATTERNS = [
+  // A8：NexusCore 自家凭据（nxs_ 长效会话凭据、nxt_ 轮次 capability）
+  ["nexuscore-credential", /\bnx[st]_[0-9a-fA-F]{16,}\b/g, "<redacted:nexuscore-credential>"],
   ["private-key", /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, "<redacted:private-key>"],
   ["bearer", /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer <redacted:token>"],
   ["sk-key", /\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{8,}/g, "<redacted:sk-key>"],

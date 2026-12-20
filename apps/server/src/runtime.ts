@@ -22,6 +22,13 @@ import { UsageAccumulator } from "./budget/usage.js";
 import type { SessionRow, Store, TurnRow } from "./db.js";
 import { HttpError, unavailableError } from "./errors.js";
 import type { AdapterRegistry, RegisteredAdapter } from "./registry.js";
+import type { PreparedTurnChannel, ToolBridgeService } from "./tool-bridge/service.js";
+
+/** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
+export interface TurnToolFacts {
+  tools: readonly string[] | null;
+  note?: string;
+}
 
 export interface CreateSessionInput {
   harness: string;
@@ -124,9 +131,13 @@ export class SessionRuntime {
   constructor(
     private readonly store: Store,
     private readonly registry: AdapterRegistry,
-    /** CT3-BE-06：运行时记忆注入 provider；不传 = 既有行为（memory_injection 为 null）。 */
+    /**
+     * CT3-BE-06：运行时记忆注入 provider；不传 = 既有行为（memory_injection 为 null）。
+     * A8：toolBridge 在场时，每轮先起桥再建注入，模板列的工具就是桥上真注册的。
+     */
     private readonly options?: {
-      memoryInjection?: (session: SessionRow) => MemoryInjection | null;
+      memoryInjection?: (session: SessionRow, tools?: TurnToolFacts) => MemoryInjection | null;
+      toolBridge?: ToolBridgeService;
       /**
        * A4：会话绑了实例时，轮次开始前由供应商服务备好运行上下文
        * （漂移闸、凭据、受管 home）。dispose 在轮次结束时必调，
@@ -377,6 +388,7 @@ export class SessionRuntime {
     let prepared: { context: InstanceRunContext; dispose(): void } | null = null;
     let handedOff = false;
     let admittedReceiptId: string | null = null;
+    let startedChannel: PreparedTurnChannel | null = null;
     try {
       await this.requireRunnable(entry, this.options?.instanceRuns?.isBound(id) === true);
 
@@ -444,7 +456,39 @@ export class SessionRuntime {
       this.emitSession(id);
 
       const abort = new AbortController();
-      const memoryInjection = this.memoryInjectionFor(id, fresh);
+      // A8：先起桥（签轮次 capability），再按真清单建注入。桥起不来不拖垮
+      // 轮次，但模板会明说工具不可用，并发一条警告让用户看见。
+      const bridge = this.options?.toolBridge;
+      const channelKind = entry.adapter.tool_channel ?? "none";
+      let channel: PreparedTurnChannel | null = null;
+      if (bridge !== undefined && channelKind !== "none") {
+        try {
+          channel = await bridge.prepareTurn(fresh, turnId, channelKind, prepared?.context.instance_id ?? null);
+          startedChannel = channel;
+        } catch {
+          this.emit(id, turnId, "adapter.warning", {
+            code: "TOOL_BRIDGE_UNAVAILABLE",
+            message: "本轮工具桥没起来，模型这一轮调不了 NexusCore 工具（记忆写入不会生效）",
+          });
+        }
+      }
+      const toolFacts: TurnToolFacts | undefined =
+        bridge === undefined
+          ? undefined
+          : channel === null
+            ? { tools: null }
+            : {
+                tools: channel.handle.tools,
+                note:
+                  channelKind === "controlled_cli"
+                    ? "这些工具经 NexusCore 受控 CLI 调用（适配器已把命令放进环境），清单已按本会话授权裁剪。"
+                    : "这些工具由 NexusCore 的 MCP server `nexuscore` 提供（名字可能带 mcp__nexuscore__ 前缀），清单已按本会话授权裁剪，清单外的工具不要尝试。",
+              };
+      const rawInjection = this.memoryInjectionFor(id, fresh, toolFacts);
+      const planned =
+        bridge !== undefined
+          ? bridge.planInjection(fresh, rawInjection)
+          : { injection: rawInjection, delivery: "full" as const, commit: () => undefined };
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
@@ -459,8 +503,10 @@ export class SessionRuntime {
         harness_slot: fresh.harness_slot,
         harness_profile: fresh.harness_profile,
         signal: abort.signal,
-        memory_injection: memoryInjection,
+        memory_injection: planned.injection,
         instance_run: prepared?.context ?? null,
+        tool_channel: channel?.handle ?? null,
+        injection_delivery: planned.delivery,
       });
       this.live.set(id, {
         turnId,
@@ -475,7 +521,10 @@ export class SessionRuntime {
       });
       handedOff = true;
       const toDispose = prepared;
-      void this.drive(turnId, id, run.events).finally(() => toDispose?.dispose());
+      void this.drive(turnId, id, run.events, {
+        channel,
+        commitInjection: planned.commit,
+      }).finally(() => toDispose?.dispose());
 
       return { turn_id: turnId, user_item_id: userItemId, session, budget_receipt_id: receiptId };
     } finally {
@@ -483,6 +532,8 @@ export class SessionRuntime {
         prepared?.dispose();
         // 过了闸但轮次没真启动（adapter.run 抛等）：预留当场释放，别等启动恢复扫。
         if (admittedReceiptId !== null) this.budgetGate.release(admittedReceiptId, "turn_start_failed");
+        // 桥起来了但轮次没启动：capability 当场吊销，不留活凭据。
+        void startedChannel?.close().catch(() => undefined);
       }
       this.posting.delete(id);
     }
@@ -515,18 +566,25 @@ export class SessionRuntime {
     turnId: string,
     sessionId: string,
     events: AsyncIterable<AdapterEvent>,
+    turnHooks?: { channel: PreparedTurnChannel | null; commitInjection: () => void },
   ): Promise<void> {
     const live = this.live.get(sessionId);
     let failed: TurnError | null = null;
     let sawTerminal = false;
     try {
       for await (const event of events) {
-        if (this.live.get(sessionId)?.turnId !== turnId) return;
+        if (this.live.get(sessionId)?.turnId !== turnId) {
+          await turnHooks?.channel?.close().catch(() => undefined);
+          return;
+        }
         this.applyAdapterEvent(sessionId, turnId, event);
         if (live?.budgetStopped) break;
       }
     } catch (error) {
-      if (isClosed(error)) return;
+      if (isClosed(error)) {
+        await turnHooks?.channel?.close().catch(() => undefined);
+        return;
+      }
       if (live?.budgetStopped) {
         // 闸停的轮次：适配器被取消后抛什么都一样，终态按预算超限记。
       } else if (isAbort(error)) {
@@ -541,20 +599,24 @@ export class SessionRuntime {
       }
     }
 
-    if (sawTerminal) return;
+    // A8：轮次不管怎么结束，capability 都跟着桥一起死。注入状态只在
+    // 真成功时记——首轮撞 401 失败了，下一轮还得投全份。
+    const succeeded = !sawTerminal && failed === null && !live?.budgetStopped;
     try {
-      if (live?.budgetStopped) {
+      if (!sawTerminal && live?.budgetStopped) {
         this.finishTurn(sessionId, turnId, "failed", {
           code: ERROR_CODES.BUDGET_EXCEEDED,
           message: live.budgetStopped,
           hint: "已计量部分照常入账；追加预算或等窗口重置后再继续",
         }, live);
-      } else {
+      } else if (!sawTerminal) {
         this.finishTurn(sessionId, turnId, failed ? "failed" : "succeeded", failed, live);
       }
+      if (succeeded) turnHooks?.commitInjection();
     } catch (error) {
-      if (isClosed(error)) return;
-      throw error;
+      if (!isClosed(error)) throw error;
+    } finally {
+      await turnHooks?.channel?.close().catch(() => undefined);
     }
   }
 
@@ -722,11 +784,15 @@ export class SessionRuntime {
    * CT3-BE-06：取本轮的记忆注入清单。
    * provider 抛异常时降级为「关闭原生记忆 + 不注入模板」，绝不吞掉会话主流程。
    */
-  private memoryInjectionFor(id: string, session: SessionRow): MemoryInjection | null {
+  private memoryInjectionFor(
+    id: string,
+    session: SessionRow,
+    tools?: TurnToolFacts,
+  ): MemoryInjection | null {
     const provider = this.options?.memoryInjection;
     if (provider === undefined) return null;
     try {
-      const injection = provider(session);
+      const injection = provider(session, tools);
       return injection ?? null;
     } catch {
       return {

@@ -223,6 +223,8 @@ export type {
   InstanceRunContext,
   AdapterRun,
   HarnessAdapter,
+  ToolChannelHandle,
+  InjectionDelivery,
 } from "./adapter.js";
 
 export {

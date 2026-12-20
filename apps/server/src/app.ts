@@ -49,6 +49,7 @@ import { CredentialService, type CredentialServiceOptions } from "./credentials/
 import { ProviderService, type ProviderServiceOptions } from "./providers/service.js";
 import { AuthService, type AuthServiceOptions } from "./auth/service.js";
 import { retryQueuedCleanups } from "./adapters/temp-files.js";
+import { ToolBridgeService } from "./tool-bridge/service.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -104,6 +105,8 @@ export interface AppHandle {
   /** A4：供应商/实例/受管配置与凭据库。 */
   providers: ProviderService;
   credentials: CredentialService;
+  /** A8 工具桥：轮次凭据、MCP/CLI 通道、工具审计。 */
+  toolBridge: ToolBridgeService;
   close(): Promise<void>;
 }
 
@@ -205,6 +208,13 @@ async function createAppInner(
   let memoryRef: MemoryService | null = null;
   let binderRef: SessionScopeBinder | null = null;
   let freshEyesRef: FreshEyesService | null = null;
+  // A8：工具桥用记忆服务的延迟引用（runtime 先于 MemoryService 构造）。
+  // 预算判定 B 线还没接，默认姿势是要预算的工具一律拒。
+  const toolBridge = new ToolBridgeService(store, {
+    dataDir: config.dataDir,
+    memory: () => memoryRef,
+  });
+  identity.attachToolBridge(toolBridge);
   const runtime = new SessionRuntime(store, registry, {
     instanceRuns: {
       isBound: (sessionId) => providers.instanceForSession(sessionId) !== null,
@@ -215,7 +225,8 @@ async function createAppInner(
     onSessionCreated: (session) => {
       binderRef?.bindSession(session.id);
     },
-    memoryInjection: (session) => {
+    toolBridge,
+    memoryInjection: (session, tools) => {
       if (memoryRef === null) return null;
       const review = store.findReviewRunByReviewerSession(session.id);
       if (review !== undefined && freshEyesRef !== null) {
@@ -243,7 +254,15 @@ async function createAppInner(
       return buildInjection(
         memoryRef,
         { kind: "session", id: session.id },
-        { sessionId: session.id, mode: sm.mode },
+        {
+          sessionId: session.id,
+          mode: sm.mode,
+          // 接缝1：本轮桥上真注册的工具进 channelTools（C8 与隐私模式取交集）；
+          // 没接通的家 channelTools=null，模板明说调不了，不按模式编清单。
+          ...(tools === undefined
+            ? {}
+            : { channelTools: tools.tools, ...(tools.note ? { toolChannelNote: tools.note } : {}) }),
+        },
       );
     },
   });
@@ -570,6 +589,7 @@ async function createAppInner(
     identity,
     store,
     a4: { providers, credentials, auth },
+    toolBridge,
   });
   return {
     server,
@@ -605,6 +625,7 @@ async function createAppInner(
     identity,
     providers,
     credentials,
+    toolBridge,
     close: async () => {
       stopMissionWorker?.();
       stopWorker?.();

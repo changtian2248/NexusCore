@@ -1,0 +1,152 @@
+{
+  "recorded_at": "2026-12-20T10:48:20.473Z",
+  "method": "官方二进制 --help/mcp 子命令帮助，隔离 HOME，零网络零凭据",
+  "harnesses": {
+    "claude-code": {
+      "probes": [
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: claude mcp [options] [command]\n\nConfigure and manage MCP servers\n\nOptions:\n  -h, --help                            Display help for command\n\nCommands:\n  add [options] <name> <commandOrUrl> [args...]\n      Add an MCP server\n  add-from-claude-desktop [options]     Import MCP servers from Claude Desktop\n                                        (Mac and WSL only)\n  add-json [options] <name> <json>      Add an MCP server (stdio, SSE, HTTP, or\n                                        WebSocket) with a JSON string, or - to\n                                        read it from stdin\n  get <name>                            Get details about an MCP server.\n                                        Unapproved .mcp.json servers are shown\n                                        as ⏸ Pending approval and not connected\n                                        to; approved servers are health-checked\n                                        unless disabled for this project. In a\n                                        folder you have not trusted, user,\n                                        plugin, and managed stdio servers are\n                                        not started and show Not checked.\n  help [command]                        display help for command\n  list [options]                        List configured MCP servers. Unapproved\n                                        .mcp.json servers are shown as ⏸ Pending\n                                        approval and not connected to; approved\n                                        servers are health-checked unless\n                                        disabled for this project. In a folder\n                                        you have not trusted, user, plugin, and\n                                        managed stdio servers are not started\n                                        and show Not checked.\n  login [options] <name>                Authenticate with an MCP server (HTTP,\n                                        SSE, or claude.ai connector)\n  logout <name>                         Clear stored OAuth credentials for an\n                                        MCP server\n  remove [options] <name>               Remove an MCP server\n  reset-project-choices                 Reset all approved and rejected\n                                        project-scoped (.mcp.json) servers\n                                        within this project\n  serve [options]                       Start the Claude Code MCP server\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "mcp",
+            "add",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: claude mcp add [options] <name> <commandOrUrl> [args...]\n\nAdd an MCP server to Claude Code.\n\nExamples:\n  # Add HTTP server:\n  claude mcp add --transport http sentry https://mcp.sentry.dev/mcp\n\n  # Add HTTP server with headers:\n  claude mcp add --transport http corridor https://app.corridor.dev/api/mcp --header \"Authorization: Bearer ...\"\n\n  # Add stdio server with environment variables:\n  claude mcp add my-server -e API_KEY=xxx -- node ./my-server.js\n\n  # Add stdio server with subprocess flags:\n  claude mcp add my-server -- my-command --some-flag arg1\n\n  # Add HTTP server as a claude.ai connector:\n  claude mcp add --web notion https://mcp.notion.com/mcp\n\nOptions:\n  --callback-port <port>       Fixed port for OAuth callback (for servers\n                               requiring pre-registered redirect URIs)\n  --client-id <clientId>       OAuth client ID for HTTP/SSE servers\n  --client-secret              Prompt for OAuth client secret (or set\n                               MCP_CLIENT_SECRET env var)\n  -e, --env <env...>           Set environment variables (e.g. -e KEY=value)\n  -H, --header <header...>     Set headers for HTTP/SSE servers, repeat for more\n                               (e.g. -H \"X-Api-Key: abc123\")\n  -h, --help                   Display help for command\n  -s, --scope <scope>          Configuration scope (local, user, or project)\n                               (default: \"local\")\n  -t, --transport <transport>  Transport type (stdio, sse, http). Defaults to\n                               stdio.\n  --web                        Add the server to claude.ai as a connector, not\n                               to your Claude Code config (needs a claude.ai\n                               sign-in on a paid plan)\n",
+          "stderr": ""
+        }
+      ]
+    },
+    "cc-haha": {
+      "probes": [
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: claude mcp [options] [command]\n\nConfigure and manage MCP servers\n\nOptions:\n  -h, --help                                     Display help for command\n\nCommands:\n  add [options] <name> <commandOrUrl> [args...]  Add an MCP server to Claude Code.\n  \n  Examples:\n    # Add HTTP server:\n    claude mcp add --transport http sentry https://mcp.sentry.dev/mcp\n  \n    # Add HTTP server with headers:\n    claude mcp add --transport http corridor https://app.corridor.dev/api/mcp --header \"Authorization: Bearer ...\"\n  \n    # Add stdio server with environment variables:\n    claude mcp add -e API_KEY=xxx my-server -- npx my-mcp-server\n  \n    # Add stdio server with subprocess flags:\n    claude mcp add my-server -- my-command --some-flag arg1\n  add-from-claude-desktop [options]              Import MCP servers from Claude Desktop (Mac and WSL only)\n  add-json [options] <name> <json>               Add an MCP server (stdio or SSE) with a JSON string\n  get <name>                                     Get details about an MCP server. Note: The workspace trust dialog is skipped and stdio servers from .mcp.json are spawned for health checks. Only use this command in directories you trust.\n  help [command]                                 display help for command\n  list                                           List configured MCP servers. Note: The workspace trust dialog is skipped and stdio servers from .mcp.json are spawned for health checks. Only use this command in directories you trust.\n  remove [options] <name>                        Remove an MCP server\n  reset-project-choices                          Reset all approved and rejected project-scoped (.mcp.json) servers within this project\n  serve [options]                                Start the Claude Code MCP server\n",
+          "stderr": ""
+        }
+      ]
+    },
+    "codex": {
+      "probes": [
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Manage external MCP servers for Codex\n\nUsage: codex mcp [OPTIONS] <COMMAND>\n\nCommands:\n  list    \n  get     \n  add     \n  remove  \n  login   \n  logout  \n  help    Print this message or the help of the given subcommand(s)\n\nOptions:\n  -c, --config <key=value>\n          Deprecated. Override a legacy configuration key.\n          \n          Prefer a dedicated flag or set the key in `config.toml`. Use dotted paths for nested keys.\n          Values are parsed as TOML or, if parsing fails, as literal strings.\n\n      --enable <FEATURE>\n          Enable a feature (repeatable)\n\n      --disable <FEATURE>\n          Disable a feature (repeatable)\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+          "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"<TMP>/codex\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n"
+        },
+        {
+          "args": [
+            "mcp",
+            "add",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: codex mcp add [OPTIONS] <NAME> (--url <URL> | -- <COMMAND>...)\n\nArguments:\n  <NAME>\n          Name for the MCP server configuration\n\n  [COMMAND]...\n          Command to launch the MCP server. Use --url for a streamable HTTP server\n\nOptions:\n  -c, --config <key=value>\n          Deprecated. Override a legacy configuration key.\n          \n          Prefer a dedicated flag or set the key in `config.toml`. Use dotted paths for nested keys.\n          Values are parsed as TOML or, if parsing fails, as literal strings.\n\n      --env <KEY=VALUE>\n          Environment variables to set when launching the server. Only valid with stdio servers\n\n      --enable <FEATURE>\n          Enable a feature (repeatable)\n\n      --url <URL>\n          URL for a streamable HTTP MCP server\n\n      --bearer-token-env-var <ENV_VAR>\n          Optional environment variable to read for a bearer token. Only valid with streamable HTTP\n          servers\n\n      --disable <FEATURE>\n          Disable a feature (repeatable)\n\n      --oauth-client-id <CLIENT_ID>\n          Optional OAuth client identifier to use for this MCP server\n\n      --oauth-client-secret <CLIENT_SECRET>\n          Optional OAuth client secret for the pre-registered client\n\n      --oauth-client-registration <AUTO|CIMD|DCR>\n          OAuth client-registration strategy for the immediate login only\n          \n          [possible values: auto, cimd, dcr]\n\n      --oauth-resource <RESOURCE>\n          Optional OAuth resource parameter to include during MCP login\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
+          "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"<TMP>/codex\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n"
+        },
+        {
+          "args": [
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Codex CLI\n\nIf no subcommand is specified, options will be forwarded to the interactive CLI.\n\nUsage: codex [OPTIONS] [PROMPT]\n       codex [OPTIONS] <COMMAND> [ARGS]\n\nCommands:\n  agents            Open the agent command center to browse and switch sessions\n  exec              Run Codex non-interactively [aliases: e]\n  review            Run a code review non-interactively\n  login             Manage login\n  logout            Remove stored authentication credentials\n  mcp               Manage external MCP servers for Codex\n  plugin            Manage Codex plugins\n  app-server        [experimental] Run the app server or related tooling\n  remote-control    [experimental] Manage the app-server daemon with remote control enabled\n  completion        Generate shell completion scripts\n  update            Update Codex to the latest version\n  doctor            Diagnose local Codex installation, config, auth, and runtime health\n  sandbox           Run commands within a Codex-provided sandbox\n  debug             Debugging tools\n  resume            Resume a previous interactive session (picker by default; use --last to continue\n                    the most recent)\n  queue             Queue a message for an existing session\n  archive           Archive a saved session by id or session name\n  delete            Permanently delete a saved session by id or session name\n  migrate-rollouts  Inspect or migrate legacy local sessions to paginated thread history\n  migrate-nfs-db    [experimental] Migrate configured SQLite databases to DELETE mode in place\n  unarchive         Unarchive a saved session by id or session name\n  fork              Fork a previous interactive session (picker by default; use --last to fork the\n                    most recent)\n  exec-server       [EXPERIMENTAL] Run the standalone exec-server service\n  features          Inspect feature flags\n  help              Print this message or the help of the given subcommand(s)\n\nArguments:\n  [PROMPT]\n          Optional user prompt to start the session\n\nOptions:\n  -c, --config <key=value>\n          Deprecated. Override a legacy configuration key.\n          \n          Prefer a dedicated flag or set the key in `config.toml`. Use dotted paths for nested keys.\n          Values are parsed as TOML or, if parsing fails, as literal strings.\n\n      --enable <FEATURE>\n          Enable a feature (repeatable)\n\n      --disable <FEATURE>\n          Disable a feature (repeatable)\n\n      --remote <ADDR>\n          Connect the TUI to a remote app server endpoint.\n          \n          Accepted forms: `ws://host:port`, `wss://host:port`, `unix://`, or `unix://PATH`.\n\n      --remote-auth-token-env <ENV_VAR>\n          Name of the environment variable containing the bearer token to send to a remote app\n          server websocket\n\n      --strict-config\n          Error out when config.toml contains fields that are not recognized by this version of\n          Codex\n\n      --cloud\n          Open the session on Codex Cloud\n\n      --env <ENV_ID>\n          Use this saved Cloud environment when starting a thread with --cloud\n\n  -i, --image <FILE>...\n          Optional image(s) to attach to the initial prompt\n\n  -m, --model <MODEL>\n          Model the agent should use\n\n      --oss\n          Use open-source provider\n\n      --local-provider <OSS_PROVIDER>\n          Specify which local provider to use (lmstudio or ollama). If not specified with --oss,\n          will use config default or show selection\n\n  -p, --profile <CONFIG_PROFILE_V2>\n          Layer $CODEX_HOME/<name>.config.toml on top of the base user config\n\n  -s, --sandbox <SANDBOX_MODE>\n          Select the sandbox policy to use when executing model-generated shell commands\n          \n          [possible values: read-only, workspace-write, danger-full-access]\n\n      --approve-for-me\n          Route approval requests through automatic review using the workspace-write sandbox.\n          Applies to the initial conversation only. With `codex agents`, applies throughout the\n          session.\n\n      --dangerously-bypass-approvals-and-sandbox\n          Skip all confirmation prompts and execute commands without sandboxing. EXTREMELY\n          DANGEROUS. Intended solely for running in environments that are externally sandboxed\n\n      --dangerously-bypass-hook-trust\n          Run enabled hooks without requiring persisted hook trust for this invocation. DANGEROUS.\n          Intended only for automation that already vets hook sources\n\n  -C, --cd <DIR>\n          Tell the agent to use the specified directory as its working root\n\n      --worktree\n          Run the session in a new managed Git worktree\n\n      --add-dir <DIR>\n          Additional directories that should be writable alongside the primary workspace\n\n  -a, --ask-for-approval <APPROVAL_POLICY>\n          Configure when the model requires human approval before executing a command\n\n          Possible values:\n          - on-request: The model decides when to ask the user for approval\n          - never:      Never ask for user approval Execution failures are immediately returned to\n            the model\n\n      --search\n          Enable live web search. When enabled, the native Responses `web_search` tool is available\n          to the model (no per‑call approval)\n\n      --no-alt-screen\n          Disable alternate screen mode\n          \n          Runs the TUI in inline mode, preserving terminal scrollback history.\n\n      --no-daemon\n          Run without the shared background server, even if it is already running\n\n  -h, --help\n          Print help (see a summary with '-h')\n\n  -V, --version\n          Print version\n",
+          "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Cannot create Codex helper binaries because CODEX_HOME resolves to \"<TMP>/codex\" under the system temporary directory \"/tmp\". Set CODEX_HOME to an existing writable directory outside the system temporary directory.\n"
+        }
+      ]
+    },
+    "antigravity": {
+      "probes": [
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Usage: agy mcp <subcommand> [flags] [args]\n\nAvailable subcommands:\n  add      Add or update an MCP server configuration\n  remove   Remove an MCP server configuration\n  list     List all configured MCP servers\n  enable   Enable an MCP server\n  disable  Disable an MCP server\n\nRun \"agy mcp <subcommand> --help\" for flags, argument rules, and examples.\n"
+        },
+        {
+          "args": [
+            "mcp",
+            "add",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "",
+          "stderr": "Usage: agy mcp add [flags] <name> <commandOrUrl> [args...]\n\nAdd or update an MCP server configuration\n\nFlags:\n  -H        Short alias for --header (default [])\n  -e        Short alias for --env (default [])\n  --env     Environment variable KEY=value (repeatable) (default [])\n  -h        Show help\n  --header  HTTP header Key: Value (repeatable) (default [])\n  --help    Show help\n  -t        Short alias for --type (default stdio)\n  --type    Server type: 'stdio' or 'http' (default stdio)\n\nArguments:\n  <name>          Unique name for the server.\n  <commandOrUrl>  Executable for a stdio server, or the URL for an http server.\n  [args...]       Arguments passed to the stdio command.\n\nNotes:\n  Flags must come before <name>; a flag placed after it is rejected.\n  http/https URLs are detected automatically, so --type is usually unnecessary.\n  Use -- before the command to pass a command or args that begin with '-'.\n\nExamples:\n  agy mcp add fs npx -y @modelcontextprotocol/server-filesystem /work\n  agy mcp add --header \"Authorization: Bearer TOKEN\" api https://example.com/mcp\n  agy mcp add --env GITHUB_TOKEN=xxx gh -- docker run -i ghcr.io/github/mcp\n"
+        }
+      ]
+    },
+    "mcode": {
+      "probes": [
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: mcode mcp [options] [command]\n\nManage MCP server authorization\n\nOptions:\n  --profile <name>         account and config profile (~/.minimax-<name>, or\n                           \"default\" for ~/.minimax)\n  -h, --help               display help for command\n\nCommands:\n  login [options] <name>   Authorize a remote MCP server in the browser\n  logout [options] <name>  Remove the stored authorization for a remote MCP\n                           server\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "exec",
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: mcode exec [options] [command] [prompt]\n\nRun one prompt without starting the TUI\n\nArguments:\n  prompt                              task to execute\n\nOptions:\n  --input <source>                    read explicit input; only \"-\" is\n                                      supported\n  --input-format <format>             input format: text or json (default:\n                                      \"text\")\n  --cwd <path>                        workspace directory\n  --file <path>                       attach a file (repeatable) (default: [])\n  --model <provider/model>            override the model for this Run only\n  --effort <level>                    override the reasoning effort for this\n                                      Run only\n  --advisor <provider/model|off>      set the advisor of this Run's Session, or\n                                      off; the default is unchanged, and a\n                                      model turns the advisor switch on\n  --mode <mode>                       Context mode: standard (default) or\n                                      lightweight\n  --prompt-mode <mode>                Prompt mode: tui, coding, or work\n                                      (choices: \"tui\", \"coding\", \"work\",\n                                      default: \"tui\")\n  --session <id>                      run in an existing active Session\n  --continue                          continue the latest active Session in\n                                      --cwd\n  --config <path>                     use an explicit Runtime config file for\n                                      this process\n  --permission <policy>               permission policy: smart, full, or off\n                                      (ask requires TUI/ACP) (default: \"smart\")\n  --timeout <duration>                Run timeout, for example 30s or 2m\n  --max-steps <count>                 maximum assistant steps\n  --output-format <format>            output format: text, json, or stream-json\n  --diagnostics-dir <path>            save bounded execution diagnostics to a\n                                      fresh directory\n  --output-schema <schema>            JSON Schema file or inline object for the\n                                      final answer\n  -o, --output-last-message <path>    write the final agent message to a file\n  --ptc                               use Programmatic Tool Calling (run_code)\n                                      for Sessions this process creates or\n                                      compacts; config.yaml is unchanged\n  --no-ptc                            call tools directly instead of through\n                                      run_code for Sessions this process\n                                      creates or compacts; config.yaml is\n                                      unchanged\n  --profile <name>                    account and config profile\n                                      (~/.minimax-<name>, or \"default\" for\n                                      ~/.minimax)\n  --system-prompt <text>              replace the main Agent identity prompt\n                                      for this process\n  --system-prompt-file <path>         read the replacement main Agent identity\n                                      prompt from a file\n  --append-system-prompt <text>       append text after the main Agent identity\n                                      prompt for this process\n  --append-system-prompt-file <path>  read the appended main Agent prompt text\n                                      from a file\n  -h, --help                          display help for command\n\nCommands:\n  review [options]                    Review staged, unstaged, and untracked\n                                      local changes\n",
+          "stderr": ""
+        }
+      ]
+    },
+    "hermes": {
+      "probes": [
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "Traceback (most recent call last):\n  File \"<string>\", line 132, in <module>\n    from hermes_cli.main import main\n  File \"<HOME>/workspace/nexuscore/probe-env-a2/installs/hermes-agent/hermes_cli/main.py\", line 483, in <module>\n    from hermes_cli.config import get_hermes_home\n  File \"<HOME>/workspace/nexuscore/probe-env-a2/installs/hermes-agent/hermes_cli/config.py\", line 30, in <module>\n    import hermes_yaml as yaml\n  File \"<HOME>/workspace/nexuscore/probe-env-a2/installs/hermes-agent/hermes_yaml.py\", line 11, in <module>\n    from ruamel.yaml import YAML\nModuleNotFoundError: No module named 'ruamel'\n"
+        }
+      ]
+    },
+    "dsh": {
+      "probes": [
+        {
+          "args": [
+            "--help"
+          ],
+          "exit_code": 0,
+          "stdout": "Usage: dsh [--profile] <name> [options] [app-args...]\n       dsh plugin --profile <name> <pnpm-args...>\n\ndsh: boot a DeepSeek Harness profile — an ordered stack of plugin-bundle patch\nlayers under your own overrides.\n\nArguments:\n  args                           arguments for the booted profile's app (see:\n                                 dsh --profile <name> --help)\n\nOptions:\n  -V, --version                  output the version number\n  --profile <name>               the profile under $DSH_HOME/profiles to boot\n  --from-default-profile <name>  replace a custom profile with a fresh copy of a\n                                 shipped profile template\n  --patch <path>                 extra patch-list overlay applied after the\n                                 profile layer (repeatable)\n  --dump-config                  print the composed profile tree and exit\n  --dump-config-schema           print JSON Schema for profile entries and\n                                 patches without mounting\n  --dump-default-config          print the profile tree without its user layer\n                                 or --patch overlays and exit\n\nExamples:\n  dsh web                                   boot the web profile (same as: dsh --profile web)\n  dsh rescue --from-default-profile web\n                                            recreate rescue from the shipped web template, then boot it\n  dsh headless \"run the tests\"              answer one task, print the result, and exit\n  dsh tui --patch ./extra.yml               boot a custom profile with one extra overlay\n  dsh tui --resume <session>                arguments after the launcher flags reach the app\n  dsh web --help                            the web app's own flags and help\n  dsh plugin --profile tui add <package>    install a plugin into the tui profile\n\n",
+          "stderr": ""
+        },
+        {
+          "args": [
+            "mcp",
+            "--help"
+          ],
+          "exit_code": 1,
+          "stdout": "",
+          "stderr": "file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:3098\n\t\tif (template === void 0) throw new Error(`${binName}: profile ${JSON.stringify(name)} does not exist; create it with 'dsh plugin --profile ${name} add <package>'`);\n\t\t                               ^\n\nError: dsh: profile \"mcp\" does not exist; create it with 'dsh plugin --profile mcp add <package>'\n    at loadProfile (file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:3098:34)\n    at prepareProfile (file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js:219:18)\n    at composeProfile (file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js:238:46)\n    at runProfile (file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js:285:26)\n    at async Module.runCli (file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh/lib/bin-W6I3O0EG.js:222:5)\n    at async runCli (file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh/lib/bin.js:21:2)\n    at async file://<HOME>/workspace/nexuscore/probe-env-a2/installs/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh/lib/bin.js:25:33\n\nNode.js v24.2"
+        }
+      ]
+    }
+  }
+}

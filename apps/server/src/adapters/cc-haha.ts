@@ -214,6 +214,8 @@ class LineBuffer {
 
 export class CcHahaAdapter implements HarnessAdapter {
   readonly id = "cc-haha";
+  /** A8：--mcp-config 同族旗表（A2 黑盒 help 证据），官方二进制零成本验过握手。 */
+  readonly tool_channel = "mcp_stdio" as const;
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
 
   private readonly homeDir: string;
@@ -358,6 +360,25 @@ export class CcHahaAdapter implements HarnessAdapter {
       settingsPath,
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.permission_mode ? ["--permission-mode", input.permission_mode] : []),
+      // A8：本轮桥是唯一 MCP 来源，只放行清单里的 nexuscore 工具；
+      // capability 在 0600 配置里，argv 只有路径。注入文本的增量规划
+      // 在 runtime（planInjection），这里拼到的已经是本轮该投的那份，
+      // 不再每轮把整份模板塞进历史。
+      ...(input.tool_channel
+        ? [
+            "--mcp-config",
+            input.tool_channel.mcp_config_file,
+            "--strict-mcp-config",
+            ...(input.tool_channel.tools.length > 0
+              ? [
+                  "--allowedTools",
+                  input.tool_channel.tools
+                    .map((t) => `mcp__${input.tool_channel!.server_name}__${t.replaceAll(".", "_")}`)
+                    .join(","),
+                ]
+              : []),
+          ]
+        : []),
       "--verbose",
       "--output-format",
       "stream-json",

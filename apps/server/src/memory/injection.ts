@@ -36,6 +36,8 @@ export interface InjectionOptions {
    * 有一句兜底：工具列表里没有就如实说暂不可用，不许口头答应。
    */
   channelTools?: readonly string[] | null;
+  /** A8：工具怎么调的一句话（MCP 前缀/受控 CLI 命令），桥那边拼。 */
+  toolChannelNote?: string;
   /** 可注入的固定时钟（测试用）；默认当前时间。 */
   now?: () => string;
 }
@@ -70,6 +72,25 @@ export function injectionTools(
 
 const NO_CHANNEL_NOTE =
   "（本执行器这一轮没有接入记忆工具：你读不到索引之外的条目，也写不进长期记忆。用户让你记住或忘记时，如实说记忆工具暂不可用、这次没写成，不要口头答应，也不要存到 Harness 自己的记忆文件里。）";
+
+/**
+ * 工具清单文案（C8 清单 + A8 渲染）。MCP 里注册的是下划线名
+ * （Anthropic 工具名不许有点），两个名字都写，模型才对得上号。
+ * 清单为空有两种来历：通道没接通（channelTools null/空）或模式把
+ * 工具全裁了——对模型是同一句话：这一轮调不了，别口头答应。
+ * channelTools 没传（旧调用方/单测）时按模式列，模板正文里那句
+ * 「工具列表里没有就如实说」是兜底；真轮次由 runtime 传真清单。
+ */
+function toolsLabel(tools: NexusMemoryTool[], options: InjectionOptions | undefined): string {
+  if (tools.length === 0) return NO_CHANNEL_NOTE;
+  const names =
+    options?.channelTools === undefined
+      ? tools.join(" / ")
+      : tools.map((name) => `\`${name.replaceAll(".", "_")}\`（${name}）`).join(" / ");
+  return options?.toolChannelNote && options.channelTools !== undefined
+    ? `${names}\n${options.toolChannelNote}`
+    : names;
+}
 
 function clampTokens(maxTokens: number | undefined): number {
   const raw = maxTokens ?? DEFAULT_MAX_TOKENS;
@@ -139,7 +160,7 @@ export function buildInjection(
     const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replaceAll(
       "{{SCOPES}}",
       scopeIds === "" ? "（无授权记忆作用域）" : scopeIds,
-    ).replaceAll("{{TOOLS}}", tools.length > 0 ? tools.join(" / ") : NO_CHANNEL_NOTE);
+    ).replaceAll("{{TOOLS}}", toolsLabel(tools, options));
     return memoryInjectionSchema.parse({
       session_id: sessionId,
       scopes: [],
@@ -197,7 +218,7 @@ export function buildInjection(
   const tools = injectionTools(access, options?.channelTools);
   let instruction = NEXUS_MEMORY_INSTRUCTION_TEMPLATE.replaceAll("{{SCOPES}}", scopesLabel).replaceAll(
     "{{TOOLS}}",
-    tools.length > 0 ? tools.join(" / ") : NO_CHANNEL_NOTE,
+    toolsLabel(tools, options),
   );
   if (readOnly) {
     instruction +=

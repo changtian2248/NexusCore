@@ -43,6 +43,8 @@ type Json = any;
 class CapturingAdapter implements HarnessAdapter {
   readonly id = "capture";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  // A8：捕获适配器声明接了工具桥，注入模板才会列真工具（没接通的家明说调不了）。
+  readonly tool_channel = "mcp_stdio" as const;
   readonly inputs: AdapterRunInput[] = [];
   async describe(): Promise<HarnessDescriptor> {
     return {
@@ -154,9 +156,10 @@ async function sessionWithCanary(b: Booted, title: string): Promise<string> {
 }
 
 async function credentialFor(b: Booted, sessionId: string): Promise<string> {
-  const res = await api(b, "POST", `/api/v1/sessions/${sessionId}/credential`);
-  assert.equal(res.status, 201, JSON.stringify(res.json));
-  return res.json.credential as string;
+  // A8：长效 nxs_ 不出服务端、签发明文的端点撤了。测试和模型一样，
+  // 只能拿轮次 capability；同一轮重签即轮换。
+  const session = b.app.store.getSession(sessionId)!;
+  return b.app.toolBridge.issueCredential(session, `test-turn-${sessionId}`).capability;
 }
 
 const LONG_TEXT =
@@ -323,7 +326,7 @@ describe("C9 隐私开关", () => {
     assert.ok(preview.json.counts.events > 0);
     assert.equal(preview.json.counts.memory_source_refs, 1);
     assert.equal(preview.json.counts.memory_jobs, 1);
-    assert.equal(preview.json.counts.credentials, 1);
+    assert.ok(preview.json.counts.credentials >= 1, "轮次凭据该进删除预览");
     assert.deepEqual(preview.json.blockers, []);
     assert.ok(preview.json.retained.length > 0, "预览得说清删完还留什么");
 
@@ -515,7 +518,7 @@ describe("C1 身份", () => {
     );
   });
 
-  it("会话凭据只能碰记忆工具：决策、备份、事件、会话管理全 403", async () => {
+  it("轮次凭据只能碰工具端点：决策、备份、事件、会话管理全 403", async () => {
     const b = await boot();
     const id = await sessionWithCanary(b, "越权会话");
     const token = await credentialFor(b, id);
@@ -544,8 +547,13 @@ describe("C1 身份", () => {
     const body = { scope_id: "scope_user_default" };
     assert.equal((await api(b, "POST", path, { body, token: first })).status, 401);
     assert.equal((await api(b, "POST", path, { body, token: second })).status, 200);
-    const rows = b.app.store.listIdentityCredentials("session", id);
-    assert.ok(rows.every((r) => !r.token_hash.includes("nxs_") && r.token_hash.length === 64));
+    const rows = b.app.toolBridge.store.listCredentials(id);
+    assert.ok(rows.length >= 2);
+    assert.ok(rows.every((r) => !r.token_hash.includes("nxt_") && r.token_hash.length === 64));
+    // A8：长效 nxs_ 就算服务端内部签过，拿着它敲 HTTP 也一律 403。
+    const longLived = b.app.identity.issueSessionCredential(id).credential;
+    assert.equal((await api(b, "POST", path, { body, token: longLived })).status, 403);
+    assert.equal((await api(b, "GET", "/api/v1/sessions", { token: longLived })).status, 403);
 
     // 服务层也拒 Agent 回应，不只靠路由。
     assert.throws(

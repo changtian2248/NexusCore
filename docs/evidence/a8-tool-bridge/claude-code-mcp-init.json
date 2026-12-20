@@ -1,0 +1,43 @@
+{
+  "harness": "claude-code",
+  "version_note": "Claude Code 2.1.353（A2 隔离安装，官方 npm 包）",
+  "recorded_at": "2026-12-20T10:46:54.864Z",
+  "method": "官方二进制 + 适配器同形 argv（--mcp-config 本轮桥/--strict-mcp-config/--allowedTools 清单内工具）+ 本机 mock 401。没有真实模型调用，mock 只回认证失败。",
+  "exit_code": 143,
+  "duration_ms": 4512,
+  "expected_tools": [
+    "mcp__nexuscore__nexus_status_session",
+    "mcp__nexuscore__nexus_memory_index",
+    "mcp__nexuscore__nexus_memory_search",
+    "mcp__nexuscore__nexus_memory_read",
+    "mcp__nexuscore__nexus_memory_upsert",
+    "mcp__nexuscore__nexus_memory_forget",
+    "mcp__nexuscore__nexus_memory_propose_rule"
+  ],
+  "init_mcp_servers": [
+    {
+      "name": "nexuscore",
+      "status": "connected",
+      "source": "dynamic"
+    }
+  ],
+  "init_mcp_server_errors": null,
+  "init_nexuscore_tools": [
+    "mcp__nexuscore__nexus_memory_forget",
+    "mcp__nexuscore__nexus_memory_index",
+    "mcp__nexuscore__nexus_memory_propose_rule",
+    "mcp__nexuscore__nexus_memory_read",
+    "mcp__nexuscore__nexus_memory_search",
+    "mcp__nexuscore__nexus_memory_upsert",
+    "mcp__nexuscore__nexus_status_session"
+  ],
+  "init_permission_mode": "default",
+  "event_types": [
+    "system/init",
+    "system/api_retry",
+    "system/api_retry"
+  ],
+  "bridge_audit_rows": 0,
+  "stderr_tail": "",
+  "verdict": "mcp_handshake_and_tool_list_verified"
+}

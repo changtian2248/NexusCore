@@ -1,0 +1,183 @@
+{
+  "recorded_at": "2026-12-20T11:00:39.866Z",
+  "method": "真实付费调用（青柠 2026-12-20 授权，输出硬上限 8000 万 token）：最小 Anthropic 兼容请求定性端点，随后 Claude Code 2.1.353 经 NexusCore 运行时、受管 CLAUDE_CONFIG_DIR、--mcp-config 本轮桥真会话。密钥只进子进程环境，录制前脱敏器自检通过。",
+  "endpoint": {
+    "base_url": "https://api.minimaxi.com/anthropic",
+    "attempts": [
+      {
+        "base": "https://api.minimaxi.com/anthropic",
+        "model": "M3.1flash",
+        "status": 400,
+        "error_type": "invalid_request_error",
+        "model_echo": null
+      },
+      {
+        "base": "https://api.minimaxi.com/anthropic",
+        "model": "MiniMax-M3.1-Flash",
+        "status": 200,
+        "error_type": "",
+        "model_echo": "MiniMax-M3.1-Flash"
+      }
+    ],
+    "model_requested": "MiniMax-M3.1-Flash",
+    "model_echo": "MiniMax-M3.1-Flash"
+  },
+  "model_name_note": "模型 ID 用不带 [1m] 的写法；适配器 MODEL_RE 本来也不收方括号。[1m] 是否需要见 verdict——不带能跑通就不用改适配器。",
+  "turn": {
+    "status": "succeeded",
+    "duration_ms": 17214,
+    "error": null,
+    "usage": {
+      "input_tokens": 16481,
+      "output_tokens": 770,
+      "cache_read_tokens": 50560,
+      "cache_write_tokens": 0,
+      "reasoning_tokens": null,
+      "total_tokens": null,
+      "source": "provider",
+      "final": true
+    }
+  },
+  "prompt": "这是 NexusCore 工具桥的真链路验证。请依次做三件事，不要用 Bash 或文件工具：1) 调用 nexus_status_session 工具，参数 echo 填 a8-real；2) 调用 nexus_memory_upsert，把「A8 工具桥真链路已验证」记进 scope_user_default（type=project，标题就用这句，正文写清这是真实模型经 MCP 桥写入的验证条目，idempotency_key 填 a8-real-call-1）；3) 用一句话报告状态工具回显了什么、记忆写入是否成功。",
+  "assistant_text": "I'll load the tool schemas first.Schemas are already loaded in my tool list. Calling step 1:Step 2:两步都走通了：状态工具回显 `echo: \"a8-real\"`（bridge=ok，session_id `31ed0c7a-…`，turn_id `af5b43f4-…`，授权工具 7 项），记忆写入成功——新条目 id `<uuid-1>`，scope_user_default / project，`created: true`，revision 1。",
+  "tool_events": [
+    {
+      "type": "item.tool_call",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c3505776687bd6e57",
+        "call_id": "call_01a2931c3505776687bd6e57",
+        "tool": "ToolSearch",
+        "input": {}
+      }
+    },
+    {
+      "type": "item.tool_result",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c3505776687bd6e57",
+        "call_id": "call_01a2931c3505776687bd6e57",
+        "status": "ok",
+        "output": "",
+        "error": null
+      }
+    },
+    {
+      "type": "item.tool_call",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c3dda72d09fa38e61",
+        "call_id": "call_01a2931c3dda72d09fa38e61",
+        "tool": "ToolSearch",
+        "input": {}
+      }
+    },
+    {
+      "type": "item.tool_result",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c3dda72d09fa38e61",
+        "call_id": "call_01a2931c3dda72d09fa38e61",
+        "status": "ok",
+        "output": "",
+        "error": null
+      }
+    },
+    {
+      "type": "item.tool_call",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c46757785a690dc71",
+        "call_id": "call_01a2931c46757785a690dc71",
+        "tool": "mcp__nexuscore__nexus_status_session",
+        "input": {}
+      }
+    },
+    {
+      "type": "item.tool_result",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c46757785a690dc71",
+        "call_id": "call_01a2931c46757785a690dc71",
+        "status": "ok",
+        "output": "{\"bridge\":\"ok\",\"session_id\":\"<uuid-3>\",\"turn_id\":\"<uuid-2>\",\"harness\":\"claude-code\",\"affiliation\":\"normal\",\"tools\":[\"nexus_status.session\",\"nexus_memory.index\",\"nexus_memory.search\",\"nexus_memory.read\",\"nexus_memory.upsert\",\"nexus_memory.forget\",\"nexus_memory.propose_rule\"],\"expires\":\"turn_end\",\"echo\":\"a8-real\"}",
+        "error": null
+      }
+    },
+    {
+      "type": "item.tool_call",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c4e89725c85551f7a",
+        "call_id": "call_01a2931c4e89725c85551f7a",
+        "tool": "mcp__nexuscore__nexus_memory_upsert",
+        "input": {}
+      }
+    },
+    {
+      "type": "item.tool_result",
+      "data": {
+        "item_id": "<uuid-2>:tool:call_01a2931c4e89725c85551f7a",
+        "call_id": "call_01a2931c4e89725c85551f7a",
+        "status": "ok",
+        "output": "{\"entry\":{\"id\":\"<uuid-1>\",\"scope_id\":\"scope_user_default\",\"type\":\"project\",\"title\":\"A8 工具桥真链路已验证\",\"summary\":\"本条记忆由真实模型经 NexusCore MCP 工具桥实际写入，用于验证 nexus_memory.upsert 的真链路可用。\",\"body_md\":\"本条目是一次真链路验证记录：由真实模型经 NexusCore MCP 工具桥直接调用 nexus_memory.upsert 写入，作用域 scope_user_default，类型 project。\\n\\n背景：A8 场景要求验证状态查询与记忆写入两条 MCP 调用确实打通，而非仅在本地缓存中生效。\\n\\n适用条件：条目仅表示桥接链路在本次调用中可用，不代表后续会话或作用域可用；idempotency_key 为 a8-real-call-1，重试同一键不会重复写入。\\n\\n验证痕迹：同一次会话中 nexus_status.session（echo=a8-real）返回 bridge=ok，session_id=<uuid-3>，turn_id=<uuid-2>。\",\"status\":\"active\",\"revision\":1,\"tags\":[\"nexuscore\",\"mcp-bridge\",\"verification\",\"a8\"],\"source_refs\":[],\"confidence\":null,\"verified_at\":null,\"expires_at\":null,\"experience\":null,\"created_at\":\"2026-12-20T11:00:36.868Z\",\"updated_at\":\"2026-12-20T11:00:36.868Z\"},\"created\":true,\"revision\":1}",
+        "error": null
+      }
+    }
+  ],
+  "bridge_audit": [
+    {
+      "id": "<uuid-4>",
+      "ts": "2026-12-20T11:00:33.387Z",
+      "credential_id": "<uuid-5>",
+      "session_id": "<uuid-3>",
+      "turn_id": "<uuid-2>",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_status.session",
+      "args_summary": "{\"echo\":\"a8-real\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 0,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "<uuid-6>",
+      "ts": "2026-12-20T11:00:36.871Z",
+      "credential_id": "<uuid-5>",
+      "session_id": "<uuid-3>",
+      "turn_id": "<uuid-2>",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.upsert",
+      "args_summary": "{\"scope_id\":\"scope_user_default\",\"type\":\"project\",\"title\":\"A8 工具桥真链路已验证\",\"summary\":\"本条记忆由真实模型经 NexusCore MCP 工具桥实际写入，用于验证 nexus_memory.upsert 的真链路可用。\",\"body_md\":\"<text:387 chars>\",\"idempotency_key\":\"a8-real-call-1\",\"change_reason\":\"用户要求进行 NexusCore 工具桥真链路验证，并明确要求把该验证结论写入长期记忆。\",\"tags\":[\"nexuscore\",\"mcp-bridge\",\"verification\",\"a8\"]}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 7,
+      "transport": "mcp_stdio"
+    }
+  ],
+  "memory_entries_after": [
+    {
+      "id": "<uuid-1>",
+      "scope_id": "scope_user_default",
+      "type": "project",
+      "title": "A8 工具桥真链路已验证",
+      "status": "active"
+    }
+  ],
+  "usage_ledger": [
+    {
+      "step": "minimal-anthropic-request",
+      "input_tokens": 207,
+      "output_tokens": 15,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": null,
+      "source": "real_call"
+    },
+    {
+      "step": "claude-code-tool-bridge-turn",
+      "input_tokens": 16481,
+      "output_tokens": 770,
+      "cache_read_tokens": 50560,
+      "cache_write_tokens": 0,
+      "source": "real_call"
+    }
+  ],
+  "output_tokens_total": 785,
+  "output_budget": 80000000,
+  "verdict": "real_model_tool_call_verified"
+}

@@ -340,10 +340,10 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       { kind: "owner" },
       { kind: "project", owner: "owner", name: "别人项目", access_policy: "granted" },
     );
-    // C1：身份来自服务端签发的会话凭据，自报头不再算数。
-    const issued = await api(b, "POST", `/api/v1/sessions/${session.id}/credential`);
-    assert.equal(issued.status, 201);
-    const headers = { authorization: `Bearer ${issued.json.credential as string}` };
+    // A8：身份来自轮次 capability（长效 nxs_ 不出服务端），自报头不算数。
+    // capability 里不塞 scope 列表，所以下面「中途显式授权立刻生效」才成立。
+    const issued = b.app.toolBridge.issueCredential(b.app.store.getSession(session.id)!, "test-turn");
+    const headers = { authorization: `Bearer ${issued.capability}` };
 
     const own = await api(b, "POST", "/api/v1/memory/tools/nexus_memory.search", { scope_id: USER_SCOPE, query: "" }, headers);
     assert.equal(own.status, 200, "普通会话零手工授权就该能搜自己的用户作用域");

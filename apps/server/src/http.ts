@@ -35,6 +35,7 @@ import { registerProviderRoutes } from "./providers/routes.js";
 import type { ProviderService } from "./providers/service.js";
 import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthService } from "./auth/service.js";
+import type { ToolBridgeService } from "./tool-bridge/service.js";
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -78,6 +79,7 @@ export async function startServer(
     store?: Store;
     /** A4：供应商/实例/凭据。路由在 registerRoutes 之后注册，/api/ 鉴权钩子才罩得住。 */
     a4?: { providers: ProviderService; credentials: CredentialService; auth: AuthService };
+    toolBridge?: ToolBridgeService;
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -133,7 +135,7 @@ export async function startServer(
     });
   });
 
-  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store });
+  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store, toolBridge: options.toolBridge });
   if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime); registerAuthRoutes(app, options.a4.auth); }
 
   // 本轮启动时间：runtime 信息端点与 runtime/server.json 共用同一个值。
