@@ -280,7 +280,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const credentialStat = installed ? fileStat(credentials) : null;
     const configured = credentialStat?.isFile() === true && credentialStat.size > 0;
 
-    let availability: HarnessDescriptor["availability"] = "ready";
+    // A1：装好又登录了也只是「已配置」，没真测过就是 unverified，ready 由注册表按矩阵推导。
+    let availability: HarnessDescriptor["availability"] = "unverified";
     let reason: string | null = null;
     if (!installed) {
       availability = "not_installed";
@@ -296,10 +297,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return {
       id: "claude-code",
       name: "claude-code",
-      description: "官方 claude-code 驱动；只读探测入口与凭据文件是否存在，绝不执行 --version。模型目录留到 M5。",
+      description: "官方 claude-code 驱动；只读探测入口与凭据文件是否存在。模型目录未接入，真实调用未验证。",
       installed,
       version: resolved?.version ?? null,
       auth_state: installed && configured ? "configured" : "missing",
+      install_state: !installed ? "not_installed" : !configured ? "installed_unconfigured" : "configured",
       availability,
       unavailable_reason: reason,
       capabilities: CAPABILITIES,

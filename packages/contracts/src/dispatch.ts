@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CAPABILITY_KEYS } from "./harness.js";
 import { ISOLATION_MODES } from "./isolation.js";
 
 /** 派单策略。 */
@@ -73,6 +74,11 @@ export const dispatchCandidateSchema = z
     feasible: z.boolean(),
     reasons: z.array(z.string()),
     blockers: z.array(dispatchBlockerSchema),
+    /**
+     * A1：不阻塞派单、但必须给用户看的警告（模拟执行器、未验证、显式放行的未验证能力）。
+     * 可选只是为了不破坏 v1 旧夹具，服务端恒提供。
+     */
+    warnings: z.array(z.string()).optional(),
     estimated: dispatchEstimateSchema,
   })
   .strict();
@@ -121,6 +127,12 @@ export const dispatchRecommendBodySchema = z
     strategy: z.enum(DISPATCH_STRATEGIES).optional(),
     task_kind: z.string().min(1).max(80).optional(),
     exclude_member_ids: z.array(z.string().min(1)).max(64).optional(),
+    /**
+     * A1：这个任务必须具备的能力。默认只有 verified 算满足；用户显式
+     * `allow_unverified_capabilities: true` 才能放行未验证能力，放行了也带警告。
+     */
+    required_capabilities: z.array(z.enum(CAPABILITY_KEYS)).max(10).optional(),
+    allow_unverified_capabilities: z.boolean().optional(),
   })
   .strict();
 

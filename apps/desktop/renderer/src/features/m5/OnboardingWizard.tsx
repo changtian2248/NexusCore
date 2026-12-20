@@ -37,7 +37,7 @@ function jobTone(job: InstallJob): "ok" | "warn" | "bad" | "muted" {
  *   点击先 window.confirm("将运行安装任务（不静默安装）：<name>")，再 installVersions 取默认版本
  *   （dist_tags.latest ?? versions[0]）→ createInstallJob → 1s 轮询 getInstallJob 至终态，可取消；
  *   manual / blocked 显示 manual_hint 与「需手动」/「暂不可用」标记；绝不自动安装；
- * - 步骤 2「推荐起步配置」：onboardingPlan(overview) 的推荐起步项与上手步骤，无网络请求；
+ * - 步骤 2「起步配置（如实版）」：onboardingPlan(overview) 的推荐（只列真实端到端通过的）/ 已安装未验证与上手步骤，无网络请求；
  * - 底部「完成并关闭」→ dismissOnboarding()（失败也关闭，错误经 onDone 交给上层提示）。
  */
 export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
@@ -265,7 +265,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                 欢迎使用 NexusCore
               </h2>
               <p className="m5-modal-subtitle">
-                先检查本机执行器，再完成推荐起步配置。不会自动安装任何内容。
+                先检查本机执行器，再看起步配置（推荐只列真实端到端通过的，目前没有）。不会自动安装任何内容。
               </p>
             </div>
           </div>
@@ -301,7 +301,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
             aria-current={step === 2 ? "step" : undefined}
             onClick={() => setStep(2)}
           >
-            步骤 2 · 推荐起步配置
+            步骤 2 · 起步配置（如实版）
           </button>
         </nav>
 
@@ -379,7 +379,8 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                         <span className="m5-tag">
                           {item.installed ? "已安装" : "未安装"}
                         </span>
-                        <span className="m5-tag">可用性：{item.availabilityLabel}</span>
+                        <span className="m5-tag">安装/配置：{item.installAxisLabel}</span>
+                        <span className="m5-tag">验证：{item.verificationLabel}</span>
                         <span className="m5-tag">登录/配置：{item.authLabel}</span>
                         <span className="m5-tag">版本：{item.version ?? "—"}</span>
                         <span className="m5-tag">检测途径：{item.detectedViaLabel}</span>
@@ -396,6 +397,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                           暂不可用（blocked）：{item.manualHint ?? "当前环境不支持自动安装，请查看执行器文档。"}
                         </p>
                       )}
+                      {item.runWarning !== null && <p className="m5-warn-text">{item.runWarning}</p>}
                       {item.installed && item.manualHint !== null && item.manualHint.length > 0 && (
                         <p className="m5-hint">{item.manualHint}</p>
                       )}
@@ -458,7 +460,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
         {step === 2 && (
           <div className="m5-ob-body">
             <div className="m5-section-head">
-              <h3 className="m5-section-title">推荐起步配置</h3>
+              <h3 className="m5-section-title">起步配置（如实版）</h3>
               <span className="m5-muted">
                 已安装 {plan.installedCount} · 可一键安装 {plan.oneClickCount} · 需手动 {plan.manualCount} · 暂不可用{" "}
                 {plan.blockedCount}
@@ -484,19 +486,35 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
             {overview !== null && (
               <>
                 <div className="m5-subcard">
-                  <h4 className="m5-card-title">推荐起步项（已安装或推荐）</h4>
+                  <h4 className="m5-card-title">推荐（只列真实端到端通过的）</h4>
                   {plan.recommended.length === 0 ? (
                     <p className="m5-warn-text">
-                      暂无已安装或推荐的执行器。建议先回到步骤 1 一键安装，或按手动提示配置一个可用执行器。
+                      目前没有一家真实端到端通过，所以这里不推荐任何执行器。已安装的可以照常试，
+                      但请把「未验证」当真：真实调用还没验收过。
                     </p>
                   ) : (
                     <ul className="m5-bullet-list">
                       {plan.recommended.map((item) => (
                         <li key={item.harness_id}>
                           <strong>{item.name}</strong>（<span className="m5-mono">{item.harness_id}</span>）·{" "}
-                          {item.statusLabel} · 可用性：{item.availabilityLabel} · 登录/配置：{item.authLabel}
+                          {item.installAxisLabel} · 验证：{item.verificationLabel}
                           {item.version !== null ? ` · 版本 ${item.version}` : ""}
-                          {item.installed ? " · 已安装" : item.recommended ? " · 官方推荐" : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="m5-subcard">
+                  <h4 className="m5-card-title">已安装的真实执行器</h4>
+                  {plan.installed.length === 0 ? (
+                    <p className="m5-warn-text">还没装任何真实执行器。回到步骤 1 一键安装，或按手动提示配置一家。</p>
+                  ) : (
+                    <ul className="m5-bullet-list">
+                      {plan.installed.map((item) => (
+                        <li key={item.harness_id}>
+                          <strong>{item.name}</strong>（<span className="m5-mono">{item.harness_id}</span>）·{" "}
+                          {item.installAxisLabel} · 验证：{item.verificationLabel}
+                          {item.runWarning !== null ? ` · ${item.runWarning}` : ""}
                         </li>
                       ))}
                     </ul>
@@ -546,7 +564,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                 onClick={() => setStep(2)}
                 disabled={dismissing}
               >
-                下一步：推荐起步配置
+                下一步：起步配置
               </button>
             )}
             <button

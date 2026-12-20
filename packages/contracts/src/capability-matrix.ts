@@ -1,0 +1,209 @@
+import {
+  UNVERIFIED,
+  type CapabilityClaim,
+  type CapabilityClaims,
+  type HarnessKind,
+  type HarnessVerification,
+} from "./harness.js";
+
+/**
+ * 能力矩阵 —— 单一事实源（A1）。
+ *
+ * 执行器验证到哪一步、每项能力是什么等级，只许写在这里。服务端注册表按这份
+ * 矩阵覆盖适配器自报的状态，UI 只显示 API 给的两条轴，README 和使用手册引用
+ * 本文件，不再各写各的「已真实验证」。改等级的规矩见
+ * `docs/VERIFICATION_GOVERNANCE.md`，核心就一句：没有入库的原始证据，
+ * 就没有 `probe_passed` / `e2e_verified` / `verified`。
+ *
+ * 2026-12-20 A1 落地时的口径：七家真实执行器验证轴全部 `unverified`。
+ * codex 和 cc-haha 在旧代码路径上有过真实运行记录，但原始证据（命令、环境、
+ * 退出码、脱敏事件样本）当时放在被 `.gitignore` 挡住的 `.dispatch/` 里，没有
+ * 入库，而且之后适配器又改过隔离目录等路径（D-042）。历史记在
+ * `historical_note` 里，不抬等级；A2 探针和 A19 真实端到端拿回入库证据后，
+ * 再按治理规矩逐家抬。
+ */
+
+export interface CapabilityMatrixEntry {
+  kind: HarnessKind;
+  verification: HarnessVerification;
+  claims: CapabilityClaims;
+}
+
+const unverified = (historical_note: string | null = null): HarnessVerification => ({
+  ...UNVERIFIED,
+  historical_note,
+});
+
+const impl: CapabilityClaim = { level: "implemented_unverified", reason: null };
+const limited = (reason: string): CapabilityClaim => ({ level: "limited", reason });
+const unsupported = (reason: string | null = null): CapabilityClaim => ({
+  level: "unsupported",
+  reason,
+});
+
+/** 七家共同的缺口，避免逐家复制时写出互相矛盾的说法。 */
+const NO_APPROVAL = unsupported("没有交互式工具审批通道，权限只能靠启动参数预设（A7）");
+const NO_TOOL_BRIDGE = unsupported("NexusCore 的工具还没桥接给模型（A8）");
+const NO_MEMORY_TAKEOVER = unsupported(
+  "只做提示词侧记忆注入，原生记忆/项目指令的接管与隔离都没实现（T09 待测）",
+);
+
+export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> = {
+  mock: {
+    kind: "simulated",
+    verification: unverified("模拟执行器不参与验证；夹具和 mock 跑通只算回归，不算适配通过"),
+    claims: {
+      streaming: limited("本地模拟事件流，不调用任何真实模型"),
+      resume: limited("模拟会话 id，没有真实续接语义"),
+      cancel: limited("只能取消本地定时器"),
+      models: limited("写死的两个假模型"),
+      slots: unsupported(),
+      profiles: unsupported(),
+      tool_approval: unsupported(),
+      tool_bridge: unsupported(),
+      memory_takeover: unsupported(),
+      usage: limited("按文本长度编的数字，来源标 simulated，不是官方用量"),
+    },
+  },
+  codex: {
+    kind: "real",
+    verification: unverified(
+      "历史：2026-12-18 旧路径（用户 ~/.codex 登录态、codex 0.177.4）跑过真实团队任务链，记录见 docs/VERIFICATION_REAL_TEST_1.md；原始证据未入库，且 D-042 后改走受管 CODEX_HOME，当前代码路径未真测",
+    ),
+    claims: {
+      streaming: impl,
+      resume: limited("thread/resume 已实现，真实续聊没测过"),
+      cancel: impl,
+      models: unsupported("模型目录为空，模型 id 只能手填（A5）"),
+      slots: impl,
+      profiles: unsupported(),
+      tool_approval: limited("审批策略写死 never，审批请求一律自动拒绝，没有用户审批通道（A7）"),
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: impl,
+    },
+  },
+  "cc-haha": {
+    kind: "real",
+    verification: unverified(
+      "历史：2026-12-19 旧路径（本机 Grok OAuth + 本地代理）完成过真实实施任务，记录见 docs/VERIFICATION_M4.md；原始证据未入库，且 D-042 后改走受管配置目录，当前代码路径未真测",
+    ),
+    claims: {
+      streaming: impl,
+      resume: limited("--resume 拼写待真测，手册写的是 -r"),
+      cancel: impl,
+      models: limited("写死的单个模型，其它供应商注入未接入（A4/A5）"),
+      slots: unsupported(),
+      profiles: unsupported(),
+      tool_approval: NO_APPROVAL,
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: impl,
+    },
+  },
+  dsh: {
+    kind: "real",
+    verification: unverified(),
+    claims: {
+      streaming: impl,
+      resume: impl,
+      cancel: impl,
+      models: unsupported("模型目录为空，模型与 effort 走槽位 profile 的路径未接通（A4/A5）"),
+      slots: limited("槽位能登记和选版本，但一键安装装出的包能不能跑没真测过（A2/A11）"),
+      profiles: limited("profile 字段存在，受管配置的预览/写入/回滚未实现（A4）"),
+      tool_approval: limited("只有 >=0.2.2 的槽位才有权限旗，旧版本无权限控制；交互审批通道没有（A7）"),
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: impl,
+    },
+  },
+  mcode: {
+    kind: "real",
+    verification: unverified(),
+    claims: {
+      streaming: impl,
+      resume: limited("--session 续接参数待真测"),
+      cancel: impl,
+      models: limited("--model 是否被 exec 接受待真测，而 UI 默认就会传（A2 重点核）"),
+      slots: impl,
+      profiles: unsupported(),
+      tool_approval: NO_APPROVAL,
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: limited("usage 键名照静态勘察映射，真实样本没见过"),
+    },
+  },
+  antigravity: {
+    kind: "real",
+    verification: unverified(),
+    claims: {
+      streaming: limited("输出格式到底是 text 还是 stream-json，旧文档自己冲突（A2 重点核）"),
+      resume: impl,
+      cancel: impl,
+      models: unsupported("模型目录为空（A5）"),
+      slots: unsupported(),
+      profiles: unsupported(),
+      tool_approval: NO_APPROVAL,
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: limited("夹具里累加的 usage，真实样本没见过"),
+    },
+  },
+  "claude-code": {
+    kind: "real",
+    verification: unverified(),
+    claims: {
+      streaming: impl,
+      resume: impl,
+      cancel: impl,
+      models: unsupported("模型目录为空（A5）"),
+      slots: impl,
+      profiles: unsupported(),
+      tool_approval: NO_APPROVAL,
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: impl,
+    },
+  },
+  hermes: {
+    kind: "real",
+    verification: unverified(),
+    claims: {
+      streaming: limited("gateway 通道才有事件流，chat 通道没有；headless 入口形态本身没证实过（A2）"),
+      resume: limited("session.resume 在上游源码里存在，chat 通道不支持，真实续聊没测过"),
+      cancel: impl,
+      models: unsupported("模型目录为空（A5）"),
+      slots: unsupported(),
+      profiles: unsupported(),
+      tool_approval: unsupported("权限模式都不开放，传入会被拒绝"),
+      tool_bridge: NO_TOOL_BRIDGE,
+      memory_takeover: NO_MEMORY_TAKEOVER,
+      usage: limited("gateway 夹具映射，chat 通道没有结构化用量"),
+    },
+  },
+};
+
+/**
+ * 矩阵里没有的执行器（测试注入的假适配器、以后新增还没登记的家）按最保守口径：
+ * 真实种类、未验证、能力全不支持。想让新执行器显示能力，先来矩阵登记。
+ */
+export const UNKNOWN_HARNESS_ENTRY: CapabilityMatrixEntry = {
+  kind: "real",
+  verification: unverified(),
+  claims: {
+    streaming: unsupported("未在能力矩阵登记"),
+    resume: unsupported("未在能力矩阵登记"),
+    cancel: unsupported("未在能力矩阵登记"),
+    models: unsupported("未在能力矩阵登记"),
+    slots: unsupported("未在能力矩阵登记"),
+    profiles: unsupported("未在能力矩阵登记"),
+    tool_approval: unsupported("未在能力矩阵登记"),
+    tool_bridge: unsupported("未在能力矩阵登记"),
+    memory_takeover: unsupported("未在能力矩阵登记"),
+    usage: unsupported("未在能力矩阵登记"),
+  },
+};
+
+export function capabilityMatrixEntry(harnessId: string): CapabilityMatrixEntry {
+  return CAPABILITY_MATRIX[harnessId] ?? UNKNOWN_HARNESS_ENTRY;
+}

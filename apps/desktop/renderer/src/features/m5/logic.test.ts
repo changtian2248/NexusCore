@@ -169,6 +169,7 @@ function makeMissionBudget(overrides: Partial<MissionBudgetView> = {}): MissionB
     hard_limit_reached: false,
     granted_extra_tokens: 50_000,
     unknown_usage_tokens: 5_000,
+    usage_by_source: { provider: 95_000, estimate: 0, simulated: 0, unknown: 5_000 },
     global_pool: null,
     updated_at: "2026-12-20T02:00:00.000Z",
     ...overrides,
@@ -216,13 +217,14 @@ const overview: InstallOverview = {
       harness_id: "mock",
       name: "Mock 执行器",
       installed: true,
-      availability: "ready",
+      availability: "simulated",
       auth_state: "configured",
       version: "1.0.0",
       detected_via: "builtin",
       installable: "builtin",
       source: { kind: "builtin" },
-      recommended: true,
+      recommended: false,
+      kind: "simulated",
     }),
     overviewItem({
       harness_id: "dsh",
@@ -230,7 +232,7 @@ const overview: InstallOverview = {
       availability: "not_installed",
       installable: "one_click",
       source: { kind: "npm", package: "@deepseek-ai/dsh" },
-      recommended: true,
+      recommended: false,
     }),
     overviewItem({
       harness_id: "codex",
@@ -791,7 +793,7 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(desc.availableLabel).toBe("3.87 亿");
     expect(desc.hardReached).toBe(false);
     expect(desc.softReached).toBe(false);
-    expect(desc.sourceLabels).toContain("本地台账");
+    expect(desc.sourceLabels).toContain("本地台账（来源未拆分）");
     expect(desc.sourceLabels).toContain("手填预算");
     expect(desc.flags).toEqual([]);
 
@@ -825,10 +827,10 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(lean.availableLabel).toBe("88 万");
     expect(lean.unknown).toBe(5_000);
     expect(lean.granted).toBe(50_000);
-    for (const label of ["本地台账", "官方用量（provider）", "手填预算", "未知估算", "批准增额"]) {
+    for (const label of ["官方用量（provider）", "手填预算", "未知（按预留保守结算）", "批准增额"]) {
       expect(lean.sourceLabels).toContain(label);
     }
-    expect(lean.flags).toContain("含未知估算");
+    expect(lean.flags).toContain("含未知用量（按预留结算）");
     expect(lean.flags).toContain("含用户批准增额");
 
     const frontier = describeBudgetLedger(
@@ -849,7 +851,6 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(frontier.available).toBeNull();
     expect(frontier.hardLabel).toBe("无上限");
     expect(frontier.availableLabel).toBe("无上限（极限探索）");
-    expect(frontier.sourceLabels).toContain("本地台账");
     expect(frontier.sourceLabels).toContain("官方用量（provider）");
     expect(frontier.sourceLabels).not.toContain("手填预算");
     expect(frontier.flags).toContain("已达软上限");
@@ -919,26 +920,17 @@ describe("describeBackup 与 describeBudgetLedger", () => {
 // ---------------------------------------------------------------------------
 
 describe("onboardingPlan", () => {
-  it("映射已安装 / 可一键 / 需手动 / 内置 / 暂不可用与推荐起步项", () => {
+  it("A1：模拟执行器不进向导，没真测过的一家都不推荐", () => {
     const plan = onboardingPlan(overview);
-    expect(plan.items).toHaveLength(5);
+    expect(plan.items).toHaveLength(4);
     const byId = new Map(plan.items.map((item) => [item.harness_id, item]));
-
-    const mock = byId.get("mock");
-    expect(mock?.status).toBe("installed");
-    expect(mock?.statusLabel).toBe("已安装");
-    expect(mock?.canOneClick).toBe(false);
-    expect(mock?.isRecommendedStarter).toBe(true);
-    expect(mock?.availabilityLabel).toBe("可用");
-    expect(mock?.authLabel).toBe("已配置");
-    expect(mock?.detectedViaLabel).toBe("内置");
-    expect(mock?.installableLabel).toBe("内置");
+    expect(byId.get("mock")).toBeUndefined();
 
     const dsh = byId.get("dsh");
     expect(dsh?.status).toBe("one_click");
     expect(dsh?.statusLabel).toBe("可一键安装");
     expect(dsh?.canOneClick).toBe(true);
-    expect(dsh?.isRecommendedStarter).toBe(true);
+    expect(dsh?.isRecommendedStarter).toBe(false);
     expect(dsh?.availabilityLabel).toBe("未安装");
     expect(dsh?.installableLabel).toBe("可一键安装");
 
@@ -962,12 +954,13 @@ describe("onboardingPlan", () => {
     expect(hermes?.authLabel).toBe("受限");
     expect(hermes?.manualHint).toBe("受平台限制");
 
-    expect(plan.recommended.map((item) => item.harness_id)).toEqual(["mock", "dsh"]);
-    expect(plan.installedCount).toBe(1);
+    expect(plan.recommended).toEqual([]);
+    expect(plan.installed).toEqual([]);
+    expect(plan.installedCount).toBe(0);
     expect(plan.oneClickCount).toBe(2);
     expect(plan.manualCount).toBe(1);
     expect(plan.blockedCount).toBe(1);
-    expect(plan.hasUsableHarness).toBe(true);
+    expect(plan.hasUsableHarness).toBe(false);
     expect(plan.steps).toEqual(ONBOARDING_STEPS);
   });
 

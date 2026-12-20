@@ -77,6 +77,8 @@ async function boot(options: { runner?: MemoryModelRunner; now?: () => string } 
       missions: { startWorker: false },
       nxm: { memory: { now } },
       nxmAutomation: {
+        // A1 后没有默认执行器，测试演练要显式指定 mock。
+        defaultHarness: "mock",
         startWorker: false,
         now,
         leaseMs: 1000,

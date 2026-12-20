@@ -269,6 +269,10 @@ export class InstallCenter {
         manual_hint: entry.manualHint,
         slots: hasSlots ? listSlotsFor(this.deps.dataDir, entry.id, entry.npmPackage!) : [],
         recommended: isRecommended(entry, descriptor),
+        kind: descriptor.kind,
+        install_state: descriptor.install_state,
+        verification: descriptor.verification,
+        run_warning: descriptor.run_warning ?? null,
       });
     }
     return { harnesses, onboarding: this.onboarding() };

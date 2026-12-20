@@ -36,6 +36,7 @@ import { FreshEyesService, type FreshEyesWiringOptions } from "./missions/fresh-
 import { NotificationService } from "./notifications/service.js";
 import { ProfileService, type ProfileWiringOptions } from "./profiles/service.js";
 import { AdapterRegistry } from "./registry.js";
+import { executorNotConfiguredError } from "./errors.js";
 import { SessionRuntime } from "./runtime.js";
 import { TeamService } from "./teams/service.js";
 import { TeamWorker, type TeamWorkerOptions } from "./teams/worker.js";
@@ -122,7 +123,7 @@ export async function createApp(
       memory?: { now?: () => string; newId?: () => string; defaultIndexMaxTokens?: number };
       freshEyes?: FreshEyesWiringOptions;
     };
-    /** CT4-BE-04：NM3 记忆自动化（自动提取 / AutoDream；默认 runner 为 mock）。 */
+    /** CT4-BE-04：NM3 记忆自动化。A1 后没有默认执行器，没配置就明确报错，不退回 mock。 */
     nxmAutomation?: {
       startWorker?: boolean;
       intervalMs?: number;
@@ -135,7 +136,7 @@ export async function createApp(
       dreamReserveTokens?: number;
       defaultHarness?: string;
     };
-    /** CT4-BE-03：Agent 身份/绑定（lead 默认 mock，不会自动选真实 harness）；CT4-BE-06：真实周期执行器。 */
+    /** CT4-BE-03：Agent 身份/绑定（lead 没有默认值，显式指定才跑）；CT4-BE-06：周期执行器。 */
     ct4?: {
       lead?: Partial<LeadBindingConfig>;
       leadPlanReserveTokens?: number;
@@ -273,8 +274,10 @@ export async function createApp(
   const notifications = new NotificationService({ store });
   // CT4-BE-03：记忆作用域供给 + Agent 身份/绑定服务（teams 已在前文构造）。
   const memoryProvisioner = new MemoryProvisioner({ memory });
+  // A1：使命主控没有默认执行器。没显式指定（options 或环境变量）就是 null，
+  // 周期会报「未配置执行器」，界面也照这个显示。指定 "mock" 是显式演练，可以。
   const lead: LeadBindingConfig = {
-    harness: options?.ct4?.lead?.harness ?? env["NEXUSCORE_CT_LEAD_HARNESS"] ?? "mock",
+    harness: options?.ct4?.lead?.harness || env["NEXUSCORE_CT_LEAD_HARNESS"] || null,
     model: options?.ct4?.lead?.model ?? null,
     effort: options?.ct4?.lead?.effort ?? null,
     permission_mode: options?.ct4?.lead?.permission_mode ?? null,
@@ -318,20 +321,31 @@ export async function createApp(
     ...(options?.nxm?.freshEyes ?? {}),
   });
   freshEyesRef = freshEyes;
-  // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker（默认 runner 仅走 mock，不会误调真实 harness）。
+  // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker。A1：没配置执行器时 runner 直接
+  // 报「未配置执行器」。记忆服务内部仍有旧的 mock 兜底，所以这里显式传空字符串
+  // 占住默认值，再由包装层拦下——不动记忆服务本身（C9 在改那片）。
   const {
     startWorker: automationStartWorker,
     intervalMs: automationIntervalMs,
     runner: automationRunnerOption,
     ...automationServiceOptions
   } = options?.nxmAutomation ?? {};
-  const automationRunner =
-    automationRunnerOption ??
-    new RuntimeMemoryModelRunner({
-      runtime,
-      store,
-      defaultHarness: options?.nxmAutomation?.defaultHarness ?? "mock",
-    });
+  const memoryHarness =
+    options?.nxmAutomation?.defaultHarness || env["NEXUSCORE_MEMORY_HARNESS"] || null;
+  const innerAutomationRunner = new RuntimeMemoryModelRunner({
+    runtime,
+    store,
+    ...(memoryHarness !== null ? { defaultHarness: memoryHarness } : {}),
+  });
+  const automationRunner: MemoryModelRunner = automationRunnerOption ?? {
+    run: async (req) => {
+      const harness = req.harnessId ?? memoryHarness;
+      if (harness === null || harness === "") {
+        throw executorNotConfiguredError("记忆自动化");
+      }
+      return innerAutomationRunner.run({ ...req, harnessId: harness });
+    },
+  };
   const memoryAutomation = new MemoryAutomationService({
     store,
     memory,
@@ -339,6 +353,8 @@ export async function createApp(
     missions,
     runner: automationRunner,
     ...automationServiceOptions,
+    // 放在展开之后：没配置时用空字符串占住服务内部旧的 mock 兜底。
+    defaultHarness: memoryHarness ?? "",
   });
   // 启动恢复：租约过期的记忆任务回 pending/failed，同步 dream run。
   memoryAutomation.recover();
@@ -498,6 +514,10 @@ export async function createApp(
     uiPacks,
     ct5: { notifications },
     ct6: { inheritance: agentDerivation, improvements: improvementProposals, insights },
+    executorAssignments: {
+      mission_lead: lead.harness ?? null,
+      memory_automation: memoryHarness,
+    },
   });
   return {
     server,

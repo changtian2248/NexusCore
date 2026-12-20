@@ -6,11 +6,13 @@ import {
 } from "react";
 import type { HarnessDescriptor } from "@nexuscore/contracts";
 import { zhCN } from "../i18n/zh-CN.js";
+import { authStateLabel, versionLabel } from "../lib/capabilities.js";
 import {
-  authStateLabel,
-  capabilityTags,
-  versionLabel,
-} from "../lib/capabilities.js";
+  capabilityClaimTags,
+  honestStateOf,
+  installAxisLabel,
+  verificationAxisLabel,
+} from "../lib/honestState.js";
 import { availabilityLabel, harnessTone } from "../lib/format.js";
 import { AlertCircleIcon, RefreshIcon, ServerIcon, XIcon } from "./Icons.js";
 
@@ -63,7 +65,8 @@ function ValueChips({ values }: { readonly values: readonly string[] }) {
 }
 
 function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor }) {
-  const tags = capabilityTags(harness);
+  const tags = capabilityClaimTags(harness);
+  const honest = honestStateOf(harness);
   return (
     <li className="harness-card" data-harness-id={harness.id}>
       <div className="harness-card-head">
@@ -73,15 +76,39 @@ function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor })
         <span className={`harness-state state-${harness.availability}`}>
           {availabilityLabel(harness.availability)}
         </span>
+        {honest.recommended && (
+          <span className="harness-state state-ready">{zhCN.harnessDetail.recommendedBadge}</span>
+        )}
       </div>
 
       <dl className="detail-grid">
         <DetailPair term={zhCN.harnessDetail.authStateLabel}>
           {authStateLabel(harness.auth_state)}
         </DetailPair>
-        <DetailPair term={zhCN.harnessDetail.installedLabel}>
-          {harness.installed ? zhCN.harnessDetail.installedYes : zhCN.harnessDetail.installedNo}
+        <DetailPair term={zhCN.harnessDetail.installAxisLabel}>
+          {installAxisLabel(harness)}
         </DetailPair>
+        <DetailPair
+          term={zhCN.harnessDetail.verificationAxisLabel}
+          tone={honest.verification.level === "e2e_verified" ? undefined : "warning"}
+        >
+          {verificationAxisLabel(harness)}
+        </DetailPair>
+        {honest.verification.evidence !== null && (
+          <DetailPair term={zhCN.harnessDetail.evidenceLabel} wide>
+            {honest.verification.evidence}
+          </DetailPair>
+        )}
+        {honest.verification.historical_note !== null && (
+          <DetailPair term={zhCN.harnessDetail.historicalLabel} wide tone="muted">
+            {honest.verification.historical_note}
+          </DetailPair>
+        )}
+        {honest.run_warning !== null && (
+          <DetailPair term={zhCN.harnessDetail.runWarningLabel} wide tone="warning">
+            {honest.run_warning}
+          </DetailPair>
+        )}
         <DetailPair
           term={zhCN.harnessDetail.versionLabel}
           wide
@@ -106,18 +133,16 @@ function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor })
             <span
               key={tag.key}
               role="listitem"
-              className={`cap-tag ${tag.supported ? "is-on" : "is-off"}`}
+              className={`cap-tag ${tag.verified ? "is-on" : "is-off"}`}
               data-cap={tag.key}
-              data-on={tag.supported ? "true" : "false"}
-              title={`${tag.key}：${tag.supported ? zhCN.harnessDetail.supported : zhCN.harnessDetail.unsupported}`}
+              data-level={tag.level}
+              title={tag.reason === null ? `${tag.key}：${tag.levelLabel}` : `${tag.key}：${tag.levelLabel}（${tag.reason}）`}
             >
               <span className="cap-tag-mark" aria-hidden="true">
-                {tag.supported ? "✓" : "–"}
+                {tag.verified ? "✓" : tag.present ? "?" : "–"}
               </span>
-              {tag.label}
-              <span className="sr-only">
-                {tag.supported ? zhCN.harnessDetail.supported : zhCN.harnessDetail.unsupported}
-              </span>
+              {tag.label} · {tag.levelLabel}
+              {tag.reason !== null && <span className="sr-only">（{tag.reason}）</span>}
             </span>
           ))}
         </div>

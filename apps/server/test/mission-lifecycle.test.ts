@@ -42,6 +42,8 @@ async function bootMissions(): Promise<Booted> {
   const app = await createApp(
     { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: TOKEN },
     undefined,
+    // A1：主控没配置时周期失败得很快，worker 开着会抢在断言前消费 trigger。本文件测生命周期，不测 worker。
+    // D17：记忆自动化 worker 同理关掉，三个后台 worker 全部关闭（见文件头）。
     {
       teams: { startWorker: false },
       missions: { startWorker: false, service: { now: () => clock } },

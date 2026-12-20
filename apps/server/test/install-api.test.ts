@@ -256,7 +256,7 @@ describe("安装中心 HTTP", () => {
 
     const overview = await api(app, "GET", "/api/v1/install/overview");
     const dsh = (overview.json as InstallOverview).harnesses.find((item) => item.harness_id === "dsh")!;
-    assert.equal(dsh.availability, "ready");
+    assert.equal(dsh.availability, "not_configured"); // A1：槽位在，凭据未知
     assert.equal(dsh.slots.length, 1);
     assert.equal(dsh.detected_via, "slot");
     await app.close();

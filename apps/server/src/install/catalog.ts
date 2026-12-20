@@ -1,4 +1,11 @@
-import type { DetectedVia, InstallableKind, InstallSource } from "@nexuscore/contracts";
+import {
+  UNVERIFIED,
+  isHonestlyRecommended,
+  type DetectedVia,
+  type HarnessDescriptor,
+  type InstallableKind,
+  type InstallSource,
+} from "@nexuscore/contracts";
 
 export interface CatalogEntry {
   id: string;
@@ -104,7 +111,26 @@ export function detectVia(
   return ctx.hasConfigFile ? "config" : descriptor.installed ? "global_npm" : "none";
 }
 
-export function isRecommended(entry: CatalogEntry, descriptor: { availability: string }): boolean {
-  if (entry.id === "mock" || entry.id === "dsh") return true;
-  return descriptor.availability === "ready";
+/**
+ * BUG-A1-2：推荐只许给真实端到端通过的真实执行器。
+ * 以前 mock 和没装的 dsh 都带推荐标，零 Harness 的干净启动满屏假推荐；
+ * 现在两条轴缺一样就不推荐，轴缺失（旧调用方）按未验证处理。
+ */
+export function isRecommended(
+  entry: CatalogEntry,
+  descriptor: Pick<HarnessDescriptor, "availability" | "kind" | "install_state" | "verification">,
+): boolean {
+  const kind = descriptor.kind ?? (entry.id === "mock" ? "simulated" : "real");
+  const installState =
+    descriptor.install_state ??
+    (descriptor.availability === "not_installed"
+      ? "not_installed"
+      : descriptor.availability === "blocked"
+        ? "blocked"
+        : descriptor.availability === "unsupported"
+          ? "unsupported"
+          : descriptor.availability === "not_configured"
+            ? "installed_unconfigured"
+            : "configured");
+  return isHonestlyRecommended(kind, installState, descriptor.verification ?? UNVERIFIED);
 }

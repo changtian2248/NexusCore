@@ -269,7 +269,8 @@ export class CcHahaAdapter implements HarnessAdapter {
       }
     }
 
-    let availability: HarnessDescriptor["availability"] = "ready";
+    // A1：装好又登录了也只是「已配置」，没真测过就是 unverified，ready 由注册表按矩阵推导。
+    let availability: HarnessDescriptor["availability"] = "unverified";
     let reason: string | null = null;
     if (!installed) {
       availability = "not_installed";
@@ -286,6 +287,7 @@ export class CcHahaAdapter implements HarnessAdapter {
       installed,
       version: null,
       auth_state: configured ? "configured" : "missing",
+      install_state: !installed ? "not_installed" : !configured ? "installed_unconfigured" : "configured",
       availability,
       unavailable_reason: reason,
       capabilities: CAPABILITIES,

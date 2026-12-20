@@ -35,8 +35,22 @@ export const MISSION_USAGE_KINDS = [
   "grant",
 ] as const;
 
-/** 用量来源（CT2 追加 `user_grant`：用户批准的增额）。 */
-export const USAGE_SOURCES = ["provider", "estimate", "unknown", "user_grant"] as const;
+/**
+ * 用量来源（CT2 追加 `user_grant`：用户批准的增额；A1 追加 `simulated`：mock 编的数字）。
+ * `provider` 只许给真实执行器报回来的官方用量，界面标签按这份来源显示，不许默认挂官方。
+ */
+export const USAGE_SOURCES = ["provider", "estimate", "simulated", "unknown", "user_grant"] as const;
+
+/** 已结算用量按来源拆分（不含增额）。UI 的来源标签只认这份拆分。 */
+export const usageBySourceSchema = z
+  .object({
+    provider: z.number().int().min(0),
+    estimate: z.number().int().min(0),
+    simulated: z.number().int().min(0),
+    unknown: z.number().int().min(0),
+  })
+  .strict();
+export type UsageBySource = z.infer<typeof usageBySourceSchema>;
 
 /** 预留状态。 */
 export const USAGE_RESERVATION_STATUSES = ["reserved", "settled", "released"] as const;
@@ -152,6 +166,8 @@ export const missionBudgetViewSchema = z
     hard_limit_reached: z.boolean(),
     granted_extra_tokens: z.number().int().min(0),
     unknown_usage_tokens: z.number().int().min(0),
+    // A1：服务端恒提供；可选只是为了不破坏 v1 旧夹具。缺失时 UI 不许猜来源。
+    usage_by_source: usageBySourceSchema.optional(),
     global_pool: resourcePoolSchema.nullable(),
     updated_at: z.string(),
   })

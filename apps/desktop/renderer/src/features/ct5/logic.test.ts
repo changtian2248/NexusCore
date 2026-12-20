@@ -207,6 +207,7 @@ describe("describeBudget", () => {
       available_tokens: null,
       unknown_usage_tokens: 0,
       granted_extra_tokens: 0,
+      usage_by_source: { provider: 1234, estimate: 0, simulated: 0, unknown: 0 },
     };
     const desc = describeBudget(view);
     expect(desc.used).toBe(1234);
@@ -231,6 +232,7 @@ describe("describeBudget", () => {
       available_tokens: null,
       unknown_usage_tokens: 30,
       granted_extra_tokens: 100,
+      usage_by_source: { provider: 170, estimate: 0, simulated: 0, unknown: 30 },
     });
     expect(desc.used).toBe(200);
     expect(desc.reserved).toBe(50);
@@ -238,10 +240,10 @@ describe("describeBudget", () => {
     expect(desc.available).toBe(750);
     expect(desc.unknown).toBe(30);
     expect(desc.granted).toBe(100);
-    for (const label of ["官方用量", "未知估算", "手填预算", "批准增额"]) {
+    for (const label of ["官方用量", "未知", "手填预算", "批准增额"]) {
       expect(desc.sourceLabels.some((item) => item.includes(label))).toBe(true);
     }
-    expect(desc.flags).toContain("含未知估算");
+    expect(desc.flags).toContain("含未知用量（按预留结算）");
     expect(desc.flags).toContain("含用户批准增额");
     expect(budgetAvailableLabel(desc)).toBe("750");
     expect(budgetHardLabel(desc)).toBe("1,000");

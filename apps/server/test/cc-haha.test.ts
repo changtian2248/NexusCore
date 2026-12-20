@@ -91,7 +91,7 @@ describe("cc-haha describe", () => {
     const descriptor = await adapter.describe();
     assert.equal(spawned, 0);
     assert.equal(descriptor.installed, true);
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.auth_state, "configured");
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.models[0]!.id, "grok-4.7");
@@ -126,7 +126,7 @@ describe("cc-haha describe", () => {
     const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
   });
 });
 

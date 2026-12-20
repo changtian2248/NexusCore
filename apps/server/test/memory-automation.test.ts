@@ -94,6 +94,8 @@ async function boot(options: {
   roots.push(dir);
   const now = options.now ?? (() => "2026-02-01T00:00:00.000Z");
   const nxmAutomation: AutomationOptions = {
+    // A1 后没有默认执行器，测试演练要显式指定 mock。
+    defaultHarness: "mock",
     startWorker: false,
     now,
     leaseMs: options.leaseMs ?? 1000,
@@ -1005,7 +1007,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
     }
   });
 
-  it("11. 默认 RuntimeMemoryModelRunner + mock 标记集成：自动提取与 AutoDream 走 mock 解析空结果完成", async () => {
+  it("11. RuntimeMemoryModelRunner + 显式 mock 标记集成：自动提取与 AutoDream 走 mock 解析空结果完成", async () => {
     const b = await boot();
     try {
       const sessionId = await createSession(b);

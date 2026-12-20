@@ -1076,7 +1076,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     const ledger = b.app.store.listMissionUsageLedger(id);
     assert.equal(ledger.length, 1);
     assert.equal(ledger[0]!.status, "settled");
-    assert.equal(ledger[0]!.source, "provider");
+    assert.equal(ledger[0]!.source, "simulated"); // A1：mock 的数字不许进台账冒充官方用量
     assert.ok((ledger[0]!.settled_amount ?? 0) > 0);
   });
 });

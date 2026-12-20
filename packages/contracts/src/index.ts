@@ -31,17 +31,46 @@ export type {
 export {
   AUTH_STATES,
   AVAILABILITIES,
+  CAPABILITY_KEYS,
+  CAPABILITY_LEVELS,
+  HARNESS_KINDS,
+  INSTALL_STATES,
+  UNVERIFIED,
+  VERIFICATION_LEVELS,
+  capabilityClaimSchema,
+  capabilityClaimsSchema,
+  capabilitySatisfied,
+  deriveAvailability,
   harnessCapabilitiesSchema,
   harnessModelSchema,
   harnessDescriptorSchema,
+  harnessVerificationSchema,
+  honestStateOf,
+  isHonestlyRecommended,
 } from "./harness.js";
 export type {
   AuthState,
   Availability,
+  CapabilityClaim,
+  CapabilityClaims,
+  CapabilityKey,
+  CapabilityLevel,
   HarnessCapabilities,
+  HarnessKind,
   HarnessModel,
   HarnessDescriptor,
+  HarnessVerification,
+  HonestState,
+  InstallState,
+  VerificationLevel,
 } from "./harness.js";
+// A1：能力矩阵单一事实源（验证轴 + 能力等级只许写在 capability-matrix.ts）。
+export {
+  CAPABILITY_MATRIX,
+  UNKNOWN_HARNESS_ENTRY,
+  capabilityMatrixEntry,
+} from "./capability-matrix.js";
+export type { CapabilityMatrixEntry } from "./capability-matrix.js";
 
 export {
   TURN_STATUSES,

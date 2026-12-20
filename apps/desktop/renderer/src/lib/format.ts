@@ -26,7 +26,15 @@ export function formatTokenValue(value: number | null | undefined): string {
  */
 export function formatUsageLine(usage: Usage): string {
   const u = zhCN.usage;
-  const source = usage.source === "provider" ? u.sourceProvider : u.sourceUnknown;
+  // BUG-A1-3：来源照实显示，mock 的数字是「模拟数字」，不许挂官方。
+  const source =
+    usage.source === "provider"
+      ? u.sourceProvider
+      : usage.source === "estimate"
+        ? u.sourceEstimate
+        : usage.source === "simulated"
+          ? u.sourceSimulated
+          : u.sourceUnknown;
   return [
     `${u.input} ${formatTokenValue(usage.input_tokens)}`,
     `${u.output} ${formatTokenValue(usage.output_tokens)}`,
@@ -113,22 +121,10 @@ export function truncate(text: string, maxChars: number): string {
   return `${chars.slice(0, Math.max(1, maxChars - 1)).join("")}…`;
 }
 
-/** 可用性 → 中文标签。 */
+/** 可用性 → 中文标签。A1 后 availability 是两条轴的推导结果，文案在 i18n 里只写一份。 */
 export function availabilityLabel(availability: Availability | undefined): string {
-  switch (availability) {
-    case "ready":
-      return zhCN.sidebar.harnessReady;
-    case "not_installed":
-      return zhCN.sidebar.harnessNotInstalled;
-    case "not_configured":
-      return zhCN.sidebar.harnessNotConfigured;
-    case "blocked":
-      return zhCN.sidebar.harnessBlocked;
-    case "unsupported":
-      return zhCN.sidebar.harnessUnsupported;
-    default:
-      return zhCN.sidebar.harnessUnknown;
-  }
+  if (availability === undefined) return zhCN.sidebar.harnessUnknown;
+  return zhCN.harnessState.availability[availability] ?? zhCN.sidebar.harnessUnknown;
 }
 
 /** 会话状态 → 中文标签。 */

@@ -9,7 +9,7 @@
 | 操作系统 | Windows 10/11 x64（主要交付形态）；Linux x64 的 `.deb`/AppImage 由脚本与 CI 交付，**未在开发机本机验证** |
 | WebView2 | Windows 10/11 通常已内置 Microsoft Edge WebView2 运行时；若缺失需自行安装 |
 | Node.js | **不需要**单独安装：已随包提供 `resources\node\node.exe` |
-| 真实执行器（harness） | 按需自行安装并登录：`codex`、`cc-haha` 等（`mock` 模拟执行器可离线体验） |
+| 真实执行器（harness） | 按需自行安装并登录：`codex`、`cc-haha` 等（`mock` 是模拟演练执行器，默认隐藏，在新建会话里显式勾选才出现） |
 | 用户数据 | 默认 `%USERPROFILE%\.nexuscore`（与安装目录分离；可用 `NEXUSCORE_DATA_DIR` 覆盖） |
 
 ## 2. 安装、卸载与升级
@@ -87,7 +87,7 @@ Uninstall.exe                       卸载程序
    - `<数据目录>\runtime\gateway.json`（网关地址、pid）；
    - `<数据目录>\runtime\server.json`（运行时端口与本地访问 token）。
 3. 壳等待就绪后打开窗口，加载同源 `host.html`（UI Host），默认激活内置界面包 `nexus-default`。WebView 不接触本地 token：所有 `/api/*` 与 `/ws` 请求由网关代为注入鉴权。
-4. 首次启动时数据目录尚未初始化：会自动创建数据库 `nexuscore.db`、`runtime/`、`harness/`、`memory/` 等。**首次使用真实执行器前，需要配置对应 harness（见 §5）**；只想离线体验可选 `mock` 模拟执行器。
+4. 首次启动时数据目录尚未初始化：会自动创建数据库 `nexuscore.db`、`runtime/`、`harness/`、`memory/` 等。**首次使用真实执行器前，需要配置对应 harness（见 §5）**；只想演练界面时，在新建会话里显式勾选「显示模拟执行器」。
 5. 如果窗口提示「未连接到本地服务」或长时间停在加载界面，见 §9 故障排查。
 
 ## 4. 界面总览（以实际界面为准）
@@ -95,7 +95,7 @@ Uninstall.exe                       卸载程序
 | 区域 | 说明 |
 | --- | --- |
 | 顶部工作空间条 | 「会话」「使命」「记忆」「演化」「设置」五个工作空间切换；右侧命令面板（`Ctrl+K`）、**「UI 包」按钮**（打开 UI 包中心）、`?` 快捷键帮助与通知铃铛（未读角标与通知中心：单条/全部已读，纯软件内通知，不发邮件/Webhook） |
-| 左侧侧栏 | 新建会话、搜索筛选框（按当前会话列表的标题/执行器/模型/状态与团队名/状态本地过滤）、会话列表（可置顶/取消置顶，保存在本机浏览器存储）、团队列表（新建团队）、执行器列表（状态：就绪/未安装/未配置/已封禁/不兼容/未知；可查看详情、刷新）、主题切换（跟随系统/浅色/深色循环）、折叠/展开侧栏、本地服务连接状态（已连接/连接中/未连接） |
+| 左侧侧栏 | 新建会话、搜索筛选框（按当前会话列表的标题/执行器/模型/状态与团队名/状态本地过滤）、会话列表（可置顶/取消置顶，保存在本机浏览器存储）、团队列表（新建团队）、执行器列表（安装/配置与验证两条轴；模拟执行器默认不在正式列表里；可查看详情、刷新）、主题切换（跟随系统/浅色/深色循环）、折叠/展开侧栏、本地服务连接状态（已连接/连接中/未连接） |
 | 会话工作台 | 新建会话（选执行器、标题，以及可选的模型、推理强度、权限模式、槽位、Profile、工作目录；发送首条消息后锁定执行器，之后仍可调整模型/推理强度/权限模式）；消息时间线（思考过程、工具调用/结果、用量、错误码）；停止本轮、重命名会话、断线自动重连；会话视图上方的会话记忆条（见 §7.1） |
 | 团队工作区 | 团队详情：成员 / 任务 / 消息 / 事件 / 派单 / 画像 / 预算 面板；暂停、恢复、归档团队；查看尝试记录、收件箱隔离修复等 |
 | 使命工作空间 | 使命列表与新建表单；选中使命的契约卡、洞察/进度、预算、周期事件、决策中心（批准/拒绝/暂缓）、独立审查发现处置 |
@@ -119,19 +119,19 @@ Uninstall.exe                       卸载程序
 
 - 首次运行（服务端 `onboarding` 状态为 `first_run` 且尚未关闭）且界面就绪后会弹出向导浮层，**不阻塞主界面**；本次会话关闭后不再弹出：
   1. 「本机执行器扫描」：只读扫描本机执行器（不执行安装、不读取凭据），列出各执行器卡片与状态，可刷新；仅对「可一键安装」且尚未安装的执行器提供「一键安装」按钮——点击后还会弹出确认框，**确认后才会创建安装任务**并显示进度（可取消）；需手动安装的执行器只显示安装指引。
-  2. 「推荐起步配置」：给出推荐起步项与简短上手步骤。
+  2. 「起步配置（如实版）」：推荐只列真实端到端通过的执行器（目前没有，所以不推荐任何一家）；已安装但未验证的单独列出来，可以照常试。
 - 向导**不会静默安装任何东西**；一键安装走真实 npm 安装，受网络与权限影响，失败会显示错误码、消息与提示。
 - 可随时点右上角关闭或「完成并关闭」退出（会调用 `POST /api/v1/onboarding/dismiss`，之后不再自动弹出；接口失败不影响关闭）。
 
 ## 5. 配置执行器（harness）
 
-执行器卡片状态由服务端只读探测得出（不执行 `--version`，不读取凭据内容）。所有执行器配置位于 `<数据目录>\harness\<harness>\`；**真实模型调用需要本机已安装并已登录对应 harness**。首次配置建议先在左侧「执行器 → 查看详情」确认状态为「就绪」。
+执行器卡片同时给两条轴：**安装/配置**（服务端只读探测的事实，不读取凭据内容）和**验证**（这条代码路径有没有被真测过，证据在哪）。2026-12-20 时七家真实执行器验证轴全部「未验证」，所以界面上不会出现「就绪」或「推荐」——未验证不等于不能用，装好登录好就能直接试，界面会把警告写在运行之前。状态的唯一事实源是 `packages/contracts/src/capability-matrix.ts`，规矩见 `docs/VERIFICATION_GOVERNANCE.md`。所有执行器配置位于 `<数据目录>\harness\<harness>\`；**真实模型调用需要本机已安装并已登录对应 harness**。
 
 | 执行器 | 安装 / 登录方式 | 说明与当前验证状态 |
 | --- | --- | --- |
-| `mock` | 内置，无需配置 | 离线模拟执行器，用于体验会话/团队流程（`NEXUSCORE_LEAD_PLAN_V1` 等模拟指令仅供测试） |
-| `cc-haha` | 本机已安装 `cc-haha`，且 `~/.claude/cc-haha` 下已有 provider 配置/登录（OAuth 文件） | NexusCore 调用时使用隔离配置目录 `CLAUDE_CONFIG_DIR=<数据目录>\harness\cc-haha\home`（不把会话写进日常 `~/.claude`）；真实调用依赖本机 Grok 官方 OAuth 与本地代理（默认 `http://127.0.0.1:7899`，可用 `NEXUSCORE_CC_HAHA_GROK_PROXY_URL` 覆盖）。已验证：小额度 canary 与 M4 跨 harness 团队真测（`codex` + `cc-haha`） |
-| `codex` | 本机已安装 codex（全局 npm 包或 `codex.exe`/`codex.cmd` 在 PATH） | 登录态只读检查 `<codex_home>/auth.json`。NexusCore 会话使用受管 `CODEX_HOME=<数据目录>\harness\codex\home`：需在该目录下用官方命令登录一次（`CODEX_HOME=<数据目录>\harness\codex\home codex login`），不复制你的 `~/.codex` 凭据。已验证：真实团队端到端验收与小额度 canary；已知当前网络下 codex 启动新 app-server 时可能先等待 WebSocket 超时约 114s 再回落到 HTTPS |
+| `mock` | 内置，无需配置 | 模拟演练执行器，不调用真实模型。默认不在正式列表、不是任何功能的默认值、永不推荐；显式勾选后才能选，用量标「模拟数字」 |
+| `cc-haha` | 本机已安装 `cc-haha`，且 `~/.claude/cc-haha` 下已有 provider 配置/登录（OAuth 文件） | NexusCore 调用时使用隔离配置目录 `CLAUDE_CONFIG_DIR=<数据目录>\harness\cc-haha\home`（不把会话写进日常 `~/.claude`）；真实调用依赖本机 Grok 官方 OAuth 与本地代理（默认 `http://127.0.0.1:7899`，可用 `NEXUSCORE_CC_HAHA_GROK_PROXY_URL` 覆盖）。历史记录：旧路径上跑过小额度 canary 与 M4 跨 harness 团队任务，原始证据没入库且路径已改，当前验证轴为未验证 |
+| `codex` | 本机已安装 codex（全局 npm 包或 `codex.exe`/`codex.cmd` 在 PATH） | 登录态只读检查 `<codex_home>/auth.json`。NexusCore 会话使用受管 `CODEX_HOME=<数据目录>\harness\codex\home`：需在该目录下用官方命令登录一次（`CODEX_HOME=<数据目录>\harness\codex\home codex login`），不复制你的 `~/.codex` 凭据。历史记录：旧路径（用户 `~/.codex` 登录态）跑过真实团队任务链，当前受管目录路径未真测，验证轴为未验证；已知当前网络下 codex 启动新 app-server 时可能先等待 WebSocket 超时约 114s 再回落到 HTTPS |
 | `dsh` | 通过「槽位」使用：安装中心一键安装（`@deepseek-ai/dsh`，需联网 npm）或手工写入 `<数据目录>\harness\dsh\slots.json` 槽位 | 仅夹具/模拟测试验证，真实调用未验证；只支持槽位，不支持全局安装 |
 | `mcode` | 槽位 + 可选 `<数据目录>\harness\mcode\config.json`（`root` / `data_dir` / `omit_model_flag`）；安装中心支持一键安装 | 夹具验证，真实调用未验证；隔离数据目录 `MINIMAX_DATA_DIR=<数据目录>\harness\mcode\home` 代码已接入但未真实登录实测 |
 | `claude-code` | 槽位 + 可选 `<数据目录>\harness\claude-code\config.json`（`exe`）；安装中心支持一键安装 | 本机未安装官方 `claude`；夹具验证，真实调用未验证。隔离目录 `CLAUDE_CONFIG_DIR=<数据目录>\harness\claude-code\home` |
@@ -149,7 +149,7 @@ Uninstall.exe                       卸载程序
 
 ### 6.1 团队
 
-1. 先至少有一个已创建的会话（作为父会话），并确保至少一个执行器为「就绪」。
+1. 先至少有一个已创建的会话（作为父会话），并确保至少一家真实执行器能跑（已配置就行，不必等验证；未验证的会在选择器里标出来）。
 2. 左侧「团队 → 新建团队」：填写团队名称、选择父会话、指定负责人（lead，含名称与执行器）与若干成员（名称 + 执行器），提交创建。
 3. 团队工作区各面板（以实际界面为准）：
    - **成员**：添加/暂停/恢复/重置成员，修改模型/推理强度，打开成员会话；
@@ -159,7 +159,7 @@ Uninstall.exe                       卸载程序
    - **派单 / 画像 / 预算**：M4 能力画像、派单策略（默认 `balanced` 均衡；可选质量优先/预算优先/保留旗舰额度等）、任务重派、团队预算（默认硬上限 4 亿 token、软提醒 80%、未知用量每次预留 1,000 万 token）、隔离合并与回滚；
    - 团队可暂停、恢复、归档（归档后只读）。
 4. 写入隔离默认优先 Git worktree，非 Git 目录退到隔离副本或写锁；合并/回滚在任务面板操作（回滚为文件级恢复，不回退 git 提交）。
-5. 真实模型限制：团队成员跑真实 harness 的验证范围见 §12；`mock` 可离线跑通全流程。
+5. 真实模型限制：团队成员跑真实 harness 的验证范围见 §12；`mock` 只能演练界面流程，跑通不代表真实执行器可用。
 
 ### 6.2 使命（持续思考模式）
 
@@ -168,7 +168,7 @@ Uninstall.exe                       卸载程序
 3. 可用操作随状态变化：`draft` → 启动；`ready`/`sleeping` → 唤醒；`running` → 暂停；`paused` → 恢复；非归档状态可「停止并归档」。
 4. **决策中心 / 审批**：需要你决定的事项（含系统源码改动、凭据访问、预算增额等永远需审批的动作）会出现在使命详情里，可「批准」「拒绝」（可填条件）或「暂缓」；已处理项只读。审批只在软件内进行（通知中心 + 决策中心），**不发送邮件或 Webhook**。
 5. **独立审查（Fresh-Eyes）**：使命可产生审查运行与发现（findings）；对每条发现选择处置（采纳/试行/暂缓/拒绝/交由用户决策等）并可「处置并沉淀到记忆」。
-6. 使命运行消耗计入使命预算；默认 lead 执行器为 `mock`（环境变量 `NEXUSCORE_CT_LEAD_HARNESS` 可改），**多周期真实模型执行尚未真测**，请先用 `mock` 熟悉流程。
+6. 使命运行消耗计入使命预算；使命主控没有默认执行器：没用环境变量 `NEXUSCORE_CT_LEAD_HARNESS` 指定时，使命页会明确显示「未配置执行器」，周期不会自己跑。**多周期真实模型执行尚未真测**；想先熟悉流程可以显式指定 `mock` 演练，输出和用量都会标模拟。
 7. 使命结束/归档后会保留成员身份与经验库；派生/继承须显式选择可继承条目（只复制到新成员自身作用域，不复制权限、私有历史与凭据，新成员默认 `suspended`，须显式启用；D-046 ②）。当前版本该能力通过 REST API 使用（`POST /api/v1/agents/:agentId/derive` 与 `POST /api/v1/agents/:agentId/activate`，见 `docs/contracts/API_v1.md` 的 CT6 追加节）；改进提案（四层，仅记录人工审批、不自动应用）同样只有 REST API（`/api/v1/improvement-proposals`）。使命洞察（`GET /api/v1/missions/:id/insights`）已显示在使命工作空间的洞察/进度卡中。
 
 ## 7. 记忆（NexusMemory 统一记忆）
@@ -303,7 +303,8 @@ token 位于 `<数据目录>\runtime\server.json` 的 `token` 字段；运行时
 | `NEXUSCORE_REMOTE_URL` / `NEXUSCORE_REMOTE_TOKEN` / `NEXUSCORE_REMOTE_INSECURE` | 无 | 网关远程模式（通常由桌面壳读取 `remote.json` 后传入；`NEXUSCORE_REMOTE_INSECURE` 为 `1` 或 `true` 时跳过远程 TLS 证书校验，仅限可信内网自签场景），见 §2.6 |
 | `NEXUSCORE_RENDERER_DIR` / `NEXUSCORE_RUNTIME_DIR` / `NEXUSCORE_RUNTIME_ENTRY` / `NEXUSCORE_NODE_EXE` | 自动探测 | 资源与 Node 路径覆盖（Linux 启动脚本会显式设置） |
 | `NEXUSCORE_CC_HAHA_GROK_PROXY_URL` | `http://127.0.0.1:7899` | cc-haha 使用的本地代理地址 |
-| `NEXUSCORE_CT_LEAD_HARNESS` | `mock` | 使命周期 lead 使用的执行器 |
+| `NEXUSCORE_CT_LEAD_HARNESS` | 无（未配置就不跑） | 使命周期 lead 使用的执行器；显式填 `mock` 是模拟演练 |
+| `NEXUSCORE_MEMORY_HARNESS` | 无（未配置就不跑） | 记忆自动化（自动提取/AutoDream）使用的执行器 |
 | `NEXUSCORE_INSTALL_MIN_FREE_BYTES` | `1.5GB` | 一键安装要求的最小磁盘剩余空间 |
 
 ## 10. UI 包（可替换界面）
@@ -375,8 +376,8 @@ NexusCore 的窗口界面由 UI Host（`host.html`）与 UI 包（UI Pack）组�
 - **未签名**：Windows 安装包/可执行文件（以及 Linux 包）均无代码签名，首次运行可能出现 SmartScreen 提示。
 - **无自动更新**：升级需手动下载新安装器覆盖安装或解压新便携包；没有更新服务器、签名校验或增量更新通道。
 - **Linux 包本机未产出**：开发机固件虚拟化被禁用、WSL 未安装（`wsl --status` 退出码 50）、无 Docker/Hyper-V，Linux `.deb`/AppImage 仅交付可复现脚本（`scripts/package/build-linux.sh`）与 GitHub Actions 工作流（`.github/workflows/build-linux.yml`），**未在开发机本机构建，CI 也未实跑**。
-- **真实 harness 验证范围有限**：真实模型调用只在小额度 canary 范围内验证过 `codex` 与 `cc-haha`（另有 `codex` 真实团队端到端验收与 `codex`+`cc-haha` 跨 harness 团队真测）；`dsh`、`mcode`、`claude-code`、`hermes`、`antigravity` 仅夹具/模拟验证，真实调用未验证。真实 npm 一键安装仍未经联网真测；真实 harness 未随安装包分发。
-- **真实模型多周期执行未跑**：使命默认 lead 为 `mock`；CT4/CT5/CT6 的自动化验收与浏览器冒烟使用 `mock`/脚本化数据，真实模型长期演化与多周期端到端未验证。
+- **真实 harness 当前全部未验证**：2026-12-20 A1 口径下，七家真实执行器验证轴都是「未验证」。`codex`（2026-12-18）和 `cc-haha`（2026-12-19）在旧代码路径上有真实运行记录，但原始证据没入库、之后隔离目录等路径又改过，所以只算历史；其余五家只有假进程夹具回归。未验证的执行器可以直接试，界面会先把警告摆出来。真实 npm 一键安装仍未经联网真测；真实 harness 未随安装包分发。
+- **真实模型多周期执行未跑**：使命主控没有默认执行器，没配置就不跑；CT4/CT5/CT6 的自动化验收与浏览器冒烟使用 `mock`/脚本化数据，真实模型长期演化与多周期端到端未验证。
 - **界面缺口**：侧栏搜索筛选为本机列表过滤与置顶（保存在浏览器本地存储），不是后端全文搜索；会话归档、项目模板、可复用团队模板未实现；派生/启用/换绑与改进提案已可在「演化」工作空间操作（审批仅记录），远程连接仍通过 REST API/`remote.json`/环境变量配置，没有默认界面入口（见 `docs/contracts/API_v1.md` 与 `docs/REMOTE_DEPLOY.md`）；首次上手向导未在真实浏览器逐屏点击，设置页的安装/备份等写操作未在浏览器逐项点击。
 - **通知仅软件内**：仅通知中心 + 未读角标 + 决策中心（未读角标约每 15 秒轮询），无邮件、Webhook、远程审批或系统托盘/桌面推送。
 - **MCP / CLI 进程桥未接入**：模型不能直接调用 `nexus_memory.*` 工具；记忆自动化通过提示词 + JSON 文本协议完成。

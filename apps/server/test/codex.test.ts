@@ -151,7 +151,7 @@ describe("codex describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
   });
 
@@ -726,8 +726,8 @@ describe("codex through the app", () => {
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
     const codex = harnesses.find((item) => item.id === "codex")!;
-    assert.ok(["ready", "not_configured", "not_installed"].includes(codex.availability));
-    if (codex.availability === "ready") {
+    assert.ok(["unverified", "not_configured", "not_installed"].includes(codex.availability));
+    if (codex.availability === "unverified") {
       assert.equal(codex.version, "0.177.4");
       assert.equal(codex.auth_state, "configured");
     }
@@ -764,7 +764,7 @@ describe("codex slots", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "1.4.0");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.slots, true);
   });
 

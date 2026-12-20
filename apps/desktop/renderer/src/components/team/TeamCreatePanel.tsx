@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { HarnessDescriptor, SessionView, Team, TeamMember } from "@nexuscore/contracts";
 import { zhCN } from "../../i18n/zh-CN.js";
 import { api } from "../../lib/api.js";
+import { harnessOptionLabel, isRunnable, isSimulated, pickDefaultRealHarness } from "../../lib/honestState.js";
 import { shortId } from "../../lib/teamFormat.js";
 import { ChevronDownIcon, XIcon } from "../Icons.js";
 
@@ -23,12 +24,8 @@ export interface TeamCreatePanelProps {
   readonly onError: (error: unknown) => void;
 }
 
-/** 选默认执行器：优先 mock，否则第一个 ready。 */
-function pickDefaultHarness(harnesses: readonly HarnessDescriptor[]): string {
-  const ready = harnesses.filter((harness) => harness.availability === "ready");
-  const mock = ready.find((harness) => harness.id.toLowerCase() === "mock");
-  return mock?.id ?? ready[0]?.id ?? "";
-}
+/** A1：默认执行器只从能跑的真实执行器里挑。以前这里优先 mock，团队一建就是模拟的。 */
+const pickDefaultHarness = pickDefaultRealHarness;
 
 function newRow(key: string, harnessId: string): MemberRow {
   return { key, name: "", harnessId };
@@ -50,7 +47,10 @@ export function TeamCreatePanel({
   const rowSeqRef = useRef(1);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  const readyHarnesses = harnesses.filter((harness) => harness.availability === "ready");
+  const [showSimulated, setShowSimulated] = useState(false);
+  const readyHarnesses = harnesses.filter(
+    (harness) => isRunnable(harness) && (showSimulated || !isSimulated(harness)),
+  );
   const defaultHarness = pickDefaultHarness(harnesses);
 
   const [name, setName] = useState("");
@@ -246,7 +246,7 @@ export function TeamCreatePanel({
                 >
                   {readyHarnesses.map((harness) => (
                     <option key={harness.id} value={harness.id}>
-                      {harness.name}（{harness.id}）
+                      {harnessOptionLabel(harness)}
                     </option>
                   ))}
                 </select>
@@ -259,8 +259,19 @@ export function TeamCreatePanel({
             <h3 className="field-label">{zhCN.team.create.membersLabel}</h3>
             {noReadyHarness && (
               <p className="form-note" data-testid="team-create-no-harness">
-                {zhCN.team.create.noReadyHarness}
+                {zhCN.harnessState.noRunnableReal}
               </p>
+            )}
+            {harnesses.some(isSimulated) && (
+              <label className="form-note">
+                <input
+                  type="checkbox"
+                  checked={showSimulated}
+                  onChange={(event) => setShowSimulated(event.target.checked)}
+                  data-testid="team-create-show-simulated"
+                />{" "}
+                {zhCN.harnessState.showSimulated}
+              </label>
             )}
             {rows.map((row, index) => (
               <div className="team-form-row" key={row.key}>
@@ -289,7 +300,7 @@ export function TeamCreatePanel({
                     >
                       {readyHarnesses.map((harness) => (
                         <option key={harness.id} value={harness.id}>
-                          {harness.name}（{harness.id}）
+                          {harnessOptionLabel(harness)}
                         </option>
                       ))}
                     </select>

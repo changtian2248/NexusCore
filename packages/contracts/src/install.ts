@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HARNESS_KINDS, INSTALL_STATES, harnessVerificationSchema } from "./harness.js";
 
 export const INSTALLABLE_KINDS = ["one_click", "manual", "builtin", "blocked"] as const;
 export type InstallableKind = (typeof INSTALLABLE_KINDS)[number];
@@ -60,7 +61,12 @@ export const installOverviewItemSchema = z.object({
   source: installSourceSchema.nullable(),
   manual_hint: z.string().nullable(),
   slots: z.array(slotInfoSchema),
+  /** A1：只许给真实端到端通过的真实执行器。零 Harness 时没有一家带这个标。 */
   recommended: z.boolean(),
+  kind: z.enum(HARNESS_KINDS).optional(),
+  install_state: z.enum(INSTALL_STATES).optional(),
+  verification: harnessVerificationSchema.optional(),
+  run_warning: z.string().nullable().optional(),
 });
 
 export type InstallOverviewItem = z.infer<typeof installOverviewItemSchema>;

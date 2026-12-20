@@ -3,6 +3,7 @@ import type { HarnessDescriptor, TeamMember } from "@nexuscore/contracts";
 import { zhCN } from "../../i18n/zh-CN.js";
 import { api } from "../../lib/api.js";
 import { harnessTone } from "../../lib/format.js";
+import { harnessOptionLabel, isRunnable, isSimulated, pickDefaultRealHarness } from "../../lib/honestState.js";
 import type { TeamDetail } from "../../lib/teamState.js";
 import {
   excerpt,
@@ -64,11 +65,14 @@ export function TeamMembersPanel({
   const [newHarnessId, setNewHarnessId] = useState("");
   const [adding, setAdding] = useState(false);
 
-  const readyHarnesses = harnesses.filter((harness) => harness.availability === "ready");
+  const [showSimulated, setShowSimulated] = useState(false);
+  const readyHarnesses = harnesses.filter(
+    (harness) => isRunnable(harness) && (showSimulated || !isSimulated(harness)),
+  );
   const effectiveHarnessId =
     newHarnessId !== "" && readyHarnesses.some((harness) => harness.id === newHarnessId)
       ? newHarnessId
-      : (readyHarnesses[0]?.id ?? "");
+      : pickDefaultRealHarness(readyHarnesses) || (showSimulated ? (readyHarnesses[0]?.id ?? "") : "");
 
   const readOnly = detail.team.status === "archived" || detail.team.status === "completed";
 
@@ -207,8 +211,19 @@ export function TeamMembersPanel({
 
       <form className="team-form-inline" onSubmit={(event) => void handleAdd(event)}>
         <h3 className="field-label">{zhCN.team.members.addTitle}</h3>
+        {harnesses.some(isSimulated) && (
+          <label className="form-note">
+            <input
+              type="checkbox"
+              checked={showSimulated}
+              onChange={(event) => setShowSimulated(event.target.checked)}
+              data-testid="team-members-show-simulated"
+            />{" "}
+            {zhCN.harnessState.showSimulated}
+          </label>
+        )}
         {readyHarnesses.length === 0 ? (
-          <p className="form-note">{zhCN.team.members.noHarnessReady}</p>
+          <p className="form-note">{zhCN.harnessState.noRunnableReal}</p>
         ) : (
           <div className="team-form-row">
             <label className="field">
@@ -236,7 +251,7 @@ export function TeamMembersPanel({
                 >
                   {readyHarnesses.map((harness) => (
                     <option key={harness.id} value={harness.id}>
-                      {harness.name}（{harness.id}）
+                      {harnessOptionLabel(harness)}
                     </option>
                   ))}
                 </select>

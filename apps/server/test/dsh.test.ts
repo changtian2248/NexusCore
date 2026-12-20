@@ -123,20 +123,20 @@ function fixture(name: string): string {
 }
 
 describe("dsh describe", () => {
-  it("reports not_configured when slots.json is missing", async () => {
+  it("reports not_installed when slots.json is missing", async () => {
     const dir = scratch();
     const adapter = new DshAdapter({ dataDir: dir.data });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, false);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "unknown");
-    assert.equal(descriptor.availability, "not_configured");
+    assert.equal(descriptor.availability, "not_installed");
     assert.equal(descriptor.unavailable_reason, `尚未配置 DSH 槽位（${join(dir.data, "harness", "dsh", "slots.json")}）`);
     assert.equal(descriptor.capabilities.slots, true);
     assert.deepEqual(descriptor.models, []);
   });
 
-  it("is ready for a 0.2.2-rc.5 slot and advertises four permission modes", async () => {
+  it("is installed (credentials unknown, not ready) for a 0.2.2-rc.5 slot and advertises four permission modes", async () => {
     const dir = scratch();
     const root = plantPackage(dir.root, "0.2.2-rc.5");
     writeSlots(dir.data, [{ id: "dsh-0.2.2-rc.5", root, dsh_home: dir.home, label: "DSH 0.2" }]);
@@ -144,8 +144,9 @@ describe("dsh describe", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "0.2.2-rc.5");
-    assert.equal(descriptor.availability, "ready");
-    assert.equal(descriptor.unavailable_reason, null);
+    assert.equal(descriptor.availability, "not_configured");
+    assert.equal(descriptor.install_state, "installed_unconfigured");
+    assert.match(descriptor.unavailable_reason ?? "", /凭据/);
     assert.deepEqual(descriptor.capabilities.permission_modes, [
       "read-only",
       "workspace-write",
@@ -179,7 +180,7 @@ describe("dsh describe", () => {
     assert.equal((await adapter.describe()).version, "0.3.0-rc.3");
 
     writeFileSync(join(dir.data, "harness", "dsh", "slots.json"), "{ not json");
-    assert.equal((await adapter.describe()).availability, "not_configured");
+    assert.equal((await adapter.describe()).availability, "not_installed");
   });
 });
 
@@ -483,7 +484,7 @@ describe("dsh integration", () => {
     assert.equal((await api(app, "GET", "/api/v1/health")).status, 200);
   });
 
-  it("lists mock, cc-haha and a not_configured dsh by default", async () => {
+  it("lists mock, cc-haha and a not_installed dsh by default", async () => {
     const app = await boot();
     apps.push(app);
     const res = await api(app, "GET", "/api/v1/harnesses");
@@ -494,7 +495,7 @@ describe("dsh integration", () => {
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
     const dsh = harnesses.find((item) => item.id === "dsh")!;
-    assert.equal(dsh.availability, "not_configured");
+    assert.equal(dsh.availability, "not_installed");
     assert.match(dsh.unavailable_reason ?? "", /slots\.json/);
   });
 });

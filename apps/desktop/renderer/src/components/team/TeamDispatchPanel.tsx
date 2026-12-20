@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import type { DispatchDecision, DispatchStrategy, IsolationMode } from "@nexuscore/contracts";
+import {
+  CAPABILITY_KEYS,
+  type CapabilityKey,
+  type DispatchDecision,
+  type DispatchStrategy,
+  type IsolationMode,
+} from "@nexuscore/contracts";
 import { fmt, zhCN } from "../../i18n/zh-CN.js";
 import { api, toApiError } from "../../lib/api.js";
 import { formatTokenCount, summarizeDecisionExclusions } from "../../lib/m4Logic.js";
@@ -56,6 +62,8 @@ export function TeamDispatchPanel({
   const [overrideStrategy, setOverrideStrategy] = useState<"" | DispatchStrategy>("");
   const [decision, setDecision] = useState<DispatchDecision | null>(null);
   const [recommending, setRecommending] = useState(false);
+  const [requiredCapability, setRequiredCapability] = useState<"" | CapabilityKey>("");
+  const [allowUnverified, setAllowUnverified] = useState(false);
   const [acting, setActing] = useState(false);
 
   const memberName = useCallback(
@@ -129,6 +137,13 @@ export function TeamDispatchPanel({
         team_id: teamId,
         ...(taskId.length > 0 ? { task_id: taskId } : {}),
         ...(overrideStrategy.length > 0 ? { strategy: overrideStrategy as DispatchStrategy } : {}),
+        // A1：点名要的能力默认只有 verified 算满足，放行未验证必须是用户显式勾的。
+        ...(requiredCapability.length > 0
+          ? {
+              required_capabilities: [requiredCapability as CapabilityKey],
+              allow_unverified_capabilities: allowUnverified,
+            }
+          : {}),
       });
       setDecision(result);
       // 推荐后静默校准 detail（任务描述/状态可能已变化）
@@ -348,6 +363,39 @@ export function TeamDispatchPanel({
           </label>
         </div>
 
+        <div className="m4-recommend-grid">
+          <label className="field">
+            <span className="field-label">任务必须具备的能力</span>
+            <select
+              className="select"
+              value={requiredCapability}
+              disabled={recommending || acting}
+              onChange={(event) => setRequiredCapability(event.target.value as "" | CapabilityKey)}
+              data-testid="m4-recommend-required-capability"
+            >
+              <option value="">不指定</option>
+              {CAPABILITY_KEYS.map((key) => (
+                <option key={key} value={key}>
+                  {zhCN.harnessDetail.capability[key]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">未验证能力</span>
+            <span className="form-note">
+              <input
+                type="checkbox"
+                checked={allowUnverified}
+                disabled={requiredCapability.length === 0}
+                onChange={(event) => setAllowUnverified(event.target.checked)}
+                data-testid="m4-recommend-allow-unverified"
+              />{" "}
+              显式放行未验证能力（默认不算满足，放行也会带警告）
+            </span>
+          </label>
+        </div>
+
         <div className="team-form-row">
           <button
             type="button"
@@ -413,6 +461,11 @@ export function TeamDispatchPanel({
                       {candidate.reasons.length > 0 && (
                         <span className="m4-dispatch-reasons">
                           {copy.recommend.reasons}：{candidate.reasons.join("；")}
+                        </span>
+                      )}
+                      {(candidate.warnings ?? []).length > 0 && (
+                        <span className="m4-dispatch-blockers" data-testid="m4-dispatch-warnings">
+                          警告：{(candidate.warnings ?? []).join("；")}
                         </span>
                       )}
                     </li>

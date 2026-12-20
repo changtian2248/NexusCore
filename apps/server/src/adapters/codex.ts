@@ -430,7 +430,8 @@ export class CodexAdapter implements HarnessAdapter {
     const authStat = installed ? fileStat(auth) : null;
     const configured = authStat?.isFile() === true && authStat.size > 0;
 
-    let availability: HarnessDescriptor["availability"] = "ready";
+    // A1：装好又登录了也只是「已配置」，没真测过就是 unverified，ready 由注册表按矩阵推导。
+    let availability: HarnessDescriptor["availability"] = "unverified";
     let reason: string | null = null;
     // D-042：只看受管 home 的登录文件；用户个人 ~/.codex 的登录态不算 NexusCore 隔离目录可用。
     const isolatedHint =
@@ -449,10 +450,11 @@ export class CodexAdapter implements HarnessAdapter {
     return {
       id: "codex",
       name: "codex",
-      description: "OpenAI codex app-server（JSON-RPC）驱动；只读探测入口与登录文件，绝不执行 --version。模型目录留到 M5。",
+      description: "OpenAI codex app-server（JSON-RPC）驱动；只读探测入口与登录文件。模型目录未接入，当前代码路径未真测。",
       installed,
       version: entry?.version ?? null,
       auth_state: installed && configured ? "configured" : "missing",
+      install_state: !installed ? "not_installed" : !configured ? "installed_unconfigured" : "configured",
       availability,
       unavailable_reason: reason,
       capabilities: CAPABILITIES,

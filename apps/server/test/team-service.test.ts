@@ -209,7 +209,7 @@ describe("TeamService 04a", () => {
           parent_session_id: parent,
           lead: { name: "lead", harness_id: "dsh" },
         }),
-      ERROR_CODES.HARNESS_NOT_LOGGED_IN,
+      ERROR_CODES.HARNESS_NOT_INSTALLED,
     );
     await expectCode(
       () =>
@@ -348,7 +348,7 @@ describe("TeamService 04a", () => {
 
     await expectCode(
       () => service.patchMember(team.id, free.id, { harness_id: "dsh" }),
-      ERROR_CODES.HARNESS_NOT_LOGGED_IN,
+      ERROR_CODES.HARNESS_NOT_INSTALLED,
     );
     assert.equal(store.getTeamMember(free.id)?.harness_id, "mock");
     store.close();

@@ -85,8 +85,8 @@ describe("CT2 enumerations", () => {
     assert.equal(MISSION_USAGE_KINDS.length, 5);
     assert.equal(new Set(MISSION_USAGE_KINDS).size, 5);
     assert.ok((USAGE_SOURCES as readonly string[]).includes("user_grant"));
-    assert.equal(USAGE_SOURCES.length, 4);
-    assert.equal(new Set(USAGE_SOURCES).size, 4);
+    assert.equal(USAGE_SOURCES.length, 5); // A1: simulated
+    assert.equal(new Set(USAGE_SOURCES).size, 5);
     assert.equal(MISSION_EVENT_TYPES.length, 32);
     assert.equal(new Set(MISSION_EVENT_TYPES).size, 32);
     assert.ok((MISSION_EVENT_TYPES as readonly string[]).includes("policy.denied"));

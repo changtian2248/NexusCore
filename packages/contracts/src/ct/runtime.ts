@@ -15,6 +15,18 @@ export const runtimeInfoSchema = z
     port: z.number().int(),
     started_at: z.string(),
     ws_path: z.literal("/ws"),
+    /**
+     * A1：后台功能实际指定的执行器，null 就是没配置。界面靠它显示
+     * 「未配置执行器」，不许在没配置时装作使命能自己跑。模拟执行器只有
+     * 用户显式指定时才会出现在这里。
+     */
+    executor_assignments: z
+      .object({
+        mission_lead: z.string().nullable(),
+        memory_automation: z.string().nullable(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
