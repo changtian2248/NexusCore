@@ -709,7 +709,26 @@ export class McodeAdapter implements HarnessAdapter {
         const detail = errorText(result["error"]) || (typeof result["output"] === "string" ? result["output"] : "");
         fail(`mcode exec ${status || "unknown"}：${detail}`);
       }
-      // turn.completed / model.replaced / exec.started / turn.started / 未知 type：忽略。
+      if (type === "model.replaced") {
+        // B2：上游换了模型不许静默。v1 没有结构化事件（契约 v2 有），
+        // 先用警告载体带实际模型，runtime 把它写进预算收据。
+        const actual =
+          (typeof record["actual"] === "string" && record["actual"]) ||
+          (typeof record["actualModel"] === "string" && record["actualModel"]) ||
+          (typeof record["model"] === "string" && record["model"]) ||
+          null;
+        if (actual) {
+          queue.push({
+            type: "adapter.warning",
+            data: {
+              code: "MODEL_REPLACED",
+              message: `上游把模型换成了 ${actual}，账本按实际模型记 model_actual=${actual}`,
+            },
+          });
+        }
+        return;
+      }
+      // turn.completed / exec.started / turn.started / 未知 type：忽略。
     };
 
     stdout.setEncoding("utf8");

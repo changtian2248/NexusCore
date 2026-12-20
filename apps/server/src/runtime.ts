@@ -16,6 +16,8 @@ import {
   type TurnError,
   type Usage,
 } from "@nexuscore/contracts";
+import { BudgetExceededError, BudgetGate, type ModelCallContext } from "./budget/gate.js";
+import { UsageAccumulator } from "./budget/usage.js";
 import type { SessionRow, Store, TurnRow } from "./db.js";
 import { HttpError, unavailableError } from "./errors.js";
 import type { AdapterRegistry, RegisteredAdapter } from "./registry.js";
@@ -40,7 +42,21 @@ type LiveTurn = {
   sessionId: string;
   cancel: () => Promise<void>;
   abort: AbortController;
+  /** B3：这轮的预算收据和用量累加器。没有收据就没有轮次。 */
+  receiptId: string;
+  usage: UsageAccumulator;
+  toolCalls: number;
+  modelActual: string | null;
+  budgetStopped: string | null;
 };
+
+/** 没真调用到模型就失败的错误：预留释放，不按 unknown 保守记一笔假账。
+ * HARNESS_BLOCKED 不在里面——上游配额耗尽也报这个码，调用是真发出去的。 */
+const NO_CALL_ERROR_CODES = new Set<string>([
+  ERROR_CODES.HARNESS_NOT_INSTALLED,
+  ERROR_CODES.HARNESS_NOT_LOGGED_IN,
+  ERROR_CODES.HARNESS_NOT_SUPPORTED,
+]);
 
 const USAGE_KEYS = [
   "input_tokens",
@@ -63,6 +79,7 @@ export function normalizeUsage(raw: unknown): Usage {
     ? source["source"]
     : "unknown";
   out["final"] = source["final"] === true;
+  out["event_id"] = typeof source["event_id"] === "string" ? source["event_id"] : null;
   return out as Usage;
 }
 
@@ -109,8 +126,14 @@ export class SessionRuntime {
         isBound: (sessionId: string) => boolean;
         prepare: (sessionId: string) => { context: InstanceRunContext; dispose(): void } | null;
       };
+      budgetGate?: BudgetGate;
     },
-  ) {}
+  ) {
+    // 没注入就自己建：闸不是可选配件，单测里裸建 runtime 也照样过闸。
+    this.budgetGate = options?.budgetGate ?? new BudgetGate(store);
+  }
+
+  readonly budgetGate: BudgetGate;
 
   subscribe(listener: (event: NexusEvent) => void): () => void {
     this.listeners.add(listener);
@@ -150,6 +173,8 @@ export class SessionRuntime {
       );
       emitted.push(this.emitSession(turn.session_id));
     }
+    // 残留预留跟着轮次一起恢复，不等谁想起来再扫（B3-4）。
+    this.budgetGate.recoverAll();
     return emitted;
   }
 
@@ -304,10 +329,17 @@ export class SessionRuntime {
     return this.getSession(id);
   }
 
+  /**
+   * 唯一模型调用入口，预算闸就装在这里（B3）。五个入口（普通会话、团队
+   * 消息、团队任务、使命规划、后台记忆）加盲审全部汇到这一处，归属从
+   * 库里反查，调用方忘了带上下文也漏不掉。超限直接抛 BUDGET_EXCEEDED，
+   * 轮次压根不建。
+   */
   async postMessage(
     id: string,
     text: string,
-  ): Promise<{ turn_id: string; user_item_id: string; session: SessionView }> {
+    context: ModelCallContext = {},
+  ): Promise<{ turn_id: string; user_item_id: string; session: SessionView; budget_receipt_id: string }> {
     const row = this.requireSession(id);
     if (row.status === "running" || this.live.has(id) || this.posting.has(id)) {
       throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行", "等本轮结束或取消后再发");
@@ -317,6 +349,7 @@ export class SessionRuntime {
     this.posting.add(id);
     let prepared: { context: InstanceRunContext; dispose(): void } | null = null;
     let handedOff = false;
+    let admittedReceiptId: string | null = null;
     try {
       await this.requireRunnable(entry, this.options?.instanceRuns?.isBound(id) === true);
 
@@ -327,8 +360,14 @@ export class SessionRuntime {
       }
 
       // A4：建轮次之前先备运行上下文。漂移、库锁着、没钥匙都在这里
-      // 当场报错，不留一个跑不起来的 running 轮次。
+      // 当场报错，不留一个跑不起来的 running 轮次。顺序有讲究：先备上下文
+      // 再过预算闸，备不出来就不占预留；过闸被拒时 finally 会 dispose
+      // 已物化的凭据，两边都不漏。
       prepared = this.options?.instanceRuns?.prepare(id) ?? null;
+      const admission = this.budgetGate.admit(id, context);
+      if (!admission.ok) throw new BudgetExceededError(admission.denial);
+      const receiptId = admission.receipt.id;
+      admittedReceiptId = receiptId;
       const now = new Date().toISOString();
       const turnId = randomUUID();
       const userItemId = `${turnId}:user:0`;
@@ -358,6 +397,7 @@ export class SessionRuntime {
         });
       });
 
+      this.budgetGate.bindTurn(receiptId, turnId);
       const session = this.viewOf(this.requireSession(id));
       this.emit(id, null, "user.message", { item_id: userItemId, text }, now);
       this.emit(
@@ -395,14 +435,28 @@ export class SessionRuntime {
         memory_injection: memoryInjection,
         instance_run: prepared?.context ?? null,
       });
-      this.live.set(id, { turnId, sessionId: id, cancel: () => run.cancel(), abort });
+      this.live.set(id, {
+        turnId,
+        sessionId: id,
+        cancel: () => run.cancel(),
+        abort,
+        receiptId,
+        usage: new UsageAccumulator(fresh.harness),
+        toolCalls: 0,
+        modelActual: null,
+        budgetStopped: null,
+      });
       handedOff = true;
       const toDispose = prepared;
       void this.drive(turnId, id, run.events).finally(() => toDispose?.dispose());
 
-      return { turn_id: turnId, user_item_id: userItemId, session };
+      return { turn_id: turnId, user_item_id: userItemId, session, budget_receipt_id: receiptId };
     } finally {
-      if (!handedOff) prepared?.dispose();
+      if (!handedOff) {
+        prepared?.dispose();
+        // 过了闸但轮次没真启动（adapter.run 抛等）：预留当场释放，别等启动恢复扫。
+        if (admittedReceiptId !== null) this.budgetGate.release(admittedReceiptId, "turn_start_failed");
+      }
       this.posting.delete(id);
     }
   }
@@ -435,18 +489,22 @@ export class SessionRuntime {
     sessionId: string,
     events: AsyncIterable<AdapterEvent>,
   ): Promise<void> {
+    const live = this.live.get(sessionId);
     let failed: TurnError | null = null;
     let sawTerminal = false;
     try {
       for await (const event of events) {
         if (this.live.get(sessionId)?.turnId !== turnId) return;
         this.applyAdapterEvent(sessionId, turnId, event);
+        if (live?.budgetStopped) break;
       }
     } catch (error) {
       if (isClosed(error)) return;
-      if (isAbort(error)) {
+      if (live?.budgetStopped) {
+        // 闸停的轮次：适配器被取消后抛什么都一样，终态按预算超限记。
+      } else if (isAbort(error)) {
         sawTerminal = true;
-        this.finishTurn(sessionId, turnId, "cancelled", null);
+        this.finishTurn(sessionId, turnId, "cancelled", null, live);
       } else {
         failed = toTurnError(error);
       }
@@ -458,7 +516,15 @@ export class SessionRuntime {
 
     if (sawTerminal) return;
     try {
-      this.finishTurn(sessionId, turnId, failed ? "failed" : "succeeded", failed);
+      if (live?.budgetStopped) {
+        this.finishTurn(sessionId, turnId, "failed", {
+          code: ERROR_CODES.BUDGET_EXCEEDED,
+          message: live.budgetStopped,
+          hint: "已计量部分照常入账；追加预算或等窗口重置后再继续",
+        }, live);
+      } else {
+        this.finishTurn(sessionId, turnId, failed ? "failed" : "succeeded", failed, live);
+      }
     } catch (error) {
       if (isClosed(error)) return;
       throw error;
@@ -491,10 +557,43 @@ export class SessionRuntime {
       return;
     }
     if (event.type === "usage") {
-      const usage = normalizeUsage((event.data as { usage: unknown }).usage);
+      // B2-1：不再无条件覆盖。累加器按这家的语义合并（增量求和、累计取
+      // 最新、重复行去重），turn 和账本看到的是同一个数。
+      const live = this.live.get(sessionId);
+      const raw = normalizeUsage((event.data as { usage: unknown }).usage);
+      if (live === undefined || live.turnId !== turnId) return;
+      if (!live.usage.push(raw)) return;
+      const usage = live.usage.toUsage();
+      if (usage === null) return;
       this.store.updateTurn(turnId, { usage_json: JSON.stringify(usage) });
       this.emit(sessionId, turnId, "usage", { usage });
+      // B3-2：运行中检查。超了硬上限就停这一轮，不等它把池子烧穿才发现。
+      // 正在跑的那一次第三方请求截不断，收据会如实记超了多少。
+      const denial = this.budgetGate.checkInFlight(live.receiptId, live.usage.merged());
+      if (denial !== null && live.budgetStopped === null) {
+        live.budgetStopped = denial.message;
+        this.emit(sessionId, turnId, "adapter.warning", {
+          code: ERROR_CODES.BUDGET_EXCEEDED,
+          message: denial.message,
+        });
+        void live.cancel().catch(() => undefined);
+        live.abort.abort();
+      }
       return;
+    }
+    if (event.type === "item.tool_call") {
+      const live = this.live.get(sessionId);
+      if (live !== undefined && live.turnId === turnId) live.toolCalls += 1;
+    }
+    if (event.type === "adapter.warning") {
+      // mcode model.replaced 的 v1 载体（契约 v2 有结构化事件）：实际模型
+      // 进收据，画像和预算不再记错 combo。
+      const data = event.data as { code?: string; message?: string };
+      const live = this.live.get(sessionId);
+      if (data.code === "MODEL_REPLACED" && live !== undefined) {
+        const match = /model_actual=([^\s]+)/.exec(data.message ?? "");
+        if (match) live.modelActual = match[1] as string;
+      }
     }
     const parsed = eventDataSchemas[event.type].safeParse(event.data);
     if (!parsed.success) {
@@ -512,7 +611,24 @@ export class SessionRuntime {
     turnId: string,
     status: "succeeded" | "failed" | "cancelled",
     error: TurnError | null,
+    live?: LiveTurn,
   ): void {
+    // 核销先于轮次终态事件：看到 turn.completed 的人查账，账已经在了。
+    // 没真调用到模型（未登录之类）释放预留；调用了但没计量，按预留额
+    // unknown 保守结算；部分计量按已有数结算并标 partial。
+    if (live !== undefined) {
+      const merged = live.usage.merged();
+      if (!merged.seen && error !== null && NO_CALL_ERROR_CODES.has(error.code)) {
+        this.budgetGate.release(live.receiptId, `no_call:${error.code}`);
+      } else {
+        this.budgetGate.settle(live.receiptId, {
+          merged,
+          outcome: live.budgetStopped ? "budget_stopped" : status,
+          toolCalls: live.toolCalls,
+          modelActual: live.modelActual,
+        });
+      }
+    }
     const now = new Date().toISOString();
     const sessionStatus = status === "failed" ? "error" : "idle";
     this.store.transaction(() => {

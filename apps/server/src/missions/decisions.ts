@@ -26,7 +26,7 @@ export interface DecisionWiringOptions {
   now?: (() => string) | undefined;
   newId?: (() => string) | undefined;
   onDecisionResolved?:
-    | ((decision: Decision, response: DecisionResponse, row: DecisionRow) => void)
+    | ((decision: Decision, response: DecisionResponse, row: DecisionRow, body: DecisionRespondBody) => void)
     | undefined;
 }
 
@@ -258,7 +258,7 @@ export class DecisionService {
     this.service.appendEvent(missionId, "decision.responded", { decision, response });
 
     if (newStatus === "approved" && this.onDecisionResolved !== undefined) {
-      this.onDecisionResolved(decision, response, latest);
+      this.onDecisionResolved(decision, response, latest, body);
     }
 
     return { decision };

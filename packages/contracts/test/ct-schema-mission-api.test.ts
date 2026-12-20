@@ -142,8 +142,8 @@ describe("CT1 mission event types", () => {
   it("includes cycle.cancelled and policy.denied, freezes 32 unique types", () => {
     assert.ok((MISSION_EVENT_TYPES as readonly string[]).includes("cycle.cancelled"));
     assert.ok((MISSION_EVENT_TYPES as readonly string[]).includes("policy.denied"));
-    assert.equal(MISSION_EVENT_TYPES.length, 32);
-    assert.equal(new Set(MISSION_EVENT_TYPES).size, 32);
+    assert.equal(MISSION_EVENT_TYPES.length, 34);
+    assert.equal(new Set(MISSION_EVENT_TYPES).size, 34);
   });
 });
 

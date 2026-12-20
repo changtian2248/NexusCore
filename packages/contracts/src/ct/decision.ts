@@ -108,6 +108,8 @@ export const decisionRespondBodySchema = z
     option_id: z.string().nullable().optional(),
     conditions: z.string().nullable().optional(),
     base_version: z.number().int().min(1).optional(),
+    /** B3 部分批准：预算增额只批这么多（不许超过申请额，服务端夹紧）。缺省 = 全额。 */
+    approved_amount_tokens: z.number().int().positive().optional(),
   })
   .strict();
 

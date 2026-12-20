@@ -20,7 +20,7 @@ import {
   type ProviderView,
   type QuotaPoolSupply,
   type QuotaPoolView,
-  type QuotaWindow,
+  type SubscriptionQuotaWindow,
   type SubscriptionAccountView,
 } from "@nexuscore/contracts";
 import { declaredEnvProblem, proxyEnv } from "../adapters/child-env.js";
@@ -1060,7 +1060,7 @@ export class ProviderService {
     account_hint?: string | null | undefined;
     plan?: string | null | undefined;
     quota_pool_id?: string | null | undefined;
-    windows?: QuotaWindow[] | undefined;
+    windows?: SubscriptionQuotaWindow[] | undefined;
   }): SubscriptionAccountView {
     const providerId = officialSubscriptionProviderId(body.harness);
     if (this.providerRow(providerId) === undefined) {

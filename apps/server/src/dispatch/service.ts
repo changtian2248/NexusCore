@@ -31,6 +31,8 @@ import { HttpError } from "../errors.js";
 import type { ProfileService } from "../profiles/service.js";
 import { deriveInitialStatus } from "../teams/board.js";
 import { taskView, type TeamService } from "../teams/service.js";
+import { BudgetGate } from "../budget/gate.js";
+import { periodWindow, usageInScope } from "../budget/ledger.js";
 import { compareDispatchCandidates, estimateReserve, scoreProfile, weightsFor } from "./engine.js";
 
 /** 派单只需要「列出 harness 描述符」；SessionRuntime 满足。 */
@@ -201,7 +203,8 @@ export class DispatchService {
       profileByKey.set(view.key, view);
     }
 
-    // 预算上下文：本单没有 BudgetService，直接读库。
+    // B2/B3：预算读全局账本（带团队周期），阻塞判断问同一道闸的只读预检。
+    // 旧版直接汇总投影表且只看团队，使命池已经满了推荐面还说能派。
     const budgetRow = this.store.getTeamBudget(teamId);
     const unknownReserveTokens = budgetRow?.unknown_reserve_tokens ?? DEFAULT_UNKNOWN_RESERVE_TOKENS;
     const hardCap: number | null = budgetRow ? budgetRow.hard_cap_tokens : DEFAULT_TEAM_HARD_CAP_TOKENS;
@@ -209,8 +212,14 @@ export class DispatchService {
       ? (budgetRow.soft_cap_tokens ??
         (hardCap != null ? Math.floor(hardCap * DEFAULT_SOFT_RATIO) : null))
       : Math.floor(DEFAULT_TEAM_HARD_CAP_TOKENS * DEFAULT_SOFT_RATIO);
-    const used = this.store.sumBudgetReservations(teamId, "settled_tokens");
-    const reserved = this.store.sumBudgetReservations(teamId, "reserved_tokens", { status: "reserved" });
+    const window = periodWindow(budgetRow?.period ?? "none", this.now());
+    const scope = usageInScope(this.store, {
+      teamId,
+      from: window.start, to: window.end, legacy: "team",
+    });
+    const used = scope.used;
+    const reserved = scope.reserved;
+    const gate = new BudgetGate(this.store, { now: this.now });
     const available: number | null = hardCap === null ? null : Math.max(0, hardCap - used - reserved);
 
     const excludedIds = new Set(body.exclude_member_ids ?? []);
@@ -279,13 +288,13 @@ export class DispatchService {
           }
         }
       }
-      let budgetBlocked = false;
-      if (hardCap !== null && used + reserved + estimate.reserved_tokens > hardCap) {
-        budgetBlocked = true;
-        blockers.push({
-          code: "budget_exceeded",
-          message: `预计预留 ${estimate.reserved_tokens} 后超过团队硬上限（剩余 ${available} token）`,
-        });
+      const denial = gate.preview(member.session_id, {
+        entry: "team_task", teamId, memberId: member.id,
+        estimatedTokens: estimate.reserved_tokens,
+      });
+      const budgetBlocked = denial !== null;
+      if (denial !== null) {
+        blockers.push({ code: "budget_exceeded", message: denial.message });
       }
 
       if (estimate.unknown_usage) {

@@ -24,6 +24,7 @@ import {
   type MemoryJob,
   type NxmCreateMemoryEntryBody,
 } from "@nexuscore/contracts";
+import { BudgetGate } from "../budget/gate.js";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { MissionBudgetService } from "../missions/budget.js";
@@ -643,7 +644,14 @@ export class MemoryAutomationService {
     tokens: number | null,
     source: "provider" | "estimate" | "unknown",
   ): void {
-    if (missionId === null || budgetEntryId === null || this.budget === null) return;
+    if (budgetEntryId === null) return;
+    if (missionId === null || this.budget === null) {
+      (this.budget?.gate ?? new BudgetGate(this.store, { now: this.now })).settle(budgetEntryId, {
+        tokens,
+        source: tokens !== null ? source : "unknown",
+      });
+      return;
+    }
     try {
       if (tokens !== null) {
         this.budget.settle(missionId, budgetEntryId, { tokens, source });
@@ -666,12 +674,15 @@ export class MemoryAutomationService {
     message: string,
   ): void {
     const ts = this.now();
-    if (missionId !== null && budgetEntryId !== null && this.budget !== null) {
+    if (budgetEntryId !== null) {
       try {
-        if (called) {
-          this.budget.settle(missionId, budgetEntryId, { source: "unknown" });
+        if (missionId !== null && this.budget !== null) {
+          if (called) this.budget.settle(missionId, budgetEntryId, { source: "unknown" });
+          else this.budget.release(missionId, budgetEntryId);
         } else {
-          this.budget.release(missionId, budgetEntryId);
+          const gate = this.budget?.gate ?? new BudgetGate(this.store, { now: this.now });
+          if (called) gate.settle(budgetEntryId, { tokens: null });
+          else gate.release(budgetEntryId);
         }
       } catch {
         // 同上：预算处理失败不阻塞任务状态落库。
@@ -787,38 +798,50 @@ export class MemoryAutomationService {
       }
     }
 
-    // 预算预留（仅使命作用域记忆模型调用）。
+    // B3：后台记忆全部进预算，挂不挂使命都一样。旧版只有使命作用域
+    // 预留，普通会话的自动提取和 AutoDream 完全账外。每次重试都是新
+    // 收据，上一试的已经核销或释放，不会永久占额度。
     let budgetEntryId: string | null = null;
-    if (missionId !== null && this.budget !== null) {
+    {
       const reserveTokens =
         job.kind === "extract" ? settings.extract_reserve_tokens : settings.dream_reserve_tokens;
       if (reserveTokens > 0) {
-        const reserved = this.budget.reserve(missionId, {
-          tokens: reserveTokens,
-          agentId: job.agent_id,
-          cycleId: job.cycle_id,
-          source: "unknown",
-        });
+        const reserved =
+          missionId !== null && this.budget !== null
+            ? (() => {
+                const r = this.budget.reserve(missionId, {
+                  tokens: reserveTokens,
+                  agentId: job.agent_id,
+                  cycleId: job.cycle_id,
+                  source: "unknown",
+                  entry: "background_memory",
+                  memoryJobId: job.id,
+                });
+                return r.ok ? { ok: true as const, entry: r.entry } : { ok: false as const };
+              })()
+            : (() => {
+                const gate = this.budget?.gate ?? new BudgetGate(this.store, { now: this.now });
+                const r = gate.admit(null, {
+                  entry: "background_memory",
+                  estimatedTokens: reserveTokens,
+                  missionId,
+                  agentId: job.agent_id,
+                  cycleId: job.cycle_id,
+                  memoryJobId: job.id,
+                });
+                return r.ok ? { ok: true as const, entry: { id: r.receipt.id } } : { ok: false as const };
+              })();
         if (!reserved.ok) {
+          // B3：预算不够是排队，不是失败。回 pending 等窗口重置，
+          // error_json 说清原因；旧版直接 failed，记忆整理就永远丢了。
           const ts = this.now();
           this.memoryStore.updateMemoryJob(job.id, {
-            status: "failed",
+            status: "pending",
             error_json: "budget_exceeded",
             lease_owner: null,
             lease_expires_at: null,
-            ended_at: ts,
             updated_at: ts,
           });
-          if (job.kind === "dream") {
-            const run = this.activeRunForJob(job);
-            if (run !== undefined && (run.status === "pending" || run.status === "running")) {
-              this.memoryStore.updateMemoryDreamRun(run.id, {
-                status: "failed",
-                ended_at: ts,
-                report_json: null,
-              });
-            }
-          }
           return;
         }
         budgetEntryId = reserved.entry.id;
@@ -852,9 +875,10 @@ export class MemoryAutomationService {
           ended_at: startedAtNow,
           updated_at: startedAtNow,
         });
-        if (budgetEntryId !== null && missionId !== null && this.budget !== null) {
+        if (budgetEntryId !== null) {
           try {
-            this.budget.release(missionId, budgetEntryId);
+            if (missionId !== null && this.budget !== null) this.budget.release(missionId, budgetEntryId);
+            else (this.budget?.gate ?? new BudgetGate(this.store, { now: this.now })).release(budgetEntryId);
           } catch {
             // 忽略释放异常。
           }
@@ -902,6 +926,7 @@ export class MemoryAutomationService {
           model: settings.extract_model,
           jobId: job.id,
           scopeId,
+          budgetReceiptId: budgetEntryId,
         };
         called = true;
         const res = await this.runner.run(req);
@@ -1004,6 +1029,7 @@ export class MemoryAutomationService {
         model: settings.dream_model,
         jobId: job.id,
         scopeId,
+        budgetReceiptId: budgetEntryId,
       };
       called = true;
       const res = await this.runner.run(req);

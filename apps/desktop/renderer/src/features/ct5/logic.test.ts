@@ -198,7 +198,7 @@ describe("buildMissionBody", () => {
 });
 
 describe("describeBudget", () => {
-  it("frontier（hard null / available null）→ 无上限（极限探索）与来源标签", () => {
+  it("frontier（hard null / available null）→ 无上限（未设护栏）与来源标签", () => {
     const view: BudgetViewInput = {
       strategy: "frontier",
       hard_limit_tokens: null,
@@ -219,8 +219,24 @@ describe("describeBudget", () => {
     expect(desc.sourceLabels).toContain("官方用量（provider）");
     expect(desc.sourceLabels).not.toContain("手填预算");
     expect(desc.flags).toEqual([]);
-    expect(budgetAvailableLabel(desc)).toBe("无上限（极限探索）");
+    expect(budgetAvailableLabel(desc)).toBe("无上限（未设护栏）");
     expect(budgetHardLabel(desc)).toBe("无上限");
+  });
+
+  it("frontier 填了硬上限就按上限显示（S2-05，不许盖成无上限）", () => {
+    const desc = describeBudget({
+      strategy: "frontier",
+      hard_limit_tokens: 1_000_000,
+      used_tokens: 900_000,
+      reserved_tokens: 50_000,
+      available_tokens: 50_000,
+      unknown_usage_tokens: 0,
+      granted_extra_tokens: 0,
+      usage_by_source: { provider: 900_000, estimate: 0, simulated: 0, unknown: 0 },
+    });
+    expect(desc.hard).toBe(1_000_000);
+    expect(desc.available).toBe(50_000);
+    expect(budgetAvailableLabel(desc)).not.toContain("无上限");
   });
 
   it("lean hard 1000/used 200/reserved 50/unknown 30/granted 100 → 字段与四个来源标签", () => {

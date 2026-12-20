@@ -87,8 +87,8 @@ describe("CT2 enumerations", () => {
     assert.ok((USAGE_SOURCES as readonly string[]).includes("user_grant"));
     assert.equal(USAGE_SOURCES.length, 5); // A1: simulated
     assert.equal(new Set(USAGE_SOURCES).size, 5);
-    assert.equal(MISSION_EVENT_TYPES.length, 32);
-    assert.equal(new Set(MISSION_EVENT_TYPES).size, 32);
+    assert.equal(MISSION_EVENT_TYPES.length, 34);
+    assert.equal(new Set(MISSION_EVENT_TYPES).size, 34);
     assert.ok((MISSION_EVENT_TYPES as readonly string[]).includes("policy.denied"));
   });
 });
@@ -203,7 +203,10 @@ describe("CT2 mission budget bodies and view", () => {
     assert.equal(patchMissionBudgetBodySchema.safeParse({ hard_limit_tokens: -1 }).success, false);
     assert.equal(patchMissionBudgetBodySchema.safeParse({ hard_limit_tokens: 1.5 }).success, false);
     assert.ok(patchMissionBudgetBodySchema.safeParse({ period: "weekly" }).success);
-    assert.equal(patchMissionBudgetBodySchema.safeParse({ period: "daily" }).success, false);
+    // B3-3：daily/monthly 是真周期了，不再拒绝。
+    assert.ok(patchMissionBudgetBodySchema.safeParse({ period: "daily" }).success);
+    assert.ok(patchMissionBudgetBodySchema.safeParse({ period: "monthly" }).success);
+    assert.equal(patchMissionBudgetBodySchema.safeParse({ period: "hourly" }).success, false);
     assert.equal(patchMissionBudgetBodySchema.safeParse({ unknown_key: 1 }).success, false);
   });
 

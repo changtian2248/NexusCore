@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 
-/** 使命事件类型（32 个，顺序按 §3.9 + CT1/CT2 追加，不得缺/重）。 */
+/** 使命事件类型（34 个，顺序按 §3.9 + CT1/CT2 追加，不得缺/重）。 */
 export const MISSION_EVENT_TYPES = [
   "mission.created",
   "mission.contract_updated",
@@ -32,6 +32,9 @@ export const MISSION_EVENT_TYPES = [
   "budget.exhausted",
   "budget.increase_requested",
   "budget.increase_granted",
+  // B3：软上限跨越通知；跨周期批准被拒入账。
+  "budget.soft_limit",
+  "budget.increase_expired",
   "memory.updated",
   "policy.updated",
   "schedule.created",

@@ -271,6 +271,23 @@ export {
   teamBudgetStatusSchema,
   patchTeamBudgetBodySchema,
   budgetReservationsQuerySchema,
+  TEAM_BUDGET_PERIODS,
+  USAGE_SEMANTICS,
+  DEFAULT_USAGE_SEMANTICS,
+  usageSemanticsOf,
+  totalFromUsage,
+  cacheHitRate,
+  MODEL_CALL_ENTRIES,
+  laneOfEntry,
+  DEFAULT_ENTRY_RESERVE_TOKENS,
+  quotaWindowSchema,
+  quotaPoolSchema,
+  USAGE_RECEIPT_STATUSES,
+  usageReceiptSchema,
+  ledgerGroupSchema,
+  ledgerSummarySchema,
+  budgetDenialSchema,
+  patchGlobalBudgetBodySchema,
 } from "./budget.js";
 export type {
   BudgetReservationStatus,
@@ -279,6 +296,23 @@ export type {
   TeamBudgetStatus,
   PatchTeamBudgetBody,
   BudgetReservationsQuery,
+  TeamBudgetPeriod,
+  UsageComponents,
+  UsageSemantics,
+  UsageTotalSource,
+  ModelCallEntry,
+  ModelCallLane,
+  QuotaWindow,
+  QuotaPool,
+  ModelPricing,
+  QuotaCallIdentity,
+  QuotaSupply,
+  UsageReceiptStatus,
+  UsageReceipt,
+  LedgerGroup,
+  LedgerSummary,
+  BudgetDenial,
+  PatchGlobalBudgetBody,
 } from "./budget.js";
 
 export {
@@ -344,7 +378,8 @@ export * from "./ct6.js";
 
 
 // A4 追加：供应商/实例/凭据/订阅账号/额度池/受管配置。contract-v2 仍是草案，
-// 这里是真在跑的形状。
+// 这里是真在跑的形状。A4 的窗口叫 SubscriptionQuotaWindow（账号观测值），
+// B 的 QuotaWindow 是账本池窗口，两者同名过一次，合并时改开，翻译在 budget/quota-supply。
 export * from "./providers.js";
 // A6 追加：认证方式声明、登录状态机、已有原生配置导入。
 export * from "./harness-auth.js";

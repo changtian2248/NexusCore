@@ -88,17 +88,36 @@ export function compareDispatchCandidates(a: DispatchCandidate, b: DispatchCandi
   return a.member_id < b.member_id ? -1 : 1;
 }
 
-/** 预计预留：有观测按 avg*1.5（至少 1），否则按未知用量保守预留。 */
+/**
+ * 预计预留：带先验的保守估算（B3）。
+ *
+ * 旧版 1 个样本就生效：跑过一次 avg=2000 的小任务，之后每次只预留 3000，
+ * 然后「预留 3000 放行 5000 万」。现在样本少就贴近未知预留这个先验，
+ * 样本够了才信历史；历史也取 p90 和均值×1.5 的大者，因为预留要挡的是
+ * 长尾不是平均。单次超额在第三方那头确实不可能精确控制，但估算被
+ * 小样本打穿是我们的事，运行中检查是第二道。
+ */
+export const RESERVE_PRIOR_WEIGHT = 8;
+
 export function estimateReserve(
   observed: ProfileObserved,
   unknownReserveTokens: number,
 ): { unknown_usage: boolean; avg_tokens: number | null; reserved_tokens: number } {
+  const prior = Math.max(1, Math.trunc(unknownReserveTokens));
   if (observed.sample_count > 0 && observed.avg_tokens != null) {
+    const history = Math.max(
+      observed.avg_tokens * 1.5,
+      (observed.p90_tokens ?? 0) * 1.2,
+    );
+    const n = observed.sample_count;
+    const blended = (history * n + prior * RESERVE_PRIOR_WEIGHT) / (n + RESERVE_PRIOR_WEIGHT);
+    // 下限：再小的历史也不许把预留压到先验的 5% 以下，任务规模说变就变。
+    const floor = Math.max(1, Math.floor(prior * 0.05));
     return {
-      unknown_usage: false,
+      unknown_usage: n < RESERVE_PRIOR_WEIGHT,
       avg_tokens: observed.avg_tokens,
-      reserved_tokens: Math.max(1, Math.ceil(observed.avg_tokens * 1.5)),
+      reserved_tokens: Math.max(floor, Math.ceil(blended)),
     };
   }
-  return { unknown_usage: true, avg_tokens: null, reserved_tokens: unknownReserveTokens };
+  return { unknown_usage: true, avg_tokens: null, reserved_tokens: prior };
 }

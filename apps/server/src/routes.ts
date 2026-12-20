@@ -26,6 +26,7 @@ import {
   reassignTeamTaskBodySchema,
   patchTeamBudgetBodySchema,
   budgetReservationsQuerySchema,
+  patchGlobalBudgetBodySchema,
   mergeIsolationBodySchema,
   rollbackIsolationBodySchema,
   missionActionBodySchema,
@@ -113,7 +114,10 @@ import type { BackupCenter } from "./backup/service.js";
 import type { ServerConfig } from "./config.js";
 import { SERVER_VERSION } from "./config.js";
 import type { DispatchService } from "./dispatch/service.js";
+import { setGlobalInteractiveReserve } from "./budget/gate.js";
+import { listReceipts } from "./budget/ledger.js";
 import type { BudgetService } from "./budget/service.js";
+import { ledgerSummary, receiptView } from "./budget/views.js";
 import type { IsolationService } from "./isolation/service.js";
 import { HttpError } from "./errors.js";
 import type { InstallCenter } from "./install/engine.js";
@@ -283,7 +287,7 @@ export async function registerRoutes(
   if (teams) registerTeamRoutes(app, teams);
   if (m4?.profiles) registerProfileRoutes(app, m4.profiles);
   if (m4?.dispatch) registerDispatchRoutes(app, m4.dispatch);
-  if (m4?.budget) registerBudgetRoutes(app, m4.budget);
+  if (m4?.budget) registerBudgetRoutes(app, m4.budget, c1?.store);
   if (m4?.isolation) registerIsolationRoutes(app, m4.isolation);
   if (missions) registerMissionRoutes(app, missions, ct2);
   if (nxm?.memory) {
@@ -575,7 +579,7 @@ function registerIsolationRoutes(app: FastifyInstance, isolation: IsolationServi
 }
 
 /** M4 预算端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_MEMBER_NOT_FOUND → 404）。 */
-function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService): void {
+function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService, store?: Store): void {
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/budget", async (request) => ({
     budget: budget.getStatus(request.params.id),
   }));
@@ -602,6 +606,68 @@ function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService): void
       return { reservations: budget.listReservations(request.params.id, opts) };
     },
   );
+
+  // B2/B3 全局账本与全局池。账本是只读视图；全局池配置是用户的事，
+  // 会话凭据在鉴权钩子就被挡在这些路径之外了。
+  if (store !== undefined) {
+    app.get("/api/v1/budget/ledger", async (request) => {
+      const query = request.query as { from?: string; to?: string };
+      return ledgerSummary(store, {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+      });
+    });
+    app.get("/api/v1/budget/receipts", async (request) => {
+      const query = request.query as Record<string, string | undefined>;
+      const limit = Math.min(500, Math.max(1, Number(query["limit"] ?? "100") || 100));
+      const rows = listReceipts(store, {
+        ...(query["status"] ? { status: query["status"] } : {}),
+        ...(query["entry"] ? { entry: query["entry"] } : {}),
+        ...(query["mission_id"] ? { missionId: query["mission_id"] } : {}),
+        ...(query["team_id"] ? { teamId: query["team_id"] } : {}),
+        ...(query["session_id"] ? { sessionId: query["session_id"] } : {}),
+        limit,
+      });
+      return { receipts: rows.map((row) => receiptView(store, row)) };
+    });
+    app.patch("/api/v1/budget/global-pool", async (request) => {
+      const body = parseBody(patchGlobalBudgetBodySchema, request.body);
+      const ts = new Date().toISOString();
+      let pool = store.listResourcePools({ scope: "global" }).find((x) => x.metric === "tokens");
+      if (pool === undefined) {
+        const id = "global-tokens-pool";
+        store.insertResourcePool({
+          id,
+          scope: "global",
+          mission_id: null,
+          name: "全局预算池",
+          metric: "tokens",
+          hard_limit: body.hard_limit_tokens ?? null,
+          period: body.period ?? "none",
+          reset_at: null,
+          created_at: ts,
+          updated_at: ts,
+        });
+        pool = store.getResourcePool(id);
+      } else {
+        store.updateResourcePool(pool.id, {
+          hard_limit: body.hard_limit_tokens !== undefined ? body.hard_limit_tokens : pool.hard_limit,
+          period: body.period ?? pool.period,
+          updated_at: ts,
+        });
+        pool = store.getResourcePool(pool.id);
+      }
+      if (body.interactive_reserve_tokens !== undefined) {
+        setGlobalInteractiveReserve(store, body.interactive_reserve_tokens, ts);
+      }
+      return {
+        pool,
+        interactive_reserve_tokens: Number(
+          store.getKv("budget.global_interactive_reserve_tokens") ?? "0",
+        ),
+      };
+    });
+  }
 }
 
 /** M4 派单端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_TASK_NOT_FOUND → 404）。 */

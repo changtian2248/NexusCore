@@ -2,9 +2,11 @@ import {
   memoryInjectionSchema,
   type HarnessAdapter,
   type MemoryAutomationSettings,
+  type QuotaSupply,
 } from "@nexuscore/contracts";
 import { defaultAdapters } from "./adapters/index.js";
 import { BackupCenter, type BackupDeps } from "./backup/service.js";
+import { BudgetGate } from "./budget/gate.js";
 import { BudgetService, type BudgetWiringOptions } from "./budget/service.js";
 import { resolveConfig, type ServerConfig } from "./config.js";
 import { Store } from "./db.js";
@@ -71,6 +73,8 @@ export interface AppHandle {
   profiles: ProfileService;
   dispatch: DispatchService;
   budget: BudgetService;
+  /** B3：全产品唯一预算闸。A4 的订阅池供给从 options.quotaSupply 进来。 */
+  budgetGate: BudgetGate;
   isolation: IsolationService;
   missions: MissionService;
   missionWorker: MissionWorker;
@@ -105,6 +109,8 @@ async function createAppInner(
   adapters?: HarnessAdapter[],
   options?: {
     install?: Partial<InstallDeps>;
+    /** A4 订阅账号/额度池供给；没给就只有全局兜底池。 */
+    quotaSupply?: QuotaSupply;
     backup?: Partial<BackupDeps>;
     teams?: TeamWiringOptions;
     m4?: {
@@ -186,6 +192,13 @@ async function createAppInner(
     registry.register(adapter);
   }
   // CT3-BE-06：运行时记忆注入 provider 用延迟引用，避免 runtime 构造时 TDZ。
+  // B3：闸先于 runtime 建，所有服务共用同一道。时钟跟注入的预算时钟走，
+  // 免得虚拟时钟测试里周期和收据各看一个表。
+  const gateNow = options?.ct2?.budget?.now ?? options?.m4?.budget?.now;
+  const budgetGate = new BudgetGate(store, {
+    ...(options?.quotaSupply !== undefined ? { supply: options.quotaSupply } : {}),
+    ...(gateNow !== undefined ? { now: gateNow } : {}),
+  });
   let memoryRef: MemoryService | null = null;
   let freshEyesRef: FreshEyesService | null = null;
   const runtime = new SessionRuntime(store, registry, {
@@ -193,6 +206,7 @@ async function createAppInner(
       isBound: (sessionId) => providers.instanceForSession(sessionId) !== null,
       prepare: (sessionId) => providers.prepareSessionRun(sessionId),
     },
+    budgetGate,
     memoryInjection: (session) => {
       if (memoryRef === null) return null;
       const review = store.findReviewRunByReviewerSession(session.id);
@@ -257,6 +271,7 @@ async function createAppInner(
     store,
     profiles,
     service: teams,
+    gate: budgetGate,
     ...(options?.m4?.budget ?? {}),
   });
   const isolation = new IsolationService({
@@ -277,6 +292,7 @@ async function createAppInner(
   const missionBudget = new MissionBudgetService({
     store,
     service: missions,
+    gate: budgetGate,
     ...(options?.ct2?.budget ?? {}),
     createDecision: (missionId, body) => {
       if (decisionsRef === null) throw new Error("DecisionService 尚未初始化");
@@ -287,8 +303,8 @@ async function createAppInner(
     store,
     service: missions,
     ...(options?.ct2?.decisions ?? {}),
-    onDecisionResolved: (decision, response, row) =>
-      missionBudget.onDecisionResolved(decision, response, row),
+    onDecisionResolved: (decision, response, row, body) =>
+      missionBudget.onDecisionResolved(decision, response, row, body),
   });
   decisionsRef = decisions;
   // D-045：可替换 UI 包服务（索引 <dataDir>/ui-packs/index.json，包文件在 packs/ 下）。
@@ -550,6 +566,7 @@ async function createAppInner(
     profiles,
     dispatch,
     budget,
+    budgetGate,
     isolation,
     missions,
     missionWorker,

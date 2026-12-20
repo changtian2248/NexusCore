@@ -824,7 +824,7 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(reached.flags).toContain("已达硬上限");
   });
 
-  it("describeBudgetLedger 使命：lean 展示手填/未知/增额标签；frontier 无上限（极限探索）", () => {
+  it("describeBudgetLedger 使命：lean 展示手填/未知/增额标签；frontier 无上限（未设护栏）", () => {
     const lean = describeBudgetLedger(makeMissionBudget(), "mission");
     expect(lean.kind).toBe("mission");
     expect(lean.hardLabel).toBe("100 万");
@@ -857,7 +857,7 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(frontier.hard).toBeNull();
     expect(frontier.available).toBeNull();
     expect(frontier.hardLabel).toBe("无上限");
-    expect(frontier.availableLabel).toBe("无上限（极限探索）");
+    expect(frontier.availableLabel).toBe("无上限（未设护栏）");
     expect(frontier.sourceLabels).toContain("官方用量（provider）");
     expect(frontier.sourceLabels).not.toContain("手填预算");
     expect(frontier.flags).toContain("已达软上限");

@@ -632,7 +632,7 @@ export const QUOTA_UNITS = ["tokens", "requests", "percent", "usd", "credits"] a
 /** 数字哪来的。官方接口读到的、手填的、根本不知道的，UI 上是三种话。 */
 export const QUOTA_SOURCES = ["official", "user_entered", "unknown"] as const;
 
-export const quotaWindowSchema = z
+export const subscriptionQuotaWindowSchema = z
   .object({
     kind: z.enum(QUOTA_WINDOW_KINDS),
     /** custom 时的窗口长度（分钟），其余 null。 */
@@ -651,7 +651,7 @@ export const quotaWindowSchema = z
     note: z.string().nullable(),
   })
   .strict();
-export type QuotaWindow = z.infer<typeof quotaWindowSchema>;
+export type SubscriptionQuotaWindow = z.infer<typeof subscriptionQuotaWindowSchema>;
 
 export const subscriptionAccountViewSchema = z
   .object({
@@ -664,7 +664,7 @@ export const subscriptionAccountViewSchema = z
     account_hint: z.string().nullable(),
     plan: z.string().nullable(),
     quota_pool_id: z.string().nullable(),
-    windows: z.array(quotaWindowSchema),
+    windows: z.array(subscriptionQuotaWindowSchema),
     instance_ids: z.array(z.string()),
     created_at: z.string(),
     updated_at: z.string(),
@@ -679,7 +679,7 @@ export const createSubscriptionAccountBodySchema = z
     account_hint: z.string().max(200).nullable().optional(),
     plan: z.string().max(120).nullable().optional(),
     quota_pool_id: z.string().min(1).nullable().optional(),
-    windows: z.array(quotaWindowSchema).max(10).optional(),
+    windows: z.array(subscriptionQuotaWindowSchema).max(10).optional(),
   })
   .strict();
 
@@ -730,7 +730,7 @@ export const quotaPoolSupplySchema = z
         .object({
           account_id: z.string(),
           harness: z.string(),
-          window: quotaWindowSchema,
+          window: subscriptionQuotaWindowSchema,
           /** 观测值距今多少秒；没观测过为 null。账本据此决定这数字还值不值得信。 */
           observed_age_seconds: z.number().int().nullable(),
         })
