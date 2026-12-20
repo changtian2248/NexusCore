@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput } from "@nexuscore/contracts";
 import { CcHahaAdapter, ccHahaVersion, fakeProcess, sidecarNameOk } from "../src/adapters/cc-haha.js";
 import { cwdSlug, locateTranscript, resultErrorText, resumeArg } from "../src/adapters/common/claude-transcript.js";
+import { HOST_SIDECAR } from "./support.js";
 
 function scratch() {
   const root = mkdtempSync(join(tmpdir(), "stage5-claude-"));
@@ -43,7 +44,7 @@ async function collect(events: AsyncIterable<AdapterEvent>) {
 describe("cc-haha 续接根因：transcript 按路径传", () => {
   it("隔离区里写的会话，在主工作区续接时传的是隔离区那份 transcript 的路径", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     // 任务轮次在隔离目录里跑的，会话文件落在隔离目录的 slug 下；
     // 唤醒轮次的工作区已经切回主目录。裸传 ID 就是阿乙那次的失败。
     const isolated = join(dir.root, "isolation", "task-1");
@@ -51,7 +52,7 @@ describe("cc-haha 续接根因：transcript 按路径传", () => {
     touch(transcript, "{}\n");
     const calls: string[][] = [];
     const adapter = new CcHahaAdapter({
-      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64",
+      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch,
       dpkgStatusPath: null, envPath: "", systemDirs: [], isolatedConfigDir: dir.cfg,
       spawnImpl: (_c, args) => {
         calls.push([...args]);
@@ -85,9 +86,9 @@ describe("cc-haha 续接根因：transcript 按路径传", () => {
       "No conversation found with session ID: x",
     );
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     const adapter = new CcHahaAdapter({
-      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64",
+      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch,
       dpkgStatusPath: null, envPath: "", systemDirs: [],
       spawnImpl: () => fakeProcess({
         stdout: ['{"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"fake-new","usage":{"input_tokens":0,"output_tokens":0},"errors":["No conversation found with session ID: sess-abc"]}\n'],
@@ -106,7 +107,7 @@ describe("cc-haha 续接根因：transcript 按路径传", () => {
   });
 });
 
-describe("Linux sidecar 名字与版本", () => {
+describe("sidecar 名字与版本（Linux 三元组与宿主真目录）", () => {
   it("平台和架构都对得上的才收，裸名字也认", () => {
     assert.equal(sidecarNameOk("claude-sidecar-x86_64-unknown-linux-gnu", "linux", "x64"), true);
     assert.equal(sidecarNameOk("claude-sidecar-aarch64-unknown-linux-gnu", "linux", "arm64"), true);
@@ -121,16 +122,22 @@ describe("Linux sidecar 名字与版本", () => {
 
   it("同目录两份都在时拿本机三元组那份，不按字典序碰运气", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar"));
-    touch(join(dir.ccHome, "claude-sidecar-aarch64-unknown-linux-gnu"));
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    // 按宿主摆同一组干扰项：裸名字、别家架构、别家平台，加本机三元组。
+    // 纯名字规则上面那条已在两个平台都断言过；这里验的是真目录里挑对，
+    // 而可执行位只有宿主文件系统说了算，所以不能写死 Linux。
+    const win = process.platform === "win32";
+    touch(join(dir.ccHome, win ? "claude-sidecar.exe" : "claude-sidecar"));
+    touch(join(dir.ccHome, process.arch === "arm64"
+      ? (win ? "claude-sidecar-x86_64-pc-windows-msvc.exe" : "claude-sidecar-x86_64-unknown-linux-gnu")
+      : (win ? "claude-sidecar-aarch64-pc-windows-msvc.exe" : "claude-sidecar-aarch64-unknown-linux-gnu")));
+    touch(join(dir.ccHome, win ? "claude-sidecar-x86_64-unknown-linux-gnu" : "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     const adapter = new CcHahaAdapter({
-      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64",
+      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch,
       dpkgStatusPath: null, envPath: "", systemDirs: [],
     });
     const descriptor = await adapter.describe();
-    assert.match(descriptor.detection?.path ?? "", /x86_64-unknown-linux-gnu$/);
+    assert.equal(descriptor.detection?.path, join(dir.ccHome, HOST_SIDECAR));
     assert.equal(descriptor.version, null, "读不到真版本就说未知，不拿 CLI 的占位符充数");
     assert.match(descriptor.description, /指纹/);
   });
@@ -150,9 +157,9 @@ describe("Linux sidecar 名字与版本", () => {
 
   it("参数白名单：effort=auto 在启动前就拒，不陪二进制硬错误", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     const adapter = new CcHahaAdapter({
-      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64",
+      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch,
       dpkgStatusPath: null, envPath: "", systemDirs: [],
       spawnImpl: () => { throw new Error("不应启动"); },
     });
@@ -209,9 +216,9 @@ describe("cc-haha 没绑供应商时沿用用户当前供应商", () => {
   // HOME/.claude/settings.json，空隔离目录直接 Not logged in；
   // 两个 --settings 只有第一个生效。所以适配器自己白名单合并。
   function adapterWith(dir: ReturnType<typeof scratch>, seen: { snapshot: any; path: string }) {
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     return new CcHahaAdapter({
-      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64",
+      homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch,
       dpkgStatusPath: null, envPath: "", systemDirs: [], isolatedConfigDir: dir.cfg,
       spawnImpl: (_c, args) => {
         const i = args.indexOf("--settings");

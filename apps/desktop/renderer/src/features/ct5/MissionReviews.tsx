@@ -10,6 +10,8 @@ import { missionText as t, ui } from "./strings.js";
 import { Loading, Retry, useCardData } from "./WorkspaceUI.js";
 import { commonText } from "../../i18n/common.js";
 import { BlindReviewControl, reviewKindLabel } from "./MissionEntrance.js";
+import { memoryEconomyText as met } from "./MemoryEconomy.strings.js";
+import { ApiError } from "../../lib/api.js";
 
 interface PanelProps {
   missionId: string;
@@ -184,6 +186,7 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [tombstoned, setTombstoned] = useState<{ finding: ReviewFinding; body: DisposeReviewFindingBody } | null>(null);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -197,6 +200,7 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
     try {
       const result = await ct5Api.disposeFinding(missionId, runId, finding.id, body);
       if (!active.current) return;
+      setTombstoned(null);
       findings.setData((previous) => previous?.map((item) => item.id === result.finding.id ? result.finding : item) ?? null);
       const message = t.disposed(result.finding.title, result.memory_entry?.id);
       setNotice(message);
@@ -204,9 +208,15 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
       if (result.memory_entry) refreshInsights();
     } catch (cause) {
       if (!active.current) return;
-      const message = ct5ErrorMessage(cause);
-      setError(message);
-      notify("error", message);
+      // C13 墓碑挡下不是普通错误：处置还没落库，给用户本人显式确认
+      // 入口重交同一份处置，不让他猜为什么沉淀不了。
+      if (cause instanceof ApiError && cause.details["tombstoned"] === true) {
+        setTombstoned({ finding, body });
+      } else {
+        const message = ct5ErrorMessage(cause);
+        setError(message);
+        notify("error", message);
+      }
     } finally {
       setBusy(null);
     }
@@ -225,6 +235,13 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
               disabled={busy !== null} dispose={(body) => void dispose(finding, body)} />)}
           </ul>
         )}
+      {tombstoned && (
+        <div className="ct5-confirm-box" role="alert">
+          <p className="ct5-warn-text">{met.confirmForgotten}</p>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy !== null}
+            onClick={() => void dispose(tombstoned.finding, { ...tombstoned.body, confirm_previously_forgotten: true })}>{met.confirmForgottenButton}</button>
+        </div>
+      )}
       {error && <p role="alert" className="ct5-error">{error}</p>}
       {notice && <p className="ct5-success-text">{notice}</p>}
     </div>

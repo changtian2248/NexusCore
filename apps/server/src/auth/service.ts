@@ -244,9 +244,15 @@ export class AuthService {
     timeoutMs: number,
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
-      // 整树杀：官方 CLI 在 Windows 上多半是 .cmd 垫片，只杀垫片的话
-      // 真进程还活着、还握着管道（验收命令那边同款，见 teams/acceptance.ts）。
-      const child = nodeSpawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+      // 和登录拉起同一套入口形态：探测到的入口在 Windows 上多半是
+      // .cmd 垫片，直接 spawn 起不来，官方探测就会永远报「没跑成」。
+      // 整树杀同理——只杀垫片的话真进程还活着、还握着管道
+      // （验收命令那边同款，见 teams/acceptance.ts）。
+      const spec = launchSpecFor({
+        exe: command, args, platform: process.platform,
+        options: { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+      });
+      const child = nodeSpawn(spec.command, spec.args, spec.options);
       markRealChild(child);
       let stdout = "";
       let stderr = "";

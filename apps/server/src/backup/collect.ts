@@ -176,6 +176,10 @@ export async function collectBackup(input: CollectInput): Promise<CollectResult>
     }
     // 团队信箱文件（投递行指着它们）；隔离 worktree 是仓库副本，不进。
     c.tree(join(input.dataDir, "teams"), "payload/managed/teams", "app", "database", { skipDirs: true });
+    // C15 记忆视图：库里只有账本和哈希，用户手改了还没导入的那份
+    // 只在这些 Markdown 里。不带的话换机就把手改无声弄丢，还留一本
+    // 指向源机器路径的账。视图路径由作用域/条目现算，换机对得上。
+    c.tree(join(input.dataDir, "memory", "views"), "payload/memory-views", "app", "database");
   } else if (categories.has("database")) {
     c.skip("app", "database", localized(loc("数据库只在「全部」范围里备份——半个库恢复出来是坏数据", "The database only backs up in the full scope — half a database restores as broken data")));
   } else if (input.scope.mode === "all") {

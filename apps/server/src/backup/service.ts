@@ -454,6 +454,16 @@ export class BackupCenter {
     if (entry.path === "payload/app_settings/kv.json") return { kind: "kv", entry };
     if (parts[1] === "sessions" && parts.length === 4) return { kind: "sessions", entry, file: parts[3]! };
     if (parts[1] === "secrets") return skip(localized(loc("旧格式的秘密碎片没法安全对回凭据引用，不恢复；请重新填 Key", "Secret fragments from the old format can't be matched back to credential references safely, so they aren't restored; enter the keys again")));
+    if (parts[1] === "memory-views") {
+      // 只收 views/ 下的 Markdown：记忆目录其余部分是数据库本体，
+      // 走 payload/database 的 JSON，不许一个包直接把 .sqlite 写回来。
+      const rel = parts.slice(2);
+      if (rel.length === 0 || !rel[rel.length - 1]!.endsWith(".md")) {
+        return skip(localized(loc("记忆视图里只恢复 Markdown", "Only Markdown is restored inside memory views")));
+      }
+      const dest = contained(join(this.deps.dataDir, "memory", "views"), rel);
+      return dest === null ? skip(localized(loc("路径不安全", "Unsafe path"))) : { kind: "file", entry, dest };
+    }
     if (parts[1] === "managed") {
       const rel = parts.slice(2);
       // 受管目录也不是什么都能写：备份自己、凭据库、信任记录、数据库文件全挡。

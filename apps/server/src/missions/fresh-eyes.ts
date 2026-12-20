@@ -541,6 +541,7 @@ export class FreshEyesService {
           tags: ["fresh-eyes", "review"],
           source_refs: [reviewRunId, findingId],
           idempotency_key: `review:${reviewRunId}:${finding.finding_no}`,
+          ...(body.confirm_previously_forgotten === true ? { confirm_previously_forgotten: true } : {}),
           change_reason: "review finding adopted",
         },
       );

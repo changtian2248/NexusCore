@@ -13,17 +13,17 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **254 条 `/api/v1` 路由注册**，命令表有
-**259 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **264 条 `/api/v1` 路由注册**，命令表有
+**269 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 231 | 成功路径在测试里真跑过，进了命令手册 |
-| B | 13 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
-| C | 15 | 命令在，证据不在 |
+| A | 244 | 成功路径在测试里真跑过，进了命令手册 |
+| B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
+| C | 14 | 命令在，证据不在 |
 
 B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服务，审批用的是
 脚本化适配器，所以 A 证明的是 CLI 到服务端的接线，不是任何一家真实执行器
@@ -103,6 +103,8 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore provider credential import` | 从环境变量、env 文件或纯文本文件导入密钥 | 本地 / 组合 | A |  |
 | `nexuscore provider credential clear` | 清掉密钥 | `DELETE /api/v1/providers/{provider-id}/credential` | A |  |
 | `nexuscore provider models fetch` | 去上游拉模型目录（你点了才发请求，手填条目不被覆盖） | `POST /api/v1/providers/{provider-id}/models/fetch` | A |  |
+| `nexuscore provider import cc-haha preview` | 只读探测 cc-haha 已有供应商，逐项预览（Key 只报有没有） | `POST /api/v1/providers/import/cc-haha/preview` | A |  |
+| `nexuscore provider import cc-haha` | 把预览里点名的 cc-haha 供应商导进来，Key 直接进凭据库 | `POST /api/v1/providers/import/cc-haha` | A |  |
 | `nexuscore instance list` | 执行器实例列表 | `GET /api/v1/instances` | A |  |
 | `nexuscore instance create` | 新建实例：执行器 × 供应商 × 默认值，有自己的受管目录 | `POST /api/v1/instances` | A |  |
 | `nexuscore instance show` | 一个实例的全部配置 | `GET /api/v1/instances/{instance-id}` | A |  |
@@ -213,8 +215,16 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore mission decision-respond` | 回应决策（预算增额可以只批一部分） | `POST /api/v1/missions/{mission-id}/decisions/{decision-id}/respond` | A |  |
 | `nexuscore mission policy-evaluate` | 问策略引擎：这个动作在当前授权下能不能自己干 | 本地 / 组合 | A |  |
 | `nexuscore mission fresh-eyes` | 零记忆审查的运行记录 | `GET /api/v1/missions/{mission-id}/fresh-eyes` | A |  |
-| `nexuscore mission fresh-eyes-run` | 准备一次零记忆审查 | `POST /api/v1/missions/{mission-id}/fresh-eyes/run` | A |  |
+| `nexuscore mission fresh-eyes-run` | 真跑一次盲审（C11 隔离核验不过就阻止） | `POST /api/v1/missions/{mission-id}/fresh-eyes/run` | A |  |
 | `nexuscore mission fresh-eyes-findings` | 一次审查的发现项 | `GET /api/v1/missions/{mission-id}/fresh-eyes/{run-id}/findings` | A |  |
+| `nexuscore mission intake-start` | 一句愿景开始对话建契约，lead 本人追问 | `POST /api/v1/mission-intakes` | A |  |
+| `nexuscore mission intake-list` | 进行中的契约讨论 | `GET /api/v1/mission-intakes` | A |  |
+| `nexuscore mission intake-show` | 追问、草稿和还缺什么 | `GET /api/v1/mission-intakes/{intake-id}` | A |  |
+| `nexuscore mission intake-answer` | 回答追问 | `POST /api/v1/mission-intakes/{intake-id}/answer` | A |  |
+| `nexuscore mission intake-confirm` | 确认契约建使命，默认 lead 是谈契约那个会话本人 | `POST /api/v1/mission-intakes/{intake-id}/confirm` | A |  |
+| `nexuscore mission intake-abandon` | 放弃这次讨论 | `POST /api/v1/mission-intakes/{intake-id}/abandon` | A |  |
+| `nexuscore mission feedback` | 中途说话或手动投喂，下一周期真读到 | `POST /api/v1/missions/{mission-id}/feedback` | A |  |
+| `nexuscore mission feedback-list` | 反馈队列和消费记录 | `GET /api/v1/missions/{mission-id}/feedback` | A |  |
 | `nexuscore memory scope list` | 记忆作用域 | `GET /api/v1/memory/scopes` | A |  |
 | `nexuscore memory scope create` | 建作用域 | `POST /api/v1/memory/scopes` | A |  |
 | `nexuscore memory scope index` | 作用域索引，就是会注入给模型的那份 | `GET /api/v1/memory/scopes/{scope-id}/index` | A |  |
@@ -293,9 +303,9 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore proposal create` | 建一条改进提案 | `POST /api/v1/improvement-proposals` | A |  |
 | `nexuscore proposal respond` | 批或拒提案 | `POST /api/v1/improvement-proposals/{proposal-id}/respond` | A |  |
 | `nexuscore agent show` | 使命 Agent 的身份与绑定 | `GET /api/v1/agents/{agent-id}` | A |  |
-| `nexuscore agent binding-set` | 给 Agent 换执行器或模型 | `PATCH /api/v1/agents/{agent-id}/binding` | B | 临时审查员不许换绑；要使命 lead 那个 Agent |
-| `nexuscore agent derive` | 派生 Agent（不复制权限、不自动启用） | `POST /api/v1/agents/{agent-id}/derive` | B | 审查员没有可继承记忆；要先让使命的 lead 真积累记忆 |
-| `nexuscore agent activate` | 显式启用派生的 Agent | `POST /api/v1/agents/{agent-id}/activate` | C | 同上，先得派生出来 |
+| `nexuscore agent binding-set` | 给 Agent 换执行器或模型 | `PATCH /api/v1/agents/{agent-id}/binding` | A |  |
+| `nexuscore agent derive` | 派生 Agent（不复制权限、不自动启用） | `POST /api/v1/agents/{agent-id}/derive` | A |  |
+| `nexuscore agent activate` | 启用派生 Agent 并真入队（可补绑定，不给就继承 lead） | `POST /api/v1/agents/{agent-id}/activate` | A |  |
 | `nexuscore ui-pack list` | 装了的 UI 包 | `GET /api/v1/ui-packs` | A |  |
 | `nexuscore ui-pack active` | 现在桌面在用哪个 UI 包 | `GET /api/v1/ui-packs/active` | A |  |
 | `nexuscore ui-pack import` | 导入 UI 包：ZIP 文件或本地目录 | 本地 / 组合 | A |  |

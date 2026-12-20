@@ -6,7 +6,7 @@ import { after, describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput } from "@nexuscore/contracts";
 import { CcHahaAdapter, fakeProcess, type SpawnImpl } from "../src/adapters/cc-haha.js";
 import { defaultAdapters } from "../src/adapters/index.js";
-import { api, boot, sessionOf, type TestApp } from "./support.js";
+import { api, boot, HOST_SIDECAR, sessionOf, type TestApp } from "./support.js";
 
 const fixtureDir = join(import.meta.dirname, "..", "..", "test", "fixtures", "cc-haha");
 const apps: TestApp[] = [];
@@ -78,13 +78,13 @@ describe("cc-haha describe", () => {
   it("is ready when the sidecar and an oauth file exist, and never spawns", async () => {
     const dir = scratch();
     let spawned = 0;
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), "exe");
+    touch(join(dir.ccHome, HOST_SIDECAR), "exe");
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"), "{}");
     const adapter = new CcHahaAdapter({
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      platform: "linux", arch: "x64", dpkgStatusPath: null, envPath: "",
+      platform: process.platform, arch: process.arch, dpkgStatusPath: null, envPath: "",
       spawnImpl: () => {
         spawned += 1;
         throw new Error("describe 不应启动进程");
@@ -103,7 +103,7 @@ describe("cc-haha describe", () => {
 
   it("reports not_installed when neither sidecar nor shim exists", async () => {
     const dir = scratch();
-    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64", dpkgStatusPath: null, envPath: "", systemDirs: [] });
+    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch, dpkgStatusPath: null, envPath: "", systemDirs: [] });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, false);
     assert.equal(descriptor.availability, "not_installed");
@@ -112,8 +112,8 @@ describe("cc-haha describe", () => {
 
   it("reports not_configured when the exe exists but no login file does", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
-    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64", dpkgStatusPath: null, envPath: "", systemDirs: [] });
+    touch(join(dir.ccHome, HOST_SIDECAR));
+    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: process.platform, arch: process.arch, dpkgStatusPath: null, envPath: "", systemDirs: [] });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.auth_state, "missing");
@@ -134,14 +134,14 @@ describe("cc-haha describe", () => {
 
 describe("cc-haha argv", () => {
   function ready(dir: ReturnType<typeof scratch>, spawn: SpawnImpl): CcHahaAdapter {
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     return new CcHahaAdapter({
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
-      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
+      // 不注入 platform：假 sidecar 按宿主命名（HOST_SIDECAR），
+      // 注入别家平台时名字规则和可执行位都会把它拒掉。
       spawnImpl: spawn,
     });
   }
@@ -173,7 +173,7 @@ describe("cc-haha argv", () => {
       ).events,
     );
     const call = rec.calls[0]!;
-    assert.equal(call.command, join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    assert.equal(call.command, join(dir.ccHome, HOST_SIDECAR));
     // A13：没选供应商也没选模型，argv 里就不许出现 --model 和
     // --settings。旧代码在这里强制 grok-4.7 + 7899 代理，用户在
     // cc-haha 里配的其他供应商全部失效。
@@ -228,8 +228,8 @@ describe("cc-haha argv", () => {
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
-      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
+      // 不注入 platform：假 sidecar 按宿主命名（HOST_SIDECAR），
+      // 注入别家平台时名字规则和可执行位都会把它拒掉。
       grokProxyUrl: "http://127.0.0.1:7999",
       spawnImpl: (_command, args) => {
         const index = args.indexOf("--settings");
@@ -238,7 +238,7 @@ describe("cc-haha argv", () => {
         return fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
       },
     });
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     await collect(adapter.run(input({ model: "grok-4.6", workspace_path: dir.data })).events);
     const written = snapshot as unknown as Record<string, unknown>;
@@ -320,7 +320,7 @@ describe("cc-haha argv", () => {
 describe("cc-haha stream", () => {
   function adapterFor(stdout: string, stderr = "", exitCode = 0): { adapter: CcHahaAdapter; work: string } {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     return {
       work: dir.work,
@@ -453,7 +453,7 @@ describe("cc-haha stream", () => {
 
   it("maps spawn ENOENT to not installed", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     const error = Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
     const adapter = new CcHahaAdapter({
@@ -478,15 +478,15 @@ describe("cc-haha stream", () => {
 describe("cc-haha cancel", () => {
   it("ends the generator with AbortError and does not succeed", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     const proc = fakeProcess({ hang: true });
     const adapter = new CcHahaAdapter({
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
-      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
+      // 不注入 platform：假 sidecar 按宿主命名（HOST_SIDECAR），
+      // 注入别家平台时名字规则和可执行位都会把它拒掉。
       spawnImpl: () => proc,
     });
     const run = adapter.run(input({ workspace_path: dir.data }));
@@ -505,14 +505,14 @@ describe("cc-haha cancel", () => {
 describe("cc-haha through the app", () => {
   function appAdapter(stdout: string, exitCode = 0): { adapter: CcHahaAdapter; dir: string } {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    touch(join(dir.ccHome, HOST_SIDECAR));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     const adapter = new CcHahaAdapter({
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
-      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
+      // 不注入 platform：假 sidecar 按宿主命名（HOST_SIDECAR），
+      // 注入别家平台时名字规则和可执行位都会把它拒掉。
       spawnImpl: () => fakeProcess({ stdout: [stdout], exitCode }),
     });
     return { adapter, dir: dir.data };

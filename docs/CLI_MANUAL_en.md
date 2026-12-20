@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (231 of them). Commands that exist without that
+test suite** (244 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -990,6 +990,42 @@ nexuscore provider models fetch <provider-id>
 
 ```sh
 nexuscore provider models fetch <provider-id>
+```
+
+#### `nexuscore provider import cc-haha preview`
+
+Probe cc-haha's existing providers read-only and preview them item by item (keys only as present or not).
+
+Reads ~/.claude/cc-haha/providers.json by default. Entries it can't recognize say so; nothing gets guessed in.
+
+```sh
+nexuscore provider import cc-haha preview [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--path <string>` |  | Path to providers.json |
+
+```sh
+nexuscore provider import cc-haha preview
+```
+
+#### `nexuscore provider import cc-haha`
+
+Import the cc-haha providers you name from the preview; keys go straight into the vault.
+
+```sh
+nexuscore provider import cc-haha [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--path <string>` |  | Path to providers.json |
+| `--source-ids <csv>` |  | source_id values from the preview, comma-separated; omit for everything importable |
+| `--include-keys <boolean>` |  | Bring keys along (default yes) |
+
+```sh
+nexuscore provider import cc-haha --source-ids minimax,deepseek
 ```
 
 
@@ -2505,6 +2541,13 @@ nexuscore mission create [options]
 | `--metrics <json>` |  | Metrics, a JSON array |
 | `--wake-policy <json>` |  | Wake policy, as JSON |
 | `--completion-policy <json>` |  | Completion policy, as JSON |
+| `--lead <json>` |  | Lead choice as JSON |
+| `--budget <json>` |  | Budget as JSON |
+| `--stop-conditions <csv>` |  | Stop conditions |
+| `--autonomous-decisions <csv>` |  | May decide alone |
+| `--must-ask-user <csv>` |  | Must ask you |
+| `--max-team-members <number>` |  | Member cap including lead |
+| `--fresh-eyes-every-cycles <number>` |  | Blind review every N cycles |
 
 ```sh
 nexuscore mission create --title 'keep CI green' --purpose 'stop silent breakage' --objective 'both gates green for a month'
@@ -2821,7 +2864,7 @@ nexuscore mission fresh-eyes <mission-id>
 
 #### `nexuscore mission fresh-eyes-run`
 
-Prepare a fresh-eyes review.
+Run a blind review (blocked when isolation checks fail).
 
 ```sh
 nexuscore mission fresh-eyes-run <mission-id> [options]
@@ -2830,13 +2873,16 @@ nexuscore mission fresh-eyes-run <mission-id> [options]
 | Option | Value | Meaning |
 | --- | --- | --- |
 | <mission-id> | required | Mission id |
-| `--harness <string>` | required | Harness id |
+| `--harness <string>` |  | Harness id |
+| `--instance <string>` |  | Instance id (preferred) |
 | `--model <string>` |  | Model |
 | `--effort <string>` |  | Effort |
-| `--workspace <string>` |  | Workspace |
+| `--focus <string>` |  | Focus |
+| `--allow-downgrade <boolean>` |  | Run anyway as an ordinary review |
+| `--prepare-only <boolean>` |  | Only prepare, do not run |
 
 ```sh
-nexuscore mission fresh-eyes-run <mission-id> --harness mock
+nexuscore mission fresh-eyes-run <mission-id> --instance <instance-id>
 ```
 
 #### `nexuscore mission fresh-eyes-findings`
@@ -2854,6 +2900,145 @@ nexuscore mission fresh-eyes-findings <mission-id> <run-id>
 
 ```sh
 nexuscore mission fresh-eyes-findings <mission-id> <run-id>
+```
+
+#### `nexuscore mission intake-start`
+
+Start a contract conversation from one vision; the lead itself asks.
+
+```sh
+nexuscore mission intake-start [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--vision <string>` | required | Vision |
+| `--session <string>` |  | Use an existing ordinary session as the lead |
+| `--instance <string>` |  | Instance id |
+| `--harness <string>` |  | Harness id |
+| `--model <string>` |  | Model |
+| `--workspace <string>` |  | Workspace |
+| `--rehearsal <boolean>` |  | Explicit mock rehearsal |
+| `--timezone <string>` |  | IANA timezone |
+
+```sh
+nexuscore mission intake-start --vision 'keep CI green long term' --instance <instance-id>
+```
+
+#### `nexuscore mission intake-list`
+
+Contract conversations in progress.
+
+```sh
+nexuscore mission intake-list
+```
+
+```sh
+nexuscore mission intake-list
+```
+
+#### `nexuscore mission intake-show`
+
+Questions, draft, and what is missing.
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+#### `nexuscore mission intake-answer`
+
+Answer the questions.
+
+```sh
+nexuscore mission intake-answer <intake-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+| `--text <string>` | required | Answer |
+
+```sh
+nexuscore mission intake-answer <intake-id> --text 'weekly budget five million'
+```
+
+#### `nexuscore mission intake-confirm`
+
+Confirm and create; the lead is the session you talked with.
+
+```sh
+nexuscore mission intake-confirm <intake-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+| `--contract <json>` |  | Edited contract JSON |
+| `--budget <json>` |  | Budget JSON |
+| `--lead <json>` |  | Lead override JSON |
+| `--start <boolean>` |  | Start immediately |
+
+```sh
+nexuscore mission intake-confirm <intake-id> --start true
+```
+
+#### `nexuscore mission intake-abandon`
+
+Abandon the conversation.
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+#### `nexuscore mission feedback`
+
+Send feedback or material; the next cycle really reads it.
+
+```sh
+nexuscore mission feedback <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--content <string>` | required | Content |
+| `--source <string>` | user \| manual | user or manual |
+| `--wake <boolean>` |  | Wake a cycle too |
+
+```sh
+nexuscore mission feedback <mission-id> --content 'prioritize the redstone note' --wake true
+```
+
+#### `nexuscore mission feedback-list`
+
+Feedback queue and consumption.
+
+```sh
+nexuscore mission feedback-list <mission-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+
+```sh
+nexuscore mission feedback-list <mission-id>
 ```
 
 
@@ -4050,6 +4235,76 @@ nexuscore agent show <agent-id>
 nexuscore agent show <agent-id>
 ```
 
+#### `nexuscore agent binding-set`
+
+Move an agent to another harness or model.
+
+```sh
+nexuscore agent binding-set <agent-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <agent-id> | required | Agent id |
+| `--harness <string>` | required | Harness id |
+| `--model <string>` |  | Model |
+| `--effort <string>` |  | Effort |
+| `--permission-mode <string>` |  | Permissions |
+| `--workspace <string>` |  | Workspace |
+| `--reason <string>` |  | Why |
+
+```sh
+nexuscore agent binding-set <agent-id> --harness mock
+```
+
+#### `nexuscore agent derive`
+
+Derive an agent (permissions are not copied, and it does not start enabled).
+
+```sh
+nexuscore agent derive <agent-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <agent-id> | required | Agent id |
+| `--mission <string>` | required | Mission id |
+| `--name <string>` | required | Name |
+| `--behavior-tendency <string>` | faithful_executor \| independent_partner \| critical_expert \| creative_explorer | Behavior tendency |
+| `--memory-scope <string>` | mission \| agent \| none | mission / agent / none |
+| `--inherit-entry-ids <csv>` |  | Memory entries to inherit explicitly |
+| `--note <string>` |  | Note |
+| `--instance <string>` |  | Instance to use on activation (inherits the lead's by default) |
+| `--harness <string>` |  | Harness to use on activation |
+| `--model <string>` |  | Model |
+| `--effort <string>` |  | Effort |
+| `--permission-mode <string>` |  | Permissions |
+
+```sh
+nexuscore agent derive <agent-id> --mission <mission-id> --name scout
+```
+
+#### `nexuscore agent activate`
+
+Activate a derived agent into the team (binding optional).
+
+```sh
+nexuscore agent activate <agent-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <agent-id> | required | Agent id |
+| `--instance <string>` |  | Instance id |
+| `--harness <string>` |  | Harness id |
+| `--model <string>` |  | Model |
+| `--effort <string>` |  | Effort |
+| `--permission-mode <string>` |  | Permissions |
+
+```sh
+nexuscore agent activate <agent-id> --instance <instance-id>
+```
+
 
 ### ui-pack
 
@@ -4240,6 +4495,7 @@ nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> [options
 | `--disposition <string>` | required | Disposition |
 | `--reason <string>` |  | Reason |
 | `--sediment-to-memory` |  | Sediment it into mission memory |
+| `--confirm-previously-forgotten` |  | You personally confirm remembering it again when the memory was really deleted before |
 
 ```sh
 nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> --disposition adopt

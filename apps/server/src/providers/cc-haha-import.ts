@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { loc, type CcHahaImportPreview, type CcHahaProviderCandidate } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * cc-haha 已有供应商的只读探测与导入预览（A13）。
@@ -17,29 +19,7 @@ import { join } from "node:path";
  * 「认出了什么、没认出什么」说清楚，不会静默导一个空壳。
  */
 
-export interface CcHahaProviderCandidate {
-  /** 文件里的 id 或下标，确认导入时按它点名。 */
-  source_id: string;
-  name: string;
-  protocol: "anthropic_compat" | "openai_compat" | "local" | null;
-  protocol_raw: string | null;
-  base_url: string | null;
-  models: string[];
-  default_model: string | null;
-  has_key: boolean;
-  active: boolean;
-  importable: boolean;
-  /** 不能导或要小心的具体原因，逐条给。 */
-  notes: string[];
-}
-
-export interface CcHahaImportPreview {
-  path: string;
-  found: boolean;
-  candidates: CcHahaProviderCandidate[];
-  /** 文件级说明：形状认没认出来、跳过了什么。 */
-  notes: string[];
-}
+export type { CcHahaImportPreview, CcHahaProviderCandidate };
 
 interface ParsedCandidate extends CcHahaProviderCandidate {
   key: string | null;
@@ -96,18 +76,18 @@ function candidateOf(raw: unknown, index: number, activeId: string | null): Pars
   if (p === "" || p.includes("anthropic") || p.includes("claude")) protocol = "anthropic_compat";
   else if (p.includes("openai")) {
     protocol = "openai_compat";
-    notes.push("cc-haha 对 openai_chat/openai_responses 会自己起本地回环代理翻译；NexusCore 导入后是普通 OpenAI 兼容供应商，cc-haha 实例能不能直接吃还没真测过");
+    notes.push(localized(loc("cc-haha 对 openai_chat/openai_responses 会自己起本地回环代理翻译；NexusCore 导入后是普通 OpenAI 兼容供应商，cc-haha 实例能不能直接吃还没真测过", "cc-haha runs its own loopback proxy to translate openai_chat/openai_responses. Imported into NexusCore this becomes an ordinary OpenAI-compatible provider, and whether a cc-haha instance can take it directly has not been tested for real yet")));
   } else if (p.includes("local") || p.includes("ollama") || p.includes("lmstudio") || p.includes("lm_studio")) protocol = "local";
   else if (p.includes("oauth") || p.includes("official") || p.includes("subscription")) {
-    notes.push("官方账号订阅不导入：订阅只走 cc-haha 自己的登录，NexusCore 不搬 OAuth 凭据");
+    notes.push(localized(loc("官方账号订阅不导入：订阅只走 cc-haha 自己的登录，NexusCore 不搬 OAuth 凭据", "Official account subscriptions are not imported: subscriptions only go through cc-haha's own sign-in, and NexusCore does not move OAuth credentials")));
   } else {
-    notes.push(`协议「${protocolRaw}」认不出来，不猜着导`);
+    notes.push(localized(loc(`协议「${protocolRaw}」认不出来，不猜着导`, `The protocol "${protocolRaw}" was not recognized, so nothing gets guessed in`)));
   }
   if (baseUrl !== null && /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])/.test(baseUrl) && protocol === "anthropic_compat") {
     // 本地端点保留 anthropic 协议也行，只提醒一句。
-    notes.push("端点在本机，导入后记得确认那个本地服务在跑");
+    notes.push(localized(loc("端点在本机，导入后记得确认那个本地服务在跑", "The endpoint is on this machine; after importing, check that the local service is actually running")));
   }
-  if (baseUrl === null && protocol !== null) notes.push("没认出 Base URL，导进来也打不通，先不导");
+  if (baseUrl === null && protocol !== null) notes.push(localized(loc("没认出 Base URL，导进来也打不通，先不导", "No base URL was recognized. Importing it would not connect to anything, so it stays out for now")));
   const key = str(r, ...KEY_FIELDS) ?? str(env, ...KEY_FIELDS);
   const models = modelsOf(r);
   const defaultModel =
@@ -140,13 +120,13 @@ export function parseCcHahaProviders(path: string): { preview: CcHahaImportPrevi
   try {
     text = readFileSync(path, "utf8");
   } catch {
-    return { preview: { path, found: false, candidates: [], notes: ["没找到这个文件。cc-haha 桌面端配过供应商才会有；装在别处就把路径指过来"] }, parsed: [] };
+    return { preview: { path, found: false, candidates: [], notes: [localized(loc("没找到这个文件。cc-haha 桌面端配过供应商才会有；装在别处就把路径指过来", "That file was not found. It only exists once providers are configured in the cc-haha desktop app; point the path here if yours lives elsewhere"))] }, parsed: [] };
   }
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
-    return { preview: { path, found: true, candidates: [], notes: ["文件不是合法 JSON，没法解析，也没改动它"] }, parsed: [] };
+    return { preview: { path, found: true, candidates: [], notes: [localized(loc("文件不是合法 JSON，没法解析，也没改动它", "The file is not valid JSON, so it could not be parsed — and it was not touched"))] }, parsed: [] };
   }
   const notes: string[] = [];
   let list: unknown[] = [];
@@ -166,12 +146,12 @@ export function parseCcHahaProviders(path: string): { preview: CcHahaImportPrevi
       }
     }
   }
-  if (list.length === 0) notes.push("文件在，但没认出供应商列表的形状。公开文档没给格式，这里不猜；把脱敏后的结构（只留键名）发出来就能补上");
+  if (list.length === 0) notes.push(localized(loc("文件在，但没认出供应商列表的形状。公开文档没给格式，这里不猜；把脱敏后的结构（只留键名）发出来就能补上", "The file is there, but the provider list shape was not recognized. The public docs do not give the format and this will not guess; share the redacted structure (key names only) and it can be added")));
   const parsed: ParsedCandidate[] = [];
   list.forEach((raw, i) => {
     const c = candidateOf(raw, i, activeId);
     if (c) parsed.push(c);
-    else notes.push(`第 ${i + 1} 条不是对象，跳过了`);
+    else notes.push(localized(loc(`第 ${i + 1} 条不是对象，跳过了`, `Entry ${i + 1} is not an object, so it was skipped`)));
   });
   const candidates = parsed.map(({ key: _key, ...rest }) => rest);
   return { preview: { path, found: true, candidates, notes }, parsed };

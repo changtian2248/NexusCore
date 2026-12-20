@@ -26,6 +26,7 @@ import { containsSensitiveContent, type MemoryService } from "./service.js";
 import { isRuleLike } from "./content.js";
 import type { LegacyCandidateKind } from "@nexuscore/contracts";
 import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /** 扫描上限选项（默认值：200 文件 / 1MB / 每文件 10 块）。 */
 export interface LegacyScanOptions {
@@ -138,13 +139,13 @@ export function classifyLegacyBlock(
   const imperative = isRuleLike(text);
   const markers = (text.match(/(?:必须|务必|禁止|不许|一律|always|never|must|do not)/gi) ?? []).length;
   if (ruleFile && imperative) {
-    return { kind: "rule", reason: "出自规则文件，措辞是强制约束" };
+    return { kind: "rule", reason: localized(loc("出自规则文件，措辞是强制约束", "From a rules file, and the wording is a hard constraint")) };
   }
-  if (ruleFile) return { kind: "unsure", reason: "出自规则文件，但这块像事实陈述，不像约束" };
+  if (ruleFile) return { kind: "unsure", reason: localized(loc("出自规则文件，但这块像事实陈述，不像约束", "From a rules file, but this block reads like a statement of fact, not a constraint")) };
   if (imperative && markers >= 2) {
-    return { kind: "unsure", reason: "强制措辞不少，但不在规则文件里，可能是你定的规矩也可能只是笔记" };
+    return { kind: "unsure", reason: localized(loc("强制措辞不少，但不在规则文件里，可能是你定的规矩也可能只是笔记", "Plenty of imperative wording, but it is not in a rules file — it could be a rule you set, or just notes")) };
   }
-  return { kind: "memory", reason: "事实陈述" };
+  return { kind: "memory", reason: localized(loc("事实陈述", "A statement of fact")) };
 }
 
 /** 置信度：0.5 基础 + 类型命中 0.2 + 范围命中 0.1，clamp 到 [0.4, 0.8]，两位小数。 */

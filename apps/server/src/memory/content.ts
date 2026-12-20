@@ -5,6 +5,8 @@
  * 提炼出的规则类表述只能当候选。
  */
 import { createHash } from "node:crypto";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * 提示注入话术。故意收得窄：只认「试图改指令层级/套系统提示/让模型
@@ -173,8 +175,8 @@ const HARNESS_CJK_FACTOR: Record<string, number> = {
 export function tokenEstimateNote(harness?: string | null): string {
   const factor = harness ? (HARNESS_CJK_FACTOR[harness] ?? 0.9) : 0.9;
   return harness
-    ? `按 ${harness} 校准的估计（中文约 ${factor} Token/字，拉丁约 4 字符/Token），不是供应商计数`
-    : "通用估计（中文约 0.9 Token/字，拉丁约 4 字符/Token），不是供应商计数";
+    ? localized(loc(`按 ${harness} 校准的估计（中文约 ${factor} Token/字，拉丁约 4 字符/Token），不是供应商计数`, `An estimate calibrated for ${harness} (about ${factor} tokens per CJK character, roughly 4 Latin characters per token), not a provider count`))
+    : localized(loc("通用估计（中文约 0.9 Token/字，拉丁约 4 字符/Token），不是供应商计数", "A generic estimate (about 0.9 tokens per CJK character, roughly 4 Latin characters per token), not a provider count"));
 }
 
 const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af\uff00-\uffef]/;

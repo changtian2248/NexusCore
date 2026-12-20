@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { CcHahaAdapter } from "../src/adapters/cc-haha.js";
 import { DshAdapter } from "../src/adapters/dsh.js";
 import { createApp, type AppHandle } from "../src/app.js";
+import { HOST_SIDECAR } from "./support.js";
 
 /**
  * A5 验收（服务端这一半）。
@@ -74,8 +75,8 @@ async function boot(dir: string, script: string): Promise<Booted> {
   const home = join(dir, "fake-home");
   const ccHome = join(home, ".local", "share", "cc-haha-cli");
   mkdirSync(ccHome, { recursive: true });
-  writeFileSync(join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), "exe");
-  chmodSync(join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), 0o755); // A10：Linux 探测认可执行位
+  writeFileSync(join(ccHome, HOST_SIDECAR), "exe");
+  chmodSync(join(ccHome, HOST_SIDECAR), 0o755); // A10：Linux 探测认可执行位
   // K1 没权限旗、K2 有——BUG-A5-2 的原样场景。
   const k1 = plantDshSlot(dir, "0.1.7-rc.2", false);
   const k2 = plantDshSlot(dir, "0.3.0-rc.3", true);

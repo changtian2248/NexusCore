@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 
-/** 使命事件类型（34 个，顺序按 §3.9 + CT1/CT2 追加，不得缺/重）。 */
+/** 使命事件类型（36 个，顺序按 §3.9 + CT1/CT2/B11/B12 追加，不得缺/重）。 */
 export const MISSION_EVENT_TYPES = [
   "mission.created",
   "mission.contract_updated",

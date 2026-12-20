@@ -528,6 +528,44 @@ export const ccHahaImportBodySchema = z
   .strict();
 export type CcHahaImportBody = z.infer<typeof ccHahaImportBodySchema>;
 
+/**
+ * 导入预览和结果也进契约。A13 先落了服务端和 CLI，桌面界面要接
+ * 同一条路就不能靠猜形状——Key 只报 has_key，值永远不进 API。
+ */
+export const ccHahaProviderCandidateSchema = z
+  .object({
+    source_id: z.string(),
+    name: z.string(),
+    protocol: z.enum(["anthropic_compat", "openai_compat", "local"]).nullable(),
+    protocol_raw: z.string().nullable(),
+    base_url: z.string().nullable(),
+    models: z.array(z.string()),
+    default_model: z.string().nullable(),
+    has_key: z.boolean(),
+    active: z.boolean(),
+    importable: z.boolean(),
+    notes: z.array(z.string()),
+  })
+  .strict();
+export type CcHahaProviderCandidate = z.infer<typeof ccHahaProviderCandidateSchema>;
+export const ccHahaImportPreviewSchema = z
+  .object({
+    path: z.string(),
+    found: z.boolean(),
+    candidates: z.array(ccHahaProviderCandidateSchema),
+    notes: z.array(z.string()),
+  })
+  .strict();
+export type CcHahaImportPreview = z.infer<typeof ccHahaImportPreviewSchema>;
+export const ccHahaImportResultSchema = z
+  .object({
+    imported: z.array(providerViewSchema),
+    skipped: z.array(z.object({ source_id: z.string(), name: z.string(), reason: z.string() }).strict()),
+    notes: z.array(z.string()),
+  })
+  .strict();
+export type CcHahaImportResult = z.infer<typeof ccHahaImportResultSchema>;
+
 export const patchProviderBodySchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),

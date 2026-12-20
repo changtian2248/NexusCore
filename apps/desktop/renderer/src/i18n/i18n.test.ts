@@ -20,6 +20,7 @@ import "../components/team/TeamControlPanel.strings.js";
 import "../features/ct5/MemoryWorkspace.strings.js";
 import "../features/ct5/TakeoverTab.strings.js";
 import "../features/ct5/MissionEntrance.strings.js";
+import "../features/ct5/MemoryEconomy.strings.js";
 import "../features/ct5/logic.strings.js";
 import "../features/m5/OnboardingWizard.strings.js";
 import "../features/m5/a5Logic.strings.js";
@@ -120,6 +121,8 @@ describe("字典齐全性", () => {
     for (const prefix of ["app", "common", "inline", "session.copy", "team.copy", "m5.chrome"]) {
       expect(names).toContain(prefix);
     }
+    // 第五阶段两份新字典点名：只查 ct5. 前缀的话，漏 import 一份照样绿。
+    for (const name of ["ct5.entrance", "ct5.memoryEconomy"]) expect(names).toContain(name);
     for (const prefix of ["ct5.", "m5.", "evolution."]) {
       expect(names.some((n) => n.startsWith(prefix)), prefix).toBe(true);
     }

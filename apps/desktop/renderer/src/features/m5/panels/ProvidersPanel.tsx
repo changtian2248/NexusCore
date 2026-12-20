@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   HarnessProviderSupportView as HarnessProviderSupport,
   ModelCatalogEntry,
+  CcHahaImportPreview,
   ProviderView,
   VaultState,
 } from "@nexuscore/contracts";
@@ -69,6 +70,7 @@ export function ProvidersPanel({ refreshNonce = 0, onToast, focusId }: Providers
       <Notice notice={notice} onDismiss={() => setNotice(null)} />
       <ErrorLine message={error} />
       {vault !== null && <VaultCard vault={vault} onChange={(next) => { setVault(next); void reload(); }} onNotice={setNotice} />}
+      <CcHahaImportCard onImported={async (message) => { await reload(); setNotice({ kind: "success", message }); }} onNotice={setNotice} />
       {loading ? <p className="m5-muted" role="status">{providersText.readingProviders}</p> : (
         <div className="a5-split">
           <div className="a5-list" role="listbox" aria-label={providersText.providers}>
@@ -157,6 +159,102 @@ function VaultCard({ vault, onChange, onNotice }: {
       {vault.passphrase_state === "unlocked" && (
         <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act(() => a5Api.vaultLock())}>{providersText.lock}</button>
       )}
+    </article>
+  );
+}
+
+/**
+ * A13 的桌面入口。服务端和 CLI 先落了，桌面不接的话，配过 cc-haha
+ * 的用户还得开终端——桌面是壳，但壳不能缺一块。预览逐项勾选，
+ * 认不出的明说不能导；Key 的值全程不经过界面。
+ */
+function CcHahaImportCard({ onImported, onNotice }: {
+  readonly onImported: (message: string) => Promise<void>;
+  readonly onNotice: (notice: UiNotice) => void;
+}) {
+  const [path, setPath] = useState("");
+  const [preview, setPreview] = useState<CcHahaImportPreview | null>(null);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [includeKeys, setIncludeKeys] = useState(true);
+  const [skipped, setSkipped] = useState<readonly { name: string; reason: string }[]>([]);
+  const [busy, setBusy] = useState<"preview" | "import" | null>(null);
+  const probe = async (): Promise<void> => {
+    setBusy("preview");
+    setSkipped([]);
+    try {
+      const next = await a5Api.ccHahaImportPreview(path.trim() || undefined);
+      setPreview(next);
+      setPicked(new Set(next.candidates.filter((c) => c.importable).map((c) => c.source_id)));
+    } catch (cause) { onNotice({ kind: "error", message: m5ErrorMessage(cause) }); }
+    finally { setBusy(null); }
+  };
+  const confirm = async (): Promise<void> => {
+    setBusy("import");
+    try {
+      const result = await a5Api.ccHahaImport({
+        ...(path.trim() ? { path: path.trim() } : {}),
+        source_ids: [...picked],
+        include_keys: includeKeys,
+      });
+      setSkipped(result.skipped);
+      setPreview(null);
+      await onImported(providersText.ccImportDone(result.imported.length, result.skipped.length));
+    } catch (cause) { onNotice({ kind: "error", message: m5ErrorMessage(cause) }); }
+    finally { setBusy(null); }
+  };
+  return (
+    <article className="m5-card">
+      <div className="m5-card-head"><h4 className="m5-card-title">{providersText.ccImportTitle}</h4></div>
+      <p className="m5-hint">{providersText.ccImportHint}</p>
+      <div className="a5-inline a5-wrap">
+        <input className="m5-input a5-grow" value={path} placeholder={providersText.ccImportPath}
+          aria-label={providersText.ccImportPath} onChange={(e) => setPath(e.target.value)} />
+        <button type="button" className="btn btn-secondary btn-sm" disabled={busy !== null} onClick={() => void probe()}>
+          {busy === "preview" ? providersText.ccImportPreviewing : providersText.ccImportPreview}
+        </button>
+      </div>
+      {preview !== null && (
+        <>
+          <p className="m5-hint">{preview.path}</p>
+          {preview.notes.map((note) => <p key={note} className="m5-hint">{note}</p>)}
+          {preview.candidates.length === 0 ? <p className="m5-muted">{providersText.ccImportNone}</p> : (
+            <ul className="m5-list">
+              {preview.candidates.map((c) => (
+                <li key={c.source_id} className="a5-inline a5-wrap">
+                  <label className="a5-inline">
+                    <input type="checkbox" disabled={!c.importable || busy !== null} checked={picked.has(c.source_id)}
+                      onChange={(e) => setPicked((prev) => {
+                        const next = new Set(prev);
+                        if (e.target.checked) next.add(c.source_id); else next.delete(c.source_id);
+                        return next;
+                      })} />
+                    <strong>{c.name}</strong>
+                  </label>
+                  <span className="m5-muted">{c.protocol === null ? (c.protocol_raw ?? providersText.unknown) : PROTOCOL_LABELS[c.protocol]} · {c.base_url ?? providersText.unknown} · {c.models.length}{providersText.models}</span>
+                  <span className="m5-badge-row">
+                    {c.active && <span className="m5-badge m5-badge-ok">{providersText.ccImportActive}</span>}
+                    <span className={`m5-badge ${c.has_key ? "m5-badge-ok" : "m5-badge-warn"}`}>{c.has_key ? providersText.ccImportHasKey : providersText.ccImportNoKey}</span>
+                    {!c.importable && <span className="m5-badge m5-badge-warn">{providersText.ccImportNotImportable}</span>}
+                  </span>
+                  {c.notes.map((note) => <p key={note} className="m5-hint">{note}</p>)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {preview.candidates.some((c) => c.importable) && (
+            <div className="a5-inline a5-wrap">
+              <label className="a5-inline">
+                <input type="checkbox" checked={includeKeys} onChange={(e) => setIncludeKeys(e.target.checked)} />
+                {providersText.ccImportIncludeKeys}
+              </label>
+              <button type="button" className="btn btn-primary btn-sm" disabled={busy !== null || picked.size === 0} onClick={() => void confirm()}>
+                {busy === "import" ? providersText.ccImporting : providersText.ccImportConfirm(picked.size)}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {skipped.map((item) => <p key={item.name} className="m5-hint">{providersText.ccImportSkipped(item.name, item.reason)}</p>)}
     </article>
   );
 }

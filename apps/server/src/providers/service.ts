@@ -232,11 +232,11 @@ export class ProviderService {
     for (const c of parsed) {
       if (wanted && !wanted.has(c.source_id)) continue;
       if (!c.importable || c.protocol === null || c.base_url === null) {
-        skipped.push({ source_id: c.source_id, name: c.name, reason: c.notes.join("；") || "认不全" });
+        skipped.push({ source_id: c.source_id, name: c.name, reason: c.notes.join("；") || localized(loc("认不全", "Not recognized well enough")) });
         continue;
       }
       if (existing.some((e) => e.name === c.name && e.base_url === c.base_url)) {
-        skipped.push({ source_id: c.source_id, name: c.name, reason: "已经有一个同名同端点的供应商，没覆盖" });
+        skipped.push({ source_id: c.source_id, name: c.name, reason: localized(loc("已经有一个同名同端点的供应商，没覆盖", "A provider with the same name and endpoint already exists, so it was not overwritten")) });
         continue;
       }
       try {
@@ -255,7 +255,7 @@ export class ProviderService {
     }
     if (wanted) {
       for (const id of wanted) {
-        if (!parsed.some((c) => c.source_id === id)) skipped.push({ source_id: id, name: id, reason: "文件里已经没有这一条了（预览之后文件变过？）" });
+        if (!parsed.some((c) => c.source_id === id)) skipped.push({ source_id: id, name: id, reason: localized(loc("文件里已经没有这一条了（预览之后文件变过？）", "That entry is no longer in the file (did the file change after the preview?)")) });
       }
     }
     return { imported, skipped, notes: preview.notes };

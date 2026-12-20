@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 import { CcHahaAdapter } from "../src/adapters/cc-haha.js";
 import { McodeAdapter } from "../src/adapters/mcode.js";
 import { createApp, type AppHandle } from "../src/app.js";
+import { HOST_SIDECAR } from "./support.js";
 
 /**
  * A4 链路验收：API 加供应商（假地址假钥匙）→ 保存 → 重启 → 发消息 →
@@ -85,8 +86,8 @@ async function bootCc(dir: string, script: string): Promise<Booted> {
   const home = join(dir, "fake-home");
   const ccHome = join(home, ".local", "share", "cc-haha-cli");
   mkdirSync(ccHome, { recursive: true });
-  writeFileSync(join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), "exe");
-  chmodSync(join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), 0o755); // A10：Linux 探测认可执行位
+  writeFileSync(join(ccHome, HOST_SIDECAR), "exe");
+  chmodSync(join(ccHome, HOST_SIDECAR), 0o755); // A10：Linux 探测认可执行位
   const adapter = new CcHahaAdapter({
     homeDir: home,
     ccHome,

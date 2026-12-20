@@ -13,6 +13,8 @@ import {
   authImportPlanSchema,
   authProbeViewSchema,
   changeImpactSchema,
+  ccHahaImportPreviewSchema,
+  ccHahaImportResultSchema,
   connectionTestResultSchema,
   credentialPropagationSchema,
   effectiveConfigViewSchema,
@@ -39,6 +41,8 @@ import type {
   AuthImportPlan,
   AuthProbeView,
   ChangeImpact,
+  CcHahaImportPreview,
+  CcHahaImportResult,
   ConnectionTestResult,
   ConnectionTestTier,
   CreateInstanceBody,
@@ -191,6 +195,10 @@ export function createA5Api(fetchImpl: M5Fetch = defaultFetch) {
     clearProviderCredential: (id: string) =>
       send(`/api/v1/providers/${seg(id)}/credential`, "DELETE", undefined, credentialPropagationSchema, apiLabel("凭据传播")),
     importProviderCredential: (id: string, source: unknown) => raw(`/api/v1/providers/${seg(id)}/credential/import`, "POST", { source }),
+    ccHahaImportPreview: (path?: string): Promise<CcHahaImportPreview> =>
+      send("/api/v1/providers/import/cc-haha/preview", "POST", path ? { path } : {}, ccHahaImportPreviewSchema, apiLabel("导入预览")),
+    ccHahaImport: (body: { path?: string; source_ids: string[]; include_keys: boolean }): Promise<CcHahaImportResult> =>
+      send("/api/v1/providers/import/cc-haha", "POST", body, ccHahaImportResultSchema, apiLabel("导入预览")),
     async fetchProviderModels(id: string): Promise<{ provider: ProviderView; fetched: number; note: string }> {
       const body = await raw(`/api/v1/providers/${seg(id)}/models/fetch`, "POST", {}, 30_000);
       return {

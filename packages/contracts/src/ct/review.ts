@@ -114,6 +114,11 @@ export const disposeReviewFindingBodySchema = z
     disposition: z.enum(FINDING_DISPOSITIONS),
     disposition_reason: z.string().max(1000).nullable().optional(),
     sediment_to_memory: z.boolean().default(false),
+    /**
+     * C13：这条发现要沉淀的记忆之前被真删过时，墓碑会挡下第一次
+     * 处置。只有用户本人显式确认才带这个重交；后台永远没这条路。
+     */
+    confirm_previously_forgotten: z.boolean().optional(),
   })
   .strict();
 

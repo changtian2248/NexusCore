@@ -507,9 +507,18 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     const agentId = fe2.reviewer_agent_id;
     await J("agent show", ["agent", "show", agentId]);
     await J("agent binding-set", ["agent", "binding-set", agentId, "--harness", "mock", "--reason", "cli test"], { expect: 6 });
-    const derived = await J("agent derive", ["agent", "derive", agentId, "--mission", m2.id, "--name", "scout-agent"], { expect: 6 });
-    const derivedId = derived.json?.agent?.id ?? derived.json?.derived_agent?.id ?? derived.json?.id;
-    // agent activate 没测：派生被服务端拒了（审查员没可继承记忆），覆盖表里标 C。
+    await J("agent derive reviewer refused", ["agent", "derive", agentId, "--mission", m2.id, "--name", "scout-agent"], { expect: 6 });
+    // B11 之后 intake 使命有真 lead，派生和激活不用再标没测：从 lead
+    // 派生（显式选一条使命记忆继承），激活真建会话进使命团队。
+    const leadAgentId = intakeMission.lead_agent_id;
+    assert.ok(leadAgentId, "intake 使命该有 lead Agent");
+    const derived = await J("agent derive", ["agent", "derive", leadAgentId, "--mission", intakeMission.id, "--name", "scout-agent", "--harness", "mock"]);
+    const derivedId = derived.json?.agent?.id;
+    assert.ok(derivedId, JSON.stringify(derived.json));
+    const activated = await J("agent activate", ["agent", "activate", derivedId]);
+    assert.ok(activated.json.session_id, "激活真建会话，不只改状态字段");
+    assert.ok(activated.json.team_member_id, "激活真进使命团队");
+    await J("agent binding-set", ["agent", "binding-set", derivedId, "--harness", "mock", "--reason", "cli test"]);
     await J("mission start 2", ["mission", "start", m2.id]);
     await J("mission wake", ["mission", "wake", m2.id, "--reason", "cli test"]);
     await new Promise(r => setTimeout(r, 1500));

@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（231 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（244 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -977,6 +977,42 @@ nexuscore provider models fetch <provider-id>
 
 ```sh
 nexuscore provider models fetch <provider-id>
+```
+
+#### `nexuscore provider import cc-haha preview`
+
+只读探测 cc-haha 已有供应商，逐项预览（Key 只报有没有）。
+
+默认读 ~/.claude/cc-haha/providers.json。认不出的条目会明说认不出，不猜着导。
+
+```sh
+nexuscore provider import cc-haha preview [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--path <string>` |  | providers.json 路径 |
+
+```sh
+nexuscore provider import cc-haha preview
+```
+
+#### `nexuscore provider import cc-haha`
+
+把预览里点名的 cc-haha 供应商导进来，Key 直接进凭据库。
+
+```sh
+nexuscore provider import cc-haha [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--path <string>` |  | providers.json 路径 |
+| `--source-ids <csv>` |  | 预览里的 source_id，逗号分隔；不给就是全部可导入的 |
+| `--include-keys <boolean>` |  | Key 一起导入（默认是） |
+
+```sh
+nexuscore provider import cc-haha --source-ids minimax,deepseek
 ```
 
 
@@ -2492,6 +2528,13 @@ nexuscore mission create [options]
 | `--metrics <json>` |  | 指标，JSON 数组 |
 | `--wake-policy <json>` |  | 唤醒策略，JSON 对象 |
 | `--completion-policy <json>` |  | 完成策略，JSON 对象 |
+| `--lead <json>` |  | lead 选择，JSON：{mode:parent_session|lead_chat|derived,session_id/instance_id/harness_id,rehearsal} |
+| `--budget <json>` |  | 预算，JSON：{hard_limit_tokens,period} |
+| `--stop-conditions <csv>` |  | 停止条件，逗号分隔 |
+| `--autonomous-decisions <csv>` |  | 能自己决定的，逗号分隔 |
+| `--must-ask-user <csv>` |  | 必须问你的，逗号分隔 |
+| `--max-team-members <number>` |  | 成员上限含 lead |
+| `--fresh-eyes-every-cycles <number>` |  | 每几周期盲审 |
 
 ```sh
 nexuscore mission create --title 'keep CI green' --purpose 'stop silent breakage' --objective 'both gates green for a month'
@@ -2808,7 +2851,7 @@ nexuscore mission fresh-eyes <mission-id>
 
 #### `nexuscore mission fresh-eyes-run`
 
-准备一次零记忆审查。
+真跑一次盲审（C11 隔离核验不过就阻止）。
 
 ```sh
 nexuscore mission fresh-eyes-run <mission-id> [options]
@@ -2817,13 +2860,16 @@ nexuscore mission fresh-eyes-run <mission-id> [options]
 | 选项 | 取值 | 说明 |
 | --- | --- | --- |
 | <mission-id> | 必填 | 使命 id |
-| `--harness <string>` | 必填 | 执行器 id |
+| `--harness <string>` |  | 执行器 id |
+| `--instance <string>` |  | 实例 id（优先） |
 | `--model <string>` |  | 模型 |
 | `--effort <string>` |  | 推理强度 |
-| `--workspace <string>` |  | 工作区 |
+| `--focus <string>` |  | 这轮重点 |
+| `--allow-downgrade <boolean>` |  | 隔离不过也看，标普通复核 |
+| `--prepare-only <boolean>` |  | 只建审查会话不跑 |
 
 ```sh
-nexuscore mission fresh-eyes-run <mission-id> --harness mock
+nexuscore mission fresh-eyes-run <mission-id> --instance <instance-id>
 ```
 
 #### `nexuscore mission fresh-eyes-findings`
@@ -2841,6 +2887,145 @@ nexuscore mission fresh-eyes-findings <mission-id> <run-id>
 
 ```sh
 nexuscore mission fresh-eyes-findings <mission-id> <run-id>
+```
+
+#### `nexuscore mission intake-start`
+
+一句愿景开始对话建契约，lead 本人追问。
+
+```sh
+nexuscore mission intake-start [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--vision <string>` | 必填 | 愿景 |
+| `--session <string>` |  | 在已有普通会话里谈，它就是 lead 本人 |
+| `--instance <string>` |  | 实例 id |
+| `--harness <string>` |  | 执行器 id |
+| `--model <string>` |  | 模型 |
+| `--workspace <string>` |  | 工作区 |
+| `--rehearsal <boolean>` |  | mock 演练要明写 true |
+| `--timezone <string>` |  | IANA 时区 |
+
+```sh
+nexuscore mission intake-start --vision 'keep CI green long term' --instance <instance-id>
+```
+
+#### `nexuscore mission intake-list`
+
+进行中的契约讨论。
+
+```sh
+nexuscore mission intake-list
+```
+
+```sh
+nexuscore mission intake-list
+```
+
+#### `nexuscore mission intake-show`
+
+追问、草稿和还缺什么。
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+#### `nexuscore mission intake-answer`
+
+回答追问。
+
+```sh
+nexuscore mission intake-answer <intake-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+| `--text <string>` | 必填 | 回答 |
+
+```sh
+nexuscore mission intake-answer <intake-id> --text 'weekly budget five million'
+```
+
+#### `nexuscore mission intake-confirm`
+
+确认契约建使命，默认 lead 是谈契约那个会话本人。
+
+```sh
+nexuscore mission intake-confirm <intake-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+| `--contract <json>` |  | 编辑后的契约 JSON |
+| `--budget <json>` |  | 预算 JSON |
+| `--lead <json>` |  | 改 lead 才给，JSON |
+| `--start <boolean>` |  | 建好就启动 |
+
+```sh
+nexuscore mission intake-confirm <intake-id> --start true
+```
+
+#### `nexuscore mission intake-abandon`
+
+放弃这次讨论。
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+#### `nexuscore mission feedback`
+
+中途说话或手动投喂，下一周期真读到。
+
+```sh
+nexuscore mission feedback <mission-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <mission-id> | 必填 | 使命 id |
+| `--content <string>` | 必填 | 内容 |
+| `--source <string>` | user \| manual | user 或 manual |
+| `--wake <boolean>` |  | 顺手唤醒一轮 |
+
+```sh
+nexuscore mission feedback <mission-id> --content 'prioritize the redstone note' --wake true
+```
+
+#### `nexuscore mission feedback-list`
+
+反馈队列和消费记录。
+
+```sh
+nexuscore mission feedback-list <mission-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <mission-id> | 必填 | 使命 id |
+
+```sh
+nexuscore mission feedback-list <mission-id>
 ```
 
 
@@ -4037,6 +4222,76 @@ nexuscore agent show <agent-id>
 nexuscore agent show <agent-id>
 ```
 
+#### `nexuscore agent binding-set`
+
+给 Agent 换执行器或模型。
+
+```sh
+nexuscore agent binding-set <agent-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <agent-id> | 必填 | Agent id |
+| `--harness <string>` | 必填 | 执行器 id |
+| `--model <string>` |  | 模型 |
+| `--effort <string>` |  | 推理强度 |
+| `--permission-mode <string>` |  | 权限 |
+| `--workspace <string>` |  | 工作区 |
+| `--reason <string>` |  | 为什么换 |
+
+```sh
+nexuscore agent binding-set <agent-id> --harness mock
+```
+
+#### `nexuscore agent derive`
+
+派生 Agent（不复制权限、不自动启用）。
+
+```sh
+nexuscore agent derive <agent-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <agent-id> | 必填 | Agent id |
+| `--mission <string>` | 必填 | 使命 id |
+| `--name <string>` | 必填 | 名字 |
+| `--behavior-tendency <string>` | faithful_executor \| independent_partner \| critical_expert \| creative_explorer | 行为倾向 |
+| `--memory-scope <string>` | mission \| agent \| none | mission / agent / none |
+| `--inherit-entry-ids <csv>` |  | 显式继承的记忆条目，逗号分隔 |
+| `--note <string>` |  | 备注 |
+| `--instance <string>` |  | 激活时用的实例 id（不给就继承 lead） |
+| `--harness <string>` |  | 激活时用的执行器 id |
+| `--model <string>` |  | 模型 |
+| `--effort <string>` |  | 推理强度 |
+| `--permission-mode <string>` |  | 权限 |
+
+```sh
+nexuscore agent derive <agent-id> --mission <mission-id> --name scout
+```
+
+#### `nexuscore agent activate`
+
+启用派生 Agent 并真入队（可补绑定，不给就继承 lead）。
+
+```sh
+nexuscore agent activate <agent-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <agent-id> | 必填 | Agent id |
+| `--instance <string>` |  | 实例 id |
+| `--harness <string>` |  | 执行器 id |
+| `--model <string>` |  | 模型 |
+| `--effort <string>` |  | 推理强度 |
+| `--permission-mode <string>` |  | 权限 |
+
+```sh
+nexuscore agent activate <agent-id> --instance <instance-id>
+```
+
 
 ### ui-pack
 
@@ -4227,6 +4482,7 @@ nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> [options
 | `--disposition <string>` | 必填 | 处置 |
 | `--reason <string>` |  | 理由 |
 | `--sediment-to-memory` |  | 沉淀到使命记忆 |
+| `--confirm-previously-forgotten` |  | 要沉淀的记忆之前被真删过时，你本人确认重新记住 |
 
 ```sh
 nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> --disposition adopt

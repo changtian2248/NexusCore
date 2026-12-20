@@ -2249,7 +2249,15 @@ export class Store {
     const blockers: string[] = [];
     const count = (sql: string): number =>
       Number((this.db.prepare(sql).get(sessionId) as { n: number }).n);
-    if (session?.mission_id) blockers.push("这是使命内部会话，删掉会弄断使命历史；请在使命里归档");
+    if (session?.mission_id) {
+      // B11 之后 lead 本人也是带 mission_id 的普通会话，别再一律
+      // 说成内部会话——用户正聊着的会话被叫成内部的，只会觉得见鬼。
+      blockers.push(
+        (session.kind ?? "user_chat") === "user_chat"
+          ? "这个会话是某个使命的 lead 本人，删掉会弄断使命历史；先在使命里归档或换 lead"
+          : "这是使命内部会话，删掉会弄断使命历史；请在使命里归档",
+      );
+    }
     if (count("SELECT COUNT(*) AS n FROM teams WHERE parent_session_id = ?") > 0) {
       blockers.push("这个会话是某个团队的父会话");
     }
@@ -2279,6 +2287,9 @@ export class Store {
   deleteSessionData(sessionId: string): void {
     this.transaction(() => {
       this.db.prepare("DELETE FROM events WHERE session_id = ?").run(sessionId);
+      // B11：没确认的契约讨论跟着会话走。已确认的 intake 指着使命，
+      // 那种会话上面就被 mission_id 拦住了，进不到这里。
+      this.db.prepare("DELETE FROM mission_intakes WHERE session_id = ? AND mission_id IS NULL").run(sessionId);
       this.db.prepare("DELETE FROM turns WHERE session_id = ?").run(sessionId);
       this.deleteIdentityCredentials("session", sessionId);
       this.db

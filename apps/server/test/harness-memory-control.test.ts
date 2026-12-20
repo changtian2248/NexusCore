@@ -30,6 +30,7 @@ import {
 } from "../src/memory/harness-control.js";
 import { AdapterRegistry } from "../src/registry.js";
 import { SessionRuntime } from "../src/runtime.js";
+import { HOST_SIDECAR } from "./support.js";
 
 const TOKEN = "test-token";
 const USER_SCOPE = "scope_user_default";
@@ -192,7 +193,7 @@ function ccAdapter(
   dir: ReturnType<typeof scratch>,
   over: { isolatedConfigDir?: string } = {},
 ): { adapter: CcHahaAdapter; calls: CcCall[] } {
-  touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+  touch(join(dir.ccHome, HOST_SIDECAR));
   touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
   const calls: CcCall[] = [];
   const spawn: SpawnImpl = (_command, args, options) => {

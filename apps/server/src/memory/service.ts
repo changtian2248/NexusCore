@@ -7,7 +7,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
   ERROR_CODES,
   MEMORY_ACCESS_ACTIONS,
@@ -1010,10 +1010,11 @@ export class MemoryService {
     const activeIds = new Set(active.map((row) => row.id));
     for (const known of ledger.values()) {
       if (known.entry_id === "__index__" || activeIds.has(known.entry_id)) continue;
-      if (existsSync(known.path) && sha256Hex(readFileSync(known.path, "utf8")) !== known.written_hash) {
+      const file = this.viewPath(scopeId, known.entry_id);
+      if (file !== null && existsSync(file) && sha256Hex(readFileSync(file, "utf8")) !== known.written_hash) {
         continue;
       }
-      rmSync(known.path, { force: true });
+      if (file !== null) rmSync(file, { force: true });
       this.store.deleteViewFile(scopeId, known.entry_id);
     }
 
@@ -1028,20 +1029,33 @@ export class MemoryService {
     }
   }
 
+  /**
+   * 视图文件在哪，由作用域和条目现算，不认账本里存的绝对路径。
+   * 账本会跟着备份换机：源机器的路径在新机器上要么不存在（手改
+   * 全看不见），要么更糟——指向新机器上某个真存在的文件，forget
+   * 和增量同步就照着删。账本的 path 列只作展示留痕，读写删全走
+   * 这里，算出来的路径逃出 views/ 就当没有这份视图。
+   */
+  private viewPath(scopeId: string, entryId: string): string | null {
+    const file = resolve(join(this.viewsDir, scopeId, "topics", `${entryId}.md`));
+    return file.startsWith(resolve(this.viewsDir) + sep) ? file : null;
+  }
+
   /** C15：列出手改过的视图和库里版本的 diff 素材。 */
   listViewEdits(actor: MemoryActor, scopeId: string): MemoryViewEdit[] {
     this.authorize(actor, scopeId, "read", "manage");
     const edits: MemoryViewEdit[] = [];
     for (const known of this.store.listViewFiles(scopeId)) {
-      if (known.entry_id === "__index__" || !existsSync(known.path)) continue;
-      const onDisk = readFileSync(known.path, "utf8");
+      const file = this.viewPath(scopeId, known.entry_id);
+      if (known.entry_id === "__index__" || file === null || !existsSync(file)) continue;
+      const onDisk = readFileSync(file, "utf8");
       if (sha256Hex(onDisk) === known.written_hash) continue;
       const row = this.store.getMemoryEntry(known.entry_id);
       const parsed = parseTopicView(onDisk);
       edits.push({
         scope_id: scopeId,
         entry_id: known.entry_id,
-        path: known.path,
+        path: file,
         current_revision: row === undefined ? null : Number(row.revision),
         current_title: row?.title ?? null,
         current_summary: row?.summary ?? null,
@@ -1070,19 +1084,20 @@ export class MemoryService {
   ): { action: string; entry: NxmEntry | null } {
     this.authorize(actor, scopeId, "write", "manage");
     const known = this.store.listViewFiles(scopeId).find((row) => row.entry_id === entryId);
-    if (known === undefined || !existsSync(known.path)) {
+    const file = this.viewPath(scopeId, entryId);
+    if (known === undefined || file === null || !existsSync(file)) {
       throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, loc("这份视图不在了", "That view file is gone"));
     }
     const row = this.store.getMemoryEntry(entryId);
     if (action === "discard") {
       if (row === undefined || row.status !== "active") {
-        rmSync(known.path, { force: true });
+        rmSync(file, { force: true });
         this.store.deleteViewFile(scopeId, entryId);
         return { action, entry: null };
       }
       const generated = this.topicContent(row);
-      this.writeAtomic(known.path, generated);
-      this.store.upsertViewFile({ ...known, written_hash: sha256Hex(generated), updated_at: this.now() });
+      this.writeAtomic(file, generated);
+      this.store.upsertViewFile({ ...known, path: file, written_hash: sha256Hex(generated), updated_at: this.now() });
       this.recordAccess(actor, "manage", scopeId, entryId, "allowed", "view_edit_discarded");
       return { action, entry: this.entryView(row) };
     }
@@ -1093,7 +1108,7 @@ export class MemoryService {
         loc("真要重新记住，就在记忆管理里新建并确认这条之前删过", "To remember it again, create it in memory management and confirm it was deleted before"),
       );
     }
-    const parsed = parseTopicView(readFileSync(known.path, "utf8"));
+    const parsed = parseTopicView(readFileSync(file, "utf8"));
     if (parsed === null) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
@@ -1112,8 +1127,8 @@ export class MemoryService {
     const latest = this.store.getMemoryEntry(entryId);
     if (latest !== undefined) {
       const generated = this.topicContent(latest);
-      this.writeAtomic(known.path, generated);
-      this.store.upsertViewFile({ ...known, written_hash: sha256Hex(generated), updated_at: this.now() });
+      this.writeAtomic(file, generated);
+      this.store.upsertViewFile({ ...known, path: file, written_hash: sha256Hex(generated), updated_at: this.now() });
     }
     this.recordAccess(actor, "manage", scopeId, entryId, "allowed", "view_edit_imported");
     return { action, entry: result.entry };
@@ -1586,8 +1601,9 @@ export class MemoryService {
         this.recordAccess(actor, "forget", scopeId, entryId, "allowed", "delete");
       });
       const known = this.store.listViewFiles(scopeId).find((row) => row.entry_id === entryId);
-      if (known !== undefined && existsSync(known.path)) {
-        rmSync(known.path, { force: true });
+      const viewFile = this.viewPath(scopeId, entryId);
+      if (known !== undefined && viewFile !== null && existsSync(viewFile)) {
+        rmSync(viewFile, { force: true });
         cleanup.views_removed = 1;
       }
       this.store.deleteViewFile(scopeId, entryId);
