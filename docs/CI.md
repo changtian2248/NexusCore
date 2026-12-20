@@ -51,6 +51,36 @@ pretest 先构建 renderer（第 8 条验真实 `renderer/dist`，dist 缺了直
 一次诊断真跑四遍/两遍，现在各探一次；CLI 剧本中途红了也会收掉它拉起
 的分离服务端。
 
+拆步后第一轮（230777c，run 50670936473）状态就把问题指清了：Linux
+全步绿、4.8 分钟；Windows 14.8 分钟收口，rest-1/4 正好卡满 6 分钟
+超时，isolation/process/rest-2/rest-3/探针红，其余全绿——两条
+Windows smoke 这是第一次真跑到并绿了，浏览器校验在 Windows runner
+上不再是未实测。CLI 剧本、备份换库、安装探测都没挂，早先对它们的
+怀疑划掉。
+
+临时诊断 workflow 把红片和挂片拆成一文件一步（run 50672582435，
+没拉日志）：挂死的就是 `a4-run-chain.test.js`，单跑也卡满 181 秒；
+`a5-settings`、`cc-haha`、`harness-memory-control`、
+`harness-isolation-remaining`、`native-session-retry` 红；process
+五件单跑全绿，所以那片在主 CI 里的红还没定性，别急着加重试。
+
+挂点的根源不在产品代码里。假 sidecar 是宿主文件系统上的
+`claude-sidecar-...exe`，测试却硬注入 `platform: "linux"`，Windows
+上 chmod 设不上可执行位，探测按 linux 规则找不到它；a4 首条用例
+重启前的断言又不在 try 里，红一次就留一个监听着端口的服务端，
+测试进程永远退不出去，45 分钟就是这么挂的。现在真 spawn 或读宿主
+文件系统的测试都用宿主平台（纯逻辑的假 spawn 测试照旧注入平台验
+各平台选项），断言在哪一步红都会关应用。产品里顺手修了一个真
+bug：Windows 宿主拼写常是 `Path`，展开成普通对象后 `env["PATH"]`
+是 undefined，`assembleChildEnv` 现在按白名单规范拼写、
+`detectionEnv` 补规范 PATH，免得 PATH 探测静默失效报未安装。
+`native-session-retry` 改成先关 SQLite 再删目录，Windows 删不掉
+开着的库文件。
+
+修复后六个文件在 Windows 上复跑全绿（run 50674313251，
+a4-run-chain 5 秒），临时诊断 workflow 已删。主 CI 的最终双绿要看
+删掉诊断后那一轮的完整状态，这里不提前算它绿。
+
 ### 分支保护还没开（阻塞，如实说）
 
 workflow 只是「会亮红灯」，「红了不许合并」要仓库管理员在 GitHub 设置里开，
