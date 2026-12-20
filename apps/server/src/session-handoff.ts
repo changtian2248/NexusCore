@@ -12,13 +12,15 @@ export function buildNativeReplacementHandoff(
   store: Store,
   sessionId: string,
   previousNativeId: string | null,
-  newNativeId: string,
+  newNativeId: string | null,
 ): string {
   const session = store.getSession(sessionId);
   const lines: string[] = [
     "# NexusCore 交接：原生续接失败了",
     "",
-    `执行器没能续上之前的原生会话（旧 ${previousNativeId ?? "未知"} → 新 ${newNativeId}），所以你现在这个会话里没有之前的原生上下文。下面是 NexusCore 从自己的记录里拼的工作状态，它不是完整对话回放，细节拿不准就问用户或团队成员，别装记得。`,
+    newNativeId === null
+      ? `执行器连续几次都续不上之前的原生会话（旧 ${previousNativeId ?? "未知"}，它报这个会话不存在），NexusCore 已经放手那个 ID，这一轮是全新的原生会话。所以你现在没有之前的原生上下文。下面是 NexusCore 从自己的记录里拼的工作状态，它不是完整对话回放，细节拿不准就问用户或团队成员，别装记得。`
+      : `执行器没能续上之前的原生会话（旧 ${previousNativeId ?? "未知"} → 新 ${newNativeId}），所以你现在这个会话里没有之前的原生上下文。下面是 NexusCore 从自己的记录里拼的工作状态，它不是完整对话回放，细节拿不准就问用户或团队成员，别装记得。`,
     "",
     `会话：「${session?.title ?? sessionId}」${session?.workspace_path ? `，工作区 ${session.workspace_path}` : ""}`,
   ];
@@ -39,9 +41,16 @@ export function buildNativeReplacementHandoff(
           (task.status_reason ? `，${task.status_reason}` : ""),
       );
     }
-    const recent = store.listTeamMessages(member.team_id).slice(-8);
+    // 只带它本来就该看见的：广播、它发的、发给它的。别人之间的私信
+    // 进交接，等于续接一失败私信就串了——暗号剧本里那正是要防的事。
+    const recent = store
+      .listTeamMessages(member.team_id)
+      .filter(
+        (m) => m.kind === "broadcast" || m.from_member_id === member.id || m.to_member_id === member.id,
+      )
+      .slice(-8);
     if (recent.length > 0) {
-      lines.push("", "最近的团队消息：");
+      lines.push("", "最近和你有关的团队消息（广播、你发的、发给你的）：");
       for (const m of recent) {
         const who =
           (m.sender_kind ?? "member") === "system"

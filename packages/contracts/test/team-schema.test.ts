@@ -25,7 +25,8 @@ const memberSpec = { name: "lead", harness_id: "mock" };
 
 describe("team contracts", () => {
   it("freezes the team constant sets", () => {
-    assert.equal(TEAM_EVENT_TYPES.length, 39);
+    assert.equal(TEAM_EVENT_TYPES.length, 40);
+    assert.ok(TEAM_EVENT_TYPES.includes("delivery.failed"));
     assert.ok(TEAM_EVENT_TYPES.includes("team.budget"));
     assert.ok(TEAM_EVENT_TYPES.includes("isolation.merged"));
     assert.ok(TEAM_EVENT_TYPES.includes("mailbox.repaired"));

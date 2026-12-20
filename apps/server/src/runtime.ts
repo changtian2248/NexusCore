@@ -19,6 +19,7 @@ import {
 } from "@nexuscore/contracts";
 import { BudgetExceededError, BudgetGate, type ModelCallContext } from "./budget/gate.js";
 import { CircuitBreakers, type BreakerKey } from "./adapters/common/breaker.js";
+import { retryActionOf, runRetriesOf } from "./adapters/common/errors.js";
 import { preRunSecretScan, secretScanWarning } from "./adapters/common/secret-scan.js";
 import { UsageAccumulator } from "./budget/usage.js";
 import type { SessionRow, Store, TurnRow } from "./db.js";
@@ -71,6 +72,19 @@ type LiveTurn = {
   startedAt: number;
   warnings: { code: string; message: string }[];
   injection: { delivery: string; tools: number; has_memory: boolean };
+  /** 这轮开跑时库里的原生 ID。替换判据认它，不认中途可能被改的库。 */
+  nativeAtStart: string | null;
+  /**
+   * 执行器这轮报来的、和旧 ID 不一样的新 ID。先暂存不落库：cc-haha
+   * 真测里续接失败的轮次照样先发一条 init 带全新 ID，立刻覆写就把
+   * 唯一能恢复的旧 ID 毁了，之后每轮都拿着一个从来不存在的 ID 去
+   * 续接。真成功了才认它。
+   */
+  pendingNativeId: string | null;
+  /** 实例/供应商的重试次数（没设走默认）。续接连败到这个数才降级。 */
+  runRetries: number;
+  /** 这轮投出去的交接。成功才算送到，失败了下一轮还要再带。 */
+  handoffText: string | null;
 };
 
 /** 没真调用到模型就失败的错误：预留释放，不按 unknown 保守记一笔假账。
@@ -556,6 +570,8 @@ export class SessionRuntime {
           ERROR_CODES.HARNESS_CIRCUIT_OPEN,
           `${fresh.harness} 这个实例在冷却（${open.last_class}，连续 ${open.consecutive_failures} 次）：${open.reason ?? ""}`,
           `预计 ${open.recover_at ?? "稍后"} 自动探测恢复；认证类先去设置里重新登录或换 Key，修好了可以手动闭合断路器`,
+          // 团队 worker 靠 recover_at 把唤醒排到冷却到点，不每 tick 白试。
+          { recover_at: open.recover_at, last_class: open.last_class, breaker_key: open.key },
         );
       }
       // 接缝4：这轮真跑的实例/供应商进闸，额度池才找得到；调用方明说的优先。
@@ -717,15 +733,10 @@ export class SessionRuntime {
       }
       // B4：原生续接失败的交接投这一次。存的 user_text 保持原样，
       // 只有执行器看到的文本前面多一份交接。
+      // 清 pending 挪到轮次真成功时（finishTurn）：以前开跑前就清，
+      // 带着交接的这一轮要是撞网络失败了，交接就没了，下一轮的
+      // 全新会话照样什么都不知道。
       const handoff = fresh.pending_handoff ?? null;
-      if (handoff !== null) {
-        this.store.updateSession(id, { pending_handoff: null });
-        this.store.db
-          .prepare(
-            "UPDATE session_native_replacements SET delivered_at = ? WHERE session_id = ? AND delivered_at IS NULL",
-          )
-          .run(new Date().toISOString(), id);
-      }
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
@@ -766,6 +777,10 @@ export class SessionRuntime {
           tools: channel?.handle.tools.length ?? 0,
           has_memory: planned.injection !== null,
         },
+        nativeAtStart: fresh.harness_session_id,
+        pendingNativeId: null,
+        runRetries: runRetriesOf(prepared?.context.run_retries),
+        handoffText: handoff,
       });
       handedOff = true;
       const toDispose = prepared;
@@ -876,34 +891,32 @@ export class SessionRuntime {
     if (event.type === "harness.session") {
       const harnessSessionId = (event.data as { harness_session_id: string }).harness_session_id;
       const now = new Date().toISOString();
-      const previous = this.store.getSession(sessionId)?.harness_session_id ?? null;
-      // BUG-A3-1：resume 失败、CLI 悄悄开了新原生会话时，上下文其实断了。
-      // 不许静默覆写：先发一条降级警告把旧 ID 留在事件史里，用户看得见
-      // 「续接失败、已新建」，再更新到新 ID。结构化的原生会话历史表归
-      // 契约 v2（harness.session_replaced 事件），这条警告是 v1 的诚实版。
-      if (previous !== null && previous !== harnessSessionId) {
-        this.emit(sessionId, turnId, "adapter.warning", {
-          code: "NATIVE_SESSION_REPLACED",
-          message: `原生续接失败，执行器新建了会话（旧 ${previous} → 新 ${harnessSessionId}），此前的原生上下文没有带过来；下一轮会带结构化交接，但那不是完整恢复`,
-        });
-        // B4：降级落表 + 排一份结构化交接给下一轮。警告事件会被刷走，
-        // 表和 pending_handoff 不会。
-        const handoff = buildNativeReplacementHandoff(this.store, sessionId, previous, harnessSessionId);
-        this.store.db
-          .prepare(
-            `INSERT INTO session_native_replacements
-               (id, session_id, turn_id, previous_native_id, new_native_id, handoff_text, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(randomUUID(), sessionId, turnId, previous, harnessSessionId, handoff, now);
-        this.store.updateSession(sessionId, { pending_handoff: handoff });
+      const live = this.live.get(sessionId);
+      const previous =
+        live !== undefined && live.turnId === turnId
+          ? live.nativeAtStart
+          : (this.store.getSession(sessionId)?.harness_session_id ?? null);
+      if (harnessSessionId === previous) return;
+      if (previous !== null && live !== undefined && live.turnId === turnId) {
+        // 续接这一轮报来一个不一样的 ID，先暂存，终态再判。
+        //
+        // cc-haha 真测（2026-12-20）：续接失败的轮次照样先发 init 带
+        // 全新 ID，然后才报 SESSION_NOT_FOUND。以前这里立刻覆写加排
+        // 交接，于是唯一能恢复的旧 ID 被毁，之后 16 轮都拿着从来不
+        // 存在的 ID 去续接，每轮再换一个假 ID。执行器真悄悄新建并
+        // 跑成功时这个 ID 是真的（BUG-A3-1 那种），失败/取消/预算
+        // 停时它什么都证明不了——所以成功才落库、才排交接。
+        live.pendingNativeId = harnessSessionId;
+        return;
       }
+      // 首个原生 ID（库里还没有）：没有可毁的恢复机会，照常立刻落。
       this.store.updateSession(sessionId, {
         harness_session_id: harnessSessionId,
         harness_locked: 1,
         updated_at: now,
       });
       this.store.updateTurn(turnId, { harness_session_id: harnessSessionId });
+      if (live !== undefined && live.turnId === turnId) live.nativeAtStart = harnessSessionId;
       this.emit(sessionId, turnId, "harness.session", { harness_session_id: harnessSessionId });
       this.emitSession(sessionId);
       return;
@@ -1019,8 +1032,151 @@ export class SessionRuntime {
         ...(status === "succeeded" ? { harness_locked: 1 } : {}),
       });
     });
+    // 原生 ID 的账在终态之后、turn.completed 之前结：看到完成事件的
+    // 人（团队 worker）读会话时，ID 和交接都已经是这一轮的结论了。
+    if (live !== undefined) this.settleNativeSession(sessionId, turnId, status, error, live);
     this.emit(sessionId, turnId, "turn.completed", { turn_id: turnId, status, error }, now);
     this.emitSession(sessionId);
+  }
+
+  /**
+   * 一轮结束时原生会话怎么收口（cc-haha 真测的修法）。
+   *
+   * - 成功且执行器悄悄新建了：新 ID 是真的，落库、发降级警告、排交接。
+   * - 失败/取消：这轮报来的新 ID 一律不认，旧 ID 原地不动。续接失败
+   *   可能是原生会话真没了，也可能是它还没落盘/暂时看不见——保留
+   *   旧 ID，退避后的重试还有机会真续上。
+   * - 同一个旧 ID 连着报 SESSION_NOT_FOUND 到上限（首发 + 实例的重试
+   *   次数）：别再拿它死磕。清掉 ID、排结构化交接，下一轮全新建并
+   *   带着交接跑，成员不至于永远卡在一条投不出去的消息上。
+   * - 这轮带出去的交接只有成功才算送到。
+   */
+  private settleNativeSession(
+    sessionId: string,
+    turnId: string,
+    status: "succeeded" | "failed" | "cancelled",
+    error: TurnError | null,
+    live: LiveTurn,
+  ): void {
+    const now = new Date().toISOString();
+    if (status === "succeeded" && live.handoffText !== null) {
+      // 只清这轮投出去的那份；中途若排了新交接，不许顺手抹掉。
+      const current = this.store.getSession(sessionId)?.pending_handoff ?? null;
+      if (current === live.handoffText) {
+        this.store.updateSession(sessionId, { pending_handoff: null });
+        this.store.db
+          .prepare(
+            "UPDATE session_native_replacements SET delivered_at = ? WHERE session_id = ? AND delivered_at IS NULL AND handoff_text = ?",
+          )
+          .run(now, sessionId, live.handoffText);
+      }
+    }
+
+    const previous = live.nativeAtStart;
+    const candidate = live.pendingNativeId;
+    if (status === "succeeded" && previous !== null && candidate !== null && candidate !== previous) {
+      // BUG-A3-1：resume 失败、CLI 悄悄开了新原生会话而且真跑成了，
+      // 上下文其实断了。不许静默覆写：警告把旧 ID 留在事件史里，
+      // 降级落表，下一轮带结构化交接。
+      this.emit(sessionId, turnId, "adapter.warning", {
+        code: "NATIVE_SESSION_REPLACED",
+        message: `原生续接失败，执行器新建了会话并跑成了这一轮（旧 ${previous} → 新 ${candidate}），此前的原生上下文没有带过来；下一轮会带结构化交接，但那不是完整恢复`,
+      });
+      const handoff = buildNativeReplacementHandoff(this.store, sessionId, previous, candidate);
+      this.store.transaction(() => {
+        this.store.db
+          .prepare(
+            `INSERT INTO session_native_replacements
+               (id, session_id, turn_id, previous_native_id, new_native_id, handoff_text, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(randomUUID(), sessionId, turnId, previous, candidate, handoff, now);
+        this.store.updateSession(sessionId, {
+          harness_session_id: candidate,
+          harness_locked: 1,
+          pending_handoff: handoff,
+          updated_at: now,
+        });
+        this.store.updateTurn(turnId, { harness_session_id: candidate });
+      });
+      this.emit(sessionId, turnId, "harness.session", { harness_session_id: candidate });
+      return;
+    }
+    if (status === "succeeded" || previous === null) return;
+
+    const verdict = error === null ? null : retryActionOf(error);
+    const resumeLost = status === "failed" && verdict?.error_class === "session_not_found";
+    if (candidate !== null && candidate !== previous) {
+      this.emit(sessionId, turnId, "adapter.warning", {
+        code: "NATIVE_SESSION_ID_DISCARDED",
+        message:
+          `这一轮${status === "cancelled" ? "被取消" : "失败了"}，执行器中途报来的新原生 ID（${candidate}）不认：` +
+          `它证明不了新会话真存在，覆写只会毁掉旧 ID（${previous}）的恢复机会。会话还指着旧 ID。`,
+      });
+    }
+    if (!resumeLost) return;
+
+    // 连败数从轮次史现数：同一个旧 ID、从最新往回连着报
+    // SESSION_NOT_FOUND 的轮次。重启不失忆，也不用再养一份计数器
+    // 和轮次史对账。中间有任何别的结局（成功、别的错误、取消）就断。
+    const rows = this.store.db
+      .prepare(
+        "SELECT status, harness_session_id, error_json FROM turns WHERE session_id = ? ORDER BY ordinal DESC LIMIT 32",
+      )
+      .all(sessionId) as unknown as Array<{
+      status: string;
+      harness_session_id: string | null;
+      error_json: string | null;
+    }>;
+    let streak = 0;
+    for (const row of rows) {
+      let code: string | null = null;
+      try {
+        code = row.error_json ? ((JSON.parse(row.error_json) as { code?: unknown }).code as string) : null;
+      } catch {
+        code = null;
+      }
+      if (
+        row.status !== "failed" ||
+        row.harness_session_id !== previous ||
+        code !== ERROR_CODES.HARNESS_SESSION_NOT_FOUND
+      ) {
+        break;
+      }
+      streak += 1;
+    }
+    const limit = 1 + live.runRetries;
+    if (streak < limit) {
+      this.emit(sessionId, turnId, "adapter.warning", {
+        code: "NATIVE_SESSION_RESUME_FAILED",
+        message:
+          `执行器说原生会话（${previous}）不存在（连着第 ${streak}/${limit} 次）。旧 ID 先留着——` +
+          "它可能只是还没落盘，退避后重试还有机会真续上。连败到上限才会放手它、带交接新建。",
+      });
+      return;
+    }
+    const handoff = buildNativeReplacementHandoff(this.store, sessionId, previous, null);
+    this.store.transaction(() => {
+      this.store.db
+        .prepare(
+          `INSERT INTO session_native_replacements
+             (id, session_id, turn_id, previous_native_id, new_native_id, handoff_text, created_at)
+           VALUES (?, ?, ?, ?, NULL, ?, ?)`,
+        )
+        .run(randomUUID(), sessionId, turnId, previous, handoff, now);
+      // 只清 ID 不解锁执行器：上下文的账还在这家，交接也是按这家拼的。
+      this.store.updateSession(sessionId, {
+        harness_session_id: null,
+        pending_handoff: handoff,
+        updated_at: now,
+      });
+    });
+    this.emit(sessionId, turnId, "adapter.warning", {
+      code: "NATIVE_SESSION_LOST_HANDOFF",
+      message:
+        `原生会话（${previous}）连着 ${streak} 次都续不上，执行器一直说它不存在。NexusCore 已经放手那个 ID，` +
+        "下一轮会新建原生会话并带着结构化交接（团队、任务、和你有关的最近消息）。这不是完整恢复，细节拿不准模型会问。",
+    });
   }
 
   private emit<T extends EventType>(

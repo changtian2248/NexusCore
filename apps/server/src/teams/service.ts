@@ -230,6 +230,9 @@ export function deliveryView(row: TeamDeliveryRow): TeamDelivery {
     delivered_turn_id: row.delivered_turn_id,
     claimed_at: row.claimed_at ?? null,
     acknowledged_at: row.acknowledged_at ?? null,
+    wake_attempts: row.wake_attempts ?? 0,
+    next_attempt_at: row.next_attempt_at ?? null,
+    last_error: parseJsonOrNull(row.last_error_json ?? null) as Record<string, unknown> | null,
     validation_error: row.validation_error,
     file_rel: row.file_rel,
     created_at: row.created_at,
@@ -1544,11 +1547,17 @@ export class TeamService {
       if (!intact) {
         if (this.writeMailboxProjection(row, msg)) repaired += 1;
       }
-      if (row.status === "quarantined") {
-        this.store.transitionTeamDelivery(row.id, ["quarantined"], {
+      if (row.status === "quarantined" || row.status === "failed") {
+        // failed 也放回来：唤醒重试用尽/要人动手的投递，修好原因后
+        // 这就是人工出口。重试账清零，不然放回来立刻又到上限。
+        this.store.transitionTeamDelivery(row.id, [row.status], {
           status: "pending",
           validation_error: null,
+          wake_attempts: 0,
+          next_attempt_at: null,
+          last_error_json: null,
         });
+        if (row.status === "failed") repaired += 1;
         const latest = this.store.getTeamDelivery(row.id) ?? row;
         this.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
       }

@@ -30,7 +30,7 @@ export interface TeamMessagesPanelProps {
   readonly notify: (input: TeamNotifyInput) => void;
 }
 
-const DELIVERY_STATUSES: readonly TeamDeliveryStatus[] = ["pending", "delivered", "quarantined"];
+const DELIVERY_STATUSES: readonly TeamDeliveryStatus[] = ["pending", "delivered", "quarantined", "failed"];
 
 const HISTORY_LIMIT = 100;
 
@@ -371,12 +371,22 @@ export function TeamMessagesPanel({
               <article key={delivery.id} className="team-inbox-item">
                 <p className="team-inbox-head">
                   <span>#{delivery.seq}</span>
-                  <span className={`team-badge team-badge-${delivery.status === "quarantined" ? "error" : delivery.status === "delivered" ? "ok" : "muted"}`}>
+                  <span className={`team-badge team-badge-${delivery.status === "quarantined" || delivery.status === "failed" ? "error" : delivery.status === "delivered" ? "ok" : "muted"}`}>
                     {deliveryStatusLabel(delivery.status)}
                   </span>
                   <span>{delivery.delivered_at ?? zhCN.usage.empty}</span>
                   <span className="team-inbox-msg">{shortId(delivery.message_id)}</span>
                 </p>
+                {(delivery.wake_attempts ?? 0) > 0 || delivery.next_attempt_at ? (
+                  <p className="team-error-text">
+                    {delivery.status === "failed"
+                      ? `自动重试已经停手（失败 ${delivery.wake_attempts ?? 0} 次）。消息没丢，修好原因后修复收件箱就能重新投。`
+                      : `唤醒失败过 ${delivery.wake_attempts ?? 0} 次，退避中${delivery.next_attempt_at ? `，${delivery.next_attempt_at} 后再试` : ""}。`}
+                    {typeof delivery.last_error?.["message"] === "string"
+                      ? ` 上次：${delivery.last_error["message"]}`
+                      : ""}
+                  </p>
+                ) : null}
                 {delivery.validation_error !== null && (
                   <p className="team-error-text">
                     {zhCN.team.messages.validationError}：{delivery.validation_error}

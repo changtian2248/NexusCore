@@ -196,6 +196,11 @@ export interface TeamDeliveryRow {
   delivered_turn_id: string | null;
   claimed_at?: string | null;
   acknowledged_at?: string | null;
+  /** 唤醒真失败过几次（限流等窗口的不计）；上限是实例的重试次数。 */
+  wake_attempts?: number;
+  /** 退避/冷却到点之前不许再投。null = 现在就能投。 */
+  next_attempt_at?: string | null;
+  last_error_json?: string | null;
   validation_error: string | null;
   file_rel: string;
   created_at: string;
@@ -1606,6 +1611,39 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON session_native_replacements(session_id, created_at);
     `,
   },
+  {
+    // cc-haha 真测挖出来的两个 bug 的账本（2026-12-20 证据
+    // docs/evidence/b45-team/cc-haha-b45-real.json）：唤醒失败以前
+    // 不记次数也不排时间，45 秒里重投了 16 轮，把讨论预算烧完消息
+    // 还卡着。投递行从此自己带重试账，重启不失忆。
+    // 交接表的 new_native_id 改可空：续接连败到上限时先清掉旧 ID、
+    // 排好交接，新原生会话要等下一轮真跑起来才存在——那一刻编一个
+    // ID 填进去，正是这个 bug 的病根。
+    version: 14,
+    sql: `
+      ALTER TABLE team_deliveries ADD COLUMN wake_attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_deliveries ADD COLUMN next_attempt_at TEXT;
+      ALTER TABLE team_deliveries ADD COLUMN last_error_json TEXT;
+      CREATE TABLE session_native_replacements_v14 (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT,
+        previous_native_id TEXT,
+        new_native_id TEXT,
+        handoff_text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      INSERT INTO session_native_replacements_v14
+        SELECT id, session_id, turn_id, previous_native_id, new_native_id,
+               handoff_text, created_at, delivered_at
+          FROM session_native_replacements;
+      DROP TABLE session_native_replacements;
+      ALTER TABLE session_native_replacements_v14 RENAME TO session_native_replacements;
+      CREATE INDEX session_native_replacements_session_idx
+        ON session_native_replacements(session_id, created_at);
+    `,
+  },
 ];
 
 export class Store {
@@ -2432,7 +2470,12 @@ export class Store {
   }
 
   insertTeamDelivery(row: TeamDeliveryRow): void {
-    insertRow(this.db, "team_deliveries", TEAM_DELIVERY_COLUMNS, row);
+    insertRow(this.db, "team_deliveries", TEAM_DELIVERY_COLUMNS, {
+      ...row,
+      wake_attempts: row.wake_attempts ?? 0,
+      next_attempt_at: row.next_attempt_at ?? null,
+      last_error_json: row.last_error_json ?? null,
+    });
   }
 
   getTeamDelivery(id: string): TeamDeliveryRow | undefined {
@@ -3744,6 +3787,9 @@ const TEAM_DELIVERY_COLUMNS = [
   "delivered_turn_id",
   "claimed_at",
   "acknowledged_at",
+  "wake_attempts",
+  "next_attempt_at",
+  "last_error_json",
   "validation_error",
   "file_rel",
   "created_at",

@@ -388,7 +388,7 @@ export class SettingsService {
       key: "retries", label: "重试次数", value: overrides.retries === null ? null : String(overrides.retries),
       source: overrideSource("retries"),
       source_label: overrides.retries === null ? "未设" : overrideSource("retries") === "instance" ? "实例" : "供应商",
-      applies: "next_run", note: overrides.retries === null ? null : "存了，还没消费：哪类错误可重试要先定（断路器的错误分类是现成的），归下一包。不装作生效了。",
+      applies: "next_run", note: "首发之外自动再试几次（没设默认 2 次，0 = 不自动重试）。只有网络、被杀、超时、原生会话找不到这类瞬时失败会重试，指数退避；限流和额度等窗口重置不吃次数，要你登录/换 Key 的错误直接停下来喊你。你自己在会话里发的消息不会自动重发——失败的轮次可能已经动过工具，重不重发你说了算。",
     });
     if (instance.subscription_account_id !== null || instance.quota_pool_id !== null) {
       const account = instance.subscription_account_id === null ? null

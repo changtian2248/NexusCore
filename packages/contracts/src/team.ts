@@ -55,8 +55,13 @@ export type TeamAttemptStatus = (typeof TEAM_ATTEMPT_STATUSES)[number];
 export const TEAM_MESSAGE_KINDS = ["dm", "broadcast"] as const;
 export type TeamMessageKind = (typeof TEAM_MESSAGE_KINDS)[number];
 
-/** 投递状态。 */
-export const TEAM_DELIVERY_STATUSES = ["pending", "claimed", "delivered", "quarantined"] as const;
+/**
+ * 投递状态。failed = 唤醒重试用尽、或错误要人动手/是我们自己的 bug，
+ * 系统已经停手并喊了 lead；消息没丢，修好之后 repairInbox 把它放回
+ * pending 重新来。别把这种投递继续标 pending——那样看起来像马上会
+ * 投，实际永远不会。
+ */
+export const TEAM_DELIVERY_STATUSES = ["pending", "claimed", "delivered", "quarantined", "failed"] as const;
 export type TeamDeliveryStatus = (typeof TEAM_DELIVERY_STATUSES)[number];
 
 /** 团队事件类型。 */
@@ -77,6 +82,7 @@ export const TEAM_EVENT_TYPES = [
   "attempt.status",
   "message.created",
   "delivery.updated",
+  "delivery.failed",
   "mailbox.quarantined",
   "mailbox.repaired",
   "dispatch.assigned",
@@ -232,6 +238,11 @@ export const teamDeliverySchema = z.object({
   delivered_turn_id: z.string().nullable(),
   claimed_at: z.string().nullable().optional(),
   acknowledged_at: z.string().nullable().optional(),
+  // 唤醒重试的账：真失败过几次（限流等窗口的不算）、最早什么时候再试、
+  // 上一次为什么失败。旧行没有这几项，optional 不回填造数。
+  wake_attempts: z.number().int().optional(),
+  next_attempt_at: z.string().nullable().optional(),
+  last_error: z.record(z.unknown()).nullable().optional(),
   validation_error: z.string().nullable(),
   file_rel: z.string(),
   created_at: z.string(),

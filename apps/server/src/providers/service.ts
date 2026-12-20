@@ -1662,9 +1662,9 @@ export class ProviderService {
       retries: instance.request_overrides.retries ?? provider.request_overrides.retries,
       proxy: instance.request_overrides.proxy ?? provider.request_overrides.proxy,
     };
-    if (overrides.retries !== null) {
-      notes.push("重试次数已保存，但还没消费——适配器是进程，失败重试要先定「哪类错误可重试」（断路器已分好类），归下一包。超时和代理是真生效的。");
-    }
+    // 重试次数现在真消费（2026-12-20 cc-haha 真测后）：runtime 拿它定
+    // 原生续接连败几次才带交接新建，团队 worker 拿它封顶唤醒重试。
+    // 哪类错误可重试是断路器那套分类说了算，这里只把上限带出去。
     const env: Record<string, string> = { ...instance.declared_env, ...proxyEnv(overrides.proxy) };
     const session = this.store.db.prepare("SELECT model FROM sessions WHERE id = ?").get(sessionId) as
       | { model: string | null }
@@ -1765,9 +1765,28 @@ export class ProviderService {
         config_files: configFiles,
         notes,
         run_timeout_ms: overrides.timeout_ms,
+        run_retries: overrides.retries,
       },
       dispose,
     };
+  }
+
+  /**
+   * 会话现在生效的重试次数（实例优先于供应商），没绑实例/没设回 null
+   * 让调用方走默认。团队 worker 每轮失败后现查——设置改了下一轮就
+   * 生效，而且查这个不该把凭据物化一遍。
+   */
+  retriesForSession(sessionId: string): number | null {
+    const instanceId = this.instanceForSession(sessionId);
+    if (instanceId === null) return null;
+    try {
+      const instance = this.getInstance(instanceId);
+      if (instance.request_overrides.retries !== null) return instance.request_overrides.retries;
+      return this.getProvider(instance.provider_id).request_overrides.retries;
+    } catch {
+      // 实例/供应商被删了：重试上限退回默认，别让 worker 因查设置炸掉。
+      return null;
+    }
   }
 
   /**

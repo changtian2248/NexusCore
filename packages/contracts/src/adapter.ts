@@ -127,6 +127,13 @@ export interface InstanceRunContext {
    * 自己的默认（多数不设总时限，长任务靠用户取消和预算闸）。
    */
   run_timeout_ms?: number | null;
+  /**
+   * 实例/供应商设的重试次数（A5 设置）。适配器自己不重试——runtime
+   * 拿它定原生续接连败几次才降级新建，团队 worker 拿它封顶唤醒重试。
+   * 哪类错误可重试由断路器那套分类说了算，这个数只是上限。
+   * null/缺省 = 默认两次。
+   */
+  run_retries?: number | null;
 }
 
 export interface AdapterRun {

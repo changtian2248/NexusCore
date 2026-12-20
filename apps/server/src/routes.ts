@@ -911,7 +911,7 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
           "status 查询参数不合法",
-          "可选值：pending/claimed/delivered/quarantined",
+          "可选值：pending/claimed/delivered/quarantined/failed",
         );
       }
       return teams.getInbox(request.params.id, request.params.mid, {

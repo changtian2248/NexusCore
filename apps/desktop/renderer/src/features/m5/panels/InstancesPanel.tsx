@@ -422,7 +422,7 @@ function InstanceDetail({ instance, provider, data, nonce, onChanged, onDeleted,
                 <label className="m5-field"><span className="m5-field-label">重试</span>
                   <input className="m5-input" inputMode="numeric" value={form.retries} onChange={(e) => setForm((v) => ({ ...v, retries: e.target.value }))} /></label>
               </div>
-              <p className="m5-hint">超时是整轮上限，公共运行时真强制（等审批不算）；重试存下来了，还没消费。实例环境变量现在只能经接口设，界面还没给编辑器——不装作有。</p>
+              <p className="m5-hint">超时是整轮上限，公共运行时真强制（等审批不算）；重试次数真生效：瞬时失败退避后自动再试到这个上限，要你动手的错误直接停。实例环境变量现在只能经接口设，界面还没给编辑器——不装作有。</p>
             </div>
           </details>
         </div>

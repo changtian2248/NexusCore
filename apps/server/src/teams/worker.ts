@@ -2,7 +2,13 @@
 // 重启恢复 → 成员答复的自动回复（带防环与配额规则）。
 // 规格：docs/TEAM_RUNTIME_SPEC.md §3.3–§3.5。本单不含路由 / WS / 前端接线。
 import { randomUUID } from "node:crypto";
-import { isRetryableCode } from "../adapters/common/errors.js";
+import {
+  backoffMsOf,
+  isRetryableCode,
+  retryActionOf,
+  runRetriesOf,
+  type RetryAction,
+} from "../adapters/common/errors.js";
 import {
   ERROR_CODES,
   NxcError,
@@ -63,13 +69,18 @@ export interface TeamWorkerOptions {
   maxAttemptMs?: number;
   deliveryBatchLimit?: number;
   intervalMs?: number;
+  /**
+   * 会话绑的实例/供应商设的重试次数（null = 默认两次）。唤醒失败后
+   * 现查，设置改了下一轮生效；app 接供应商服务，单测可以直接给。
+   */
+  runRetries?: (sessionId: string) => number | null;
 }
 
-/** 不可重试的错误码集合；其它（含 EXEC_FAILED / SESSION_BUSY / TEAM_TIMEOUT）一律可重试。 */
 /**
- * A9：重试白名单只有一份，在 adapters/common/errors。以前这里是黑名单
- * （不在表里就重试），401、坏工作目录这类重试一百次也一样；现在只有
- * 限流、网络、超时、被杀和未知执行失败进重试。
+ * A9：重试判据只有一份，在 adapters/common/errors。worker 内部用
+ * retryActionOf（retry / wait_reset / stop 三分，限流等窗口和要人
+ * 动手不是一回事）；这个布尔版留给只有码、只想知道「瞬时失败吗」
+ * 的调用方。
  */
 export function isRetryableError(code: string): boolean {
   return isRetryableCode(code);
@@ -89,23 +100,42 @@ function toTurnError(error: unknown): TurnError {
     return { code: error.code, message: error.message, hint: error.hint };
   }
   if (error instanceof NxcError) {
-    return { code: error.code, message: error.message, hint: error.hint };
+    const d = error.details;
+    return {
+      code: error.code,
+      message: error.message,
+      hint: error.hint,
+      error_class: typeof d["error_class"] === "string" ? d["error_class"] : null,
+      disposition: (typeof d["disposition"] === "string" ? d["disposition"] : null) as TurnError["disposition"],
+      retryable: typeof d["retryable"] === "boolean" ? d["retryable"] : null,
+      retry_after_ms: typeof d["retry_after_ms"] === "number" ? d["retry_after_ms"] : null,
+    };
   }
   return defaultTurnError();
 }
 
-/** 从 turn.error_json 解析 TurnError；没有或坏 JSON 用默认执行失败。 */
+/**
+ * 从 turn.error_json 解析 TurnError；没有或坏 JSON 用默认执行失败。
+ * 分类字段必须原样带出来——以前这里只留 code/message/hint，A9 分好
+ * 的类到 worker 手里就没了，重试只能靠码表猜，Retry-After 也白拿。
+ */
 function parseTurnError(raw: string | null): TurnError {
   if (raw === null) return defaultTurnError();
   try {
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed === "object" && parsed !== null) {
-      const obj = parsed as { code?: unknown; message?: unknown; hint?: unknown };
-      if (typeof obj.code === "string" && typeof obj.message === "string") {
+      const obj = parsed as Record<string, unknown>;
+      if (typeof obj["code"] === "string" && typeof obj["message"] === "string") {
         return {
-          code: obj.code,
-          message: obj.message,
-          hint: typeof obj.hint === "string" ? obj.hint : null,
+          code: obj["code"],
+          message: obj["message"],
+          hint: typeof obj["hint"] === "string" ? obj["hint"] : null,
+          error_class: typeof obj["error_class"] === "string" ? obj["error_class"] : null,
+          disposition: (typeof obj["disposition"] === "string"
+            ? obj["disposition"]
+            : null) as TurnError["disposition"],
+          retryable: typeof obj["retryable"] === "boolean" ? obj["retryable"] : null,
+          retry_after_ms: typeof obj["retry_after_ms"] === "number" ? obj["retry_after_ms"] : null,
         };
       }
     }
@@ -131,6 +161,7 @@ export class TeamWorker {
   private readonly maxAttemptMs: number;
   private readonly deliveryBatchLimit: number;
   private readonly intervalMs: number;
+  private readonly runRetries: (sessionId: string) => number | null;
   private ticking = false;
   /** 讨论刹车事件去重：同一个用量只喊一次，别每 tick 刷事件流。 */
   private readonly discussionBlockedNoted = new Map<string, number>();
@@ -157,14 +188,18 @@ export class TeamWorker {
     this.isolationService = options.isolation ?? null;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newId = options.newId ?? (() => randomUUID());
-    this.backoffBaseMs = options.backoffBaseMs ?? 1000;
-    this.backoffMaxMs = options.backoffMaxMs ?? 60_000;
+    // 5s 起步翻倍到 5 分钟封顶。cc-haha 真测里唤醒压根没退避，45 秒
+    // 16 轮；任务那条路 1s 起步也偏急——执行器进程起来都要两三秒，
+    // 一秒后重试和立刻重试没区别。
+    this.backoffBaseMs = options.backoffBaseMs ?? 5000;
+    this.backoffMaxMs = options.backoffMaxMs ?? 300_000;
     // 默认可覆盖：真实 codex max effort 长推理 / 传输回退静默可达数分钟
     this.noOutputTimeoutMs = options.noOutputTimeoutMs ?? 600_000;
     // 默认可覆盖：真实 codex max effort 长推理 / 传输回退静默可达数分钟
     this.maxAttemptMs = options.maxAttemptMs ?? 3_600_000;
     this.deliveryBatchLimit = options.deliveryBatchLimit ?? 20;
     this.intervalMs = options.intervalMs ?? 250;
+    this.runRetries = options.runRetries ?? (() => null);
   }
 
   // ───────────────────────── 公共小工具 ─────────────────────────
@@ -246,26 +281,59 @@ export class TeamWorker {
     return moved;
   }
 
-  /** 失败后任务去向：可重试且真 attempt 没用尽 → ready，否则 failed。 */
-  private requeueTask(teamId: string, task: TeamTaskRow | undefined, retryable = true): void {
+  /**
+   * 失败后任务去向，按 A9 分类判：
+   * - retry / wait_reset 且真 attempt 没用尽 → ready。限流和额度
+   *   以前被 retryable=false 直接判任务 failed——额度重置了任务也
+   *   回不来，那是断路器的活，不是任务的死刑。
+   * - stop（要人动手、我们的 bug、预算硬上限）→ failed 等裁决。
+   * attempt 上限照样封顶任务这条路，实例「重试次数」管的是唤醒和
+   * 续接降级，两把尺子不互相冒充。
+   */
+  private requeueTask(
+    teamId: string,
+    task: TeamTaskRow | undefined,
+    action: RetryAction | boolean = true,
+  ): void {
     if (task === undefined) return;
     const fresh = this.store.getTeamTask(task.id) ?? task;
     if (fresh.status !== "running") return;
+    const retryable = action === true || action === "retry" || action === "wait_reset";
     const consumed = consumedAttempts(this.store.listTeamAttempts(fresh.id));
     const next = retryable && consumed < fresh.max_attempts ? "ready" : "failed";
     this.moveTask(teamId, fresh, next, {
-      status_reason: next === "failed" ? "尝试用尽或错误不可重试，等裁决" : null,
+      status_reason:
+        next === "failed"
+          ? retryable
+            ? "尝试用尽，等裁决"
+            : "这个错误自动重试没用（要人动手，或是 NexusCore 自己的问题），等裁决"
+          : action === "wait_reset"
+            ? "限流/额度/断路器冷却中，等窗口到点自动再派"
+            : null,
     });
     this.store.updateTeamTask(fresh.id, { attempt_count: consumed });
   }
 
   private backoffElapsed(latest: TeamAttemptRow | undefined): boolean {
     if (latest === undefined || latest.ended_at === null) return true;
-    const wait = Math.min(
-      this.backoffMaxMs,
-      this.backoffBaseMs * 2 ** (latest.attempt_no - 1),
-    );
+    // 没带错误的取消/中断不是退避的理由；断路器冷却拦下的那次记的
+    // 是 cancelled 但带 retry_after，照样等到点，别每 tick 白建 attempt。
+    if (latest.error_json === null) return true;
+    const error = parseTurnError(latest.error_json);
+    const wait = backoffMsOf(latest.attempt_no, this.backoffBaseMs, this.backoffMaxMs, error.retry_after_ms);
     return Date.parse(this.now()) >= Date.parse(latest.ended_at) + wait;
+  }
+
+  /**
+   * 这一轮失败后 runtime 是不是刚放手了旧原生 ID、排好了交接。
+   * 是的话下一轮是全新的原生会话带交接跑——重试账该从头算，
+   * 不然「续接连败到上限」和「唤醒重试到上限」会在同一轮同时
+   * 到点，交接排好了却永远没轮次去投它。
+   */
+  private degradedToFreshSession(sessionId: string, error: TurnError): boolean {
+    if (retryActionOf(error).error_class !== "session_not_found") return false;
+    const session = this.store.getSession(sessionId);
+    return session !== undefined && session.harness_session_id === null && (session.pending_handoff ?? null) !== null;
   }
 
   // ───────────────────────── 启动恢复 ─────────────────────────
@@ -331,7 +399,7 @@ export class TeamWorker {
             ended_at: this.now(),
           });
           this.emitAttemptStatus(teamId, attempt, "failed");
-          this.requeueTask(teamId, task, isRetryableError(error.code));
+          this.requeueTask(teamId, task, retryActionOf(error).action);
           continue;
         }
         if (turn.status === "cancelled") {
@@ -371,6 +439,33 @@ export class TeamWorker {
         if (member.status !== "running") continue;
         if (team.status === "active") this.setMemberStatus(teamId, member, "idle");
         else if (team.status === "paused") this.setMemberStatus(teamId, member, "suspended");
+      }
+
+      // 崩在唤醒轮次终态和 worker 收尾之间的投递：delivered 但没
+      // 确认，成员又已经回 idle，正常 tick 永远不会再看它一眼——
+      // 以前这种消息重启后就无声丢了。按轮次结局补走同一套收口：
+      // 成功补确认，失败/取消/中断按分类退避重排或停手喊人。
+      const byTurn = new Map<string, TeamDeliveryRow[]>();
+      for (const d of this.store.listTeamDeliveries(teamId, { status: "delivered" })) {
+        if (d.acknowledged_at || !d.delivered_turn_id) continue;
+        byTurn.set(d.delivered_turn_id, [...(byTurn.get(d.delivered_turn_id) ?? []), d]);
+      }
+      for (const [turnId, deliveries] of byTurn) {
+        const turn = this.store.getTurn(turnId);
+        const member = this.store.getTeamMember(deliveries[0]!.recipient_member_id);
+        if (turn === undefined || member === undefined || turn.status === "running") continue;
+        if (turn.status === "succeeded") {
+          for (const d of deliveries) {
+            this.store.updateTeamDelivery(d.id, {
+              acknowledged_at: turn.ended_at ?? this.now(),
+              wake_attempts: 0,
+              next_attempt_at: null,
+              last_error_json: null,
+            });
+          }
+        } else {
+          this.rescheduleWake(team, member, turn, deliveries);
+        }
       }
 
       // 收尾：仍 running 但已无活动尝试的任务。
@@ -546,7 +641,7 @@ export class TeamWorker {
           usageTotalTokens(turn.usage_json),
         );
       }
-      this.requeueTask(team.id, this.store.getTeamTask(attempt.task_id), isRetryableError(error.code));
+      this.requeueTask(team.id, this.store.getTeamTask(attempt.task_id), retryActionOf(error).action);
       await this.finalizeIsolation(
         attempt.isolation_id,
         "failed",
@@ -622,7 +717,22 @@ export class TeamWorker {
         });
         this.emitAttemptStatus(teamId, attempt, "failed");
         await this.finalizeIsolation(attempt.isolation_id, "failed", task?.title ?? null);
-        this.requeueTask(teamId, task, isRetryableError(error.code));
+        if (task !== undefined && this.degradedToFreshSession(member.session_id, error)) {
+          // 续接连败到上限，runtime 刚清了旧 ID 排好交接。任务的
+          // attempt 上限要是正好也在这轮用尽，交接就永远投不出去；
+          // 给全新会话补一次 attempt，历史 attempt 一行不少。
+          const consumed = consumedAttempts(this.store.listTeamAttempts(task.id));
+          const freshTask = this.store.getTeamTask(task.id) ?? task;
+          if (consumed >= freshTask.max_attempts) {
+            this.store.updateTeamTask(task.id, { max_attempts: consumed + 1, updated_at: now });
+            this.service.emitEvent(teamId, "task.updated", {
+              task: taskView(this.store.getTeamTask(task.id) ?? freshTask),
+              reason: "native_session_lost_handoff",
+              note: "原生会话续不上了，已带结构化交接新建；给全新会话补一次尝试",
+            });
+          }
+        }
+        this.requeueTask(teamId, task, retryActionOf(error).action);
       } else if (turn.status === "cancelled" || turn.status === "interrupted") {
         this.store.updateTeamAttempt(attempt.id, { status: turn.status, ended_at: now });
         this.emitAttemptStatus(teamId, attempt, turn.status);
@@ -657,25 +767,191 @@ export class TeamWorker {
     const deliveries = this.store
       .listTeamDeliveries(teamId, { recipientMemberId: member.id })
       .filter((d) => d.delivered_turn_id === turn.id && d.status === "delivered");
-    for (const d of deliveries) {
-      if (turn.status === "succeeded") {
-        // 确认：模型真看完这一轮了，游标这才往前走。
-        this.store.updateTeamDelivery(d.id, { acknowledged_at: this.now() });
-      } else {
-        // 轮次失败/被取消：消息可能根本没被看到，回 pending 重投
-        // （至少一次 + 投递 id 幂等，S1 §18.3）。讨论轮次预算是刹车，
-        // 不会无限重投。
-        this.store.transitionTeamDelivery(d.id, ["delivered"], {
-          status: "pending",
-          claimed_at: null,
-          delivered_at: null,
-          delivered_turn_id: null,
+    if (turn.status === "succeeded") {
+      for (const d of deliveries) {
+        // 确认：模型真看完这一轮了，游标这才往前走。重试账清掉，
+        // 它记的是「这条还没投出去时摔了几次」，投到了就没意义了。
+        this.store.updateTeamDelivery(d.id, {
+          acknowledged_at: this.now(),
+          wake_attempts: 0,
+          next_attempt_at: null,
+          last_error_json: null,
         });
       }
+    } else if (deliveries.length > 0) {
+      this.rescheduleWake(team, member, turn, deliveries);
     }
     // 消息轮次的账由闸事前预留、runtime 核销。这里不再补记。
     this.store.updateTeamMember(member.id, { last_seen_at: this.now() });
-    this.setMemberStatus(teamId, this.store.getTeamMember(member.id) ?? member, "idle");
+    // 停手的那类错误已经把成员标 failed 了，别在这里盖回 idle。
+    const current = this.store.getTeamMember(member.id) ?? member;
+    if (current.status === "running") this.setMemberStatus(teamId, current, "idle");
+  }
+
+  /**
+   * 唤醒轮次没跑成之后怎么办（cc-haha 真测的第二个 bug）。
+   *
+   * 以前这里无条件回 pending，注释还说「讨论轮次预算是刹车」——
+   * 结果 45 秒重投 16 轮，讨论预算被失败烧完，消息照样卡着，刹车
+   * 刹的是正常讨论不是重试。现在按 A9 分类走：
+   *
+   * - 取消：不算失败，消息回 pending，恢复时照常投。
+   * - retry：记一次失败，指数退避排下一次；超过实例重试次数就停手，
+   *   投递标 failed 并喊 lead，消息不丢，修好后 repairInbox 放回。
+   * - wait_reset：限流/额度不吃次数，等 Retry-After/退避到点；
+   *   断路器开了的话下一轮 postMessage 会给出准确的冷却到点。
+   * - stop：要人登录/换 Key、协议 bug、预算硬上限。立刻停手，
+   *   成员标 failed 把人喊来，重试一百次也是同一个结果。
+   * - 刚降级成全新会话：重试账从头算，交接必须有轮次去投。
+   *
+   * 失败的唤醒还讨论预算一轮：它没讨论过，预算管的是讨论防环，
+   * 重试次数和退避才是这条路的刹车。
+   */
+  private rescheduleWake(
+    team: TeamRow,
+    member: TeamMemberRow,
+    turn: TurnRow,
+    deliveries: TeamDeliveryRow[],
+  ): void {
+    const teamId = team.id;
+    const now = this.now();
+    const liveTeam = this.store.getTeam(teamId) ?? team;
+    this.store.updateTeam(teamId, {
+      discussion_turns_used: Math.max(0, (liveTeam.discussion_turns_used ?? 0) - 1),
+      updated_at: now,
+    });
+    const backToPending = (d: TeamDeliveryRow, patch: Partial<TeamDeliveryRow>): void => {
+      this.store.transitionTeamDelivery(d.id, ["delivered"], {
+        status: "pending",
+        claimed_at: null,
+        delivered_at: null,
+        delivered_turn_id: null,
+        ...patch,
+      });
+      const latest = this.store.getTeamDelivery(d.id) ?? d;
+      this.service.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
+    };
+    if (turn.status === "cancelled") {
+      // 取消：消息可能根本没被看到（至少一次 + 投递 id 幂等，
+      // S1 §18.3）。不记失败次数——暂停团队不该把重试额度吃掉。
+      for (const d of deliveries) backToPending(d, { next_attempt_at: null });
+      return;
+    }
+    if (turn.status !== "failed") {
+      // interrupted：崩溃时正跑着，工具动没动过、消息发没发出去都
+      // 不知道。任务这条路进 review 不自动重跑，唤醒同理——自动重投
+      // 可能把已经发过的消息再发一遍。标 failed 喊 lead，看过再决定
+      // 要不要修复收件箱重投；以前它停在 delivered 没确认，谁都看不见。
+      const error: TurnError = {
+        code: ERROR_CODES.HARNESS_EXEC_FAILED,
+        message: "服务崩溃/重启时这一轮正跑着，结果未知",
+        hint: "确认成员有没有已经发过消息或交过任务，再修复收件箱重新投",
+      };
+      for (const d of deliveries) {
+        this.store.transitionTeamDelivery(d.id, ["delivered"], {
+          status: "failed",
+          claimed_at: null,
+          delivered_at: null,
+          delivered_turn_id: null,
+          next_attempt_at: null,
+          last_error_json: JSON.stringify(error),
+        });
+        const latest = this.store.getTeamDelivery(d.id) ?? d;
+        this.service.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
+      }
+      this.service.emitEvent(teamId, "delivery.failed", {
+        member_id: member.id,
+        delivery_ids: deliveries.map((d) => d.id),
+        error,
+        reason: "唤醒轮次被崩溃打断，结果未知，不自动重投",
+      });
+      if (member.role !== "lead") {
+        this.service.notifyLead(
+          teamId,
+          `成员「${member.name}」的唤醒轮次被服务崩溃/重启打断，${deliveries.length} 条消息结果未知，系统没自动重投（怕把已经发过的再发一遍）。确认它干到哪之后，修复收件箱就能重新投，或者告诉用户。`,
+          `system:delivery-interrupted-${deliveries[0]!.id}`,
+        );
+      }
+      return;
+    }
+
+    const error = parseTurnError(turn.error_json);
+    const verdict = retryActionOf(error);
+    const retries = runRetriesOf(this.runRetries(member.session_id));
+    const degraded = this.degradedToFreshSession(member.session_id, error);
+    const failedIds: string[] = [];
+    let stopReason: string | null = null;
+
+    for (const d of deliveries) {
+      const attempts = degraded ? 0 : (d.wake_attempts ?? 0);
+      if (verdict.action === "wait_reset" || degraded) {
+        const wait = degraded
+          ? 0
+          : backoffMsOf(attempts + 1, this.backoffBaseMs, this.backoffMaxMs, error.retry_after_ms);
+        backToPending(d, {
+          wake_attempts: attempts,
+          next_attempt_at: wait > 0 ? new Date(Date.parse(now) + wait).toISOString() : null,
+          last_error_json: JSON.stringify(error),
+        });
+        continue;
+      }
+      if (verdict.action === "retry" && attempts + 1 <= retries) {
+        const wait = backoffMsOf(attempts + 1, this.backoffBaseMs, this.backoffMaxMs, error.retry_after_ms);
+        backToPending(d, {
+          wake_attempts: attempts + 1,
+          next_attempt_at: wait > 0 ? new Date(Date.parse(now) + wait).toISOString() : null,
+          last_error_json: JSON.stringify(error),
+        });
+        continue;
+      }
+      // 停手：次数用尽，或者这类错误重试没用。消息留在投递行里，
+      // 状态如实标 failed，不装作马上会投。
+      this.store.transitionTeamDelivery(d.id, ["delivered"], {
+        status: "failed",
+        claimed_at: null,
+        delivered_at: null,
+        delivered_turn_id: null,
+        wake_attempts: verdict.action === "retry" ? attempts + 1 : attempts,
+        next_attempt_at: null,
+        last_error_json: JSON.stringify(error),
+      });
+      failedIds.push(d.id);
+      stopReason =
+        verdict.action === "retry"
+          ? `自动重试用尽（首发加 ${retries} 次重试都失败）`
+          : verdict.disposition === "our_bug"
+            ? "这是 NexusCore 适配器的问题，自动重试没用"
+            : "这个错误要人动手，自动重试没用";
+    }
+    if (failedIds.length === 0) return;
+
+    this.service.emitEvent(teamId, "delivery.failed", {
+      member_id: member.id,
+      delivery_ids: failedIds,
+      error,
+      error_class: verdict.error_class,
+      disposition: verdict.disposition,
+      reason: stopReason,
+      hint: "消息没丢。修好原因之后修复收件箱（repairInbox）会把它们放回待投递。",
+    });
+    for (const id of failedIds) {
+      const latest = this.store.getTeamDelivery(id);
+      if (latest !== undefined) {
+        this.service.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
+      }
+    }
+    if (verdict.action === "stop") {
+      this.failMember(teamId, this.store.getTeamMember(member.id) ?? member, error);
+    }
+    if (member.role !== "lead") {
+      this.service.notifyLead(
+        teamId,
+        `成员「${member.name}」有 ${failedIds.length} 条消息唤醒失败，系统已经停手：${stopReason}。` +
+          `错误：${error.message}${error.hint ? `。${error.hint}` : ""}` +
+          "消息没丢；修好原因后修复它的收件箱就能重新投，或者先告诉用户再决定改派。",
+        `system:delivery-failed-${failedIds[0]}`,
+      );
+    }
   }
 
   /** 团队名单（提示词共用）：名字、角色、id，模型发消息不用猜。 */
@@ -718,11 +994,18 @@ export class TeamWorker {
     if (fresh.status !== "idle" || fresh.removed_at) return;
     if (this.sessionRunning(fresh.session_id)) return;
 
-    const pending = this.store
+    const queued = this.store
       .listPendingTeamDeliveries(fresh.id)
-      .filter((row) => pendingSnapshot.has(row.id))
-      .slice(0, this.deliveryBatchLimit);
-    if (pending.length === 0) return;
+      .filter((row) => pendingSnapshot.has(row.id));
+    if (queued.length === 0) return;
+    // 退避/冷却没到点就不投。队首没到点时后面的也不抢跑：同一个
+    // 成员的消息顺序不能因为重试就乱，而且执行器这会儿多半还坏着，
+    // 后面的投了也是同样的失败。
+    const nowMs = Date.parse(this.now());
+    const due = (row: TeamDeliveryRow): boolean =>
+      !row.next_attempt_at || Date.parse(row.next_attempt_at) <= nowMs;
+    if (!due(queued[0]!)) return;
+    const pending = queued.filter(due).slice(0, this.deliveryBatchLimit);
 
     const liveTeam = this.store.getTeam(teamId) ?? team;
     const used = liveTeam.discussion_turns_used ?? 0;
@@ -864,6 +1147,22 @@ export class TeamWorker {
       ) {
         return;
       }
+      if (error instanceof HttpError && error.code === ERROR_CODES.HARNESS_CIRCUIT_OPEN) {
+        // 实例在冷却：排到冷却到点再试探，不吃重试次数，更不把成员
+        // 标 failed——以前这里会，限流一次成员就死了，还得人去重置。
+        const recoverAt =
+          typeof error.details["recover_at"] === "string" ? error.details["recover_at"] : null;
+        for (const row of claimed) {
+          this.store.updateTeamDelivery(row.id, {
+            next_attempt_at:
+              recoverAt ?? new Date(Date.parse(this.now()) + this.backoffBaseMs).toISOString(),
+            last_error_json: JSON.stringify(toTurnError(error)),
+          });
+        }
+        return;
+      }
+      // 轮次压根没建起来（没登录、漂移、库锁着之类）：成员标 failed
+      // 把人喊来，消息留 pending，修好重置成员就能继续投。
       this.failMember(teamId, fresh, toTurnError(error));
       return;
     }
@@ -1110,14 +1409,39 @@ export class TeamWorker {
       });
     } catch (error) {
       const turnError = toTurnError(error);
+      const verdict = retryActionOf(turnError);
+      if (verdict.action === "wait_reset") {
+        // 断路器冷却中，轮次压根没建：这次不吃 attempt（cancelled
+        // 不计入消耗），错误带上冷却剩余时间，退避到点才再派。以前
+        // 这里判 attempt failed + 任务 failed + 成员 failed，限流
+        // 一次整队陪葬。
+        const recoverAt =
+          error instanceof HttpError && typeof error.details["recover_at"] === "string"
+            ? Date.parse(error.details["recover_at"])
+            : null;
+        this.store.updateTeamAttempt(attemptId, {
+          status: "cancelled",
+          error_json: JSON.stringify({
+            ...turnError,
+            retry_after_ms:
+              recoverAt === null ? this.backoffBaseMs : Math.max(0, recoverAt - Date.parse(this.now())),
+          }),
+          ended_at: this.now(),
+        });
+        this.emitAttemptStatus(teamId, { id: attemptId, task_id: task.id, member_id: fresh.id }, "cancelled");
+        this.requeueTask(teamId, this.store.getTeamTask(task.id), "wait_reset");
+        if (reservationId !== null) this.budgetService?.releaseReservation(reservationId);
+        await this.finalizeIsolation(isolationId, "cancelled", task.title);
+        return;
+      }
       this.store.updateTeamAttempt(attemptId, {
         status: "failed",
         error_json: JSON.stringify(turnError),
         ended_at: this.now(),
       });
       this.emitAttemptStatus(teamId, { id: attemptId, task_id: task.id, member_id: fresh.id }, "failed");
-      this.requeueTask(teamId, this.store.getTeamTask(task.id), isRetryableError(turnError.code));
-      if (!isRetryableError(turnError.code)) {
+      this.requeueTask(teamId, this.store.getTeamTask(task.id), verdict.action);
+      if (verdict.action === "stop") {
         this.failMember(teamId, this.store.getTeamMember(fresh.id) ?? fresh, turnError);
       }
       // 轮次未启动：预留释放，不计量；隔离丢弃并还原会话。

@@ -319,7 +319,12 @@ describe("B4 数据语义", () => {
     app.store.updateTeamDelivery(b.deliveries[0]!.id, { status: "claimed", claimed_at: new Date().toISOString(), delivered_turn_id: "turn-real" });
     app.worker.recover();
     assert.equal(app.store.getTeamDelivery(a.deliveries[0]!.id)!.status, "pending");
-    assert.equal(app.store.getTeamDelivery(b.deliveries[0]!.id)!.status, "delivered");
+    // 建了轮次但被崩溃打断：不自动重投（工具动没动过不知道），
+    // 也不再停在 delivered 没确认装没事——标 failed 喊 lead，
+    // 修复收件箱才是人工出口。
+    const interrupted = app.store.getTeamDelivery(b.deliveries[0]!.id)!;
+    assert.equal(interrupted.status, "failed");
+    assert.match(interrupted.last_error_json ?? "", /结果未知/);
   });
 
   it("前置失败传播带原因并通知 lead；裁决改派真能再跑", async () => {

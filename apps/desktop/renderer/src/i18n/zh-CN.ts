@@ -456,6 +456,7 @@ export const zhCN = {
         claimed: "已认领",
         delivered: "已投递",
         quarantined: "已隔离",
+        failed: "唤醒失败，已停手",
       },
       role: {
         lead: "负责人",

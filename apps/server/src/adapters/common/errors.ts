@@ -143,6 +143,93 @@ export function isRetryableCode(code: string): boolean {
   return DISPOSITION[cls] === "retry";
 }
 
+/**
+ * 实例/供应商没设「重试次数」时的默认值：首发之外再试两次。
+ * 设了就按设的（0 = 不自动重试，上限在契约里是 10）。
+ */
+export const DEFAULT_RUN_RETRIES = 2;
+
+export function runRetriesOf(configured: number | null | undefined): number {
+  if (configured === null || configured === undefined || !Number.isFinite(configured)) {
+    return DEFAULT_RUN_RETRIES;
+  }
+  return Math.max(0, Math.min(10, Math.trunc(configured)));
+}
+
+/**
+ * 一次失败之后该怎么办（断路器同一套分类，不许调用方再写一份码表）：
+ *
+ * - retry：网络/被杀/超时/原生会话找不到/没认出的执行失败。退避后
+ *   再试，次数由实例「重试次数」封顶。
+ * - wait_reset：限流/额度/断路器冷却中。等窗口或冷却到点再派，
+ *   不吃重试次数——额度没重置之前试几次都一样，重置之后不该因为
+ *   次数早被吃光而永远停着。节奏由 Retry-After 和断路器冷却管。
+ * - stop：要人动手（登录、换 Key、换模型、装好执行器）、我们自己的
+ *   协议 bug、预算硬上限。自动重试只烧时间，停下来把人喊来。
+ *
+ * 优先认轮次错误里存下的 error_class / disposition（适配器分类时
+ * 证据最全），只有码时才回查码表；码也认不出的按旧行为当瞬时失败。
+ */
+export type RetryAction = "retry" | "wait_reset" | "stop";
+
+export interface RetryVerdict {
+  action: RetryAction;
+  error_class: HarnessErrorClass | null;
+  disposition: ErrorDisposition | null;
+}
+
+const DISPOSITIONS = new Set<string>(["retry", "wait_reset", "user_action", "our_bug"]);
+
+export function retryActionOf(error: {
+  code: string;
+  error_class?: string | null | undefined;
+  disposition?: string | null | undefined;
+}): RetryVerdict {
+  if (error.code === ERROR_CODES.HARNESS_CIRCUIT_OPEN) {
+    return { action: "wait_reset", error_class: null, disposition: "wait_reset" };
+  }
+  if (
+    [
+      ERROR_CODES.HARNESS_NOT_SUPPORTED,
+      ERROR_CODES.ADAPTER_INCOMPATIBLE,
+      ERROR_CODES.BUDGET_EXCEEDED,
+    ].includes(error.code as never)
+  ) {
+    return { action: "stop", error_class: null, disposition: null };
+  }
+  const cls =
+    error.error_class && error.error_class in DISPOSITION
+      ? (error.error_class as HarnessErrorClass)
+      : classOfCode(error.code);
+  const disposition =
+    error.disposition && DISPOSITIONS.has(error.disposition)
+      ? (error.disposition as ErrorDisposition)
+      : cls !== null
+        ? DISPOSITION[cls]
+        : null;
+  if (disposition === null) return { action: "retry", error_class: cls, disposition };
+  return {
+    action: disposition === "retry" ? "retry" : disposition === "wait_reset" ? "wait_reset" : "stop",
+    error_class: cls,
+    disposition,
+  };
+}
+
+/**
+ * 第 failures 次失败之后等多久：指数退避封顶，上游给了 Retry-After
+ * 就至少等那么久（它比我们的猜测准）。base 为 0（测试）时不退避，
+ * 但 Retry-After 照样算——那是上游明说的时间，不是节奏偏好。
+ */
+export function backoffMsOf(
+  failures: number,
+  baseMs: number,
+  maxMs: number,
+  retryAfterMs?: number | null | undefined,
+): number {
+  const grown = baseMs <= 0 ? 0 : Math.min(maxMs, baseMs * 2 ** Math.max(0, failures - 1));
+  return Math.max(grown, retryAfterMs ?? 0);
+}
+
 export interface FailureEvidence {
   harness: string;
   exit_code: number | null;

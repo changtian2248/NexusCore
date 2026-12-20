@@ -597,6 +597,8 @@ async function createAppInner(
     dispatch,
     budget,
     isolation,
+    // 实例/供应商的重试次数封顶唤醒重试（测试可以覆盖）。
+    runRetries: (sessionId) => providers.retriesForSession(sessionId),
     ...(options?.teams?.worker ?? {}),
   });
   runtime.recover();
