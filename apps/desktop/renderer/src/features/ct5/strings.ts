@@ -498,6 +498,78 @@ export const MEMORY_TAKEOVER_MATRIX: readonly TakeoverRow[] = [
 export const TAKEOVER_FOOTER_NOTE =
   "能力矩阵由 docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md 维护；无法证明完全接管时不宣称「单一记忆」，未实测项如实标注。";
 
+export const ui = {
+  refresh: "刷新", retry: "重试", loading: "加载中…", cancel: "取消", close: "关闭", dismiss: "关闭提示",
+  title: "标题", save: "保存", saving: "保存中…", submitting: "提交中…", processing: "处理中…", creating: "创建中…",
+  approve: "批准", reject: "拒绝", defer: "暂缓", reset: "重置", search: "搜索", created: "创建：", updated: "更新：",
+  empty: "—", count: (n: number) => `${n} 条`, items: (n: number) => `${n} 个`,
+};
+
+export const missionText = {
+  title: "使命工作空间", subtitle: "持续思考模式：自主唤醒、动态策略循环、独立审查与异步决策审批（与普通会话分离）。",
+  list: "使命列表", refreshList: "刷新列表", search: "搜索使命名称或 ID", filter: "筛选使命状态", all: "全部状态",
+  noMatch: "没有符合条件的使命。", empty: "暂无使命。点击「新建使命」创建第一个使命。", select: "请选择左侧使命查看详情，或新建一个使命。",
+  detailLoading: "正在加载使命详情…", missing: "未找到该使命。", next: "下次唤醒：", create: "新建使命", collapse: "收起新建表单", submit: "创建使命",
+  example: "例如：每周竞品简报", purpose: "使命目的", purposeHint: "为什么做这件事", objective: "使命目标", objectiveHint: "可验证的预期结果",
+  mode: "唤醒模式", interval: "唤醒间隔（秒）", intervalHint: "例如 3600", authority: "决策权限", behavior: "行为倾向", strategy: "资源策略",
+  created: (title: string) => `已创建使命「${title}」`, stopConfirm: (label: string) => `确定要「${label}」该使命吗？停止并归档后将不再自动唤醒。`,
+  stopReason: "用户在工作空间手动停止并归档", actionDone: (label: string) => `使命已${label}`,
+  contractVersion: "契约 v", contract: "使命契约", goal: "目标", why: "目的", scope: "范围", excluded: "非目标", completion: "完成策略", wake: "唤醒策略",
+  completionSummary: (target: string, behind: string, deadline: string) => `达标：${target} · 落后：${behind} · 到期：${deadline}`,
+  wakeSummary: (mode: string, cooldown: number, days: number, zone: string, interval: number | null) =>
+    `${mode} · 最小冷却 ${cooldown} 秒 · 最长 ${days} 天 · ${zone}${interval === null ? "" : ` · 定频间隔 ${interval} 秒`}`,
+  insights: "洞察与进度", cycles: "周期总数", completed: "周期完成", failed: "周期失败", running: "周期运行中", tasks: "任务总数", succeeded: "任务成功", taskFailed: "任务失败",
+  pending: "待处理决策", memory: "记忆条目", reviewCount: "审查运行 / 发现", summary: "最近周期摘要：", noSummary: "暂无周期摘要",
+  budget: "预算与额度", sources: "用量来源", used: "已用", reserved: "预留", available: "可用", hard: "硬上限", unknown: "未知估算", granted: "用户批准增额",
+  usage: "已用与预留占比", softWarning: "已触及软提醒阈值（硬上限的 80%）。", hardWarning: "已达到硬上限：新的工作会暂停，需用户在决策中心决定追加预算。",
+  events: "周期与事件", latest: "最近周期 #", noEvents: "暂无事件。", eventCount: (n: number, max: number) => `最新 ${n} 条（最多 ${max} 条，倒序）`,
+  decisions: "决策中心", decisionCount: (pending: number, n: number) => `待处理 ${pending} 条 / 共 ${n} 条`, noDecisions: "暂无决策请求。",
+  whyNow: "为何现在：", reversibility: "可逆性：", cost: "成本影响：", expires: "过期时间：", recommended: "推荐", impact: "影响：", risks: "风险：",
+  conditions: "可选：拒绝/批准条件（conditions）", resolved: "已解决", decisionDone: (title: string, status: string) => `决策「${title}」已${status}`,
+  reviews: "独立审查（Fresh-Eyes）", reviewTotal: (n: number) => `${n} 次审查`, noRuns: "暂无审查运行。", noReport: "（暂无摘要）", findings: "审查发现",
+  noFindings: "该次审查没有发现项。", suggestion: "建议：", current: "当前处置：", explanation: "说明：", disposition: "处置方式", reason: "处置说明（可选）", sediment: "同时沉淀到记忆",
+  submitSediment: "处置并沉淀到记忆", dispose: "提交处置", disposed: (title: string, id?: string) => `已处置「${title}」${id ? `并沉淀到记忆（${id}）` : ""}`,
+};
+
+export const completionLabels: Record<string, string> = {
+  maintain: "维持达标状态", expand_or_complete: "扩展或完成", complete: "完成", replan: "重新规划", request_budget: "申请预算", report: "汇报", request_extension: "申请延期",
+};
+
+export const memoryTabLabels: Record<"entries" | "index" | "automation" | "grants" | "proposals" | "legacy" | "takeover", string> = {
+  entries: "条目", index: "索引", automation: "自动提取 / AutoDream", grants: "权限", proposals: "规则提案", legacy: "旧记忆扫描导入", takeover: "接管状态",
+};
+
+export const memoryText = {
+  title: "统一记忆管理", subtitle: "NexusMemory：所有 Harness 共用一套长期记忆（作用域 / 条目 / 索引 / 自动整理 / 权限 / 规则提案 / 旧记忆导入）。",
+  refreshScopes: "刷新作用域", scope: "当前作用域", searchScope: "搜索作用域名称、类型或 ID", noMatch: "没有匹配的作用域", noScopes: "（暂无可选作用域）",
+  newScope: "新建作用域", collapseScope: "收起新建作用域", policy: "访问策略：", owner: "所有者：", loadingScopes: "正在加载作用域…",
+  emptyScopes: "暂无可选作用域。点击「新建作用域」创建一个（例如用户默认作用域 scope_user_default 由系统初始化）。",
+  scopeKind: "作用域种类", name: "名称", example: "例如：项目 Alpha 记忆", scopeHint: "新作用域所有者固定为 owner，访问策略固定为「按授权访问（granted）」。",
+  createScope: "创建作用域", io: "导出 / 导入", target: "目标作用域：", export: "导出 JSON", exporting: "导出中…", import: "导入 JSON", importing: "导入中…",
+  generated: (name: string) => `已生成 ${name}（若未自动下载，可复制下方文本）`, copied: "已复制", copy: "复制 JSON", exportLabel: "导出 JSON 文本框（可手动复制）",
+  importLabel: "导入 JSON（粘贴导出包或 { entries: [...] }；导入到当前作用域）", importHint: '{"entries":[{"type":"user","title":"标题","body_md":"正文"}]}', importHere: "导入到当前作用域", clear: "清空",
+  preview: "Markdown 预览", tabs: "记忆管理分区", entries: "条目", index: "索引", automation: "自动提取 / AutoDream", grants: "权限", proposals: "规则提案", legacy: "旧记忆扫描导入", takeover: "接管状态",
+  search: "搜索当前作用域条目（留空列出最近生效条目）", currentSearch: "当前搜索：", collapse: "收起新建", newEntry: "新建条目", newHint: "写入后自动进入当前作用域与索引",
+  type: "类型", shortTitle: "简短标题", optionalSummary: "摘要（可选，≤600 字）", shortSummary: "一句话摘要", body: "正文（Markdown）", bodyHint: "记忆正文内容", tagsLabel: "标签（逗号分隔）", tagsHint: "例如：偏好, 工作流",
+  saveEntry: "保存条目", list: "条目列表", total: (total: number, size: number) => `共 ${total} 条（显示 ${size} 条）`, searching: "搜索中…", empty: "暂无条目。", loading: "正在加载条目详情…",
+  select: "点击左侧条目查看正文、标签、来源引用与修订记录。", edit: "编辑", archive: "归档", delete: "删除", verified: "验证：", summaryLabel: "摘要（≤600 字）", saveChanges: "保存修改", summary: "摘要：",
+  deleteHint: "删除会写入遗忘墓碑（防止复活），且不可恢复。", archiveHint: "归档后条目将不再出现在默认搜索与索引中（可通过导出查看）。", reason: "请填写归档/删除原因（必填）", confirmDelete: "确认删除", confirmArchive: "确认归档",
+  tags: "标签", noTags: "无标签", sources: "来源引用", noSources: "无来源引用", revisions: "修订记录", noRevisions: "暂无修订记录。", noReason: "（无说明）",
+};
+
+export const notificationText = {
+  title: "通知中心", bell: "通知", unread: "未读", read: "已读", mark: "标记已读", all: "全部已读", open: "查看使命", empty: "暂无通知。", status: "状态：", mission: "· 使命",
+  label: (n: number) => n > 0 ? `通知中心（${n} 条未读）` : "通知中心",
+  relative: (seconds: number) => seconds < 60 ? "刚刚" : seconds < 3600 ? `${Math.floor(seconds / 60)} 分钟前` : seconds < 86400 ? `${Math.floor(seconds / 3600)} 小时前` : `${Math.floor(seconds / 86400)} 天前`,
+};
+
+export const stripText = {
+  title: "会话记忆", mode: "会话记忆模式", current: "当前：", noExtract: " · 本次不生成提取", unloaded: "未加载", toggle: "切换本次会话是否在回合结束后自动提取记忆",
+  skip: "本次不生成", open: "打开记忆管理", remember: "记住…", titleLabel: "要记住的标题", content: "内容（将保存到用户默认记忆）", contentLabel: "要记住的内容",
+  reason: "会话内显式记住", saved: (title: string) => `已记住到用户默认记忆（${title}）`, enabled: "已恢复本次会话自动提取", stopped: "本次会话不生成记忆",
+  default: "已恢复默认记忆模式", read_only: "本次会话不读取记忆（也不写入）", disabled: "本次会话完全无记忆（不读取也不生成）",
+};
+
 /** D-044 自动化默认说明。 */
 export const AUTOMATION_POLICY_NOTE =
   "依据 D-044：自动提取与 AutoDream 默认开启、不设额外单次/每日限额；其模型调用计入所属使命/团队预算，受预算硬上限、停止/暂停策略与用户设置约束。";

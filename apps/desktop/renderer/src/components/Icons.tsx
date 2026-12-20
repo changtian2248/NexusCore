@@ -334,3 +334,53 @@ export function ServerIcon(props: IconProps) {
     </IconShell>
   );
 }
+
+export function ShellSearchIcon(props: IconProps) {
+  return <IconShell {...props}><circle cx="10.5" cy="10.5" r="7" /><path d="m16 16 5 5" /></IconShell>;
+}
+
+export function ShellPanelIcon(props: IconProps) {
+  return <IconShell {...props}><rect x="2.5" y="4" width="19" height="16" rx="3" /><path d="M9 4v16m-4-10h1m-1 4h1" /></IconShell>;
+}
+
+export function ShellTeamIcon(props: IconProps) {
+  return (
+    <IconShell {...props}>
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1m.5-15a3 3 0 0 1 0 6m2 3.5a5 5 0 0 1 3.5 4.8V20" />
+    </IconShell>
+  );
+}
+
+export function ShellPinIcon(props: IconProps) {
+  return <IconShell {...props}><path d="m14 3 7 7-2 1-4 4v4L5 9h4l4-4zM10 14l-7 7" /></IconShell>;
+}
+
+export function ShellMissionIcon(props: IconProps) {
+  return (
+    <IconShell {...props}>
+      <path d="M13 3a9 9 0 1 0 8 8M12 7a5 5 0 1 0 5 5m-5 0 5-5V4l3-2v3h3l-3 3h-3" />
+    </IconShell>
+  );
+}
+
+export function ShellEvolutionIcon(props: IconProps) {
+  return (
+    <IconShell {...props}>
+      <path d="M5 3c0 10 14 8 14 18M19 3c0 10-14 8-14 18M6 6h12M6 18h12M9 9h6m-6 6h6" />
+    </IconShell>
+  );
+}
+
+export function ShellSettingsIcon(props: IconProps) {
+  return (
+    <IconShell {...props}>
+      <path d="M3 6h8m4 0h6M3 12h3m4 0h11M3 18h11m4 0h3" />
+      <circle cx="13" cy="6" r="2" /><circle cx="8" cy="12" r="2" /><circle cx="16" cy="18" r="2" />
+    </IconShell>
+  );
+}
+
+export function ShellPackIcon(props: IconProps) {
+  return <IconShell {...props}><path d="m12 2 9 5v10l-9 5-9-5V7zm0 20V12l9-5M3 7l9 5m-4.5-7.5 9 5V13" /></IconShell>;
+}

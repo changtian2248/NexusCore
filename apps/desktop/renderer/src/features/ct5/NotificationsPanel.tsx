@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationView } from "@nexuscore/contracts";
+import { AlertTriangleIcon, CheckIcon, GaugeIcon, LayersIcon, MessageSquareIcon, ShieldIcon, SparklesIcon } from "../../components/Icons.js";
+import { notificationText as nt, ui } from "./strings.js";
+import { Loading, Retry } from "./WorkspaceUI.js";
 import { ct5Api, ct5ErrorMessage } from "./api.js";
 import {
   formatTime,
@@ -25,22 +28,24 @@ const UNREAD_POLL_INTERVAL_MS = 15_000;
 const LIST_LIMIT = 50;
 
 function BellIcon() {
-  return (
-    <svg
-      width="15"
-      height="15"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-    </svg>
-  );
+  return <MessageSquareIcon size={15} />;
+}
+
+function RelativeTime({ value }: { value: string }) {
+  const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 1000));
+  const absolute = formatTime(value);
+  const relative = nt.relative(seconds);
+  return <time className="ct5-muted ct5-small" dateTime={value} title={absolute}>{relative}</time>;
+}
+
+function NotificationKindIcon({ kind }: { kind: string }) {
+  if (/fail|error|exhaust|block/.test(kind)) return <AlertTriangleIcon size={14} />;
+  if (kind.startsWith("decision")) return <MessageSquareIcon size={14} />;
+  if (kind.startsWith("budget")) return <GaugeIcon size={14} />;
+  if (kind.startsWith("review")) return <ShieldIcon size={14} />;
+  if (kind.startsWith("mission.completed")) return <CheckIcon size={14} />;
+  if (kind.startsWith("mission.paused")) return <LayersIcon size={14} />;
+  return <SparklesIcon size={14} />;
 }
 
 interface NotificationRowProps {
@@ -56,8 +61,9 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
   return (
     <li className={`ct5-notif-item${unread ? " is-unread" : " is-read"}`}>
       <div className="ct5-notif-item-top">
+        <span className="ct5-notif-kind-icon"><NotificationKindIcon kind={item.kind} /></span>
         <span className="ct5-tag ct5-tag-accent">{notificationKindLabel(item.kind)}</span>
-        <span className="ct5-muted ct5-small">{formatTime(item.created_at)}</span>
+        <RelativeTime value={item.created_at} />
         {unread && <span className="ct5-dot" aria-label="未读" />}
       </div>
       <p className="ct5-notif-digest">{notificationDigest(item.payload)}</p>
@@ -210,14 +216,12 @@ export function NotificationsPanel({
         className={`ct5-notif-bell${open ? " is-open" : ""}`}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={
-          unreadCount > 0 ? `通知中心（${unreadCount} 条未读）` : "通知中心"
-        }
+        aria-label={nt.label(unreadCount)}
         title="通知中心"
         onClick={() => changeOpen(!open)}
       >
         <BellIcon />
-        <span>通知</span>
+        <span>{nt.bell}</span>
         {unreadCount > 0 && (
           <span className="ct5-notif-count" data-testid="ct5-notif-count">
             {unreadCount > 99 ? "99+" : unreadCount}
@@ -226,73 +230,29 @@ export function NotificationsPanel({
       </button>
 
       {open && (
-        <div className="ct5-notif-panel" role="dialog" aria-label="通知中心">
-          <div className="ct5-notif-head">
-            <div className="ct5-title-row">
-              <strong className="ct5-notif-title">通知中心</strong>
-              <span className="ct5-tag ct5-tag-accent">
-                {unreadCount > 0 ? `未读 ${unreadCount}` : "全部已读"}
-              </span>
-            </div>
-            <div className="ct5-notif-actions">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={markingAll || unreadCount === 0}
-                onClick={() => void handleMarkAll()}
-              >
-                {markingAll ? "处理中…" : "全部已读"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={loading}
-                onClick={() => void loadList()}
-              >
-                刷新
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => changeOpen(false)}
-              >
-                关闭
-              </button>
-            </div>
+        <div className="ct5-notif-panel" role="dialog" aria-modal="false" aria-label={nt.title}>
+        <div className="ct5-notif-head">
+          <div className="ct5-title-row">
+            <strong className="ct5-notif-title">{nt.title}</strong>
+            <span className="ct5-tag ct5-tag-accent">{unreadCount > 0 ? `${nt.unread} ${unreadCount}` : nt.read}</span>
           </div>
-
-          {error !== null && (
-            <div className="ct5-error-block" role="alert">
-              <p>{error}</p>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void loadList()}
-              >
-                重试
-              </button>
-            </div>
-          )}
-
-          {loading && notifications.length === 0 ? (
-            <p className="ct5-muted ct5-notif-empty">加载中…</p>
-          ) : notifications.length === 0 ? (
-            <p className="ct5-muted ct5-notif-empty">暂无通知。</p>
-          ) : (
-            <ul className="ct5-notif-list">
-              {notifications.map((item) => (
-                <NotificationRow
-                  key={item.id}
-                  item={item}
-                  busy={busyId === item.id}
-                  onMarkRead={(target) => void handleMarkRead(target)}
-                  {...(onOpenMission !== undefined
-                    ? { onOpenMission: handleOpenMission }
-                    : {})}
-                />
-              ))}
-            </ul>
-          )}
+          <div className="ct5-notif-actions">
+            <button type="button" className="btn btn-secondary btn-sm" disabled={markingAll || unreadCount === 0} onClick={() => void handleMarkAll()}>
+              {markingAll ? ui.processing : nt.all}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => void loadList()}>{ui.refresh}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => changeOpen(false)}>{ui.close}</button>
+          </div>
+        </div>
+        {error !== null && <Retry message={error} retry={() => void loadList()} />}
+        {loading && notifications.length === 0 ? <Loading /> : notifications.length === 0 ? (
+          <p className="ct5-muted ct5-notif-empty">{nt.empty}</p>
+        ) : (
+          <ul className="ct5-notif-list">
+            {notifications.map((item) => <NotificationRow key={item.id} item={item} busy={busyId === item.id}
+              onMarkRead={(target) => void handleMarkRead(target)} {...(onOpenMission ? { onOpenMission: handleOpenMission } : {})} />)}
+          </ul>
+        )}
         </div>
       )}
     </div>

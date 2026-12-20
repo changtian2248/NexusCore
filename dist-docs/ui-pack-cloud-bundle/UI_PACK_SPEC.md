@@ -108,7 +108,7 @@ UI 包不能做（安全边界）：不能接触宿主 DOM、不能读取宿主�
 
 - 包内可包含任意 Web 静态文件：`.html .htm .js .mjs .cjs .css .json .map .svg .png .jpg .jpeg .gif .webp .avif .ico .woff .woff2 .ttf .otf .eot .wasm .txt .md .xml .webmanifest .mp3 .mp4 .webm .ogg .wav .glsl .vert .frag` 等；**禁止**可执行/脚本宿主文件：`.exe .dll .com .bat .cmd .ps1 .psm1 .sh .bash .zsh .vbs .jse .wsf .msi .scr .so .dylib .jar .node`（存在任意一个即拒绝导入）。
 - **大小限制**（防止误操作与 zip bomb）：文件条目 ≤ 2000；单文件解压后 ≤ 25 MiB；总解压体积 ≤ 100 MiB；ZIP 本身 ≤ 100 MiB；目录导入同样适用。
-- **路径安全**：条目必须是相对路径，`/` 分隔，禁止 `..` 段、绝对路径（`/` 开头或盘符 `C:`）、反斜杠、NUL、符号链接/硬链接。违反任一条 → 整包拒绝，不落盘半成品。
+- **路径安全**：条目必须是相对路径，`/` 分隔，禁止 `..` 段、绝对路径（`/` 开头或盘符 `C:`）、反斜杠、NUL、符号链接/硬链接。违反任一条 → 整包拒绝，不落盘半成品。兼容说明：Windows 打包工具（资源管理器「压缩为 ZIP」/ PowerShell `Compress-Archive` 等）生成的 ZIP 条目名可能用 `\` 分隔，服务端读取 ZIP 时先将其规范化为 `/` 再做上述安全校验（`..`、绝对路径、盘符、NUL 仍会被拒绝）；`nexus-ui-pack.json` 清单内的路径（`entry`/`icon`/文件列表）仍必须使用 `/`。
 - ZIP 解析支持 store（method 0）与 deflate（method 8）；不支持加密 ZIP。解压后校验声明大小与实际大小一致。
 - 入口 HTML 必须存在于包内且属于允许的 `.html` 文件。
 - 导入时使用临时目录解包/校验，全部通过后才原子移动到 `packs/<id>/<generation>/` 并更新 `index.json`；失败不会破坏已安装版本。

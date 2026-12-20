@@ -1,0 +1,105 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Team } from "@nexuscore/contracts";
+import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { api } from "../../lib/api.js";
+import { sessionStatusLabel } from "../../lib/format.js";
+import { teamStatusLabel } from "../../lib/teamFormat.js";
+import { ShellPinIcon, ShellSearchIcon, XIcon } from "../Icons.js";
+import type { SidebarProps } from "../Sidebar.js";
+
+const PIN_STORAGE_KEY = "nexuscore.pinnedSessions";
+const t = zhCN.shell;
+
+function readPins(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(PIN_STORAGE_KEY) ?? "[]");
+    if (Array.isArray(stored)) {
+      return new Set(stored.filter((id): id is string => typeof id === "string" && id.length > 0));
+    }
+  } catch {
+    // 存储不可用或数据损坏时，仍允许在当前窗口置顶。
+  }
+  return new Set();
+}
+
+export function useSidebarLists(sessions: SidebarProps["sessions"], teams: readonly Team[]) {
+  const [filter, setFilter] = useState("");
+  const [pins, setPins] = useState(readPins);
+  const query = filter.trim().toLowerCase();
+
+  function togglePin(id: string) {
+    const next = new Set(pins);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPins(next);
+    try {
+      window.localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify([...next]));
+    } catch {
+      // 写入失败不回滚当前窗口的置顶状态。
+    }
+  }
+
+  const filteredSessions = useMemo(() => {
+    const pinned = [];
+    const others = [];
+    for (const session of sessions) {
+      if (query) {
+        const title = session.title || zhCN.header.untitled;
+        const text = `${title} ${session.harness} ${session.model ?? ""} ${sessionStatusLabel(session.status)}`;
+        if (!text.toLowerCase().includes(query)) continue;
+      }
+      if (pins.has(session.id)) pinned.push(session);
+      else others.push(session);
+    }
+    return [...pinned, ...others];
+  }, [sessions, query, pins]);
+
+  const filteredTeams = useMemo(() => query
+    ? teams.filter((team) => `${team.name} ${teamStatusLabel(team.status)}`.toLowerCase().includes(query))
+    : teams, [teams, query]);
+
+  return { filter, setFilter, filtering: !!query, filteredSessions, filteredTeams, pins, togglePin };
+}
+
+export function SidebarFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  function clear() {
+    onChange("");
+    input.current?.focus();
+  }
+  return (
+    <div className="nc-sidebar-filter">
+      <ShellSearchIcon size={15} />
+      <input ref={input} value={value} placeholder={t.filter} aria-label={t.filter}
+        onChange={(event) => onChange(event.target.value)} />
+      {value && <button type="button" title={t.clear} aria-label={t.clear} onClick={clear}><XIcon size={14} /></button>}
+    </div>
+  );
+}
+
+export function SessionPin({ pinned, onToggle }: { pinned: boolean; onToggle: () => void }) {
+  const label = pinned ? t.unpin : t.pin;
+  return (
+    <button type="button" className={`nc-pin${pinned ? " is-pinned" : ""}`} title={label}
+      aria-label={label} aria-pressed={pinned} onClick={onToggle}>
+      <ShellPinIcon size={14} />
+    </button>
+  );
+}
+
+export function TeamMemberCount({ team }: { team: Team }) {
+  const [count, setCount] = useState<number | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    void api.getTeamDetail(team.id).then(({ members }) => {
+      if (active) setCount(members.length);
+    }).catch(() => {
+      if (active) setCount(null);
+    });
+    return () => { active = false; };
+  }, [team.id, team.updated_at]);
+
+  if (count === undefined) return <>{t.membersPending}</>;
+  if (count === null) return <>{t.membersUnknown}</>;
+  return <>{fmt(t.members, { count })}</>;
+}

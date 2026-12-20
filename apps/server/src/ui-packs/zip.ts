@@ -130,7 +130,12 @@ export function extractZip(
     if (next > cdEnd || next > buffer.length) {
       throw invalid("ZIP 中央目录条目长度越界");
     }
-    const name = buffer.subarray(pos + 46, pos + 46 + nameLen).toString("utf8");
+    // 兼容 Windows 打包工具（资源管理器「压缩为 ZIP」/ PowerShell Compress-Archive 等）：
+    // ZIP 条目名可能用反斜杠分隔，先规范化为 "/" 再做安全校验（".."、绝对路径、盘符、NUL 仍会被拒绝）。
+    const name = buffer
+      .subarray(pos + 46, pos + 46 + nameLen)
+      .toString("utf8")
+      .replace(/\\/g, "/");
     pos = next;
 
     if ((flags & 0x0001) !== 0) {

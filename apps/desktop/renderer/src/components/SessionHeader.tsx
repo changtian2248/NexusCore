@@ -21,6 +21,7 @@ import {
   truncate,
 } from "../lib/format.js";
 import {
+  ChevronDownIcon,
   CpuIcon,
   FolderIcon,
   GaugeIcon,
@@ -31,6 +32,7 @@ import {
   SparklesIcon,
   StopIcon,
 } from "./Icons.js";
+import { sessionCopy } from "./sessionCopy.js";
 import { Picker, type PickerOption } from "./Picker.js";
 
 export interface SessionHeaderProps {
@@ -87,6 +89,7 @@ function EditableTitle({
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {
             event.preventDefault();
             event.stopPropagation();
@@ -391,14 +394,14 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     modelOptions.push({
       value: null,
       label: zhCN.header.defaultValue,
-      description: "使用执行器默认模型",
+      description: zhCN.newSession.modelDefault,
       active: true,
     });
   } else if (!modelInList) {
     modelOptions.push({
       value: session.model,
       label: session.model,
-      description: "自定义模型 ID",
+      description: zhCN.header.customModel,
       active: true,
     });
   }
@@ -406,7 +409,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     modelOptions.push({
       value: model.id,
       label: model.label,
-      description: `${model.id}${model.is_default === true ? " · 默认模型" : ""}`,
+      description: model.is_default === true ? `${model.id} · ${sessionCopy.defaultModel}` : model.id,
       active: model.id === session.model,
     });
   }
@@ -414,7 +417,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     modelOptions.push({
       value: null,
       label: zhCN.header.defaultValue,
-      description: "跟随执行器默认模型",
+      description: zhCN.newSession.modelDefault,
       active: false,
     });
   }
@@ -440,7 +443,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     effortOptions.splice(1, 0, {
       value: session.effort,
       label: session.effort,
-      description: "当前值",
+      description: sessionCopy.current,
       active: true,
     });
   }
@@ -461,7 +464,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     permissionOptions.splice(1, 0, {
       value: session.permission_mode,
       label: session.permission_mode,
-      description: "当前值",
+      description: sessionCopy.current,
       active: true,
     });
   }
@@ -495,7 +498,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
           {running && (
             <button
               type="button"
-              className="btn-stop"
+              className="btn btn-sm btn-danger btn-stop"
               onClick={() => void handleCancel()}
               disabled={cancelling}
               aria-label={zhCN.header.stopLabel}
@@ -507,7 +510,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
           )}
         </div>
 
-        <div className="session-controls" role="group" aria-label="会话设置">
+        <div className="session-controls" role="group" aria-label={sessionCopy.settings}>
           <Picker
             ariaLabel={`${zhCN.header.harnessLabel}：${harnessName}`}
             className="picker-harness"
@@ -640,6 +643,16 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
             </span>
           )}
 
+          <details className="session-more" onKeyDown={(event) => {
+            if (event.key !== "Escape" || !event.currentTarget.open) return;
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+            event.stopPropagation();
+          }}>
+            <summary className="btn btn-ghost btn-sm">
+              {sessionCopy.more}<ChevronDownIcon size={13} />
+            </summary>
+            <div className="session-extra">
           {caps.slotsSupported && (
             <Picker
               ariaLabel={`${zhCN.header.slotLabel}：${session.harness_slot ?? zhCN.header.slotDefault}`}
@@ -740,6 +753,8 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
             )}
           />
 
+            </div>
+          </details>
           {running && (
             <span className="session-controls-hint">{zhCN.header.settingsDisabledRunning}</span>
           )}

@@ -21,7 +21,10 @@ import type {
   NxmEntry,
 } from "@nexuscore/contracts";
 import { copyText } from "../../lib/clipboard.js";
+import { Markdown } from "../../components/Markdown.js";
+import { ShellSearchIcon } from "../../components/Icons.js";
 import { ct5Api, ct5ErrorMessage } from "./api.js";
+import { memoryText as mt, memoryTabLabels, ui } from "./strings.js";
 import {
   AUTOMATION_POLICY_NOTE,
   MEMORY_TAKEOVER_MATRIX,
@@ -57,24 +60,8 @@ import {
 type ToastKind = "success" | "error" | "info" | "warning";
 type NotifyFn = (kind: ToastKind, message: string) => void;
 
-type MemoryTab =
-  | "entries"
-  | "index"
-  | "automation"
-  | "grants"
-  | "proposals"
-  | "legacy"
-  | "takeover";
-
-const TABS: readonly { readonly key: MemoryTab; readonly label: string }[] = [
-  { key: "entries", label: "条目" },
-  { key: "index", label: "索引" },
-  { key: "automation", label: "自动提取 / AutoDream" },
-  { key: "grants", label: "权限" },
-  { key: "proposals", label: "规则提案" },
-  { key: "legacy", label: "旧记忆扫描导入" },
-  { key: "takeover", label: "接管状态" },
-];
+type MemoryTab = keyof typeof memoryTabLabels;
+const TABS = Object.keys(memoryTabLabels) as MemoryTab[];
 
 interface NoticeState {
   readonly kind: ToastKind;
@@ -112,6 +99,14 @@ function ErrorBlock({ message }: { readonly message: string }) {
 // ===========================================================================
 // 1. 条目
 // ===========================================================================
+
+function DraftPreview({ source }: { source: string }) {
+  const [visible, setVisible] = useState(false);
+  return <details className="ct5-preview" onToggle={(event) => setVisible(event.currentTarget.open)}>
+    <summary>{mt.preview}</summary>
+    {visible && <div className="ct5-markdown-body"><Markdown source={source} /></div>}
+  </details>;
+}
 
 interface EntriesTabProps {
   readonly scopeId: string;
@@ -342,57 +337,34 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
 
   return (
     <div className="ct5-tab-body" data-testid="ct5-memory-entries">
-      <div className="ct5-card ct5-entries-toolbar">
-        <div className="ct5-search-row">
-          <input
-            className="text-input"
-            placeholder="搜索当前作用域条目（留空列出最近生效条目）"
-            value={queryInput}
-            onChange={(event) => setQueryInput(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                setAppliedQuery(queryInput.trim());
-                setSearchNonce((n) => n + 1);
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={searching}
-            onClick={() => {
-              setAppliedQuery(queryInput.trim());
-              setSearchNonce((n) => n + 1);
-            }}
-          >
-            搜索
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setQueryInput("");
-              setAppliedQuery("");
-              setSearchNonce((n) => n + 1);
-            }}
-          >
-            重置
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setShowCreate((open) => !open);
-              setCreateErrors([]);
-            }}
-          >
-            {showCreate ? "收起新建" : "新建条目"}
-          </button>
+        <div className="ct5-card ct5-entries-toolbar">
+          <div className="ct5-search-row">
+            <ShellSearchIcon size={15} />
+            <input
+              className="text-input"
+              type="search"
+              aria-label={mt.search}
+              placeholder={mt.search}
+              value={queryInput}
+              onChange={(event) => setQueryInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  setAppliedQuery(queryInput.trim());
+                  setSearchNonce((n) => n + 1);
+                }
+              }}
+            />
+            <button type="button" className="btn btn-primary btn-sm" disabled={searching}
+              onClick={() => { setAppliedQuery(queryInput.trim()); setSearchNonce((n) => n + 1); }}>{ui.search}</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+              setQueryInput(""); setAppliedQuery(""); setSearchNonce((n) => n + 1);
+            }}>{ui.reset}</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+              setShowCreate((open) => !open); setCreateErrors([]);
+            }}>{showCreate ? mt.collapse : mt.newEntry}</button>
+          </div>
+          {appliedQuery.length > 0 && <p className="ct5-muted ct5-small">{mt.currentSearch}{appliedQuery}</p>}
         </div>
-        {appliedQuery.length > 0 && (
-          <p className="ct5-muted ct5-small">当前搜索：{appliedQuery}</p>
-        )}
-      </div>
 
       {showCreate && (
         <form className="ct5-card ct5-form" onSubmit={(event) => void handleCreate(event)}>
@@ -452,9 +424,10 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                 className="ct5-textarea"
                 rows={4}
                 value={createBody}
-                placeholder="记忆正文内容"
+                placeholder={mt.bodyHint}
                 onChange={(event) => setCreateBody(event.target.value)}
               />
+              <DraftPreview source={createBody} />
             </div>
             <div className="ct5-field ct5-field-full">
               <label className="field-label" htmlFor="ct5-entry-create-tags">
@@ -671,6 +644,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                         value={editBody}
                         onChange={(event) => setEditBody(event.target.value)}
                       />
+                      <DraftPreview source={editBody} />
                     </div>
                     <div className="ct5-field ct5-field-full">
                       <label className="field-label" htmlFor="ct5-entry-edit-tags">
@@ -713,7 +687,9 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                   {selected.entry.summary.length > 0 && (
                     <p className="ct5-note">摘要：{selected.entry.summary}</p>
                   )}
-                  <pre className="ct5-pre">{selected.entry.body_md}</pre>
+                  <div className="ct5-markdown-body">
+                    <Markdown source={selected.entry.body_md} />
+                  </div>
                 </>
               )}
 
@@ -795,9 +771,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                   <ul className="ct5-bullet-list">
                     {selected.revisions.map((revision) => (
                       <li key={revision.id} className="ct5-small">
-                        <span className="ct5-tag">r{revision.revision}</span>{" "}
-                        {revision.change_reason || "（无说明）"} · {revision.changed_by} ·{" "}
-                        {formatTime(revision.created_at)}
+              <span>r{revision.revision}</span> {revision.change_reason || mt.noReason} · {revision.changed_by} · {formatTime(revision.created_at)}
                       </li>
                     ))}
                   </ul>
@@ -1865,6 +1839,7 @@ export function MemoryWorkspace() {
   const [scopesLoading, setScopesLoading] = useState(true);
   const [scopesError, setScopesError] = useState<string | null>(null);
   const [selectedScopeId, setSelectedScopeId] = useState<string | null>(null);
+  const [scopeQuery, setScopeQuery] = useState("");
 
   const [showNewScope, setShowNewScope] = useState(false);
   const [newScopeKind, setNewScopeKind] = useState<MemoryScopeKind>("project");
@@ -1929,6 +1904,12 @@ export function MemoryWorkspace() {
   }, [loadScopes]);
 
   const selectedScope = scopes.find((scope) => scope.id === selectedScopeId) ?? null;
+  const needle = scopeQuery.trim().toLowerCase();
+  const filteredScopes = scopes.filter((scope) =>
+    `${scope.name} ${scope.kind} ${scopeKindLabel(scope.kind)} ${scope.id}`.toLowerCase().includes(needle),
+  );
+  const selectionVisible = filteredScopes.some((scope) => scope.id === selectedScopeId);
+  const scopeBusy = scopesLoading || creatingScope || exporting || importing;
 
   const handleCreateScope = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -2035,19 +2016,17 @@ export function MemoryWorkspace() {
     <div className="ct5-workspace ct5-memory-ws" data-testid="ct5-memory-workspace">
       <header className="ct5-ws-header">
         <div className="ct5-ws-header-main">
-          <h1 className="ct5-ws-title">统一记忆管理</h1>
-          <p className="ct5-ws-subtitle">
-            NexusMemory：所有 Harness 共用一套长期记忆（作用域 / 条目 / 索引 / 自动整理 / 权限 / 规则提案 / 旧记忆导入）。
-          </p>
+          <h1 className="ct5-ws-title">{mt.title}</h1>
+          <p className="ct5-ws-subtitle">{mt.subtitle}</p>
         </div>
         <div className="ct5-ws-header-actions">
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            disabled={scopesLoading}
+            disabled={scopeBusy}
             onClick={() => void loadScopes()}
           >
-            刷新作用域
+            {mt.refreshScopes}
           </button>
         </div>
       </header>
@@ -2066,41 +2045,30 @@ export function MemoryWorkspace() {
         </div>
       )}
 
-      <section className="ct5-card">
-        <div className="ct5-scope-row">
-          <label className="field-label" htmlFor="ct5-scope-select">
-            当前作用域
-          </label>
-          <select
-            id="ct5-scope-select"
-            className="select ct5-scope-select"
-            value={selectedScopeId ?? ""}
-            disabled={scopesLoading || scopes.length === 0}
-            onChange={(event) => handleSelectScope(event.target.value)}
-          >
-            {scopes.length === 0 && <option value="">（暂无可选作用域）</option>}
-            {scopes.map((scope) => (
-              <option key={scope.id} value={scope.id}>
-                {scopeDisplayName(scope)}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
+      <div className="ct5-workspace-body ct5-memory-body">
+        <section className="ct5-card">
+          <div className="ct5-scope-row">
+            <label className="field-label" htmlFor="ct5-scope-select">{mt.scope}</label>
+            <div className="ct5-scope-control">
+              <ShellSearchIcon size={15} />
+              <input className="text-input" type="search" aria-label={mt.searchScope} placeholder={mt.searchScope} value={scopeQuery}
+                onChange={(event) => setScopeQuery(event.target.value)} />
+            </div>
+            <select id="ct5-scope-select" className="select ct5-scope-select" value={selectedScopeId ?? ""}
+              disabled={scopeBusy || filteredScopes.length === 0} onChange={(event) => handleSelectScope(event.target.value)}>
+              {!selectedScope && <option value="">{mt.noScopes}</option>}
+              {selectedScope && !selectionVisible && <option value={selectedScope.id}>{scopeDisplayName(selectedScope)}</option>}
+              {filteredScopes.map((scope) => <option key={scope.id} value={scope.id}>{scopeDisplayName(scope)}</option>)}
+            </select>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
               setShowNewScope((open) => !open);
               setScopeFormErrors([]);
-            }}
-          >
-            {showNewScope ? "收起新建作用域" : "新建作用域"}
-          </button>
-        </div>
+            }}>{showNewScope ? mt.collapseScope : mt.newScope}</button>
+          </div>
 
         {selectedScope !== null && (
           <p className="ct5-muted ct5-small">
-            访问策略：{scopeAccessPolicyLabel(selectedScope.access_policy)} · 所有者：
-            {selectedScope.owner} · 更新：{formatTime(selectedScope.updated_at)}
+            {mt.policy}{scopeAccessPolicyLabel(selectedScope.access_policy)} · {mt.owner}{selectedScope.owner} · {ui.updated}{formatTime(selectedScope.updated_at)}
           </p>
         )}
 
@@ -2119,11 +2087,7 @@ export function MemoryWorkspace() {
         {scopesLoading && scopes.length === 0 && scopesError === null && (
           <p className="ct5-muted">正在加载作用域…</p>
         )}
-        {!scopesLoading && scopes.length === 0 && scopesError === null && (
-          <p className="ct5-muted">
-            暂无可选作用域。点击「新建作用域」创建一个（例如用户默认作用域 scope_user_default 由系统初始化）。
-          </p>
-        )}
+        {!scopesLoading && scopes.length === 0 && scopesError === null && <p className="ct5-muted">{mt.emptyScopes}</p>}
 
         {showNewScope && (
           <form className="ct5-form ct5-new-scope-form" onSubmit={(event) => void handleCreateScope(event)}>
@@ -2170,8 +2134,8 @@ export function MemoryWorkspace() {
               </div>
             )}
             <div className="ct5-form-actions">
-              <button type="submit" className="btn btn-primary btn-sm" disabled={creatingScope}>
-                {creatingScope ? "创建中…" : "创建作用域"}
+              <button type="submit" className="btn btn-primary btn-sm" disabled={scopeBusy}>
+                {creatingScope ? ui.creating : mt.createScope}
               </button>
               <button
                 type="button"
@@ -2188,25 +2152,23 @@ export function MemoryWorkspace() {
             </div>
           </form>
         )}
-      </section>
-
-      {selectedScope !== null && (
-        <>
-          <section className="ct5-card ct5-io-card">
-            <div className="ct5-card-head">
-              <h3 className="ct5-card-title">导出 / 导入</h3>
-              <span className="ct5-muted ct5-small">
-                目标作用域：{scopeDisplayName(selectedScope)}
-              </span>
-            </div>
-            <div className="ct5-io-row">
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={exporting}
-                onClick={() => void handleExport()}
-              >
-                {exporting ? "导出中…" : "导出 JSON"}
+        </section>
+        {selectedScope !== null && (
+          <div className="ct5-memory-content">
+            <details className="ct5-card ct5-io-card">
+            <summary className="ct5-io-summary">
+              <strong>{mt.io}</strong>
+              <span className="ct5-muted ct5-small">{mt.target}{scopeDisplayName(selectedScope)}</span>
+            </summary>
+            <div className="ct5-form">
+              <div className="ct5-io-row">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={scopeBusy}
+                  onClick={() => void handleExport()}
+                >
+                {exporting ? mt.exporting : mt.export}
               </button>
               {exportResult !== null && (
                 <>
@@ -2252,10 +2214,10 @@ export function MemoryWorkspace() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={importing || importText.trim().length === 0}
+                disabled={scopeBusy || importText.trim().length === 0}
                 onClick={() => void handleImport()}
               >
-                {importing ? "导入中…" : "导入到当前作用域"}
+                {importing ? mt.importing : mt.importHere}
               </button>
               <button
                 type="button"
@@ -2283,24 +2245,29 @@ export function MemoryWorkspace() {
                 ))}
               </div>
             )}
-          </section>
-
-          <nav className="ct5-tabs" role="tablist" aria-label="记忆管理分区">
-            {TABS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.key}
-                className={`ct5-tab${tab === item.key ? " is-active" : ""}`}
-                onClick={() => setTab(item.key)}
-              >
-                {item.label}
+            </div>
+          </details>
+          <nav className="ct5-tabs" role="tablist" aria-label={mt.tabs}>
+            {TABS.map((key, index) => (
+              <button key={key} type="button" role="tab" id={`ct5-tab-${key}`} aria-controls="ct5-memory-panel"
+                aria-selected={tab === key} tabIndex={tab === key ? 0 : -1}
+                className={`ct5-tab${tab === key ? " is-active" : ""}`} onClick={() => setTab(key)}
+                onKeyDown={(event) => {
+                  const next = event.key === "ArrowRight" ? (index + 1) % TABS.length
+                    : event.key === "ArrowLeft" ? (index + TABS.length - 1) % TABS.length
+                    : event.key === "Home" ? 0 : event.key === "End" ? TABS.length - 1 : -1;
+                  const target = TABS[next];
+                  if (!target) return;
+                  event.preventDefault();
+                  setTab(target);
+                  document.getElementById(`ct5-tab-${target}`)?.focus();
+                }}>
+                {memoryTabLabels[key]}
               </button>
             ))}
           </nav>
 
-          <div className="ct5-tab-panel" role="tabpanel">
+          <div className="ct5-tab-panel" id="ct5-memory-panel" role="tabpanel" aria-labelledby={`ct5-tab-${tab}`}>
             {tab === "entries" && (
               <EntriesTab
                 key={`entries-${selectedScope.id}`}
@@ -2329,8 +2296,10 @@ export function MemoryWorkspace() {
             )}
             {tab === "takeover" && <TakeoverTab key={`takeover-${selectedScope.id}`} />}
           </div>
-        </>
-      )}
+        </div>
+        )}
+      </div>
     </div>
   );
 }
+

@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -76,6 +77,33 @@ export function Picker({
     setActiveIndex(firstEnabledOrActive());
     setOpen(true);
   }, [disabled, firstEnabledOrActive]);
+
+  // 在窄工作区内向内侧平移，避免最后一列菜单被主区裁切。
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!open || !root) return;
+    if (disabled) { close(false); return; }
+    const popup = root.querySelector<HTMLElement>(".picker-pop");
+    const container = root.closest(".session-view") ?? document.documentElement;
+    if (!popup) return;
+    const place = () => {
+      const bounds = container.getBoundingClientRect();
+      const anchor = root.getBoundingClientRect();
+      const right = Math.min(window.innerWidth, bounds.right) - 12;
+      const left = Math.max(bounds.left, 0) + 12;
+      popup.style.maxWidth = `${Math.max(0, right - left)}px`;
+      const width = popup.offsetWidth;
+      const start = align === "left" ? anchor.left : anchor.right - width;
+      popup.style.left = `${Math.max(left, Math.min(start, right - width)) - anchor.left}px`;
+      popup.style.maxHeight = `${Math.max(0, Math.min(window.innerHeight, bounds.bottom) - anchor.bottom - 20)}px`;
+    };
+    place();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(place);
+    observer.observe(container);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [open, disabled, align, close]);
 
   // 点击外部关闭
   useEffect(() => {

@@ -256,14 +256,18 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
         aria-labelledby="m5-onboarding-title"
         data-testid="m5-onboarding"
       >
-        <header className="m5-modal-head">
-          <div>
-            <h2 className="m5-modal-title" id="m5-onboarding-title">
-              欢迎使用 NexusCore · 首次上手向导
-            </h2>
-            <p className="m5-modal-subtitle">
-              先扫描本机执行器，再按推荐起步配置开始。向导不会自动安装任何东西，只有你点击并确认后才会创建安装任务。
-            </p>
+        <header className="m5-modal-head m5-onboarding-head">
+          <div className="m5-onboarding-brand">
+            <span className="m5-onboarding-mark" aria-hidden="true">N</span>
+            <div>
+              <span className="m5-eyebrow">NEXUSCORE · QUICK START</span>
+              <h2 className="m5-modal-title" id="m5-onboarding-title">
+                欢迎使用 NexusCore
+              </h2>
+              <p className="m5-modal-subtitle">
+                先检查本机执行器，再完成推荐起步配置。不会自动安装任何内容。
+              </p>
+            </div>
           </div>
           <button
             type="button"
@@ -278,6 +282,11 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
         </header>
 
         <nav className="m5-steps" aria-label="向导步骤">
+          <div className="m5-wizard-progress" role="progressbar" aria-label="向导进度" aria-valuemin={1} aria-valuemax={2} aria-valuenow={step}>
+            <span style={{ width: `${step * 50}%` }} />
+          </div>
+          {overviewLoading && <span className="m5-wizard-status" role="status">扫描执行器中</span>}
+          {overviewError !== null && <span className="m5-wizard-status is-error" role="alert">扫描未完成，可重试</span>}
           <button
             type="button"
             className={`m5-step${step === 1 ? " is-active" : ""}`}

@@ -1,7 +1,7 @@
 # NexusCore · 枢核工作台
 
 把多个 AI 编程执行器（harness）收进一个工作台，统一会话、事件和调度。
-后端已接入模拟执行器、cc-haha、dsh、minimax-code、antigravity、claude-code、codex 与 hermes；桌面端前端（会话工作台 + 团队工作区）已接入（见 `apps/desktop/renderer`）。`codex` 已完成真实模型团队端到端验收（2026-12-18，D-037，见 `docs/VERIFICATION_REAL_TEST_1.md`）；其它真实 harness 仍待真测。
+后端已接入模拟执行器、cc-haha、dsh、minimax-code、antigravity、claude-code、codex 与 hermes；桌面端前端已重做为全新工作台界面：5 个工作空间（会话 / 使命 / 记忆 / 演化 / 设置）、命令面板、UI 包中心与外观设置（见下文「UI 重做」，2026-12-20）。`codex` 已完成真实模型团队端到端验收（2026-12-18，D-037，见 `docs/VERIFICATION_REAL_TEST_1.md`）；其它真实 harness 仍待真测。
 
 ## 环境
 
@@ -52,7 +52,7 @@ docs/contracts         API_v1.md
 
 - 契约 v1 已实现：会话、执行器描述、统一事件、REST、WebSocket 断线重连、鉴权、崩溃恢复。
 - 执行器：`mock`（离线模拟）；`cc-haha`（已实现。静态勘察 + 假进程夹具验证通过。真实调用未验证，等用户授权真测）；`dsh`（多版本槽位，夹具验证通过，真实调用未验证）；`mcode`（minimax-code，夹具验证通过，真实调用未验证）；`antigravity`（agy，夹具验证通过，真实调用未验证，未跑 `agy --version`）；`claude-code`（夹具验证通过，本机未安装，未跑 `claude --version`）；`codex`（app-server JSON-RPC，夹具验证通过，未跑 `codex`，未读 `~/.codex`）；`hermes`（tui_gateway stdio JSON-RPC，夹具验证通过，未跑旧 runtime，未读 `config.yaml` 内容）。
-- 没有前端、没有桌面壳、没有团队运行时。
+- 桌面端（前端 + Tauri 壳 + 本地同源网关）、团队运行时、使命/记忆/演化（CT0–CT6）、设置与安装/备份（M5）、Windows 安装器与便携包（M6）均已实现，详见下文各节。
 
 ## 执行器
 
@@ -370,8 +370,9 @@ NexusCore 界面可以整套替换：`host.html` 作为极薄加载器，在沙�
 
 1. 启动本地服务：`pnpm --filter @nexuscore/server dev`（Vite 代理从 `<dataDir>/runtime/server.json` 读取端口与 token）。
 2. `pnpm --filter @nexuscore/renderer dev` 后打开 `http://localhost:5173/host.html`。
-3. 打开管理器（`Ctrl+Shift+U` 或 `host.html?manager=1`），导入 `examples/ui-packs/hello-pack` 目录（或打包成 ZIP 上传）→ 激活，窗口立即切换。
-4. 随时用 `host.html?manager=1` 打开管理器恢复默认界面（或 `POST /api/v1/ui-packs/nexus-default/activate`）。
+3. 默认界面内打开 **UI 包中心**（顶栏「UI 包」按钮，或「设置 → 界面与 UI 包 → UI 包中心」），可直接导入 ZIP 或按本地目录导入 `examples/ui-packs/hello-pack` → 激活/恢复默认；也可打开宿主管理器（`Ctrl+Shift+U` 或 `host.html?manager=1`）。
+4. 随时恢复默认界面（UI 包中心「恢复默认界面」、`host.html?manager=1` 或 `POST /api/v1/ui-packs/nexus-default/activate`）。
+5. 兼容性：Windows 打包工具（资源管理器「压缩为 ZIP」/ PowerShell `Compress-Archive`）生成的 ZIP 条目名可能用 `\` 分隔，服务端读取 ZIP 时会先规范化为 `/` 再做路径安全校验（`..`、绝对路径、盘符、NUL 仍拒绝）；`nexus-ui-pack.json` 清单中的路径仍必须用 `/`。
 
 测试（本次实际运行，2026-12-19；数字随代码演进，以当次运行输出为准）：`pnpm --filter @nexuscore/contracts test` → tests 131 / suites 48 / pass 131 / fail 0；`pnpm --filter @nexuscore/server test` → tests 693 / suites 159 / pass 693 / fail 0（含新增示例测试 `ui-pack-example.test.ts` 4 条；连跑两遍一致）；`pnpm --filter @nexuscore/renderer test` → Test Files 15 / Tests 156 passed；`pnpm --filter @nexuscore/server typecheck` 与 `build` 均 exit 0。全部离线，不联网、不调用真实 harness。
 
@@ -436,7 +437,7 @@ CT5 完成——软件内通知中心（D-046 ①：仅软件内通知 + 决策�
 
 ## M5：设置页、槽位、额度与体验（2026-12-20）
 
-M5 完成（M5-FE-02）——设置工作空间 6 标签（执行器 / 槽位 / 模型画像 / 额度与预算 / 备份与恢复 / 关于与帮助）、首次上手向导、`Ctrl/Cmd+1..4` 切换工作空间、本地性能自测 `PerfProbe`、额度本地台账/手填（D-046 ③）。设置工作空间挂接在 CT5 引入的顶部工作空间条上；后端安装中心/备份中心/画像/团队预算来自 M2.5/M4 既有实现。验收记录见 `docs/VERIFICATION_M5.md`，界面使用说明见 `docs/使用手册_zh-CN.md` §11。
+M5 完成（M5-FE-02）——设置工作空间 6 标签（执行器 / 槽位 / 模型画像 / 额度与预算 / 备份与恢复 / 关于与帮助）、首次上手向导、`Ctrl/Cmd+1..4` 切换工作空间、本地性能自测 `PerfProbe`、额度本地台账/手填（D-046 ③）。设置工作空间挂接在 CT5 引入的顶部工作空间条上；后端安装中心/备份中心/画像/团队预算来自 M2.5/M4 既有实现。验收记录见 `docs/VERIFICATION_M5.md`，界面使用说明见 `docs/使用手册_zh-CN.md` §11。**2026-12-20 UI 重做后**：设置新增第 7 标签「界面与 UI 包」（外观/UI 包中心/快捷键/系统信息），工作空间扩展为 5 个（新增「演化」），快捷键扩展为 `Ctrl/Cmd+1..5` 并新增 `Ctrl+K` 命令面板与 `?` 快捷键帮助，详见下文「UI 重做」。
 
 模块 / 文件：
 
@@ -513,6 +514,31 @@ CT6 完成——Agent 派生与显式继承（`missions/inheritance.ts`：预检
 - 真实模型长期演化 / 多周期未跑；CT6 自动化验收全部使用脚本化/mock 数据。
 - 提案审批仅记录不自动实施（D-035）；默认界面暂无 derive/activate 与 improvement-proposals 的专用入口（通过 REST API 使用；使命工作空间展示使命洞察）。
 - 派生复制条目阶段若 `upsertEntry` 抛错（如敏感内容）会直接上抛，不对已插入的成员行做回滚（静态预检已先完成）；派生与启用均不复制权限、不复制私有历史、不自动启用（D-046 ②）。
+
+## UI 重做：全新工作台界面、UI 包中心与演化工作空间（2026-12-20）
+
+内置界面已彻底重做（由 cc-haha CLI 调用星盘供应商 GPT-6.3 实现，主控验收并修复两处演化 API 与一处 ZIP 兼容问题）：全新设计系统（`styles/tokens.css`、`shell.css`、`panels.css`、`session.css`、`team.css`、精简 `app.css`）与 Shell 框架；顶部工作空间扩展为 **5 个**（会话 / 使命 / 记忆 / 演化 / 设置）；侧栏支持搜索筛选（标题/执行器/模型/状态）、会话置顶（浏览器本地存储）、折叠与主题循环；顶栏提供命令面板（`Ctrl+K`）、**UI 包按钮**（直达 UI 包中心）、`?` 快捷键帮助与通知铃铛；设置新增第 7 标签「界面与 UI 包」（外观：强调色/显示密度/减少动效/主题模式，UI 包中心，快捷键，系统信息）；新增「演化」工作空间补齐 CT6 的界面入口。验收记录见 `docs/VERIFICATION_UI_REDESIGN.md`。
+
+模块 / 文件：
+
+- Shell 与导航：`src/components/shell/{WorkspaceBar.tsx,CommandPalette.tsx,ShellDialog.tsx,SidebarFrame.tsx,WelcomeView.tsx}`（原生 `<dialog>` 模态、`Ctrl/Cmd+1..5` 切换工作空间、方向键切标签、`Ctrl+K` 命令面板、`?` 帮助）；`src/App.tsx` 新 Shell 集成 `overlay`（commands/help/packs）与 5 工作空间；`src/main.tsx` 启动即应用外观偏好。
+- 工作空间：会话（对话 + 团队视图重做，保留 `ct5-session-memory-strip`）、使命（`MissionWorkspace` / `MissionReviews` 决策中心 + 审查发现）、记忆（`MemoryWorkspace` 统一管理）、**演化（`features/evolution/**`）**、设置（`features/m5/SettingsWorkspace.tsx` 7 标签 + `Appearance.tsx` + `panels/AboutPanel.tsx`）。
+- 演化工作空间（`features/evolution/{api.ts,EvolutionWorkspace.tsx,strings.ts}`）：按使命列出 Agent 成员，查看当前绑定、派生成员（选择源/目标使命、行为倾向、记忆域（mission/agent/none）、显式继承记忆条目或手填条目 ID、备注；D-046 新派生成员为 `suspended`）、启用 Agent、换绑配置（harness/model/effort/权限/槽位/画像/工作区/变更原因）；改进提案新建（层级 skill/workflow/plugin/system、标题、理由、提案 JSON 对象 ≤64KB）、状态/层级筛选与人工审批（批准/拒绝 + 备注；仅记录结果，不自动应用，D-035）。后端沿用 CT4/CT6 既有 REST 端点（`GET /api/v1/missions/:id` 的 `agents`、scope id `scope_mission_<id>` / `scope_agent_<id>`、`/api/v1/agents/:id/derive|activate|binding`、`/api/v1/improvement-proposals**`）。
+- UI 包中心（`features/packs/{UiPackCenter.tsx,UiPackCenter.css}`）：入口在顶栏「UI 包」按钮与「设置 → 界面与 UI 包」；支持选择 `.zip` 上传导入（`POST /api/v1/ui-packs/import`，`content-type: application/zip`）、按本地目录绝对路径导入（JSON `{source_path}`）、导入后自动激活（约 1.5 秒热切换）、激活/重载/删除（二次确认，内置包不可删）、恢复默认界面（`nexus-default`）、查看清单、刷新与打开宿主管理器（iframe 内 `postMessage`，否则跳转 `./host.html?manager=1`）。
+- 后端 ZIP 兼容修复（`apps/server/src/ui-packs/zip.ts` + `test/ui-pack-service.test.ts`）：Windows 工具生成的 ZIP 条目若以 `\` 分隔，读取时先规范化为 `/` 再做路径安全校验；`..`、绝对路径、盘符、NUL 仍以 `zip_path_unsafe` 拒绝，`importFromEntries` 目录导入仍拒绝 `\`。规范与手册已同步（`docs/UI_PACK_SPEC.md`、`docs/UI_PACK_CLOUD_AGENT_HANDBOOK.md`、`dist-docs/ui-pack-cloud-bundle/**`，并重建 `dist-docs/UI_PACK_cloud_agent_bundle_v1.0.zip`：**62,346 字节**，条目统一 `/`）。
+
+验证（2026-12-20 主控复跑，全部离线）：
+
+- renderer：typecheck exit 0；`vitest` **19 文件 / 229 条全过**（新增 `src/workspaces.test.tsx`、`src/renderer.test.ts`、`features/evolution/api.test.ts`）；build exit 0，`dist/index.html` 与 `dist/host.html` 均产出。主控修复：`features/evolution/api.ts` 的 `listAgents` 改为读取 `GET /api/v1/missions/:id` 的 `agents`、`listSourceScopes` 按确定性 scope id 匹配，并更新/新增测试。
+- 真实浏览器（无头 Edge + CDP）新 UI 功能 QA：`ui-redesign-func-qa.mjs` **30 PASS / 0 FAIL**（5 工作空间、会话对话、团队视图、演化 Agent 列表、改进提案列表与 UI 批准、UI 派生成员（suspended）、设置 7 标签、UI 包目录导入与恢复默认、`Ctrl+K` 命令面板与 Esc 关闭、主题切换、通知面板、打开宿主管理器跳转 `host.html?manager=1`、0 异常）；`ui-redesign-func-qa2.mjs` **28 PASS / 0 FAIL**（使命契约 + 决策选项并 UI 批准、记忆条目详情 + 接管状态矩阵、会话记忆条 4 操作持久化、设置其它标签、**UI 包 ZIP 上传导入 Hello Pack**、0 异常）。截图见 `.dispatch/verify/ui-redesign-shots/` 与 `ui-redesign-shots3/`。
+- contracts **150**、server **751**（含 ZIP 反斜杠兼容与 `..\evil.txt` 拒绝用例）、server typecheck/build exit 0；语法与测试输出见 `.dispatch/verify/UI2-MC-*.txt`。
+
+已知 / 未验证：
+
+- 外观偏好（强调色/密度/减少动效）与侧栏置顶保存在当前浏览器/WebView 本地 `localStorage`，不跨设备同步、不写入服务端数据库。
+- 侧栏搜索筛选为本地过滤（会话标题/执行器/模型/状态、团队名/状态），不是后端全文搜索；会话归档、项目模板、可复用团队模板仍未实现。
+- 演化工作空间调用既有后端端点；真实模型多周期演化 / 真实 harness 未跑（与 CT6 相同）。
+- UI 包 ZIP 兼容仅覆盖条目名 `\` 规范化；manifest 校验仍要求路径为 `/`（不会把清单里的 `\` 当合法路径）；加密 ZIP、ZIP64、符号链接、可执行扩展名等既有拒绝规则不变。
 
 ## 许可证
 

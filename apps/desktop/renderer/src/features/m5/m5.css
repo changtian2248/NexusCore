@@ -951,7 +951,82 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-/* ---------- 窄屏适配 ---------- */
+/* ---------- 设置工作空间视觉框架与外观偏好 ---------- */
+.m5-workspace {
+  max-width: none;
+  gap: var(--space, 20px);
+  padding: 22px 28px 24px;
+  overflow: hidden;
+}
+
+.m5-ws-header {
+  align-items: center;
+  gap: 16px;
+  padding: 18px 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--surface-1), var(--surface-2));
+  box-shadow: var(--shadow-sm);
+}
+
+.m5-eyebrow {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .14em;
+}
+
+.m5-ws-title { font-size: 24px; letter-spacing: -.035em; }
+.m5-ws-subtitle { max-width: 760px; }
+.m5-connection { display: inline-flex; align-items: center; gap: 7px; color: var(--text-secondary); font-size: 11.5px; }
+.m5-connection i { width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+
+.m5-tabs {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.m5-tab { height: var(--control-h, 36px); display: inline-flex; align-items: center; gap: 8px; }
+.m5-tab-index { color: var(--text-tertiary); font: 10px var(--font-mono); opacity: .65; }
+.m5-tab.is-active .m5-tab-index { color: var(--accent); opacity: 1; }
+.m5-tab-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 2px 14px; }
+.m5-panel { gap: var(--space, 20px); }
+.m5-card { padding: 16px; border-radius: 16px; }
+.m5-card-grid { gap: 14px; }
+.m5-card-title { font-size: 14px; }
+.m5-tab:focus-visible, .m5-step:focus-visible, .m5-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.m5-tab.is-active { background-image: var(--accent-gradient); color: var(--accent-contrast); }
+.m5-progress > span { background: var(--accent-gradient, linear-gradient(90deg, var(--accent), var(--accent-strong))); }
+
+@media (max-width: 960px) {
+  .m5-workspace { padding: 14px; gap: 14px; }
+  .m5-ws-header { padding: 14px; }
+  .m5-tabs { align-self: stretch; }
+  .m5-tab-panel { overflow: auto; }
+}
+@media (max-width: 600px) {
+  .m5-ws-title { font-size: 20px; }
+  .m5-tab-index { display: none; }
+  .m5-ws-header-actions { width: 100%; justify-content: space-between; }
+}
+
+
+.m5-onboarding-head { align-items: center; }
+.m5-onboarding-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.m5-onboarding-mark { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 auto; border: 1px solid var(--accent-border); border-radius: 13px; background: var(--accent-gradient); color: var(--text-primary); font-size: 22px; font-weight: 800; }
+.m5-wizard-progress { width: 104px; height: 5px; overflow: hidden; border-radius: 999px; background: var(--surface-inset); }
+.m5-wizard-progress span { display: block; height: 100%; background: var(--accent-gradient); transition: width 180ms ease; }
+.m5-wizard-status { color: var(--text-secondary); font-size: 11px; }
+.m5-wizard-status.is-error { color: var(--danger); }
+.m5-steps { align-self: stretch; }
+
+@media (max-width: 760px) { .m5-onboarding-brand { align-items: flex-start; } .m5-wizard-progress { width: 60px; } }
+
 @media (max-width: 760px) {
   .m5-workspace {
     padding: 14px 14px 28px;

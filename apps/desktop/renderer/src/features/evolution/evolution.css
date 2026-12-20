@@ -1,0 +1,106 @@
+/* Evolution workspace private styles. All colors come from the shared token system. */
+.evolution-workspace {
+  --space: 20px;
+  --control-h: 36px;
+  --accent-gradient: linear-gradient(135deg, var(--accent-strong), var(--accent));
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  padding: var(--space) clamp(16px, 3vw, 32px) 32px;
+  overflow: hidden;
+  background: var(--bg-main);
+  color: var(--text-primary);
+}
+.evo-header,
+.evo-toolbar,
+.evo-card-head,
+.evo-section-caption,
+.evo-actions,
+.evo-meta-row,
+.evo-policy,
+.evo-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.evo-header,
+.evo-toolbar { justify-content: space-between; align-items: flex-start; }
+.evo-header { flex-shrink: 0; border-bottom: 1px solid var(--border-subtle); padding-bottom: 14px; }
+.evo-header h1,
+.evo-toolbar h2,
+.evo-card h3 { margin: 0; color: var(--text-primary); }
+.evo-header h1 { font-size: 23px; letter-spacing: -0.02em; }
+.evo-header p,
+.evo-toolbar p { margin: 4px 0 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.5; }
+.evo-eyebrow { color: var(--accent); font: 650 10px var(--font-mono); letter-spacing: .1em; text-transform: uppercase; }
+.evo-tabs { flex-shrink: 0; gap: 4px; border-bottom: 1px solid var(--border-subtle); }
+.evo-tab { height: 34px; display: inline-flex; align-items: center; gap: 7px; padding: 0 14px; border: 1px solid transparent; border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--text-secondary); background: transparent; cursor: pointer; font-weight: 650; }
+.evo-tab:hover { color: var(--text-primary); background: var(--surface-hover); }
+.evo-tab.is-active { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.evo-section { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; max-width: 1320px; width: 100%; margin: 0 auto; padding-right: 4px; }
+.evo-toolbar { flex-wrap: wrap; flex-shrink: 0; }
+.evo-toolbar h2 { font-size: 18px; }
+.evo-mission-select { min-width: min(300px, 42vw); }
+.evo-section-caption { flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-secondary); font-size: 12px; }
+.evo-section-caption .btn { margin-left: auto; }
+.evo-agent-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.evo-proposal-list { display: flex; flex-direction: column; gap: 12px; }
+.evo-card { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 15px; border: 1px solid var(--border-subtle); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--shadow-sm); }
+.evo-card-head { justify-content: space-between; align-items: flex-start; }
+.evo-card-head h3 { margin-top: 3px; font-size: 14px; overflow-wrap: anywhere; }
+.evo-mono { color: var(--text-tertiary); font: 11px var(--font-mono); overflow-wrap: anywhere; }
+.evo-meta-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.evo-meta-grid span { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: var(--text-secondary); font-size: 12px; overflow-wrap: anywhere; }
+.evo-meta-grid b { color: var(--text-tertiary); font-size: 10px; font-weight: 650; }
+.evo-meta-row { flex-wrap: wrap; color: var(--text-tertiary); font-size: 11px; }
+.evo-meta-row span + span::before { content: "·"; margin-right: 10px; color: var(--border-strong); }
+.evo-actions { flex-wrap: wrap; }
+.evo-card-actions { display: flex; gap: 8px; margin-top: auto; }
+.evo-badge { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border-subtle); background: var(--surface-2); color: var(--text-secondary); font: 600 10px var(--font-mono); white-space: nowrap; }
+.evo-badge-active, .evo-badge-approved { color: var(--success); border-color: var(--success-border); background: var(--success-soft); }
+.evo-badge-suspended, .evo-badge-pending_approval { color: var(--warning); border-color: var(--warning-border); background: var(--warning-soft); }
+.evo-badge-retired, .evo-badge-failed, .evo-badge-rejected { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
+.evo-badge-proposal { font-family: var(--font-sans); }
+.evo-form-card { background: var(--surface-2); }
+.evo-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.evo-field { min-width: 0; display: flex; flex-direction: column; gap: 5px; color: var(--text-secondary); font-size: 11.5px; font-weight: 650; }
+.evo-field-full { grid-column: 1 / -1; }
+.evo-input, .evo-textarea { width: 100%; min-width: 0; min-height: var(--control-h); box-sizing: border-box; padding: 0 10px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-primary); font: 12.5px var(--font-sans); outline: none; }
+.evo-input:focus, .evo-textarea:focus { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-soft); }
+.evo-textarea { min-height: 72px; padding: 8px 10px; resize: vertical; line-height: 1.5; }
+.evo-json-input { min-height: 130px; font-family: var(--font-mono); }
+.evo-entry-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 7px; padding: 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-inset); max-height: 210px; overflow-y: auto; }
+.evo-check { display: flex; align-items: flex-start; gap: 7px; padding: 7px; border-radius: var(--radius-xs); color: var(--text-secondary); font-size: 12px; cursor: pointer; }
+.evo-check:hover { background: var(--surface-hover); }
+.evo-check input { margin-top: 2px; accent-color: var(--accent); }
+.evo-check span { display: flex; flex-direction: column; min-width: 0; gap: 3px; }
+.evo-check b { color: var(--text-primary); overflow-wrap: anywhere; }
+.evo-check small { color: var(--text-tertiary); }
+.evo-policy { align-items: flex-start; margin: 0; padding: 9px 11px; border: 1px solid var(--accent-border); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; }
+.evo-policy svg { flex-shrink: 0; color: var(--accent); margin-top: 1px; }
+.evo-hint { color: var(--text-tertiary); font-size: 11px; line-height: 1.5; }
+.evo-notice, .evo-error-block { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: var(--radius-sm); font-size: 12px; line-height: 1.5; }
+.evo-notice-success { border: 1px solid var(--success-border); background: var(--success-soft); color: var(--success); }
+.evo-notice-error, .evo-error-block { border: 1px solid var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+.evo-notice-info { border: 1px solid var(--accent-border); background: var(--accent-soft); }
+.evo-error-block { flex-direction: column; align-items: flex-start; }
+.evo-icon-btn { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 16px; padding: 0 3px; }
+.evo-empty { flex: 1; min-height: 180px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; color: var(--text-secondary); text-align: center; }
+.evo-empty p { margin: 0; }
+.evo-rationale, .evo-review-note { margin: 0; color: var(--text-secondary); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.evo-proposal-card.is-pending { border-color: var(--warning-border); }
+.evo-review { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--border-default); }
+.evo-json-toggle { align-self: flex-start; }
+.evo-json { max-height: 300px; overflow: auto; margin: 0; padding: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: var(--surface-inset); color: var(--text-secondary); font: 11px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .evolution-workspace { --space: 14px; --control-h: 30px; padding-inline: 12px; }
+  .evo-header, .evo-toolbar { flex-direction: column; }
+  .evo-actions, .evo-actions .evo-input { width: 100%; }
+  .evo-actions .btn { flex: 1; justify-content: center; }
+  .evo-form-grid, .evo-meta-grid { grid-template-columns: minmax(0, 1fr); }
+  .evo-field-full { grid-column: auto; }
+  .evo-mission-select { min-width: 0; }
+}

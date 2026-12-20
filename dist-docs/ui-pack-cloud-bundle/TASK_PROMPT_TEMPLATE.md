@@ -29,7 +29,7 @@
    - **禁止**调用 `/api/v1/ui-packs/**` 管理端点（打开管理器只能用 `NexusUI.openManager()`）；
    - 包级持久化只能用 `NexusUI.storage`；
    - 实时事件只能用 `NexusUI.events.subscribe(["session","team","mission"], handler)`。
-5. 包内容限制：条目 ≤ 2000、单文件 ≤ 25 MiB、总解压 ≤ 100 MiB、ZIP ≤ 100 MiB；禁止 `.exe .dll .com .bat .cmd .ps1 .psm1 .sh .bash .zsh .vbs .jse .wsf .msi .scr .so .dylib .jar .node`；禁止符号链接；路径不得含 `..`/绝对路径/反斜杠/盘符。
+5. 包内容限制：条目 ≤ 2000、单文件 ≤ 25 MiB、总解压 ≤ 100 MiB、ZIP ≤ 100 MiB；禁止 `.exe .dll .com .bat .cmd .ps1 .psm1 .sh .bash .zsh .vbs .jse .wsf .msi .scr .so .dylib .jar .node`；禁止符号链接；路径不得含 `..`/绝对路径/反斜杠/盘符（`nexus-ui-pack.json` 清单内路径始终用 `/`；若用 Windows 工具打 ZIP，宿主会把条目里的 `\` 规范化为 `/` 再做安全校验）。
 6. 只能调用 `UI_PACK_CLOUD_AGENT_HANDBOOK.md` §8 列出的 REST API；每个调用检查 `{ status, body }`，非 2xx 时读取 `body.error.code/message/hint` 并展示可读错误；`NexusUIError` 全部捕获。
 7. 不要猜测不存在的接口或字段；写操作如返回 400，按错误提示修正请求体并记录在自测说明里。
 

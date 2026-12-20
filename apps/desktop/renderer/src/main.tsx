@@ -1,8 +1,15 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/shell.css";
+import "./styles/session.css";
+import "./styles/panels.css";
+import "./styles/team.css";
+import { App } from "./App.js";
+import { restoreAppearance } from "./features/m5/Appearance.js";
+
+restoreAppearance();
 
 const container = document.getElementById("root");
 if (container === null) {

@@ -9,6 +9,7 @@ import {
 import type { HarnessDescriptor } from "@nexuscore/contracts";
 import { fmt, zhCN } from "../i18n/zh-CN.js";
 import { AlertTriangleIcon, ArrowUpIcon, StopIcon } from "./Icons.js";
+import { sessionCopy } from "./sessionCopy.js";
 
 const MOCK_TOKENS = ["[slow]", "[fail]", "[notool]"] as const;
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -198,7 +199,11 @@ export function Composer({
 
           <div className="composer-actions">
             <span className="composer-hint">
-              {running ? zhCN.composer.hintRunning : zhCN.composer.hint}
+              {running ? (
+                <><span className="spinner spinner-xs" aria-hidden="true" />{zhCN.composer.hintRunning}</>
+              ) : (
+                <><kbd>{sessionCopy.enter}</kbd> {zhCN.composer.hint} <kbd>{sessionCopy.newlineKey}</kbd></>
+              )}
             </span>
             {running ? (
               <button
@@ -220,7 +225,7 @@ export function Composer({
                 title={zhCN.composer.sendLabel}
               >
                 <ArrowUpIcon size={15} />
-                <span>{zhCN.composer.send}</span>
+                <span>{sending ? sessionCopy.sending : zhCN.composer.send}</span>
               </button>
             )}
           </div>

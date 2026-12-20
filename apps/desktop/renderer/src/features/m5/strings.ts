@@ -27,6 +27,31 @@ export const M5_SETTINGS_TABS = [
   { id: "about", label: "关于与帮助" },
 ] as const;
 
+export const APPEARANCE_ACCENTS = [
+  { id: "cyan", label: "青蓝" },
+  { id: "violet", label: "紫色" },
+  { id: "emerald", label: "翠绿" },
+  { id: "amber", label: "琥珀" },
+] as const;
+
+export const APPEARANCE_DENSITIES = [
+  { id: "comfortable", label: "舒适" },
+  { id: "compact", label: "紧凑" },
+] as const;
+
+export const SHORTCUT_HELP = [
+  { keys: "Ctrl/Cmd+K", label: "打开命令面板" },
+  { keys: "Ctrl/Cmd+1", label: "会话工作空间" },
+  { keys: "Ctrl/Cmd+2", label: "使命工作空间" },
+  { keys: "Ctrl/Cmd+3", label: "记忆工作空间" },
+  { keys: "Ctrl/Cmd+4", label: "演化工作空间" },
+  { keys: "Ctrl/Cmd+5", label: "设置工作空间" },
+  { keys: "Ctrl+Shift+U", label: "打开或关闭宿主管理器（宿主窗口）" },
+  { keys: "?", label: "打开快捷键帮助" },
+  { keys: "Enter", label: "发送当前输入" },
+  { keys: "Shift+Enter", label: "在输入框中换行" },
+] as const;
+
 export type SettingsTabId = (typeof M5_SETTINGS_TABS)[number]["id"];
 
 /** 轻量 toast 回调种类（与 App pushToast 的 kind 对齐）。 */
@@ -238,15 +263,10 @@ export const ABOUT_KNOWN_LIMITS: readonly string[] = [
   "首次向导仅在你点击并确认后创建安装任务，不静默安装任何东西。",
 ];
 
-export const ABOUT_SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = [
-  { keys: "Ctrl+1", label: "会话工作空间" },
-  { keys: "Ctrl+2", label: "使命工作空间" },
-  { keys: "Ctrl+3", label: "记忆工作空间" },
-  { keys: "Ctrl+4", label: "设置工作空间" },
-];
+export const ABOUT_SHORTCUTS: readonly { readonly keys: string; readonly label: string }[] = SHORTCUT_HELP;
 
 export const ABOUT_THEME_NOTE =
-  "主题切换使用侧栏底部的主题按钮（跟随系统 / 深色 / 浅色），设置工作空间与所有 .m5-* 样式共用 tokens.css 变量并自动适配深浅主题。";
+  "主题模式可在设置的界面与 UI 包页切换；强调色、舒适/紧凑密度与减少动效会即时应用并独立保存在本机。";
 
 export const ABOUT_DATA_DIR_NOTE =
   "数据目录默认是 ~/.nexuscore（可通过环境变量 NEXUSCORE_DATA_DIR 覆盖）；会话、使命、团队、记忆、备份与运行期文件都保存在该目录内。";

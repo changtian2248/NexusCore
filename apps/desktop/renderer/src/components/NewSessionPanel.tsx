@@ -13,6 +13,7 @@ import { toApiError, type ApiError } from "../lib/api.js";
 import { resolveCapabilities } from "../lib/capabilities.js";
 import { availabilityLabel, harnessTone } from "../lib/format.js";
 import { AlertCircleIcon, ChevronDownIcon, XIcon } from "./Icons.js";
+import { sessionCopy, validateSessionTitle } from "./sessionCopy.js";
 
 const MODEL_DEFAULT = "__default__";
 const MODEL_CUSTOM = "__custom__";
@@ -101,6 +102,7 @@ export function NewSessionPanel({
   const [profile, setProfile] = useState("");
   const [workspace, setWorkspace] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -170,9 +172,16 @@ export function NewSessionPanel({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
     if (!canSubmit || selectedHarness === undefined) return;
+    const titleValidation = validateSessionTitle(title);
+    if (titleValidation !== null) {
+      setTitleError(titleValidation);
+      titleInputRef.current?.focus();
+      return;
+    }
+    const trimmedTitle = title.trim();
+    setTitleError(null);
 
     const body: CreateSessionBody = { harness: selectedHarness.id };
-    const trimmedTitle = title.trim();
     if (trimmedTitle.length > 0) body.title = trimmedTitle;
     if (caps.modelsSupported) {
       if (modelChoice === MODEL_CUSTOM) {
@@ -320,19 +329,26 @@ export function NewSessionPanel({
           </section>
 
           <div className="form-grid">
-            <label className="field field-full">
+            <label className="field field-full title-field">
               <span className="field-label">{zhCN.newSession.titleLabel}</span>
               <input
                 ref={titleInputRef}
                 className="text-input"
                 value={title}
-                onChange={(event) => setTitle(event.target.value)}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  setTitleError(null);
+                }}
                 placeholder={zhCN.newSession.titlePlaceholder}
                 maxLength={120}
                 autoComplete="off"
                 disabled={submitting}
+                aria-invalid={titleError !== null}
                 data-testid="new-session-title"
               />
+              <span className={`title-field-meta${titleError !== null ? " has-error" : ""}`}>
+                {titleError ?? sessionCopy.titleCount.replace("{count}", String(title.length))}
+              </span>
             </label>
 
             <SelectField
@@ -475,7 +491,7 @@ export function NewSessionPanel({
               disabled={!canSubmit}
               data-testid="new-session-submit"
             >
-              {submitting ? zhCN.newSession.submitting : zhCN.newSession.submit}
+              {submitting ? <><span className="spinner spinner-xs" aria-hidden="true" />{zhCN.newSession.submitting}</> : zhCN.newSession.submit}
             </button>
           </div>
         </form>

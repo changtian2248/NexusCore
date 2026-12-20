@@ -46,6 +46,9 @@ export function AboutPanel() {
             NexusMemory）。
           </p>
           <p className="m5-hint">
+            仓库：https://github.com/changtian2248/NexusCore · 许可证：GPL-3.0
+          </p>
+          <p className="m5-hint">
             本文档路径仅为文字说明，不打开外部链接：docs/ROADMAP.md、docs/PRODUCT_DECISIONS.md、docs/BACKUP_SPEC.md。
           </p>
         </article>
@@ -123,7 +126,7 @@ export function AboutPanel() {
 
       <article className="m5-card">
         <h4 className="m5-card-title">快捷键</h4>
-        <p className="m5-hint">Ctrl/Cmd+1..4 切换工作空间（焦点在输入框/文本域/下拉/可编辑元素内时不触发）。</p>
+        <p className="m5-hint">Ctrl/Cmd+1..5 切换工作空间，Ctrl/Cmd+K 打开命令面板；焦点在可编辑控件内时不会抢占输入。</p>
         <div className="m5-table-wrap">
           <table className="m5-table">
             <thead>

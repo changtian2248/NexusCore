@@ -36,10 +36,7 @@ function ToastCard({
   }, [toast.id, toast.kind, onDismiss]);
 
   return (
-    <div
-      className={`toast toast-${toast.kind}`}
-      role={toast.kind === "error" ? "alert" : "status"}
-    >
+    <div className={`toast toast-${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"} key={toast.id}>
       <span className="toast-icon" aria-hidden="true">
         <ToastKindIcon kind={toast.kind} />
       </span>
@@ -77,9 +74,13 @@ export function Toasts({ toasts, onDismiss }: ToastsProps) {
   if (toasts.length === 0) return null;
   return (
     <div className="toast-region" role="region" aria-label={zhCN.toasts.regionLabel}>
+      <div className="toast-stack" role="presentation">
       {toasts.map((toast) => (
-        <ToastCard key={toast.id} toast={toast} onDismiss={onDismiss} />
+        <div key={toast.id} className="toast-item">
+          <ToastCard toast={toast} onDismiss={onDismiss} />
+        </div>
       ))}
+      </div>
     </div>
   );
 }

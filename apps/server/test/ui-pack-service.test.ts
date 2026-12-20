@@ -311,10 +311,18 @@ describe("UiPackService", () => {
       () => svc.importZip(buildZip([...packSpecs(), { name: "/abs.txt", data: "x", method: 0 }])),
       ERROR_CODES.UI_PACK_INVALID,
     );
-    expectHttpError(
-      () => svc.importZip(buildZip([...packSpecs(), { name: "a\\b.txt", data: "x", method: 0 }])),
-      ERROR_CODES.UI_PACK_INVALID,
-    );
+    // Windows 工具（Explorer / Compress-Archive）生成的 ZIP 条目可能用 "\" 分隔：规范化为 "/" 后允许导入。
+    const windowsZip = buildZip([
+      ...packSpecs(),
+      { name: "views\\dynamic.js", data: "export const ok = 1;", method: 0 },
+    ]);
+    const importedWin = svc.importZip(windowsZip);
+    assert.equal(importedWin.pack.id, "com.example.demo");
+    assert.ok(svc.resolveFile("com.example.demo", "views/dynamic.js"));
+    // Windows 反斜杠同样不能绕过路径穿越校验。
+    const winSlip = buildZip([...packSpecs(), { name: "..\\evil.txt", data: "evil", method: 0 }]);
+    const winSlipErr = expectHttpError(() => svc.importZip(winSlip), ERROR_CODES.UI_PACK_INVALID);
+    assert.match(winSlipErr.message, /zip_path_unsafe/);
     expectHttpError(
       () => svc.importZip(buildZip([...packSpecs(), { name: "a//b.txt", data: "x", method: 0 }])),
       ERROR_CODES.UI_PACK_INVALID,
