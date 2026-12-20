@@ -28,10 +28,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  domCheck,
   findBrowser,
+  harnessPanelCheck,
   headlessBrowserArgs,
   killTree,
   processGroupOptions,
+  saveDomDump,
   spawnVite,
   vitePortFromEnv,
 } from "./_e2e-helpers.mjs";
@@ -481,14 +484,28 @@ async function main() {
     section("5. 真实浏览器（无头 Edge/Chrome）渲染校验");
     const browserPath = findBrowser();
     if (browserPath === null) {
-      console.log("  [SKIP] 未找到 Edge / Chrome，可执行文件；跳过无头浏览器渲染校验");
+      // 本地没浏览器可以跳，CI 不行：runner 预装 Chrome，找不到说明
+      // findBrowser 或环境坏了。第一阶段浏览器校验一直 SKIP，才让过期
+      // 断言和离线真 bug 一起躲到第一次 CI 真跑。
+      if (process.env["CI"]) check("CI 上必须真跑浏览器校验（没找到 Edge / Chrome）", false);
+      else console.log("  [SKIP] 未找到 Edge / Chrome，可执行文件；跳过无头浏览器渲染校验");
     } else {
       console.log(`  使用浏览器：${browserPath}`);
       const dump = dumpDomWithHeadlessBrowser(browserPath);
       const dom = dump.dom;
+      saveDomDump("smoke-online.html", dom);
       check("无头浏览器成功加载页面并输出 DOM", dom.length > 5000 && dom.includes("app-shell"), `DOM ${dom.length} 字符${dump.error ? `，error=${String(dump.error)}` : ""}`);
       check("侧栏渲染：品牌名 + 会话列表项（标题 / harness 徽标 / 模型）", dom.includes("枢核工作台") && dom.includes("冒烟 · 重命名") && dom.includes("harness-badge tone-amber") && dom.includes("mock-fast"));
-      check("执行器状态条渲染：模拟执行器 (Mock) + 就绪", dom.includes("模拟执行器 (Mock)") && dom.includes("state-ready") && dom.includes("就绪"));
+      // A1 之后 mock 退出正式列表、未验证不许写就绪，旧断言「模拟执行器 (Mock) + 就绪」
+      // 验的正是被拆掉的假象。现在拿同一时刻的 API 真值对账侧栏（见 harnessPanelCheck），
+      // 不写死这台机器装没装谁。mock 本身只该出现在它自己的会话里，带运行警告。
+      const harnessList = await call("GET", "/api/v1/harnesses");
+      const panel = harnessPanelCheck(dom, harnessList.json?.harnesses);
+      check("侧栏执行器列表对 API 真值：正式列表不含模拟执行器、未真测不写就绪", panel.ok, panel.detail);
+      const mockWarning = domCheck(dom, {
+        includes: ['data-testid="composer-run-warning"', "模拟执行器：不调用任何真实模型", 'aria-label="执行器：模拟执行器 (Mock)"'],
+      });
+      check("已锁定的 mock 会话仍认得自己的执行器，且输入框上方挂模拟警告", mockWarning.ok, mockWarning.detail);
       check("草稿锁定后顶栏：锁图标提示「已建立原生上下文，执行器已锁定」+ 状态徽章", dom.includes("已建立原生上下文，执行器已锁定") && dom.includes("status-badge"));
       check("时间线渲染四轮用户消息 + 助手 Markdown 文本", dom.includes("请回显这段文字") && dom.includes("收到：请回显这段文字。") && dom.includes("模拟执行完成。") && dom.includes("慢一点 [slow]"));
       check("工具卡片渲染：mock_echo + 成功徽标", dom.includes("mock_echo") && dom.includes("tool-status-ok") && dom.includes("成功"));

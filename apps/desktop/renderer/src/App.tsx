@@ -197,6 +197,7 @@ export function App() {
         onOpenCommands={openCommands}
         harnesses={nexus.harnesses}
         harnessesLoading={nexus.harnessesLoading}
+        harnessesError={nexus.harnessesError}
         onRefreshHarnesses={() => void nexus.refreshHarnesses()}
         onOpenHarnessDetails={() => setHarnessDetailsOpen(true)}
         connection={connection}
