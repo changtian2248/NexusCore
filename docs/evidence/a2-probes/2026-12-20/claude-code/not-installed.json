@@ -1,0 +1,89 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "claude-code",
+  "scenario": "not-installed",
+  "harness_version": "@anthropic-ai/claude-code@2.1.353 (npm, native binary)",
+  "note": "适配器命令指向不存在的可执行文件",
+  "recorded_at": "2026-12-20T09:21:17.135Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/claude-code/definitely-not-installed",
+  "argv": [
+    "-p",
+    "Reply with exactly: probe-ok",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+      "CLAUDE_CONFIG_DIR",
+      "DISABLE_AUTOUPDATER",
+      "DISABLE_TELEMETRY",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CLAUDE_CONFIG_DIR": "<DATA>/claude",
+      "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": -2,
+    "signal": null,
+    "spawn_error": {
+      "code": "ENOENT",
+      "message": "spawn <INSTALLS>/claude-code/definitely-not-installed ENOENT"
+    },
+    "timed_out": false,
+    "timeout_ms": 10000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 92,
+    "first_byte_ms": null,
+    "stdout_chunks": [],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

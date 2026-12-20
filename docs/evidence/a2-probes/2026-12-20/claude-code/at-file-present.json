@@ -1,0 +1,103 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "claude-code",
+  "scenario": "at-file-present",
+  "harness_version": "@anthropic-ai/claude-code@2.1.353 (npm, native binary)",
+  "note": "适配器长 prompt / .cmd 路径的 @文件形态",
+  "recorded_at": "2026-12-20T09:22:59.539Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/claude-code/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+  "argv": [
+    "-p",
+    "@<WORK>/prompt.txt",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+      "CLAUDE_CONFIG_DIR",
+      "DISABLE_AUTOUPDATER",
+      "DISABLE_TELEMETRY",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CLAUDE_CONFIG_DIR": "<DATA>/claude",
+      "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 45000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 2415,
+    "first_byte_ms": 1700,
+    "stdout_chunks": [
+      {
+        "t_ms": 1700,
+        "bytes": 3752
+      },
+      {
+        "t_ms": 1711,
+        "bytes": 197
+      },
+      {
+        "t_ms": 2127,
+        "bytes": 964
+      },
+      {
+        "t_ms": 2224,
+        "bytes": 1340
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 6253,
+    "redacted_sha256": "9ff6948550787bbd9b734548d516fad0dad0025ffe8bff04fe474920cc21df84",
+    "valid_utf8": true,
+    "text": "{\"type\":\"system\",\"subtype\":\"init\",\"cwd\":\"<WORK>\",\"session_id\":\"<uuid-1>\",\"tools\":[\"Task\",\"Bash\",\"CronCreate\",\"CronDelete\",\"CronList\",\"Edit\",\"EnterWorktree\",\"ExitWorktree\",\"ListAgents\",\"Monitor\",\"NotebookEdit\",\"Read\",\"ReportFindings\",\"ScheduleWakeup\",\"SendMessage\",\"Skill\",\"TaskStop\",\"ToolSearch\",\"WebFetch\",\"WebSearch\",\"Workflow\",\"Write\"],\"mcp_servers\":[],\"model\":\"claude-opus-5-5\",\"permissionMode\":\"default\",\"slash_commands\":[\"compact\",\"clear\",\"goal\",\"usage\",\"code-review\",\"context\",\"loop\",\"reload-skills\",\"deep-research\",\"dataviz\",\"update-config\",\"verify\",\"debug\",\"simplify\",\"batch\",\"fewer-permission-prompts\",\"doctor\",\"claude-api\",\"workflow-authoring\",\"run\",\"run-skill-generator\",\"plugin-authoring\",\"agents\",\"auto-mode-setup\",\"autocompact\",\"color\",\"config\",\"output-style\",\"effort\",\"fast\",\"focus\",\"heapdump\",\"init\",\"mcp\",\"model\",\"__remote-workflow\",\"workflow-launch-exec\",\"reload-plugins\",\"rename\",\"security-review\",\"insights\",\"recap\",\"list-agents\",\"team-onboarding\"],\"terminal_slash_commands\":[\"doctor\",\"color\",\"focus\",\"reload-plugins\"],\"apiKeySource\":\"none\",\"claude_code_version\":\"2.1.353\",\"output_style\":\"default\",\"agents\":[\"claude\",\"Explore\",\"general-purpose\",\"Plan\",\"statusline-setup\"],\"skills\":[\"deep-research\",\"dataviz\",\"update-config\",\"verify\",\"debug\",\"code-review\",\"simplify\",\"batch\",\"fewer-permission-prompts\",\"doctor\",\"loop\",\"claude-api\",\"workflow-authoring\",\"run\",\"run-skill-generator\",\"plugin-authoring\"],\"plugins\":[{\"name\":\"cc-plugin-agents-md\",\"path\":\"builtin\",\"source\":\"cc-plugin-agents-md@builtin\"},{\"name\":\"cc-plugin-privacy\",\"path\":\"builtin\",\"source\":\"cc-plugin-privacy@builtin\"},{\"name\":\"cc-plugin-plugin-authoring\",\"path\":\"builtin\",\"source\":\"cc-plugin-plugin-authoring@builtin\"},{\"name\":\"cc-plugin-flag-gate\",\"path\":\"builtin\",\"source\":\"cc-plugin-flag-gate@builtin\"},{\"name\":\"cc-plugin-flag\",\"path\":\"builtin\",\"source\":\"cc-plugin-flag@builtin\"},{\"name\":\"cc-plugin-verbs\",\"path\":\"builtin\",\"source\":\"cc-plugin-verbs@builtin\"}],\"capabilities\":[\"interrupt_receipt_v1\",\"interrupt_cancel_queued_v1\",\"interrupt_send_now_v1\",\"interrupt_requeue_taken_v1\",\"msg_lifecycle_v1\",\"request_marker_lists_v1\",\"ask_user_question_unanswered_v1\",\"lifecycle_wakeup_source_v1\",\"sdk_mcp_tools_list_changed\",\"sdk_mcp_manifests\",\"mcp_read_resource_v1\",\"mcp_tool_ui_meta_v1\",\"ui_surface_v1\",\"mcp_call_result_not_for_model_v1\",\"mcp_call_soft_error_result_v1\",\"mcp_call_check_permissions_v1\",\"voice_call_talk_line_v1\",\"voice_call_talk_line_v1:next\",\"withdrawn_files_note_v2\",\"withdrawn_tools_v1\",\"file_attachments_keep_existing_v1\",\"ui_pane_widget_v1\",\"reload_plugins_refuse_if_busy_v1\",\"get_usage_detached_v1\",\"ask_remote_control_permission_v1\",\"mcp_set_servers_starts_in_v1\",\"rewind_replaces_restart_v1\",\"rewind_replaces_restart_v2\",\"rewind_refuse_if_open_elsewhere_v1\",\"draft_activity_no_model_request_v1\",\"lifecycle_idle_v1\",\"comment_images_v1\",\"rewind_if_unanswered_v1\"],\"analytics_disabled\":true,\"product_feedback_disabled\":true,\"served_by_anthropic\":true,\"uuid\":\"<uuid-2>\",\"sandbox_enabled\":false,\"memory_paths\":{\"auto\":\"<DATA>/claude/projects/-home-hatch-workspace-nexuscore-probe-env-a2-runs-claude-code-at-file-present-work/memory/\"},\"original_cwd\":\"<WORK>\",\"additional_directories\":[],\"messaging_socket_path\":\"/tmp/cc-socks-0/9707.sock\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"per_turn_effort_active\":true,\"ultrathink_available\":false,\"ultrathink_typed_raises\":false,\"view_mode\":\"default\",\"written_at\":\"2026-12-20T09:23:01.172Z\"}\n{\"type\":\"system\",\"subtype\":\"status\",\"status\":\"requesting\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-3>\",\"written_at\":\"2026-12-20T09:23:01.250Z\"}\n{\"type\":\"assistant\",\"message\":{\"diagnostics\":null,\"id\":\"<uuid-4>\",\"container\":null,\"model\":\"<synthetic>\",\"role\":\"assistant\",\"stop_details\":null,\"stop_reason\":\"stop_sequence\",\"stop_sequence\":\"\",\"type\":\"message\",\"usage\":{\"output_tokens_details\":null,\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":null,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":null,\"iterations\":null,\"speed\":null,\"fallback_credit\":null},\"content\":[{\"type\":\"text\",\"text\":\"Not logged in · Please run /login\"}],\"context_management\":null},\"parent_tool_use_id\":null,\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-5>\",\"timestamp\":\"2026-12-20T09:23:01.660Z\",\"error\":\"authentication_failed\",\"is_api_error_message\":true,\"api_error\":\"no_credential\"}\n{\"duration_api_ms\":0,\"stop_reason\":\"stop_sequence\",\"session_id\":\"<uuid-1>\",\"total_cost_usd\":0,\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":0},\"input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"\",\"iterations\":[],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{},\"permission_denials\":[],\"terminal_reason\":\"api_error\",\"fast_mode_state\":\"off\",\"fast_mode_disabled_reason\":\"sdk_opt_in_required\",\"subagent_stats\":{\"spawned\":0,\"requested\":{\"background\":0,\"foreground\":0,\"unset\":0},\"started_in_background\":0,\"max_depth\":0,\"spawned_by_subagents\":0,\"completed\":0,\"failed\":0,\"killed\":{\"parent\":0,\"user\":0,\"system\":0},\"refused\":{\"depth_limit\":0,\"concurrency_limit\":0,\"budget\":0},\"by_type\":{}},\"safety_stops\":0,\"is_error\":true,\"num_turns\":1,\"subtype\":\"success\",\"api_error_status\":null,\"api_error\":\"no_credential\",\"result\":\"Not logged in · Please run /login\",\"type\":\"result\",\"duration_ms\":807,\"uuid\":\"<uuid-6>\",\"begun_message_ids\":[],\"queued_turn_count\":0,\"result_index\":0,\"model_usage_since_last_result\":{},\"written_at\":\"2026-12-20T09:23:01.763Z\"}\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

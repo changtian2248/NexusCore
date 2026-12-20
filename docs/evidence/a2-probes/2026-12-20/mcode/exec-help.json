@@ -1,0 +1,87 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "mcode",
+  "scenario": "exec-help",
+  "harness_version": "@minimax-ai/code@0.8.9 (npm --ignore-scripts)",
+  "note": null,
+  "recorded_at": "2026-12-20T09:26:14.731Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<NODE>",
+  "argv": [
+    "<INSTALLS>/mcode/node_modules/@minimax-ai/code/cli.js",
+    "exec",
+    "--help"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "HOME",
+      "LANG",
+      "MINIMAX_DATA_DIR",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "MINIMAX_DATA_DIR": "<DATA>/minimax",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [
+    {
+      "t_ms": 4,
+      "eof": true
+    }
+  ],
+  "stdin_mode": "pipe",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 30000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 1033,
+    "first_byte_ms": 1008,
+    "stdout_chunks": [
+      {
+        "t_ms": 1008,
+        "bytes": 3755
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 3755,
+    "redacted_sha256": "59b59ad0acbe8409a8c634f9ee21f347a27b96b0a1b5eb4f009ad69aebdf7f82",
+    "valid_utf8": true,
+    "text": "Usage: mcode exec [options] [command] [prompt]\n\nRun one prompt without starting the TUI\n\nArguments:\n  prompt                              task to execute\n\nOptions:\n  --input <source>                    read explicit input; only \"-\" is\n                                      supported\n  --input-format <format>             input format: text or json (default:\n                                      \"text\")\n  --cwd <path>                        workspace directory\n  --file <path>                       attach a file (repeatable) (default: [])\n  --model <provider/model>            override the model for this Run only\n  --effort <level>                    override the reasoning effort for this\n                                      Run only\n  --advisor <provider/model|off>      set the advisor of this Run's Session, or\n                                      off; the default is unchanged, and a\n                                      model turns the advisor switch on\n  --mode <mode>                       Context mode: standard (default) or\n                                      lightweight\n  --prompt-mode <mode>                Prompt mode: tui, coding, or work\n                                      (choices: \"tui\", \"coding\", \"work\",\n                                      default: \"tui\")\n  --session <id>                      run in an existing active Session\n  --continue                          continue the latest active Session in\n                                      --cwd\n  --config <path>                     use an explicit Runtime config file for\n                                      this process\n  --permission <policy>               permission policy: smart, full, or off\n                                      (ask requires TUI/ACP) (default: \"smart\")\n  --timeout <duration>                Run timeout, for example 30s or 2m\n  --max-steps <count>                 maximum assistant steps\n  --output-format <format>            output format: text, json, or stream-json\n  --diagnostics-dir <path>            save bounded execution diagnostics to a\n                                      fresh directory\n  --output-schema <schema>            JSON Schema file or inline object for the\n                                      final answer\n  -o, --output-last-message <path>    write the final agent message to a file\n  --ptc                               use Programmatic Tool Calling (run_code)\n                                      for Sessions this process creates or\n                                      compacts; config.yaml is unchanged\n  --no-ptc                            call tools directly instead of through\n                                      run_code for Sessions this process\n                                      creates or compacts; config.yaml is\n                                      unchanged\n  --profile <name>                    account and config profile\n                                      (~/.minimax-<name>, or \"default\" for\n                                      ~/.minimax)\n  --system-prompt <text>              replace the main Agent identity prompt\n                                      for this process\n  --system-prompt-file <path>         read the replacement main Agent identity\n                                      prompt from a file\n  --append-system-prompt <text>       append text after the main Agent identity\n                                      prompt for this process\n  --append-system-prompt-file <path>  read the appended main Agent prompt text\n                                      from a file\n  -h, --help                          display help for command\n\nCommands:\n  review [options]                    Review staged, unstaged, and untracked\n                                      local changes\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

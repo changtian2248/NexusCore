@@ -1,0 +1,84 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "cc-haha",
+  "scenario": "sidecar-help",
+  "harness_version": "cc-haha v0.9.6 Linux x64 sidecar (official Releases .deb, black-box only)",
+  "note": null,
+  "recorded_at": "2026-12-20T09:48:41.247Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/cc-haha/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries/claude-sidecar-x86_64-unknown-linux-gnu",
+  "argv": [
+    "--help"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "CLAUDE_CONFIG_DIR",
+      "DISABLE_AUTOUPDATER",
+      "DISABLE_TELEMETRY",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "CLAUDE_CONFIG_DIR": "<DATA>/claude",
+      "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": 2,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 30000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 743,
+    "first_byte_ms": 726,
+    "stdout_chunks": [],
+    "stderr_chunks": [
+      {
+        "t_ms": 726,
+        "bytes": 79
+      }
+    ]
+  },
+  "stdout": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "stderr": {
+    "bytes": 79,
+    "redacted_sha256": "0512e2b3fde01c7498055150b2eac1ef03a3c91d6d8fbfb3b9937a54b5a48861",
+    "valid_utf8": true,
+    "text": "claude-sidecar: missing mode argument (expected \"server\", \"cli\" or \"adapters\")\n"
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

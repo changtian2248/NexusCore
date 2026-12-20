@@ -1,0 +1,97 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "hermes",
+  "scenario": "oneshot-flag",
+  "harness_version": "hermes-agent v1.0.8 stable (hermes-agent.nousresearch.com/install.sh, --skip-setup --skip-browser --skip-computer-use)",
+  "note": "顶层 -z/--oneshot 候选入口",
+  "recorded_at": "2026-12-20T09:45:00.948Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/hermes-user-home/.local/bin/hermes",
+  "argv": [
+    "-z",
+    "Reply with exactly: probe-ok"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "HERMES_HOME",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "HERMES_HOME": "<DATA>/hermes",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 90000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 861,
+    "first_byte_ms": 250,
+    "stdout_chunks": [],
+    "stderr_chunks": [
+      {
+        "t_ms": 250,
+        "bytes": 49
+      },
+      {
+        "t_ms": 741,
+        "bytes": 50
+      },
+      {
+        "t_ms": 803,
+        "bytes": 429
+      },
+      {
+        "t_ms": 813,
+        "bytes": 35
+      },
+      {
+        "t_ms": 814,
+        "bytes": 588
+      }
+    ]
+  },
+  "stdout": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "stderr": {
+    "bytes": 1151,
+    "redacted_sha256": "d613c385be8cedab7680388f798f9d89011b2de3bb897a75407f58b22453fe6d",
+    "valid_utf8": true,
+    "text": "hermes: completing source-update dependencies...\nhermes: preparing dependencies for this update...\nhermes: source-update completion failed: python: install failed: download failed from https://github.com/astral-sh/python-build-standalone/releases/download/20261021/cpython-3.14.9+20261021-x86_64-unknown-linux-gnu-install_only.tar.gz: <urlopen error [SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1082)> — retry, or run `hermes pm doctor`; running with the previous dependencies — run `hermes update` to finish it\nTraceback (most recent call last):\n  File \"<string>\", line 132, in <module>\n    from hermes_cli.main import main\n  File \"<INSTALLS>/hermes-agent/hermes_cli/main.py\", line 483, in <module>\n    from hermes_cli.config import get_hermes_home\n  File \"<INSTALLS>/hermes-agent/hermes_cli/config.py\", line 30, in <module>\n    import hermes_yaml as yaml\n  File \"<INSTALLS>/hermes-agent/hermes_yaml.py\", line 11, in <module>\n    from ruamel.yaml import YAML\nModuleNotFoundError: No module named 'ruamel'\n"
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

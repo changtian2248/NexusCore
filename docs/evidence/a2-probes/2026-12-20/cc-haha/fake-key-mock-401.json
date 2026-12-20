@@ -1,0 +1,129 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "cc-haha",
+  "scenario": "fake-key-mock-401",
+  "harness_version": "cc-haha v0.9.6 Linux x64 sidecar (official Releases .deb, black-box only)",
+  "note": "假 key + ANTHROPIC_BASE_URL 本机 mock 401",
+  "recorded_at": "2026-12-20T09:48:45.350Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/cc-haha/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries/claude-sidecar-x86_64-unknown-linux-gnu",
+  "argv": [
+    "cli",
+    "--app-root",
+    "<INSTALLS>/cc-haha/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries",
+    "-p",
+    "Reply with exactly: probe-ok",
+    "--model",
+    "grok-4.7",
+    "--settings",
+    "<WORK>/settings.json",
+    "--verbose",
+    "--output-format",
+    "stream-json"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_BASE_URL",
+      "CLAUDE_CONFIG_DIR",
+      "DISABLE_AUTOUPDATER",
+      "DISABLE_TELEMETRY",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "ANTHROPIC_BASE_URL": "http://127.0.0.1:36217",
+      "CLAUDE_CONFIG_DIR": "<DATA>/claude",
+      "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": null,
+    "signal": "SIGKILL",
+    "spawn_error": null,
+    "timed_out": true,
+    "timeout_ms": 45000,
+    "killed_by_recorder": {
+      "signal": "SIGKILL",
+      "t_ms": 45003
+    },
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 45026,
+    "first_byte_ms": 1471,
+    "stdout_chunks": [
+      {
+        "t_ms": 1471,
+        "bytes": 3216
+      },
+      {
+        "t_ms": 1523,
+        "bytes": 305
+      },
+      {
+        "t_ms": 2118,
+        "bytes": 306
+      },
+      {
+        "t_ms": 3219,
+        "bytes": 306
+      },
+      {
+        "t_ms": 5247,
+        "bytes": 305
+      },
+      {
+        "t_ms": 10252,
+        "bytes": 305
+      },
+      {
+        "t_ms": 18860,
+        "bytes": 306
+      },
+      {
+        "t_ms": 34890,
+        "bytes": 305
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 5354,
+    "redacted_sha256": "7d4e166206fa59cf0b110027fb42520950be1c489090db803432eeeb771fc611",
+    "valid_utf8": true,
+    "text": "{\"type\":\"system\",\"subtype\":\"init\",\"cwd\":\"<WORK>\",\"session_id\":\"<uuid-1>\",\"tools\":[\"Task\",\"AskUserQuestion\",\"Bash\",\"Edit\",\"EnterPlanMode\",\"EnterWorktree\",\"ExitPlanMode\",\"ExitWorktree\",\"Glob\",\"Grep\",\"NotebookEdit\",\"Read\",\"Skill\",\"TaskOutput\",\"TaskStop\",\"TodoWrite\",\"WebFetch\",\"Workflow\",\"Write\"],\"mcp_servers\":[],\"model\":\"grok-4.7\",\"permissionMode\":\"default\",\"slash_commands\":[{\"name\":\"update-config\",\"description\":\"Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (\\\"from now on when X\\\", \\\"each time X\\\", \\\"whenever X\\\", \\\"before/after X\\\") require hooks configured in settings.json - the harness executes these, not Claude, so memory/preferences cannot fulfill them. Also use for: permissions (\\\"allow X\\\", \\\"add permission\\\", \\\"move permission to\\\"), env vars (\\\"set X=Y\\\"), hook troubleshooting, or any changes to settings.json/settings.local.json files. Examples: \\\"allow npm commands\\\", \\\"add bq permission to global settings\\\", \\\"move permission to user settings\\\", \\\"set DEBUG=true\\\", \\\"when claude stops show X\\\". For simple settings like theme/model, use Config tool.\"},{\"name\":\"debug\",\"description\":\"Enable debug logging for this session and help diagnose issues\",\"argumentHint\":\"[issue description]\"},{\"name\":\"simplify\",\"description\":\"Review changed code for reuse, quality, and efficiency, then fix any issues found.\"},{\"name\":\"batch\",\"description\":\"Research and plan a large-scale change, then execute it in parallel across 5–30 isolated worktree agents that each open a PR.\",\"argumentHint\":\"<instruction>\"},{\"name\":\"deep-research\",\"description\":\"Research a question across many sources and return a cited, cross-checked report\"},{\"name\":\"agent\",\"description\":\"Run a prompt with a selected Agent\",\"argumentHint\":\"<agent> <prompt>\"},{\"name\":\"compact\",\"description\":\"Clear conversation history but keep a summary in context. Optional: /compact [instructions for summarization]\",\"argumentHint\":\"<optional custom summarization instructions>\"},{\"name\":\"context\",\"description\":\"Show current context usage\"},{\"name\":\"cost\",\"description\":\"Show the total cost and duration of the current session\"},{\"name\":\"heapdump\",\"description\":\"Dump the JS heap to ~/Desktop\"},{\"name\":\"init\",\"description\":\"Initialize a new CLAUDE.md file with codebase documentation\"},{\"name\":\"pr-comments\",\"description\":\"Get comments from a GitHub pull request\"},{\"name\":\"release-notes\",\"description\":\"View release notes\"},{\"name\":\"goal\",\"description\":\"Set a completion goal\",\"argumentHint\":\"[<condition> | clear]\"},{\"name\":\"review\",\"description\":\"Review a pull request\"},{\"name\":\"security-review\",\"description\":\"Complete a security review of the pending changes on the current branch\"},{\"name\":\"insights\",\"description\":\"Generate a report analyzing your Claude Code sessions\"}],\"apiKeySource\":\"<redacted>\",\"claude_code_version\":\"999.0.0-local\",\"output_style\":\"default\",\"agents\":[\"general-purpose\",\"statusline-setup\",\"Explore\",\"Plan\",\"verification\"],\"skills\":[\"update-config\",\"debug\",\"simplify\",\"batch\"],\"plugins\":[],\"uuid\":\"<uuid-2>\",\"fast_mode_state\":\"off\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":1,\"max_retries\":10,\"retry_delay_ms\":589.3844410777479,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-3>\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":2,\"max_retries\":10,\"retry_delay_ms\":1095.5374120146573,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-4>\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":3,\"max_retries\":10,\"retry_delay_ms\":2023.0981422128739,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-5>\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":4,\"max_retries\":10,\"retry_delay_ms\":4999.751095323495,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-6>\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":5,\"max_retries\":10,\"retry_delay_ms\":8602.426757632948,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-7>\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":6,\"max_retries\":10,\"retry_delay_ms\":16021.008966763919,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-8>\"}\n{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":7,\"max_retries\":10,\"retry_delay_ms\":36904.52012602274,\"error_status\":401,\"error\":\"authentication_failed\",\"error_message\":\"invalid x-api-key (a2 probe mock)\",\"session_id\":\"<uuid-1>\",\"uuid\":\"<uuid-9>\"}\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

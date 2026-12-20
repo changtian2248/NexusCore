@@ -1,0 +1,105 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "hermes",
+  "scenario": "installed-home-stream-json-mock-401",
+  "harness_version": "hermes-agent v1.0.8 stable (hermes-agent.nousresearch.com/install.sh, --skip-setup --skip-browser --skip-computer-use)",
+  "note": "--provider custom --base-url 本机 mock 401 + 假 key + stream-json",
+  "recorded_at": "2026-12-20T09:46:43.815Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/hermes-user-home/.local/bin/hermes",
+  "argv": [
+    "chat",
+    "-q",
+    "Reply with exactly: probe-ok",
+    "--format",
+    "stream-json",
+    "--provider",
+    "custom",
+    "--base-url",
+    "http://127.0.0.1:44075/v1",
+    "--api-key",
+    "<redacted:explicit-secret>",
+    "-m",
+    "probe-model"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "HERMES_HOME",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "HERMES_HOME": "<INSTALLS>/hermes-home",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 120000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 4821,
+    "first_byte_ms": 1440,
+    "stdout_chunks": [
+      {
+        "t_ms": 1440,
+        "bytes": 108
+      },
+      {
+        "t_ms": 4597,
+        "bytes": 625
+      }
+    ],
+    "stderr_chunks": [
+      {
+        "t_ms": 1935,
+        "bytes": 80
+      },
+      {
+        "t_ms": 4597,
+        "bytes": 84
+      }
+    ]
+  },
+  "stdout": {
+    "bytes": 733,
+    "redacted_sha256": "f69f4bffb46a47beb2bdaeedd689a68bfc9e8a50050aa46033f171a5f3154a39",
+    "valid_utf8": true,
+    "text": "{\"type\": \"system\", \"subtype\": \"init\", \"model\": \"probe-model\", \"session_id\": \"\", \"timestamp\": 1797760005255}\n{\"type\": \"result\", \"session_id\": \"local-0ee759b57061150960bb82ff74293121342580322f598b531671ec4352f4e06a\", \"exit_code\": 1, \"text\": \"custom rejected your API key, so the model can't be reached. Update it in Settings → Providers, or run `hermes setup` in a terminal.\\n\\nProvider said: HTTP 401: Incorrect API key provided (a2 probe mock)\\n\\nYour request was not processed. Send it again if you still want me to carry it out.\", \"tokens\": {\"input\": 0, \"output\": 0, \"total\": 0, \"cache_read\": 0, \"cache_write\": 0}, \"duration_ms\": 3156, \"error\": \"HTTP 401: Incorrect API key provided (a2 probe mock)\", \"timestamp\": 1797760008412}\n"
+  },
+  "stderr": {
+    "bytes": 164,
+    "redacted_sha256": "3c946f2776dd854b8839a31c9ca3e93323d04fc6f368079d5e474997176499db",
+    "valid_utf8": true,
+    "text": "Session: local-0ee759b57061150960bb82ff74293121342580322f598b531671ec4352f4e06a\n\nsession_id: local-0ee759b57061150960bb82ff74293121342580322f598b531671ec4352f4e06a\n"
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}
