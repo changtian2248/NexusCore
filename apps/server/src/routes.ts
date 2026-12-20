@@ -8,6 +8,12 @@ import {
   createSessionBodySchema,
   deleteSlotBodySchema,
   eventsQuerySchema,
+  approvalBatchDecideBodySchema,
+  approvalDecideBodySchema,
+  approvalListQuerySchema,
+  PERMISSION_PRESETS,
+  PERMISSION_PRESET_LABELS,
+  DEFAULT_PERMISSION_PRESET,
   importBackupBodySchema,
   patchSessionBodySchema,
   postMessageBodySchema,
@@ -148,6 +154,7 @@ import {
 } from "./identity.js";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { SessionPrivacyService } from "./session-privacy.js";
+import { permissionDeclaration } from "./approvals/permissions.js";
 
 /** onRequest 鉴权后挂在请求上的真实身份。路由只许从这里取，别再读自报请求头。 */
 function actorOf(request: { nxcActor?: Actor }): Actor {
@@ -284,6 +291,49 @@ export async function registerRoutes(
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/cancel", async (request, reply) => {
     const result = await runtime.cancel(request.params.id);
     return reply.status(202).send(result);
+  });
+
+  // A7 统一审批收件箱。全是主人面端点：轮次工具凭据在鉴权钩子那层
+  // 就被拦在工具端点之外，智能体看不到收件箱、更不能自批。
+  app.get("/api/v1/approvals", async (request) => {
+    const query = approvalListQuerySchema.safeParse(request.query);
+    if (!query.success) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "查询参数不合法", "status/kind 取契约里的枚举，limit 取 1..500");
+    }
+    return { items: runtime.approvals.list(query.data) };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/approvals/:id", async (request) => ({
+    item: runtime.approvals.getItem(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => ({
+    item: runtime.approvals.decide(
+      request.params.id,
+      parseBody(approvalDecideBodySchema, request.body),
+    ),
+  }));
+
+  app.post("/api/v1/approvals/batch-decide", async (request) => ({
+    results: runtime.approvals.decideBatch(
+      parseBody(approvalBatchDecideBodySchema, request.body).items,
+    ),
+  }));
+
+  // A7：预设在这家实际意味着什么，界面照着显示，不自己编文案。
+  app.get<{ Params: { id: string } }>("/api/v1/harnesses/:id/permission-presets", async (request) => {
+    const declaration = permissionDeclaration(request.params.id);
+    return {
+      harness: request.params.id,
+      default_preset: DEFAULT_PERMISSION_PRESET,
+      approval_channel: declaration?.channel ?? "none",
+      presets: PERMISSION_PRESETS.map((preset) => ({
+        preset,
+        label: PERMISSION_PRESET_LABELS[preset],
+        degradation: declaration?.presets[preset].degradation ?? null,
+        unsupported: declaration?.presets[preset].unsupported ?? null,
+      })),
+    };
   });
 
   app.get("/api/v1/events", async (request) => {

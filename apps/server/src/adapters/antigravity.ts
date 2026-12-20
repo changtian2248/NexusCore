@@ -350,7 +350,8 @@ export class AntigravityAdapter implements HarnessAdapter {
         "安装 agy 或在 config.json 填写 exe",
       );
     }
-    const mode = input.permission_mode ?? config.mode ?? "accept-edits";
+    // A7：预设映射优先于配置文件里的旧默认。
+    const mode = (input.permission ? input.permission.native_mode : input.permission_mode) ?? config.mode ?? "accept-edits";
     if (!PERMISSION_MODES.includes(mode)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,

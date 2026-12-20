@@ -38,6 +38,17 @@ import {
 } from "./types.js";
 
 export const TURN_CREDENTIAL_PREFIX = "nxt_";
+
+/**
+ * A7：Claude Code --permission-prompt-tool 指向的桥上工具。
+ * 它不是给模型的工具：不进 credential.tools、不进注入模板、状态工具
+ * 也不列它——只有这一轮的权限预设需要逐动作问时，MCP 清单里才多
+ * 这一项，调用方是 Claude 自己的权限系统。模型真要直接调它，拿到
+ * 的也只是一个「用户批没批」的答复，执行不了任何东西；决定端点
+ * 仍然只有主人面能碰。
+ */
+export const PERMISSION_PROMPT_TOOL = "nexus_permission.prompt";
+export const PERMISSION_PROMPT_MCP_NAME = "nexus_permission_prompt";
 /** shim/CLI 找桥配置用的环境变量名。值只是路径，capability 躺在 0600 文件里。 */
 export const BRIDGE_CONFIG_ENV = "NEXUSCORE_TOOL_BRIDGE_CONFIG";
 
@@ -83,6 +94,11 @@ export class ToolBridgeService {
   readonly registry: ToolRegistry;
   private readonly now: () => string;
   private readonly budgetGate: BudgetGate;
+  /** A7：credential_id → 本轮权限询问处理函数。轮次结束随桥一起删。 */
+  private readonly permissionPrompts = new Map<
+    string,
+    (args: Record<string, unknown>) => Promise<unknown>
+  >();
 
   constructor(
     private readonly db: Store,
@@ -223,9 +239,30 @@ export class ToolBridgeService {
   /* ---------------------------------------------------------------- 调用 */
 
   listTools(credential: TurnCredential): ToolDefinition[] {
-    return credential.tools
+    const tools = credential.tools
       .map((name) => this.registry.get(name))
       .filter((t): t is ToolDefinition => t !== undefined);
+    const prompt = this.permissionPrompts.get(credential.credential_id);
+    if (prompt !== undefined) {
+      tools.push({
+        name: PERMISSION_PROMPT_TOOL,
+        mcp_name: PERMISSION_PROMPT_MCP_NAME,
+        description:
+          "NexusCore 权限询问通道：执行器的权限系统在需要用户决定时调用它，用户的决定从 NexusCore 收件箱回来。模型不要直接调用它，它执行不了任何动作。",
+        input_schema: {
+          type: "object",
+          properties: {
+            tool_name: { type: "string" },
+            input: { type: "object" },
+            tool_use_id: { type: "string" },
+          },
+          required: ["tool_name", "input"],
+        },
+        budget: "none",
+        handler: (_ctx, args) => prompt(args),
+      });
+    }
+    return tools;
   }
 
   /**
@@ -239,7 +276,16 @@ export class ToolBridgeService {
     transport: ToolCallContext["transport"],
   ): Promise<unknown> {
     const started = Date.now();
-    const tool = this.registry.resolve(name);
+    // A7：权限询问不在模型清单里，单独认。认的只是「这一轮挂了处理
+    // 函数」，没挂就和未知工具一样拒——不许凭空多出一个审批口。
+    const permissionPrompt =
+      name === PERMISSION_PROMPT_TOOL || name === PERMISSION_PROMPT_MCP_NAME
+        ? this.permissionPrompts.get(credential.credential_id)
+        : undefined;
+    const tool =
+      permissionPrompt !== undefined
+        ? this.listTools(credential).find((t) => t.name === PERMISSION_PROMPT_TOOL)
+        : this.registry.resolve(name);
     const canonical = tool?.name ?? name;
     const summary = summarizeArgs(args);
     const audit = (result: "ok" | "denied" | "error", errorCode: string | null): void => {
@@ -273,7 +319,7 @@ export class ToolBridgeService {
         `本轮能调的工具：${credential.tools.join(", ") || "（无）"}`,
       );
     }
-    if (!credential.tools.includes(tool.name)) {
+    if (permissionPrompt === undefined && !credential.tools.includes(tool.name)) {
       audit("denied", ERROR_CODES.AUTH_FORBIDDEN);
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
@@ -371,8 +417,13 @@ export class ToolBridgeService {
     transport: "mcp_stdio" | "controlled_cli",
     /** A4：这轮真跑的执行器实例（没绑实例的旧会话 null）。只进审计，不参与授权。 */
     instanceId: string | null = null,
+    /** A7：这一轮需要逐动作审批时，runtime 把权限询问处理函数挂进来。 */
+    permissionPrompt?: (args: Record<string, unknown>) => Promise<unknown>,
   ): Promise<PreparedTurnChannel> {
     const { credential, capability } = this.issueCredential(session, turnId, { instanceId });
+    if (permissionPrompt !== undefined) {
+      this.permissionPrompts.set(credential.credential_id, permissionPrompt);
+    }
     const server = createServer((request, response) => {
       void this.handleBridgeRequest(credential, request, response);
     });
@@ -443,6 +494,7 @@ export class ToolBridgeService {
         closed = true;
         // 顺序：先吊销（凭据立刻作废），再关桥、删文件。任一步失败，
         // 前面的已经把门锁上了。
+        this.permissionPrompts.delete(credential.credential_id);
         try {
           this.revokeTurn(session.id, turnId);
         } catch {

@@ -5,6 +5,7 @@ import {
   NxcError,
   eventDataSchemas,
   honestStateOf,
+  isPermissionPreset,
   type AdapterEvent,
   type EventDataMap,
   type EventType,
@@ -23,6 +24,9 @@ import type { SessionRow, Store, TurnRow } from "./db.js";
 import { HttpError, unavailableError } from "./errors.js";
 import type { AdapterRegistry, RegisteredAdapter } from "./registry.js";
 import type { PreparedTurnChannel, ToolBridgeService } from "./tool-bridge/service.js";
+import { ApprovalService } from "./approvals/service.js";
+import { isFullAccessChoice, resolvePermission } from "./approvals/permissions.js";
+import { nativeRequestFromPrompt, promptReplyOf } from "./approvals/prompt.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -36,6 +40,8 @@ export interface CreateSessionInput {
   model?: string | null | undefined;
   effort?: string | null | undefined;
   permission_mode?: string | null | undefined;
+  /** A7：完全放行要显式确认（预设和原生 bypass/danger 都算）。 */
+  confirm_full_access?: boolean | undefined;
   workspace_path?: string | null | undefined;
   harness_slot?: string | null | undefined;
   harness_profile?: string | null | undefined;
@@ -148,15 +154,42 @@ export class SessionRuntime {
         prepare: (sessionId: string) => { context: InstanceRunContext; dispose(): void } | null;
       };
       budgetGate?: BudgetGate;
+      /** A7 审批服务；不传就自己建（闸不是可选配件，审批也不是）。 */
+      approvals?: ApprovalService;
       /** C7：会话一落库就绑记忆作用域，别等第一次注入才有钥匙。 */
       onSessionCreated?: (session: SessionRow) => void;
     },
   ) {
     // 没注入就自己建：闸不是可选配件，单测里裸建 runtime 也照样过闸。
     this.budgetGate = options?.budgetGate ?? new BudgetGate(store);
+    this.approvals = options?.approvals ?? new ApprovalService(store);
+    // A7：审批条目的事件和轮次状态由 runtime 收口，服务只管判定和等待。
+    this.approvals.attachHooks({
+      onRequested: (item) => {
+        if (item.session_id !== null) {
+          this.emit(item.session_id, item.turn_id, "approval.requested", { item });
+        }
+      },
+      onDecided: (item, outcome) => {
+        if (item.session_id !== null) {
+          this.emit(item.session_id, item.turn_id, "approval.decided", { item, outcome });
+        }
+      },
+      onWaitingChange: (_sessionId, turnId, waiting) => {
+        // 只动还活着的轮次：终态轮次不许被迟到的审批收尾改回去。
+        const turn = this.store.getTurn(turnId);
+        if (turn === undefined) return;
+        if (waiting && turn.status === "running") {
+          this.store.updateTurn(turnId, { status: "waiting_approval" });
+        } else if (!waiting && turn.status === "waiting_approval") {
+          this.store.updateTurn(turnId, { status: "running" });
+        }
+      },
+    });
   }
 
   readonly budgetGate: BudgetGate;
+  readonly approvals: ApprovalService;
 
   subscribe(listener: (event: NexusEvent) => void): () => void {
     this.listeners.add(listener);
@@ -198,6 +231,9 @@ export class SessionRuntime {
     }
     // 残留预留跟着轮次一起恢复，不等谁想起来再扫（B3-4）。
     this.budgetGate.recoverAll();
+    // A7：上个进程挂着的审批作废。等待的进程没了，批准了也没人执行，
+    // 留着 pending 只会骗用户去批一个空壳。
+    this.approvals.recover();
     return emitted;
   }
 
@@ -242,6 +278,11 @@ export class SessionRuntime {
     input: CreateSessionInput,
     internal?: InternalSessionOrigin,
   ): Promise<SessionView> {
+    // A7：完全放行可以选，但要显式确认。内部路径（团队成员/使命绑定）
+    // 的配置是用户在成员配置里显式定的，不在这里再拦一次。
+    if (internal?.kind === undefined && internal?.missionId === undefined) {
+      assertFullAccessConfirmed(input.permission_mode, input.confirm_full_access);
+    }
     const entry = this.requireAdapter(input.harness);
     const descriptor = await this.requireRunnable(entry, internal?.allowNotConfigured === true);
     const now = new Date().toISOString();
@@ -287,6 +328,9 @@ export class SessionRuntime {
     if (row.status === "running" || this.live.has(id)) {
       throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行，不能修改", "等本轮结束或取消后再改");
     }
+    if (patch.permission_mode !== undefined && patch.permission_mode !== row.permission_mode) {
+      assertFullAccessConfirmed(patch.permission_mode, patch.confirm_full_access);
+    }
 
     const next: Partial<SessionRow> = { updated_at: new Date().toISOString() };
     if (patch.harness !== undefined && patch.harness !== row.harness) {
@@ -329,7 +373,11 @@ export class SessionRuntime {
           patch.effort,
           caps.efforts.length > 0 ? `合法值：${caps.efforts.join(", ")}` : "这家不支持设置 effort",
         );
-      if (patch.permission_mode != null && !caps.permission_modes.includes(patch.permission_mode))
+      if (
+        patch.permission_mode != null &&
+        !isPermissionPreset(patch.permission_mode) &&
+        !caps.permission_modes.includes(patch.permission_mode)
+      )
         throw invalid(
           "权限模式",
           patch.permission_mode,
@@ -402,6 +450,11 @@ export class SessionRuntime {
       // 当场报错，不留一个跑不起来的 running 轮次。顺序有讲究：先备上下文
       // 再过预算闸，备不出来就不占预留；过闸被拒时 finally 会 dispose
       // 已物化的凭据，两边都不漏。
+      // A7：权限在建轮次之前解析。表达不了的预设（Hermes 只读之类）
+      // 当场拒绝，不留一个跑起来才发现没闸的轮次；没指定权限落到
+      // 推荐默认「工作区内自动、工作区外和网络要批」，不再是各适配器
+      // 自己藏的默认值。
+      const permission = resolvePermission(fresh.harness, fresh.permission_mode, fresh.workspace_path);
       prepared = this.options?.instanceRuns?.prepare(id) ?? null;
       // 接缝4：这轮真跑的实例/供应商进闸，额度池才找得到；调用方明说的优先。
       const admission = this.budgetGate.admit(id, {
@@ -460,6 +513,33 @@ export class SessionRuntime {
         now,
       );
       this.emitSession(id);
+      // A7：这家表达不了预设的哪部分、或者这轮是完全放行，每轮明说。
+      // 用户看到的应该是「这个预设在这家实际意味着什么」。
+      if (permission.degradation !== null) {
+        this.emit(id, turnId, "adapter.warning", {
+          code: "PERMISSION_LIMITED",
+          message: permission.degradation,
+        });
+      }
+      if (permission.preset === "full_access" || isFullAccessChoice(permission.legacy_native_mode)) {
+        this.emit(id, turnId, "adapter.warning", {
+          code: "PERMISSION_FULL_ACCESS",
+          message: "这一轮是完全放行：模型能写任何文件、跑任何命令，NexusCore 不会逐个问你",
+        });
+      }
+      const approvalContext = {
+        session_id: id,
+        turn_id: turnId,
+        harness: fresh.harness,
+        instance_id: prepared?.context.instance_id ?? null,
+        mission_id: fresh.mission_id ?? null,
+        workspace_path: fresh.workspace_path,
+      };
+      const approvalCallback =
+        permission.approval_channel === "none"
+          ? null
+          : (request: Parameters<ApprovalService["requestToolApproval"]>[1]) =>
+              this.approvals.requestToolApproval(approvalContext, request);
 
       const abort = new AbortController();
       // A8：先起桥（签轮次 capability），再按真清单建注入。桥起不来不拖垮
@@ -469,12 +549,29 @@ export class SessionRuntime {
       let channel: PreparedTurnChannel | null = null;
       if (bridge !== undefined && channelKind !== "none") {
         try {
-          channel = await bridge.prepareTurn(fresh, turnId, channelKind, prepared?.context.instance_id ?? null);
+          channel = await bridge.prepareTurn(
+            fresh,
+            turnId,
+            channelKind,
+            prepared?.context.instance_id ?? null,
+            // A7：Claude 的权限系统经桥上的权限工具来问，决定从收件箱
+            // 回流到这个 promise，原生进程在这期间真阻塞着。
+            permission.approval_channel === "permission_prompt_tool" && approvalCallback !== null
+              ? async (args) => {
+                  const request = nativeRequestFromPrompt(args);
+                  const outcome = await approvalCallback(request);
+                  return promptReplyOf(outcome, request.params);
+                }
+              : undefined,
+          );
           startedChannel = channel;
         } catch {
           this.emit(id, turnId, "adapter.warning", {
             code: "TOOL_BRIDGE_UNAVAILABLE",
-            message: "本轮工具桥没起来，模型这一轮调不了 NexusCore 工具（记忆写入不会生效）",
+            message:
+              permission.approval_channel === "permission_prompt_tool"
+                ? "本轮工具桥没起来，模型调不了 NexusCore 工具；需要审批的动作会被原生自动拒绝（不会偷偷放行）"
+                : "本轮工具桥没起来，模型这一轮调不了 NexusCore 工具（记忆写入不会生效）",
           });
         }
       }
@@ -513,6 +610,8 @@ export class SessionRuntime {
         instance_run: prepared?.context ?? null,
         tool_channel: channel?.handle ?? null,
         injection_delivery: planned.delivery,
+        permission,
+        approval: approvalCallback,
       });
       this.live.set(id, {
         turnId,
@@ -550,6 +649,9 @@ export class SessionRuntime {
     if (!live) {
       throw new HttpError(ERROR_CODES.SESSION_NOT_RUNNING, "没有正在运行的轮次", "先发送消息");
     }
+    // A7：先作废挂着的审批（promise 以拒绝解开），原生进程才不会
+    // 在取消后还等一个永远不来的决定。
+    this.approvals.cancelTurn(live.turnId, "轮次被取消，审批作废");
     await live.cancel();
     live.abort.abort();
     return { turn_id: live.turnId };
@@ -622,6 +724,7 @@ export class SessionRuntime {
     } catch (error) {
       if (!isClosed(error)) throw error;
     } finally {
+      this.approvals.cancelTurn(turnId);
       await turnHooks?.channel?.close().catch(() => undefined);
     }
   }
@@ -884,3 +987,18 @@ function decodeEvent(row: {
 }
 
 export type { TurnRow };
+
+/** A7：完全放行的显式确认闸。界面弹确认后带 confirm_full_access: true。 */
+function assertFullAccessConfirmed(
+  mode: string | null | undefined,
+  confirmed: boolean | undefined,
+): void {
+  if (isFullAccessChoice(mode) && confirmed !== true) {
+    throw new HttpError(
+      ERROR_CODES.VALIDATION_INVALID_REQUEST,
+      "完全放行需要显式确认：这个会话将能写任何文件、跑任何命令，NexusCore 不会再问你",
+      "确认后带 confirm_full_access: true 重新提交；拿不准就用默认的「工作区内自动、工作区外和网络要批」",
+      { permission_mode: mode },
+    );
+  }
+}

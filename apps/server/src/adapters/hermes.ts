@@ -547,11 +547,15 @@ export class HermesAdapter implements HarnessAdapter {
         `在 ${probe.home ?? "<home>"}/config.yaml 放一份非空配置（只检查文件存在，不读内容）`,
       );
     }
-    if (input.permission_mode !== null && input.permission_mode !== "") {
+    // A7：预设在 runtime 解析过——只读/逐动作问到不了这里（运行前
+    // 就拒了），工作区预设带着「没有强制」的警告进来。裸调用显式给
+    // 原生权限模式照样拒：它没有这个旗，吞掉就是假装有闸。
+    const nativeMode = input.permission ? input.permission.legacy_native_mode : input.permission_mode;
+    if (nativeMode !== null && nativeMode !== "") {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        "hermes 适配器暂不支持权限模式",
-        "清空权限模式后重试",
+        "Hermes 没有权限模式，NexusCore 没法替它强制",
+        "改用权限预设（工作区预设能跑但没有强制；只读任务换一家）",
       );
     }
 

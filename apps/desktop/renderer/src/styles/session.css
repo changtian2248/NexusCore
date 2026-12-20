@@ -114,3 +114,14 @@
 :is(.streaming-dots, .typing-dots) i:nth-child(2) { animation-delay: .15s; }
 :is(.streaming-dots, .typing-dots) i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot-bounce { to { opacity: .35; transform: translateY(-3px); } }
+
+/* A7 审批收件箱：原生进程真等着，所以摆在输入区正上方，不藏进菜单。 */
+.approval-inbox { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
+.approval-card { border: 1px solid var(--border, #8884); border-left: 3px solid var(--accent, #c90); border-radius: 8px; padding: 10px 12px; }
+.approval-card.risk-critical, .approval-card.risk-high { border-left-color: #d33; }
+.approval-card header { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.approval-risk { font-size: 12px; opacity: .8; white-space: nowrap; }
+.approval-detail { font-size: 12px; overflow: auto; max-height: 160px; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
+.approval-meta { font-size: 12px; opacity: .7; margin: 4px 0 8px; }
+.approval-actions { display: flex; gap: 8px; }
+.approval-error { color: #d33; font-size: 13px; }

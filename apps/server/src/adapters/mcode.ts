@@ -436,7 +436,9 @@ export class McodeAdapter implements HarnessAdapter {
         `在 ${this.configPath()} 配置 root`,
       );
     }
-    const permission = input.permission_mode ?? "smart";
+    // A7：预设映射优先（只读/逐动作问在 runtime 就被拒绝了，这家
+    // 表达不了）；裸调用没给时 smart 是它自己的默认判断，不是只读。
+    const permission = (input.permission ? input.permission.native_mode : input.permission_mode) ?? "smart";
     if (!PERMISSION_MODES.includes(permission)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,

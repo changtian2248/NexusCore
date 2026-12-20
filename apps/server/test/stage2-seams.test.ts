@@ -100,16 +100,18 @@ describe("迁移重排：三条旧库升级路径", () => {
     if (shape !== "c7-8") {
       store.db.exec("DROP INDEX sessions_kind_idx; ALTER TABLE sessions DROP COLUMN kind;");
     }
+    // A7：旧库也没有审批收件箱（v11），不拆掉重跑迁移会撞表已存在。
+    store.db.exec("DROP TABLE approval_items; DROP TABLE approval_session_grants;");
     if (shape === "v7") store.db.exec("DELETE FROM schema_migrations WHERE version >= 8;");
     else store.db.exec("DELETE FROM schema_migrations WHERE version >= 9;");
     store.close();
     return dir;
   }
   for (const shape of ["v7", "b8", "c7-8"] as const) {
-    it(`${shape} 升到 10：账本、kind、作用域列齐全，旧数据还在`, () => {
+    it(`${shape} 升到 11：账本、kind、作用域列齐全，旧数据还在`, () => {
       const store = new Store(oldDb(shape));
       const versions = (store.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[]).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const tables = new Set((store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
       assert.ok(tables.has("usage_receipts") && tables.has("budget_increase_requests"));
       const receiptCols = (store.db.prepare("PRAGMA table_info(usage_receipts)").all() as { name: string }[]).map((r) => r.name);

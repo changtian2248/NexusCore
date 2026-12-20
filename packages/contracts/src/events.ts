@@ -4,9 +4,13 @@ import { installJobSchema } from "./install.js";
 import { sessionViewSchema } from "./session.js";
 import type { TeamEvent } from "./team.js";
 import type { MissionEvent } from "./ct/mission-events.js";
+import { approvalItemSchema } from "./approvals.js";
 
 export const TURN_STATUSES = [
   "running",
+  // A7：原生进程真阻塞在审批上。这个状态以前只存在于使命契约里，
+  // 轮次从来没被设置过——现在审批服务挂起 promise 时真写它。
+  "waiting_approval",
   "succeeded",
   "failed",
   "cancelled",
@@ -82,6 +86,15 @@ export const eventDataSchemas = {
     })
     .strict(),
   "adapter.warning": z.object({ code: z.string(), message: z.string() }).strict(),
+  // A7：审批事件。条目只有脱敏摘要，原文参数不进事件史。
+  "approval.requested": z.object({ item: approvalItemSchema }).strict(),
+  "approval.decided": z
+    .object({
+      item: approvalItemSchema,
+      /** allow_once/allow_session/allow_modified/deny/timeout/cancelled/policy_deny。 */
+      outcome: z.string(),
+    })
+    .strict(),
 } as const;
 
 export type EventType = keyof typeof eventDataSchemas;

@@ -34,6 +34,8 @@ import {
 } from "./Icons.js";
 import { honestStateOf, installAxisLabel, isRunnable, isSimulated, verificationAxisLabel } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
+import { api, type PermissionPresetsInfo } from "../lib/api.js";
+import { PERMISSION_PRESET_LABELS, isPermissionPreset } from "@nexuscore/contracts";
 import { Picker, type PickerOption } from "./Picker.js";
 
 export interface SessionHeaderProps {
@@ -465,16 +467,45 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     ? (session.effort ?? zhCN.header.defaultValue)
     : (session.effort ?? zhCN.header.unsupportedValue);
 
+  // A7：选的是 NexusCore 预设，不是七套原生档位。预设在这家实际
+  // 意味着什么（降级/表达不了）由服务端声明，界面照着显示。
+  const [presetInfo, setPresetInfo] = useState<PermissionPresetsInfo | null>(null);
+  useEffect(() => {
+    let alive = true;
+    api.permissionPresets(session.harness).then(
+      (info) => { if (alive) setPresetInfo(info); },
+      () => { if (alive) setPresetInfo(null); },
+    );
+    return () => { alive = false; };
+  }, [session.harness]);
   const permissionModes = descriptor?.capabilities.permission_modes ?? [];
   const permissionOptions: PickerOption[] = [
-    { value: null, label: zhCN.header.defaultValue, active: session.permission_mode === null },
+    {
+      value: null,
+      label: "工作区内自动（默认）",
+      description: "工作区外和网络要批；没指定权限就是这个，不是没给权限",
+      active: session.permission_mode === null,
+    },
+    ...(presetInfo?.presets ?? [])
+      .filter((p) => p.preset !== "workspace")
+      .map((p): PickerOption => ({
+        value: p.preset,
+        label: p.label,
+        description: p.unsupported ?? p.degradation,
+        disabled: p.unsupported !== null,
+        active: p.preset === session.permission_mode,
+      })),
     ...permissionModes.map((mode): PickerOption => ({
       value: mode,
-      label: mode,
+      label: `原生档：${mode}`,
       active: mode === session.permission_mode,
     })),
   ];
-  if (session.permission_mode !== null && !permissionModes.includes(session.permission_mode)) {
+  if (
+    session.permission_mode !== null &&
+    !permissionModes.includes(session.permission_mode) &&
+    !isPermissionPreset(session.permission_mode)
+  ) {
     permissionOptions.splice(1, 0, {
       value: session.permission_mode,
       label: session.permission_mode,
@@ -482,9 +513,12 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
       active: true,
     });
   }
-  const permissionTriggerValue = caps.permissionsSupported
-    ? (session.permission_mode ?? zhCN.header.defaultValue)
-    : (session.permission_mode ?? zhCN.header.unsupportedValue);
+  const permissionTriggerValue =
+    session.permission_mode === null
+      ? "工作区内自动"
+      : isPermissionPreset(session.permission_mode)
+        ? PERMISSION_PRESET_LABELS[session.permission_mode]
+        : session.permission_mode;
 
   const workspaceValue = session.workspace_path;
 
@@ -637,14 +671,15 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
                 value={permissionTriggerValue}
               />
             }
-            options={caps.permissionsSupported ? permissionOptions : []}
-            disabled={settingsLocked || !caps.permissionsSupported}
-            disabledHint={
-              settingsLocked ? zhCN.header.settingsDisabledRunning : caps.permissionsReason
-            }
-            tooltip={caps.permissionsSupported ? undefined : (caps.permissionsReason ?? undefined)}
+            options={permissionOptions}
+            disabled={settingsLocked}
+            disabledHint={settingsLocked ? zhCN.header.settingsDisabledRunning : undefined}
             onSelect={(value) => {
-              if (value !== session.permission_mode) void onPatch({ permission_mode: value });
+              if (value === session.permission_mode) return;
+              // A7：完全放行要显式确认，服务端也拦，界面先把话说清。
+              const full = value === "full_access" || value === "bypassPermissions" || value === "danger-full-access" || value === "full";
+              if (full && !window.confirm("完全放行：这个会话将能写任何文件、跑任何命令，NexusCore 不会再逐个问你。确定？")) return;
+              void onPatch({ permission_mode: value, ...(full ? { confirm_full_access: true } : {}) });
             }}
           />
           {!caps.permissionsSupported && (

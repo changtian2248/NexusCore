@@ -6,6 +6,7 @@ import type {
 import { zhCN } from "../i18n/zh-CN.js";
 import type { SessionEventState } from "../lib/eventStore.js";
 import { Composer } from "./Composer.js";
+import { ApprovalInbox } from "./ApprovalInbox.js";
 import { MessageList } from "./MessageList.js";
 import { SessionHeader } from "./SessionHeader.js";
 
@@ -40,6 +41,7 @@ export function SessionView({
         onCancel={onCancel}
       />
       <MessageList session={session} sessionState={sessionState} />
+      <ApprovalInbox sessionId={session.id} running={running} />
       <Composer
         harnessId={session.harness}
         harnessName={harnessName}

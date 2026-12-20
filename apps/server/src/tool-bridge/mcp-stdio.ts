@@ -11,6 +11,7 @@
  */
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { request as httpRequest } from "node:http";
 
 interface BridgeConfig {
   endpoint: string;
@@ -51,17 +52,36 @@ lines.on("line", (line) => {
       return;
     }
     try {
-      const response = await fetch(`${config.endpoint}/mcp`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${config.capability}`,
-        },
-        body: text,
+      // A7：不用 fetch——undici 默认五分钟等不到响应头就掐连接，而权限
+      // 询问能合法地挂半小时等用户。node:http 不设超时，等多久都行。
+      const response = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const url = new URL(`${config.endpoint}/mcp`);
+        const req = httpRequest(
+          {
+            hostname: url.hostname,
+            port: url.port,
+            path: url.pathname,
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${config.capability}`,
+              "content-length": Buffer.byteLength(text),
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("end", () =>
+              resolve({ status: res.statusCode ?? 500, body: Buffer.concat(chunks).toString("utf8") }),
+            );
+          },
+        );
+        req.on("error", reject);
+        req.end(text);
       });
-      const body = await response.text();
+      const body = response.body;
       if (response.status === 202 || body === "") return;
-      if (!response.ok) {
+      if (response.status < 200 || response.status >= 300) {
         // 401 多半是轮次已结束、capability 被吊销。如实报，别重试。
         if (id !== null) {
           process.stdout.write(

@@ -1471,6 +1471,59 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX usage_receipts_memory_scope_idx ON usage_receipts(memory_scope_id, status);
     `,
   },
+  {
+    // A7/NEW-008：统一审批收件箱。kind 里工具审批这一包接通，超额申请、
+    // 使命决策、记忆规则、外部配置写入是给各分册留的位置——共用字段
+    // （动作哈希、版本、有效期、消费时刻）在这里定死，各分册往这张表
+    // 接，不许再各建队列。使命现有的 decisions 表这一包不动，接缝在
+    // approvals/service.ts 注释里，迁移归使命分册。
+    // 原文参数不落库：detail_json 只有脱敏摘要，action_hash 绑完整参数。
+    version: 11,
+    sql: `
+      CREATE TABLE approval_items (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        session_id TEXT,
+        turn_id TEXT,
+        harness TEXT,
+        instance_id TEXT,
+        mission_id TEXT,
+        action_kind TEXT,
+        tool_name TEXT,
+        summary TEXT NOT NULL,
+        detail_json TEXT NOT NULL,
+        action_hash TEXT NOT NULL,
+        scope_key TEXT,
+        risk TEXT NOT NULL,
+        supports_modify INTEGER NOT NULL DEFAULT 0,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        decided_at TEXT,
+        decision TEXT,
+        decided_by TEXT,
+        decision_reason TEXT,
+        consumed_at TEXT
+      );
+      CREATE INDEX approval_items_status_idx ON approval_items(status, created_at);
+      CREATE INDEX approval_items_session_idx ON approval_items(session_id, created_at);
+      CREATE INDEX approval_items_turn_idx ON approval_items(turn_id);
+
+      -- 「同类本会话批准」的授权。绑会话+作用域键，会话删了或过期就没了；
+      -- 它不是永久白名单，重启后轮次都没了，授权也该跟着会话走完这一程
+      -- 就算——所以带有效期，审批服务用的时候现查。
+      CREATE TABLE approval_session_grants (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        scope_key TEXT NOT NULL,
+        granted_from_item_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        UNIQUE (session_id, scope_key)
+      );
+    `,
+  },
 ];
 
 export class Store {
@@ -1686,7 +1739,7 @@ export class Store {
 
   runningTurns(): TurnRow[] {
     return this.db
-      .prepare("SELECT * FROM turns WHERE status = 'running'")
+      .prepare("SELECT * FROM turns WHERE status IN ('running', 'waiting_approval')")
       .all() as unknown as TurnRow[];
   }
 

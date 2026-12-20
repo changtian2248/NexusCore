@@ -98,6 +98,8 @@ export class SessionPrivacyService {
       { deleteDerived: body.delete_derived_memories },
     );
     this.toolBridge?.store.deleteSession(sessionId);
+    // A7：审批条目和本会话授权不留孤儿。
+    this.runtime.approvals.deleteSessionApprovals(sessionId);
     this.store.deleteSessionData(sessionId);
     return {
       session_id: sessionId,

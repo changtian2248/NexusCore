@@ -31,6 +31,40 @@ export type {
 } from "./session.js";
 
 export {
+  PERMISSION_PRESETS,
+  DEFAULT_PERMISSION_PRESET,
+  FULL_ACCESS_NATIVE_MODES,
+  PERMISSION_PRESET_LABELS,
+  APPROVAL_CHANNELS,
+  APPROVAL_ITEM_KINDS,
+  APPROVAL_ITEM_STATUSES,
+  APPROVAL_DECISIONS,
+  APPROVAL_RISK_LEVELS,
+  APPROVAL_ACTION_KINDS,
+  approvalItemSchema,
+  approvalListQuerySchema,
+  approvalDecideBodySchema,
+  approvalBatchDecideBodySchema,
+  isPermissionPreset,
+} from "./approvals.js";
+export type {
+  PermissionPreset,
+  ApprovalChannel,
+  ResolvedPermission,
+  ApprovalItemKind,
+  ApprovalItemStatus,
+  ApprovalDecisionKind,
+  ApprovalRiskLevel,
+  ApprovalActionKind,
+  ApprovalItem,
+  ApprovalDecideBody,
+  ApprovalBatchDecideBody,
+  NativeApprovalRequest,
+  ApprovalOutcome,
+  ApprovalCallback,
+} from "./approvals.js";
+
+export {
   AUTH_STATES,
   AVAILABILITIES,
   CAPABILITY_KEYS,

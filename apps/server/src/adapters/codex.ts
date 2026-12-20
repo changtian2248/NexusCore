@@ -33,8 +33,15 @@ const RUN_TIMEOUT_MS = 30 * 60_000;
 
 const EFFORTS = ["low", "medium", "high"] as const;
 
-/** codex 的 sandbox 模式；审批策略固定 never（NexusCore 没有审批交互界面）。 */
+/** codex 的 sandbox 模式。审批策略由 A7 预设决定，不再写死 never。 */
 const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"] as const;
+
+/** app-server 向宿主发起的审批 RPC（v2）。其余服务端请求回 -32601。 */
+const APPROVAL_METHODS = new Set([
+  "item/commandExecution/requestApproval",
+  "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
+]);
 
 const VENDOR_EXE: Partial<Record<NodeJS.Platform, { dir: string; exe: string }>> = {
   win32: { dir: "@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin", exe: "codex.exe" },
@@ -128,7 +135,7 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   models: false,
   slots: true,
   profiles: false,
-  // codex sandbox 模式；审批策略固定 never。
+  // codex sandbox 模式（原生档；界面优先给 NexusCore 预设）。
   permission_modes: [...PERMISSION_MODES],
   // codex model_reasoning_effort 的可用取值【待真测】，先给这三档。
   efforts: [...EFFORTS],
@@ -637,19 +644,25 @@ export class CodexAdapter implements HarnessAdapter {
         "安装 @openai/codex、在配置里填写 exe 路径，或一键安装 codex 槽位",
       );
     }
-    // 沙箱/审批映射：默认 workspace-write（成员/会话未指定权限时也要能在会话工作目录里写文件、跑命令）。
-    const requested = input.permission_mode;
-    let mode: (typeof PERMISSION_MODES)[number] = "workspace-write";
+    // A7（BUG-A7-1）：沙箱和审批策略只认 runtime 解析好的预设。
+    // 以前这里「没指定就 workspace-write + approvalPolicy never」，
+    // 用户以为没给权限，实际上它能写能跑且永不询问——那是用安全换
+    // 能跑通。裸调用没给 permission 时按最严处理：显式原生档照校验，
+    // 没指定就只读+不问，绝不默认放行。
+    const permission = input.permission ?? null;
+    const requested = permission ? permission.native_mode : input.permission_mode;
+    let mode: (typeof PERMISSION_MODES)[number] = "read-only";
     if (requested !== null && requested !== "") {
       if (!(PERMISSION_MODES as readonly string[]).includes(requested)) {
         throw new NxcError(
           ERROR_CODES.HARNESS_NOT_SUPPORTED,
           `codex 适配器不支持权限模式「${requested}」`,
-          "可选值：read-only / workspace-write / danger-full-access",
+          "改用权限预设（read_only / workspace / ask / full_access），或原生档 read-only / workspace-write / danger-full-access",
         );
       }
       mode = requested as (typeof PERMISSION_MODES)[number];
     }
+    const approvalPolicy = permission?.approval_policy ?? "never";
 
     const cwd = this.resolveCwd(input);
     const memoryText = input.memory_injection ? composeMemoryInjectionText(input.memory_injection) : "";
@@ -706,7 +719,8 @@ export class CodexAdapter implements HarnessAdapter {
       if (state.aborted) reject(abortError());
     });
 
-    const deadline = Date.now() + RUN_TIMEOUT_MS;
+    // A7：等审批的时间不算轮次超时——人走开十分钟，轮次不该被判死。
+    let deadline = Date.now() + RUN_TIMEOUT_MS;
     let nextId = 1;
     let sawSuccess = false;
     let failure: NxcError | null = null;
@@ -721,6 +735,76 @@ export class CodexAdapter implements HarnessAdapter {
         // 管道已断，等退出路径报错
       }
     };
+
+    /**
+     * A7：服务端发起的请求（审批 RPC）。有审批回调就翻成统一条目、
+     * 真等收件箱的决定、再真回给原生进程；没回调一律拒绝。
+     * 等待期间只阻塞这个轮次，状态由 runtime 写 waiting_approval。
+     */
+    const handleServerRequest = async (message: RpcMessage): Promise<AdapterEvent[]> => {
+      const method = message.method ?? "";
+      if (!APPROVAL_METHODS.has(method) || !input.approval) {
+        this.declineApproval(message, send);
+        return APPROVAL_METHODS.has(method)
+          ? [{
+              type: "adapter.warning",
+              data: {
+                code: "NXC-HARNESS-APPROVAL_DENIED",
+                message: "codex 请求审批，但这一轮没有审批通道在场，已拒绝（不会自动同意）",
+              },
+            }]
+          : [];
+      }
+      const params = message.params ?? {};
+      const command = Array.isArray(params["command"])
+        ? (params["command"] as unknown[]).map(String).join(" ")
+        : typeof params["command"] === "string"
+          ? params["command"]
+          : null;
+      const target =
+        command ??
+        (typeof params["grantRoot"] === "string" ? params["grantRoot"] : null) ??
+        (typeof params["cwd"] === "string" && method.includes("fileChange") ? params["cwd"] : null);
+      const reason = typeof params["reason"] === "string" ? params["reason"] : null;
+      const startedWaiting = Date.now();
+      const outcome = await input.approval({
+        channel: "native_rpc",
+        action_kind: method.includes("commandExecution")
+          ? "command"
+          : method.includes("fileChange")
+            ? "file_write"
+            : "other",
+        tool_name: method,
+        summary:
+          command !== null
+            ? `运行命令：${command}`
+            : method.includes("fileChange")
+              ? `写文件${target ? `：${target}` : ""}${reason ? `（${reason}）` : ""}`
+              : `申请额外权限${reason ? `：${reason}` : ""}`,
+        params,
+        target,
+        // Codex RPC 只认批/拒，改条件得拒绝后让模型重发，如实标。
+        supports_modify: false,
+      });
+      deadline += Date.now() - startedWaiting;
+      // 应答形状按 v2 协议：{ decision: accept | acceptForSession | decline }。
+      // 本会话批准在 NexusCore 侧也有授权记录，两边对得上；批准一次
+      // 绝不发 acceptForSession，同类动作下次还会再问。
+      send({
+        id: message.id,
+        result: {
+          decision:
+            outcome.decision === "deny"
+              ? "decline"
+              : outcome.decision === "allow_session"
+                ? "acceptForSession"
+                : "accept",
+        },
+      });
+      return [];
+    };
+    const isServerRequest = (message: RpcMessage): boolean =>
+      message.id !== undefined && !!message.method && message.result === undefined && !message.error;
 
     const early: AdapterEvent[] = [];
     const request = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
@@ -765,6 +849,10 @@ export class CodexAdapter implements HarnessAdapter {
           }
           return message.result;
         }
+        if (isServerRequest(message)) {
+          early.push(...(await handleServerRequest(message)));
+          continue;
+        }
         const produced = this.consume(message, input.turn_id, state, seenTools, send);
         early.push(...produced.events);
         if (produced.fatal) throw produced.fatal;
@@ -780,8 +868,8 @@ export class CodexAdapter implements HarnessAdapter {
 
       const resume = input.harness_session_id !== null && input.harness_session_id !== "";
       const threadParams: Record<string, unknown> = resume
-        ? { threadId: input.harness_session_id, sandbox: mode, approvalPolicy: "never" }
-        : { cwd, sandbox: mode, approvalPolicy: "never" };
+        ? { threadId: input.harness_session_id, sandbox: mode, approvalPolicy }
+        : { cwd, sandbox: mode, approvalPolicy };
       // 受管注入只走 developerInstructions，绝不设置 baseInstructions（不替换系统提示词）。
       if (memoryText !== "") threadParams["developerInstructions"] = memoryText;
       const started = asRecord(await request(resume ? "thread/resume" : "thread/start", threadParams));
@@ -833,6 +921,10 @@ export class CodexAdapter implements HarnessAdapter {
         if (message.method === "non-json") {
           rawTail.push(String(message.params?.["raw"] ?? ""));
           if (rawTail.length > RAW_TAIL) rawTail.shift();
+          continue;
+        }
+        if (isServerRequest(message)) {
+          for (const event of await handleServerRequest(message)) yield event;
           continue;
         }
         const produced = this.consume(message, input.turn_id, state, seenTools, send);
@@ -894,7 +986,7 @@ export class CodexAdapter implements HarnessAdapter {
    * 一条服务端消息 → 事件。
    * 通知名按旧客户端核实：item/agentMessage/delta、item/reasoning/delta、
    * item/started、item/completed、thread/tokenUsage/updated、turn/completed。
-   * 审批请求一律拒绝：M2 没有审批交互界面。
+   * 审批请求在调用方先被 handleServerRequest 截走；这里只剩兜底拒绝。
    */
   private consume(
     message: RpcMessage,
@@ -913,7 +1005,7 @@ export class CodexAdapter implements HarnessAdapter {
         type: "adapter.warning",
         data: {
           code: "NXC-HARNESS-APPROVAL_DENIED",
-          message: "codex 请求审批，已默认拒绝（审批交互待后续接入）",
+          message: "codex 请求审批，但这一轮没有审批通道在场，已拒绝",
         },
       });
       return { events, fatal: null, done: false, success: false };
@@ -1015,17 +1107,13 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   /**
-   * M2 没有审批交互界面，服务端发起的审批请求一律拒绝。
+   * 没有审批回调时的兜底：拒绝，绝不自动同意。
    * 应答形状按旧客户端核实：{ id, result: { decision: "decline" } }。
    * 未知请求同样回一个 JSON-RPC 错误，避免 codex 一直等。
    */
   private declineApproval(message: RpcMessage, send: (payload: Record<string, unknown>) => void): void {
     const method = message.method ?? "";
-    if (
-      method === "item/commandExecution/requestApproval" ||
-      method === "item/fileChange/requestApproval" ||
-      method === "item/permissions/requestApproval"
-    ) {
+    if (APPROVAL_METHODS.has(method)) {
       send({ id: message.id, result: { decision: "decline" } });
       return;
     }
