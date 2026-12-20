@@ -86,7 +86,7 @@ describe("MemoryService 基础与作用域", () => {
     const scope = service.store.getMemoryScope(DEFAULT_SCOPE);
     assert.equal(scope?.kind, "user");
     assert.equal(scope?.owner, "owner");
-    assert.equal(scope?.access_policy, "shared");
+    assert.equal(scope?.access_policy, "granted"); // C7：shared 没授权语义，删了；种子 grant 由绑定器发
     assert.equal(service.store.listMemoryScopes().length, 1);
     const dir = tempDirs[tempDirs.length - 1]!;
     assert.equal(existsSync(join(dir, "memory", "memory.sqlite3")), true);

@@ -392,7 +392,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
     }
   });
 
-  it("4. 跳过规则：短消息 / 审查员会话 / NexusMemory 会话 / 使命主控会话 / 失败轮次均不产生 job", async () => {
+  it("4. 跳过规则看字段不看标题：内部/审查/真主控跳过，起名 NexusMemory 的普通会话照常提取", async () => {
     const suite = makeRunner(() => ({
       text: '{"candidates":[]}',
       usageTokens: 1,
@@ -412,13 +412,22 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       const reviewTurn = await postMessage(b, review.reviewer_session_id, LONG_KEYWORD_TEXT);
       assert.equal((await waitForTurn(b.app, reviewTurn)).status, "succeeded");
 
-      // 标题以 "NexusMemory " 开头的会话。
-      const autoSession = await createSession(b, { title: "NexusMemory 手工测试" });
-      const autoTurn = await postMessage(b, autoSession, LONG_KEYWORD_TEXT);
-      assert.equal((await waitForTurn(b.app, autoTurn)).status, "succeeded");
+      // C7/S3-11：真正的内部会话靠 kind=internal 跳过。
+      const internal = await b.app.runtime.createSession(
+        { harness: "mock", title: "随便起什么名" },
+        { kind: "internal" },
+      );
+      const internalTurn = await postMessage(b, internal.id, LONG_KEYWORD_TEXT);
+      assert.equal((await waitForTurn(b.app, internalTurn)).status, "succeeded");
 
-      // 标题以 "使命主控 " 开头的使命会话（直接调用入队判定）。
-      const leadSessionId = await createMissionSession(b, missionId, "使命主控 · 跳过");
+      // 用户把普通会话起名「NexusMemory 笔记」：以前会被静默关记忆，现在照常。
+      const titled = await createSession(b, { title: "NexusMemory 笔记" });
+      const titledTurn = await postMessage(b, titled, LONG_KEYWORD_TEXT);
+      assert.equal((await waitForTurn(b.app, titledTurn)).status, "succeeded");
+
+      // 真使命主控（agent binding 角色是 lead），不是标题像主控。
+      const mission = b.app.store.getMission(missionId)!;
+      const leadSessionId = (await b.app.agents.ensureLeadBinding(mission)).session.id;
       const leadJob = b.app.memoryAutomation.enqueueExtractForTurn({
         sessionId: leadSessionId,
         turnId: "turn-lead-skip",
@@ -442,7 +451,10 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       });
       assert.equal(missing, null);
 
-      assert.equal(b.app.memoryAutomation.listJobs({ kind: "extract" }).length, 0);
+      // 只有起名 NexusMemory 的普通会话产生了一个 job，其余全跳过。
+      const jobs = b.app.memoryAutomation.listJobs({ kind: "extract" });
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0]!.scope_id, "scope_user_default");
       assert.equal(suite.calls.length, 0);
     } finally {
       await b.app.close();

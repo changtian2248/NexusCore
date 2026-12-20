@@ -425,6 +425,16 @@ describe("C9 隐私开关", () => {
       { kind: "owner" },
       { kind: "project", owner: "owner", name: "项目", access_policy: "granted" },
     );
+    // C7：会话里只能记到绑定的作用域；这个项目作用域先显式共享给它。
+    assert.equal(
+      (await api(b, "POST", `/api/v1/sessions/${id}/memory/remember`, {
+        body: { scope_id: scope.id, title: "没绑上", content: "x" },
+      })).status,
+      403,
+    );
+    b.app.memory.grantScope({ kind: "owner" }, scope.id, {
+      principal_kind: "session", principal_id: id, can_read: true, can_write: true, can_forget: false,
+    });
     const res = await api(b, "POST", `/api/v1/sessions/${id}/memory/remember`, {
       body: { scope_id: scope.id, type: "feedback", title: "反馈一条", content: "别再这样" },
     });
@@ -475,11 +485,19 @@ describe("C1 身份", () => {
       401,
     );
 
-    // B 没授权。拿 B 的凭据配上 A 的自报头，还是 B，照样读不到。
+    // C7 后两个普通会话都自动绑用户作用域，所以拿一个只共享给 A 的
+    // 作用域验身份：B 的凭据配上 A 的自报头，还是 B，照样读不到。
+    const onlyA = b.app.memory.createScope(
+      { kind: "owner" },
+      { kind: "project", owner: "owner", name: "只给 A", access_policy: "granted" },
+    );
+    b.app.memory.grantScope({ kind: "owner" }, onlyA.id, {
+      principal_kind: "session", principal_id: a, can_read: true, can_write: false, can_forget: false,
+    });
     const tokenB = await credentialFor(b, other.id);
     assert.equal(
       (await api(b, "POST", path, {
-        body: search,
+        body: { scope_id: onlyA.id, query: "" },
         token: tokenB,
         headers: { "x-nexus-session-id": a },
       })).status,

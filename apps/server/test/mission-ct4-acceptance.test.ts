@@ -603,8 +603,9 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.equal(agents.length, 1);
     assert.equal(agents[0]!.id, leadAgentId);
     const missionSessions = b.app.store.listMissionSessions(id);
-    assert.equal(missionSessions.length, 2);
-    assert.deepEqual(missionSessions.map((session) => session.id).sort(), [oldSessionId, newSessionId].sort());
+    // C7：旧主控、新主控，加上带上使命归属的团队成员。
+    assert.equal(missionSessions.length, 3);
+    assert.ok([oldSessionId, newSessionId].every((sid) => missionSessions.some((s) => s.id === sid)));
     assert.ok(missionSessions.every((session) => session.mission_id === id));
     const cycles = b.app.store.listMissionCycles(id);
     assert.equal(cycles.length, 2);
@@ -994,8 +995,8 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.equal(alpha.calls.length, 5);
     assert.equal(cycleIndex, 5);
 
-    // 无孤儿会话 / 绑定 / 团队膨胀。
-    assert.equal(b.app.store.listMissionSessions(id).length, 1);
+    // 无孤儿会话 / 绑定 / 团队膨胀。C7 后使命会话是主控+团队成员两个，跑五周期也不涨。
+    assert.equal(b.app.store.listMissionSessions(id).length, 2);
     assert.equal(b.app.store.listAgentBindings(leadId).length, 1);
     assert.equal(b.app.store.listTeams().length, 1);
     assert.deepEqual(

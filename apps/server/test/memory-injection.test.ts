@@ -231,7 +231,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
     await b.app.close();
   });
 
-  it("5. session 授权隔离：无授权为空；授权后只含 project scope", async () => {
+  it("5. session 授权隔离：C7 后普通会话零手工授权就有用户作用域，别的作用域仍要显式共享", async () => {
     const b = await boot();
     const project = b.app.memory.createScope(
       { kind: "owner" },
@@ -242,8 +242,10 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
 
     const session = await b.app.runtime.createSession({ harness: "mock", title: "注入隔离会话" });
     const before = buildInjection(b.app.memory, { kind: "session", id: session.id }, { sessionId: session.id });
-    assert.deepEqual(before.scopes, []);
-    assert.equal(before.index_text, "");
+    // 这正是 C7 修的 P0：以前这里是 []，canary 靠手工授权才过。
+    assert.deepEqual(before.scopes.map((scope) => scope.id), [USER_SCOPE]);
+    assert.ok(before.index_text.includes("用户条目 U"));
+    assert.ok(!before.index_text.includes("项目条目 P"), "没绑上的项目不许漏进来");
 
     b.app.memory.grantScope(
       { kind: "owner" },
@@ -252,11 +254,11 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
     );
     const after = buildInjection(b.app.memory, { kind: "session", id: session.id }, { sessionId: session.id });
     assert.deepEqual(
-      after.scopes.map((scope) => scope.id),
-      [project.id],
+      after.scopes.map((scope) => scope.id).sort(),
+      [USER_SCOPE, project.id].sort(),
     );
     assert.ok(after.index_text.includes("项目条目 P"));
-    assert.ok(!after.index_text.includes("用户条目 U"));
+    assert.ok(after.index_text.includes("用户条目 U"));
     await b.app.close();
   });
 

@@ -161,7 +161,7 @@ describe("MemoryStore 迁移 v2 与新表", () => {
       .prepare("SELECT version FROM memory_migrations")
       .all()
       .map((row) => Number((row as { version: number }).version));
-    assert.deepEqual(versions, [1, 2, 3, 4]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5]);
 
     // 再次关闭并打开仍幂等、数据仍在。
     reopened.close();
@@ -246,7 +246,7 @@ describe("MemoryStore 迁移 v2 与新表", () => {
       .prepare("SELECT version FROM memory_migrations ORDER BY version")
       .all()
       .map((row) => Number((row as { version: number }).version));
-    assert.deepEqual(versions, [1, 2, 3, 4]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5]);
     const oldAppliedAt = store.db
       .prepare("SELECT applied_at FROM memory_migrations WHERE version = 1")
       .get() as unknown as { applied_at: string };

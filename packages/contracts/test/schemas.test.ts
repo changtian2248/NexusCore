@@ -68,6 +68,7 @@ describe("contracts", () => {
       "harness_session_id",
       "harness_slot",
       "id",
+      "kind",
       "last_seq",
       "mission_id",
       "model",
