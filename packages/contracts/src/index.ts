@@ -220,6 +220,8 @@ export type {
   AdapterRunInput,
   AdapterRun,
   HarnessAdapter,
+  ToolChannelHandle,
+  InjectionDelivery,
 } from "./adapter.js";
 
 export {

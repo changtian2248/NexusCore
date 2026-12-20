@@ -7,17 +7,28 @@
  * 不是身份模型。
  *
  * 凭据明文只在签发那一次出现，库里只存 sha256 哈希。调用方不得把明文落盘、
- * 进日志、进 argv 或子进程环境；给子进程的受控下发（stdin/管道）归契约 v2。
+ * 进日志、进 argv 或子进程环境。
+ *
+ * A8 之后下发通道定了（契约 v2 §5）：nxs_ 长效凭据永远不出服务端进程，
+ * HTTP 面一律不认它——签发/轮换的机制留着给服务端内部和以后的设备配对，
+ * 但拿着 nxs_ 敲 API 只会吃 403。模型手边的只有 nxt_ 轮次 capability
+ *（tool-bridge 签发，绑定会话/轮次/实例/归属/工具范围，轮次结束即吊销），
+ * 工具端点只认它和主人本人的令牌。
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { ERROR_CODES } from "@nexuscore/contracts";
 import type { Store } from "./db.js";
 import { HttpError } from "./errors.js";
+import type { TurnCredential } from "./tool-bridge/types.js";
 
-/** 请求身份。session 只能碰记忆工具，其余 API 一律 403——它不是「小一号的 owner」。 */
+/**
+ * 请求身份。tool 只能碰工具端点，session（nxs_）在 HTTP 面什么都碰不了——
+ * 两个都不是「小一号的 owner」。
+ */
 export type Actor =
   | { kind: "owner"; id: "owner" }
-  | { kind: "session"; id: string; credentialId: string; scopes: string[] };
+  | { kind: "session"; id: string; credentialId: string; scopes: string[] }
+  | { kind: "tool"; id: string; credential: TurnCredential };
 
 export const SESSION_CREDENTIAL_PREFIX = "nxs_";
 /** 会话凭据现在能做的全部事。扩权必须改这里并配负例，别在路由里偷偷放行。 */
@@ -34,11 +45,18 @@ function safeEqual(a: string, b: string): boolean {
 }
 
 export class IdentityService {
+  /** A8 工具桥的轮次凭据判定。app 构造完桥之后接进来（桥依赖记忆服务的延迟引用）。 */
+  private turnBridge: { authenticate(token: string): TurnCredential | null } | null = null;
+
   constructor(
     private readonly store: Store,
     private readonly ownerToken: string,
     private readonly now: () => string = () => new Date().toISOString(),
   ) {}
+
+  attachToolBridge(bridge: { authenticate(token: string): TurnCredential | null }): void {
+    this.turnBridge = bridge;
+  }
 
   /**
    * 给一个会话签一枚新凭据，旧的当场吊销。
@@ -89,6 +107,9 @@ export class IdentityService {
     const token = authorization.slice(7).trim();
     if (token === "") return null;
     if (safeEqual(token, this.ownerToken)) return { kind: "owner", id: "owner" };
+    // A8：轮次 capability 先判。桥没接进来时 nxt_ 一律认不出来，不猜。
+    const turn = this.turnBridge?.authenticate(token) ?? null;
+    if (turn !== null) return { kind: "tool", id: turn.session_id, credential: turn };
     if (!token.startsWith(SESSION_CREDENTIAL_PREFIX)) return null;
 
     const row = this.store.findIdentityCredentialByHash(hashCredential(token));
@@ -112,15 +133,27 @@ export class IdentityService {
 }
 
 /**
- * 会话凭据能进的路径：只有记忆工具，而且凭据真得带 memory:tools 这个 scope。
- * 两道都查，免得以后签出别的 scope 的会话凭据时，光靠路径就把它放进来。
+ * nxs_ 长效会话凭据在 HTTP 面能进的路径：没有。A8 之前它能调记忆工具，
+ * 那是工具桥没建时的过渡；桥建好之后长效凭据就不该再出现在服务端
+ * 进程之外，认出它只是为了回一句像样的 403，而不是放行。
  */
-export function sessionActorMayAccess(actor: Actor, pathname: string): boolean {
-  if (actor.kind !== "session") return false;
-  return actor.scopes.includes("memory:tools") && /^\/api\/v1\/memory\/tools\/[a-z0-9_.]+$/.test(pathname);
+export function sessionActorMayAccess(_actor: Actor, _pathname: string): boolean {
+  return false;
+}
+
+/**
+ * 轮次 capability 能进的路径：只有工具端点。主人面 API（决策审批、备份、
+ * 事件、会话管理、预算）它一个都碰不了——智能体不能自批增额（S4-11/12）
+ * 靠的不是业务层自觉，是鉴权钩子这一道加桥上根本没有批准工具。
+ */
+export function toolActorMayAccess(actor: Actor, pathname: string): boolean {
+  if (actor.kind !== "tool") return false;
+  return /^\/api\/v1\/memory\/tools\/[a-z0-9_.]+$/.test(pathname);
 }
 
 /** 审计和 responded_by 里写的真实身份串。 */
 export function actorLabel(actor: Actor): string {
-  return actor.kind === "owner" ? "owner" : `session:${actor.id}`;
+  if (actor.kind === "owner") return "owner";
+  if (actor.kind === "tool") return `tool:${actor.credential.session_id}:${actor.credential.turn_id}`;
+  return `session:${actor.id}`;
 }

@@ -42,6 +42,7 @@ import { SessionRuntime } from "./runtime.js";
 import { TeamService } from "./teams/service.js";
 import { TeamWorker, type TeamWorkerOptions } from "./teams/worker.js";
 import { UiPackService } from "./ui-packs/service.js";
+import { ToolBridgeService } from "./tool-bridge/service.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -90,6 +91,8 @@ export interface AppHandle {
   insights: InsightsService;
   config: ServerConfig;
   identity: IdentityService;
+  /** A8 工具桥：轮次凭据、MCP/CLI 通道、工具审计。 */
+  toolBridge: ToolBridgeService;
   close(): Promise<void>;
 }
 
@@ -170,8 +173,16 @@ async function createAppInner(
   // CT3-BE-06：运行时记忆注入 provider 用延迟引用，避免 runtime 构造时 TDZ。
   let memoryRef: MemoryService | null = null;
   let freshEyesRef: FreshEyesService | null = null;
+  // A8：工具桥用记忆服务的延迟引用（runtime 先于 MemoryService 构造）。
+  // 预算判定 B 线还没接，默认姿势是要预算的工具一律拒。
+  const toolBridge = new ToolBridgeService(store, {
+    dataDir: config.dataDir,
+    memory: () => memoryRef,
+  });
+  identity.attachToolBridge(toolBridge);
   const runtime = new SessionRuntime(store, registry, {
-    memoryInjection: (session) => {
+    toolBridge,
+    memoryInjection: (session, tools) => {
       if (memoryRef === null) return null;
       const review = store.findReviewRunByReviewerSession(session.id);
       if (review !== undefined && freshEyesRef !== null) {
@@ -198,7 +209,14 @@ async function createAppInner(
       return buildInjection(
         memoryRef,
         { kind: "session", id: session.id },
-        { sessionId: session.id, mode: sm.mode },
+        {
+          sessionId: session.id,
+          mode: sm.mode,
+          // A8：模板只列桥上真注册的工具；没接通的家 tools=null，明说调不了。
+          ...(tools === undefined
+            ? {}
+            : { tools: tools.tools, ...(tools.note ? { toolChannelNote: tools.note } : {}) }),
+        },
       );
     },
   });
@@ -516,6 +534,7 @@ async function createAppInner(
     },
     identity,
     store,
+    toolBridge,
   });
   return {
     server,
@@ -547,6 +566,7 @@ async function createAppInner(
     insights,
     config,
     identity,
+    toolBridge,
     close: async () => {
       stopMissionWorker?.();
       stopWorker?.();

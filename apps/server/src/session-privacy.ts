@@ -20,12 +20,15 @@ import type { Store } from "./db.js";
 import { HttpError } from "./errors.js";
 import type { MemoryService } from "./memory/service.js";
 import type { SessionRuntime } from "./runtime.js";
+import type { ToolBridgeService } from "./tool-bridge/service.js";
 
 export class SessionPrivacyService {
   constructor(
     private readonly store: Store,
     private readonly memory: MemoryService,
     private readonly runtime: SessionRuntime,
+    /** A8：轮次凭据和注入状态在桥自己的表里，删除时一并清。 */
+    private readonly toolBridge?: ToolBridgeService,
   ) {}
 
   private requireSession(id: string) {
@@ -59,12 +62,13 @@ export class SessionPrivacyService {
         events: main.events,
         memory_source_refs: plan.entryIds.length,
         memory_jobs: plan.jobIds.length,
-        credentials: main.credentials,
+        credentials: main.credentials + (this.toolBridge?.store.countCredentials(sessionId) ?? 0),
         scope_grants: plan.grantCount,
       },
       blockers,
       retained: [
         "记忆访问审计只剩会话 id 和动作记录，不含任何对话内容",
+        "工具调用审计同样保留（只有 id、工具名和脱敏参数摘要），轮次凭据本身会被删掉",
         "已经导出的备份文件不会被追溯修改，旧备份里可能还有这个会话",
         "Harness 自己目录里的原生历史不在 NexusCore 管辖内，这里删不掉",
         ...(plan.entryIds.length > 0
@@ -93,6 +97,7 @@ export class SessionPrivacyService {
       this.store.sessionTurnIds(sessionId),
       { deleteDerived: body.delete_derived_memories },
     );
+    this.toolBridge?.store.deleteSession(sessionId);
     this.store.deleteSessionData(sessionId);
     return {
       session_id: sessionId,

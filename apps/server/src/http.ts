@@ -29,6 +29,7 @@ import type { TeamService } from "./teams/service.js";
 import type { UiPackService } from "./ui-packs/service.js";
 import type { Store } from "./db.js";
 import type { IdentityService } from "./identity.js";
+import type { ToolBridgeService } from "./tool-bridge/service.js";
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -70,6 +71,7 @@ export async function startServer(
     /** C1：身份凭据服务与主库（会话隐私路由用）。 */
     identity?: IdentityService;
     store?: Store;
+    toolBridge?: ToolBridgeService;
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -125,7 +127,7 @@ export async function startServer(
     });
   });
 
-  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store });
+  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store, toolBridge: options.toolBridge });
 
   // 本轮启动时间：runtime 信息端点与 runtime/server.json 共用同一个值。
   const startedAt = new Date().toISOString();

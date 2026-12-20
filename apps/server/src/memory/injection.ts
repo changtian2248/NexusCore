@@ -27,6 +27,14 @@ export interface InjectionOptions {
   readOnly?: boolean;
   memoryEnabled?: boolean;
   sessionId?: string | null;
+  /**
+   * A8：本轮真能调的工具（canonical 名，工具桥按归属和隐私模式裁好的）。
+   * null = 这家还没接通工具桥，模板必须明说调不了，不许教模型调不存在
+   * 的工具。缺省（旧调用方/单测）才退回按模式推导的老文案。
+   */
+  tools?: readonly string[] | null;
+  /** A8：工具怎么调的一句话（MCP 前缀/受控 CLI 命令），桥那边拼。 */
+  toolChannelNote?: string;
   /** 可注入的固定时钟（测试用）；默认当前时间。 */
   now?: () => string;
 }
@@ -44,6 +52,23 @@ const SCOPE_ORDER: Record<string, number> = {
   mission: 3,
   agent: 4,
 };
+
+/**
+ * A8 工具清单文案。MCP 里注册的是下划线名（Anthropic 工具名不许有点），
+ * 两个名字都写，模型才对得上号；清单和桥上真注册的一一对应，
+ * 这是调用方传进来的真清单，不是模板自己猜的。
+ */
+function toolsLabel(options: InjectionOptions | undefined, legacy: string): string {
+  if (options?.tools === undefined) return legacy;
+  if (options.tools === null) {
+    return "（本会话的执行器还没有接通 NexusCore 工具桥：你现在调不了任何统一记忆工具。上面给的索引可以读，但用户让你记住或遗忘时，如实说这条没法真的写进去、请他在界面里操作或换一个已接通的执行器，绝不要口头答应已经记住了。）";
+  }
+  if (options.tools.length === 0) return "（本轮没有可用工具）";
+  const names = options.tools
+    .map((name) => `\`${name.replaceAll(".", "_")}\`（${name}）`)
+    .join(" / ");
+  return options.toolChannelNote ? `${names}\n${options.toolChannelNote}` : names;
+}
 
 const READ_ONLY_TOOLS = "nexus_memory.index / nexus_memory.search / nexus_memory.read（仅读取）";
 const WRITE_ONLY_TOOLS = "nexus_memory.upsert / nexus_memory.propose_rule（仅写入）";
@@ -117,7 +142,7 @@ export function buildInjection(
     const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replaceAll(
       "{{SCOPES}}",
       scopeIds === "" ? "（无授权记忆作用域）" : scopeIds,
-    ).replaceAll("{{TOOLS}}", WRITE_ONLY_TOOLS);
+    ).replaceAll("{{TOOLS}}", toolsLabel(options, WRITE_ONLY_TOOLS));
     return memoryInjectionSchema.parse({
       session_id: sessionId,
       scopes: [],
@@ -165,7 +190,7 @@ export function buildInjection(
     allowedScopes.map((scope) => `${scope.name}(${scope.kind}:${scope.id})`).join(", ") || "（无授权记忆作用域）";
   let instruction = NEXUS_MEMORY_INSTRUCTION_TEMPLATE.replaceAll("{{SCOPES}}", scopesLabel).replaceAll(
     "{{TOOLS}}",
-    readOnly ? READ_ONLY_TOOLS : FULL_TOOLS,
+    toolsLabel(options, readOnly ? READ_ONLY_TOOLS : FULL_TOOLS),
   );
   if (readOnly) {
     instruction +=

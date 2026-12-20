@@ -17,6 +17,7 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
+import { composeMemoryInjectionText } from "../memory/harness-control.js";
 import type { SpawnImpl, SpawnedProcess } from "./cc-haha.js";
 
 const CLAUDE_PKG = "@anthropic-ai/claude-code";
@@ -55,6 +56,8 @@ export interface ClaudeCodeOptions {
 interface RunState {
   child: SpawnedProcess | null;
   promptFile: string | null;
+  /** A8：首轮 --append-system-prompt-file 的临时文件（0600，轮次结束删）。 */
+  systemPromptFile: string | null;
   aborted: boolean;
   settled: boolean;
   finishAbort: (() => void) | null;
@@ -247,6 +250,8 @@ function findNamed(dir: string, names: readonly string[]): string | null {
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly id = "claude-code";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  /** A8 首家接线：--mcp-config 注入本轮桥，官方二进制零成本验过握手与清单。 */
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly homeDir: string;
   private readonly platform: NodeJS.Platform;
@@ -312,7 +317,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
-      promptFile: null,
+      promptFile: null, systemPromptFile: null,
       aborted: input.signal.aborted,
       settled: false,
       finishAbort: null,
@@ -416,8 +421,27 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const exe = resolved.exe;
     this.assertArgs(input);
     const cwd = this.resolveCwd(input);
-    const promptArg = this.placePrompt(input, exe, state);
-    const logical = this.logicalArgs(input, promptArg);
+    // A8 注入投递：首轮全份进 system prompt 文件（快照语义下 resume 会
+    // 原样复用，缓存前缀稳定）；增量只能走用户消息前缀——system 快照
+    // 明说后续启动传的不同文本会被忽略（官方 --help 实测），塞那里等于没投。
+    const injectionText = input.memory_injection
+      ? composeMemoryInjectionText(input.memory_injection)
+      : "";
+    const viaSystem =
+      injectionText !== "" &&
+      (input.injection_delivery ?? "full") === "full" &&
+      input.harness_session_id === null;
+    if (viaSystem) {
+      const dir = join(this.dataDirOf(), "tmp");
+      mkdirSync(dir, { recursive: true });
+      const file = resolve(join(dir, `claude-code-${randomUUID()}.system.txt`));
+      writeFileSync(file, injectionText, { encoding: "utf8", mode: 0o600 });
+      state.systemPromptFile = file;
+    }
+    const promptText =
+      injectionText === "" || viaSystem ? input.text : `${injectionText}\n\n---\n\n${input.text}`;
+    const promptArg = this.placePrompt(input, exe, state, promptText);
+    const logical = this.logicalArgs(input, promptArg, state.systemPromptFile);
     const launched = this.launchSpec(exe, logical);
 
     // D-042：受管目录必须在 spawn 前就绪（未设置隔离时不做任何 mkdir）。
@@ -606,7 +630,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
   }
 
-  private logicalArgs(input: AdapterRunInput, promptArg: string): string[] {
+  private logicalArgs(
+    input: AdapterRunInput,
+    promptArg: string,
+    systemPromptFile: string | null,
+  ): string[] {
+    const channel = input.tool_channel ?? null;
     return [
       "-p",
       promptArg,
@@ -614,6 +643,27 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       "--output-format",
       "stream-json",
       "--include-partial-messages",
+      ...(systemPromptFile !== null ? ["--append-system-prompt-file", systemPromptFile] : []),
+      // A8：本轮桥是唯一 MCP 来源（--strict-mcp-config 把用户/项目配置
+      // 里的 server 全挡在外面，受管实例不该悄悄多出一堆工具）。
+      // -p 模式没人应答权限询问，MCP 工具必须显式放行才跑得起来；
+      // 放行的只有本轮清单里的 nexuscore 工具，原生工具的权限模式不动。
+      // capability 在 0600 配置文件里，argv 里只有路径。
+      ...(channel !== null
+        ? [
+            "--mcp-config",
+            channel.mcp_config_file,
+            "--strict-mcp-config",
+            ...(channel.tools.length > 0
+              ? [
+                  "--allowedTools",
+                  channel.tools
+                    .map((t) => `mcp__${channel.server_name}__${t.replaceAll(".", "_")}`)
+                    .join(","),
+                ]
+              : []),
+          ]
+        : []),
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.permission_mode ? ["--permission-mode", input.permission_mode] : []),
       ...(input.model ? ["--model", input.model] : []),
@@ -838,12 +888,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
    * .cmd / .bat 一律写临时文件（stdin 不可靠，prompt 也不能进命令行）。
    * .exe（或无扩展名）短 prompt 直接 -p，超过 16000 字符同样走 @文件。
    */
-  private placePrompt(input: AdapterRunInput, exe: string, state: RunState): string {
-    if (!isCmdShim(exe) && input.text.length <= PROMPT_INLINE_LIMIT) return input.text;
+  private placePrompt(input: AdapterRunInput, exe: string, state: RunState, text: string): string {
+    if (!isCmdShim(exe) && text.length <= PROMPT_INLINE_LIMIT) return text;
     const dir = join(this.dataDirOf(), "tmp");
     mkdirSync(dir, { recursive: true });
     const file = resolve(join(dir, `claude-code-${randomUUID()}.prompt.txt`));
-    writeFileSync(file, input.text, "utf8");
+    writeFileSync(file, text, "utf8");
     state.promptFile = file;
     return `@${file}`;
   }
@@ -851,6 +901,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private cleanup(state: RunState): void {
     if (state.promptFile) unlinkQuiet(state.promptFile);
     state.promptFile = null;
+    if (state.systemPromptFile) unlinkQuiet(state.systemPromptFile);
+    state.systemPromptFile = null;
   }
 
   private spawnFailure(error: unknown): NxcError {
