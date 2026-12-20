@@ -2,8 +2,12 @@
 # 状态本身指名文件，不用拉完整日志。定位完就删，别让它变成第二套门禁。
 # 来源 run 50670936473：isolation/process/rest-2/rest-3 红，rest-1 卡满 6 分钟。
 name: Windows 分片诊断
+# workflow_dispatch 要文件在默认分支上才触发得了，所以临时挂 push；
+# 定位完连文件一起删。
 on:
-  workflow_dispatch:
+  push:
+    branches: [nexuscore-real-product]
+    paths: [".github/workflows/windows-diagnose.yml", "scripts/ci-server-tests.mjs"]
 permissions:
   contents: read
 jobs:
