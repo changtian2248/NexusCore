@@ -23,6 +23,8 @@ import { ModelPicker } from "../features/m5/a5Ui.js";
 import { fmt, zhCN } from "../i18n/zh-CN.js";
 import { toApiError, type ApiError } from "../lib/api.js";
 import { resolveCapabilities } from "../lib/capabilities.js";
+import { isPermissionPreset } from "@nexuscore/contracts";
+import { PermissionOptions, confirmFullAccess, isFullAccessChoice, presetNote, usePermissionPresets } from "../lib/permissionPresets.js";
 import { availabilityLabel, harnessTone } from "../lib/format.js";
 import {
   hasRunnableReal,
@@ -134,6 +136,7 @@ export function NewSessionPanel({
   const [instanceModel, setInstanceModel] = useState<string | null>(null);
   const [harnessCaps, setHarnessCaps] = useState<InstanceCapabilities | null>(null);
   const instance = instances.find((item) => item.id === instanceId) ?? null;
+  const presetInfo = usePermissionPresets(instance?.harness ?? selectedHarnessId);
 
   useEffect(() => {
     if (onAdopt === undefined) return;
@@ -263,6 +266,7 @@ export function NewSessionPanel({
           model: instanceModel,
           effort: effort === VALUE_NONE ? null : effort,
           permission_mode: permission === VALUE_NONE ? null : permission,
+          ...(isFullAccessChoice(permission) ? { confirm_full_access: true } : {}),
           workspace_path: workspace.trim() === "" ? null : workspace.trim(),
         });
         onAdopt(sessionViewSchema.parse(result["session"]));
@@ -285,7 +289,10 @@ export function NewSessionPanel({
       }
     }
     if (efforts.includes(effort)) body.effort = effort;
-    if (permissionModes.includes(permission)) body.permission_mode = permission;
+    if (permissionModes.includes(permission) || isPermissionPreset(permission)) {
+      body.permission_mode = permission;
+      if (isFullAccessChoice(permission)) body.confirm_full_access = true;
+    }
     if (caps.slotsSupported) {
       const trimmedSlot = slot.trim();
       if (trimmedSlot.length > 0) body.harness_slot = trimmedSlot;
@@ -313,8 +320,6 @@ export function NewSessionPanel({
   const permissionModes = activeCaps?.permission_modes ?? caps.permissionModes;
   const modelHint = selectedHarness !== undefined && !caps.modelsSupported ? caps.modelsReason : null;
   const effortHint = selectedHarness !== undefined && !caps.effortsSupported ? caps.effortsReason : null;
-  const permissionHint =
-    selectedHarness !== undefined && !caps.permissionsSupported ? caps.permissionsReason : null;
 
   return (
     <div
@@ -548,17 +553,15 @@ export function NewSessionPanel({
             <SelectField
               label={zhCN.newSession.permissionLabel}
               value={permission}
-              onChange={setPermission}
-              disabled={submitting || permissionModes.length === 0}
-              hint={activeCaps?.permission_note ?? (permission !== VALUE_NONE ? permissionNote(instance?.harness ?? selectedHarnessId, permission) : permissionModes.length === 0 ? permissionHint : null)}
+              onChange={(value) => { if (confirmFullAccess(value)) setPermission(value); }}
+              disabled={submitting}
+              hint={permission !== VALUE_NONE
+                ? (presetNote(presetInfo, permission) ?? permissionNote(instance?.harness ?? selectedHarnessId, permission))
+                : (activeCaps?.permission_note ?? "不指定就落到推荐默认：工作区内自动、工作区外和网络要批。不是没给权限，也不是全给。")}
               testId="new-session-permission"
             >
-              <option value={VALUE_NONE}>{zhCN.newSession.permissionDefault}</option>
-              {permissionModes.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
+              <option value={VALUE_NONE}>工作区内自动（默认）</option>
+              <PermissionOptions info={presetInfo} nativeModes={permissionModes} />
             </SelectField>
 
             {instance === null && caps.slotsSupported && (

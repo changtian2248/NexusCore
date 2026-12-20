@@ -14,6 +14,7 @@
  */
 import { ERROR_CODES, type AddTeamMemberBody, type TeamArtifact } from "@nexuscore/contracts";
 import type { Store, TeamMemberRow, TeamRow } from "../db.js";
+import { isFullAccessChoice } from "../approvals/permissions.js";
 import { HttpError } from "../errors.js";
 import type { ToolCallContext, ToolDefinition } from "../tool-bridge/types.js";
 import { memberView, taskView, type TeamService } from "./service.js";
@@ -163,7 +164,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     {
       name: "nexus_team.spawn_member",
       description:
-        "lead 专用：加一个持久成员（独立原生会话，能和所有人互发消息，不是用完即弃的子代理）。不写执行器就继承你的实例和执行器，这通常就是对的；要换家/换模型才写 harness_id/instance_id/model。brief 是给它的第一条私信，写清它负责什么、关键背景只在它那儿的信息也放这里——它看不到你的对话历史。超过成员上限会进用户审批，你批不了自己。",
+        "lead 专用：加一个持久成员（独立原生会话，能和所有人互发消息，不是用完即弃的子代理）。不写执行器就继承你的实例和执行器，这通常就是对的；要换家/换模型才写 harness_id/instance_id/model。brief 是给它的第一条私信，写清它负责什么、关键背景只在它那儿的信息也放这里——它看不到你的对话历史。超过成员上限、或给成员完全放行（full_access 等）会进用户审批收件箱，你批不了自己。permission_mode 用统一预设（read_only/workspace/ask/full_access），表达不了的组合会被当场拒。",
       input_schema: {
         type: "object",
         properties: {
@@ -199,18 +200,25 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           ...(strList(args, "writable_scope") ? { writable_scope: strList(args, "writable_scope") } : {}),
         };
         const active = deps.store.listTeamMembers(actor.team.id).filter((m) => !m.removed_at);
-        if (active.length >= (actor.team.max_members ?? 8)) {
+        // A7 接缝：完全放行要用户显式确认，lead 用工具加人是模型发起的，
+        // 不是「用户在成员配置里定的」——内部路径免确认的理由在这里不成立。
+        // 超上限和完全放行都进统一审批收件箱，批准了才真建人。
+        const overLimit = active.length >= (actor.team.max_members ?? 8);
+        const fullAccess = isFullAccessChoice(spec.permission_mode ?? null);
+        if (overLimit || fullAccess) {
           const approval = service().requestApproval(
             actor.team.id,
             "spawn_member",
             actor.member.id,
             { spec: spec as unknown as Record<string, unknown>, brief: str(args, "brief") ?? null },
-            `成员已达上限 ${actor.team.max_members ?? 8}，lead 想再加「${spec.name}」`,
+            overLimit
+              ? `成员已达上限 ${actor.team.max_members ?? 8}，lead 想再加「${spec.name}」${fullAccess ? "，而且要给它完全放行" : ""}`
+              : `lead 想加成员「${spec.name}」并给它完全放行（${spec.permission_mode}）：它能写任何文件、跑任何命令，NexusCore 不会逐个问你`,
           );
           return {
             status: "pending_approval",
             approval,
-            note: "超授权了，等用户在 NexusCore 里批准。你不能自批，也别跟用户说人已经加上了。",
+            note: "超授权了，等用户在 NexusCore 审批收件箱里批准。你不能自批，也别跟用户说人已经加上了。",
           };
         }
         const member = await service().addMember(actor.team.id, spec);

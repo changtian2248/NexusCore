@@ -342,12 +342,24 @@ export async function registerRoutes(
     item: runtime.approvals.getItem(request.params.id),
   }));
 
-  app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => ({
-    item: runtime.approvals.decide(
+  app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => {
+    const item = runtime.approvals.decide(
       request.params.id,
       parseBody(approvalDecideBodySchema, request.body),
-    ),
-  }));
+    );
+    // 第三阶段接缝：团队条目在收件箱批准不是改个状态就完——真把成员
+    // 建出来（含 brief 投递）。执行失败如实抛：收件箱那条已批准、团队
+    // 执行记录还 pending，用户能在团队页重试，不会假装人加上了。
+    if (item.kind === "team_approval" && item.status === "approved") {
+      const teamId = (item.detail as Record<string, unknown>)["team_id"];
+      if (typeof teamId !== "string" || teams === undefined) {
+        throw new HttpError(ERROR_CODES.INTERNAL_ERROR, "团队审批条目缺 team_id 或团队服务没接线", "去团队页处理这条");
+      }
+      const execution = await teams.resolveApproval(teamId, item.id, true);
+      return { item, execution };
+    }
+    return { item };
+  });
 
   app.post("/api/v1/approvals/batch-decide", async (request) => ({
     results: runtime.approvals.decideBatch(

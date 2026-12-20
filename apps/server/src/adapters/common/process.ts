@@ -418,6 +418,8 @@ export interface RunLineChildOptions {
   killHooks?: KillHooks | undefined;
   /** 终局事件到了就不用等 stdout 关（agy stream-json 关 stdin 后才退之类）。 */
   isDone?: (() => boolean) | undefined;
+  /** 挂在审批上时总时限暂停（A7 语义，Codex 在自己的 deadline 上做了同一件事）。 */
+  isPaused?: (() => boolean) | undefined;
 }
 
 export type LineHandler = (line: string) => { events: AdapterEvent[]; fatal?: NxcError | null } | AdapterEvent[];
@@ -518,7 +520,8 @@ export async function* runLineChild(
     durationMs: Date.now() - startedAt,
   });
 
-  const deadline = opts.totalTimeoutMs ? startedAt + opts.totalTimeoutMs : null;
+  let deadline = opts.totalTimeoutMs ? startedAt + opts.totalTimeoutMs : null;
+  let lastTickAt = startedAt;
   const silenceMs = opts.silenceNoticeMs ?? 60_000;
 
   try {
@@ -556,6 +559,14 @@ export async function* runLineChild(
       // 所以 exited 不算读完；等 stdout 真关，实在不关才在宽限后收口。
       if (stdoutDone) break;
       if (exitedAt !== null && Date.now() - exitedAt > 2_000) break;
+      if (deadline !== null && opts.isPaused?.()) {
+        // 等人批的时间整段还给轮次；静默提示也跟着往后挪，别在等审批时喊「没输出」。
+        const tick = Date.now();
+        deadline += tick - lastTickAt;
+        lastOutputAt += tick - lastTickAt;
+        lastNoticeAt += tick - lastTickAt;
+      }
+      lastTickAt = Date.now();
       if (deadline !== null && Date.now() >= deadline) {
         timedOut = true;
         killTree(child, opts.platform, opts.killHooks);

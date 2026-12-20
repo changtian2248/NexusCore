@@ -31,7 +31,8 @@ export const APPLIES_LABELS: Record<string, string> = {
 };
 
 /**
- * 原生权限档位的人话。A7 会做统一预设，在那之前界面至少要说清
+ * 原生权限档位的人话。统一预设的说明认服务端声明（permissionPresets），
+ * 这里只管原生档：至少要说清
  * 「这个档位在这家实际意味着什么」，不许只摆一个英文名字让用户猜。
  * 没登记的档位原样显示并标未登记，不编解释。
  */
@@ -45,7 +46,7 @@ const PERMISSION_NOTES: Record<string, Record<string, string>> = {
   },
   codex: {
     "read-only": "沙箱只读",
-    "workspace-write": "能写工作区；审批现在写死 never，工作区外动作不会来问你（A7 接回审批）",
+    "workspace-write": "能写工作区；审批通道照接（on-request），工作区外动作会进 NexusCore 收件箱问你",
     "danger-full-access": "无沙箱、全放行",
   },
   dsh: {
@@ -67,7 +68,7 @@ const PERMISSION_NOTES: Record<string, Record<string, string>> = {
 PERMISSION_NOTES["cc-haha"] = PERMISSION_NOTES["claude-code"]!;
 
 export function permissionNote(harness: string, mode: string): string {
-  return PERMISSION_NOTES[harness]?.[mode] ?? "这个档位的真实语义还没登记（A7 逐家核），先按工具自己的文档理解";
+  return PERMISSION_NOTES[harness]?.[mode] ?? "这个档位的真实语义还没登记，先按工具自己的文档理解；统一预设的语义是登记过的，拿不准就选预设";
 }
 
 export function isDangerousPermission(mode: string | null): boolean {

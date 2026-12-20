@@ -767,6 +767,8 @@ export class DshAdapter implements HarnessAdapter {
           diagnostics,
           isAborted: () => state.aborted,
           abortWait,
+          totalTimeoutMs: input.instance_run?.run_timeout_ms ?? null,
+          isPaused: () => input.approval_waiting?.() ?? false,
         },
         (line) => {
           handleLine(line);

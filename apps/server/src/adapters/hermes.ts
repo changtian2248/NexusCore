@@ -516,7 +516,7 @@ export class HermesAdapter implements HarnessAdapter {
     });
     void abortWait.catch(() => undefined);
 
-    const deadline = Date.now() + this.runTimeoutMs;
+    const deadline = Date.now() + (input.instance_run?.run_timeout_ms ?? this.runTimeoutMs);
     let nextId = 1;
     let completed = false;
     let failure: NxcError | null = null;
@@ -872,7 +872,8 @@ export class HermesAdapter implements HarnessAdapter {
           diagnostics,
           isAborted: () => state.aborted,
           abortWait,
-          totalTimeoutMs: this.runTimeoutMs,
+          totalTimeoutMs: input.instance_run?.run_timeout_ms ?? this.runTimeoutMs,
+          isPaused: () => input.approval_waiting?.() ?? false,
         },
         (line) => {
           const queue: AdapterEvent[] = [];

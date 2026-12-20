@@ -341,7 +341,7 @@ function ProviderDetail({ provider, support, onChanged, onDeleted, onNotice }: {
                     );
                   })}
                 </div>
-                <p className="m5-hint">代理是真生效的（只给这个供应商的子进程）；超时和重试存下来了，适配器还没消费（A9），先把话说明白。</p>
+                <p className="m5-hint">代理是真生效的（只给这个供应商的子进程）；超时是整轮上限真生效（等审批不算）；重试存下来了，还没消费，先把话说明白。</p>
               </div>
             </>
           )}

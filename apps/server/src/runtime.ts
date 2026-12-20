@@ -746,6 +746,7 @@ export class SessionRuntime {
         injection_delivery: planned.delivery,
         permission,
         approval: approvalCallback,
+        approval_waiting: () => this.approvals.isWaiting(turnId),
       });
       this.live.set(id, {
         turnId,

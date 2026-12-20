@@ -46,6 +46,7 @@ import type {
   TeamRow,
   TeamTaskRow,
 } from "../db.js";
+import { actionHashOf, approvalDetail } from "../approvals/service.js";
 import { HttpError, unavailableError } from "../errors.js";
 import type { CreateSessionInput, InternalSessionOrigin, PatchSessionInput } from "../runtime.js";
 import {
@@ -2074,12 +2075,40 @@ export class TeamService {
     reason: string,
   ): { id: string; status: string; kind: string; reason: string } {
     const id = this.newId();
-    this.store.db
-      .prepare(
-        `INSERT INTO team_approvals (id, team_id, kind, requested_by_member_id, payload_json, reason, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
-      )
-      .run(id, teamId, kind, requestedByMemberId, JSON.stringify(payload), reason, this.now());
+    const now = this.now();
+    const team = this.store.getTeam(teamId);
+    this.store.transaction(() => {
+      this.store.db
+        .prepare(
+          `INSERT INTO team_approvals (id, team_id, kind, requested_by_member_id, payload_json, reason, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
+        )
+        .run(id, teamId, kind, requestedByMemberId, JSON.stringify(payload), reason, now);
+      // 第三阶段接缝：同一条进 A7 统一收件箱（同 id）。team_approvals 是
+      // 执行记录（批准真建人），approval_items 是用户唯一要看的队列——
+      // 两张表在一个事务里生，决定/拒绝/过期三处都同步，不许一边批了
+      // 一边还挂着。风险给 high：加人是花钱的事，不进批量批准。
+      // 有效期 30 天：没人阻塞着等它，但沉默最终仍是拒绝，不是永久挂着。
+      this.store.db
+        .prepare(
+          `INSERT INTO approval_items (id, kind, status, session_id, turn_id, harness, instance_id,
+             mission_id, action_kind, tool_name, summary, detail_json, action_hash, scope_key, risk,
+             supports_modify, version, created_at, expires_at, decided_at, decision, decided_by,
+             decision_reason, consumed_at)
+           VALUES (?, 'team_approval', 'pending', ?, NULL, NULL, NULL, NULL, 'tool', ?, ?, ?, ?, NULL,
+             'high', 0, 1, ?, ?, NULL, NULL, NULL, NULL, NULL)`,
+        )
+        .run(
+          id,
+          team?.parent_session_id ?? null,
+          `nexus_team.${kind}`,
+          reason,
+          JSON.stringify(approvalDetail({ team_id: teamId, team_kind: kind, requested_by_member_id: requestedByMemberId, ...payload })),
+          actionHashOf({ action_kind: "tool", tool_name: `nexus_team.${kind}`, params: { team_id: teamId, ...payload } }),
+          now,
+          new Date(Date.parse(now) + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        );
+    });
     this.emitEvent(teamId, "approval.requested", { approval_id: id, kind, reason, payload });
     return { id, status: "pending", kind, reason };
   }
@@ -2110,13 +2139,29 @@ export class TeamService {
     }
     let result: Record<string, unknown> | null = null;
     if (approve && row["kind"] === "spawn_member") {
-      const payload = parseJsonOrNull(row["payload_json"] as string) as { spec: AddTeamMemberBody };
+      const payload = parseJsonOrNull(row["payload_json"] as string) as { spec: AddTeamMemberBody; brief?: string | null };
       const member = await this.addMember(teamId, payload.spec, { bypassLimit: true });
-      result = { member: member as unknown as Record<string, unknown> };
+      // brief 以前批准后就丢了：新人进来一脸茫然。批准建人后照原样投递。
+      const requester = typeof row["requested_by_member_id"] === "string" ? row["requested_by_member_id"] : null;
+      if (payload.brief && requester !== null) {
+        this.sendMessage(teamId, { from_member_id: requester, kind: "dm", to_member_id: member.id, body: payload.brief }, { fromTool: true });
+      }
+      result = { member: member as unknown as Record<string, unknown>, brief_sent: Boolean(payload.brief && requester) };
     }
-    this.store.db
-      .prepare("UPDATE team_approvals SET status = ?, resolved_at = ?, result_json = ? WHERE id = ?")
-      .run(approve ? "approved" : "rejected", this.now(), result ? JSON.stringify(result) : null, approvalId);
+    const resolvedAt = this.now();
+    this.store.transaction(() => {
+      this.store.db
+        .prepare("UPDATE team_approvals SET status = ?, resolved_at = ?, result_json = ? WHERE id = ?")
+        .run(approve ? "approved" : "rejected", resolvedAt, result ? JSON.stringify(result) : null, approvalId);
+      // 团队页批的也要同步收件箱（收件箱批的进来时那条已 decided，这里只动 pending）。
+      this.store.db
+        .prepare(
+          `UPDATE approval_items SET status = ?, decision = ?, decided_by = 'user',
+             decision_reason = '在团队页处理', decided_at = ?, consumed_at = ?, version = version + 1
+           WHERE id = ? AND status = 'pending'`,
+        )
+        .run(approve ? "approved" : "denied", approve ? "allow_once" : "deny", resolvedAt, resolvedAt, approvalId);
+    });
     this.emitEvent(teamId, "approval.resolved", { approval_id: approvalId, approved: approve, result });
     return { id: approvalId, status: approve ? "approved" : "rejected", result };
   }

@@ -83,6 +83,9 @@ export const APPROVAL_ITEM_KINDS = [
   "mission_decision",
   "memory_rule",
   "external_config_write",
+  // 第三阶段接缝：团队超授权（超上限加人、lead 想给成员完全放行）真进了这张表，
+  // 执行记录仍在 team_approvals，两边同 id 同步，收件箱批准会真把人建出来。
+  "team_approval",
 ] as const;
 export type ApprovalItemKind = (typeof APPROVAL_ITEM_KINDS)[number];
 

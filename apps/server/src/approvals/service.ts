@@ -564,6 +564,7 @@ new Date(Date.parse(now) + SESSION_GRANT_TTL_MS).toISOString(),
 );
 }
 this.liveParams.delete(id);
+if (row.kind === "team_approval") this.syncTeamApproval(id, approved);
 this.hooks().onDecided?.(decided, body.decision);
 
 const waiter = this.waiters.get(id);
@@ -623,6 +624,11 @@ this.store.db.prepare("DELETE FROM approval_items WHERE session_id =?").run(sess
 
 /* -------------------------------------------------------------- 内部 */
 
+/** 这一轮现在挂在审批上没有（公共运行时暂停总时限用）。 */
+isWaiting(turnId: string): boolean {
+return [...this.waiters.values()].some((w) => w.turnId === turnId);
+}
+
 private maybeUnwait(sessionId: string, turnId: string): void {
 const still = [...this.waiters.values()].some((w) => w.turnId === turnId);
 if (!still) this.hooks().onWaitingChange?.(sessionId, turnId, false);
@@ -656,7 +662,16 @@ decided_by: "timeout",
 reason: "审批过期，按拒绝处理（沉默不等于同意）",
 consumed: true,
 });
+this.syncTeamApproval(id, false);
 }
+}
+
+/** 团队条目的执行记录在 team_approvals：拒绝/过期两边一起收，批准的执行归团队服务。 */
+private syncTeamApproval(id: string, approved: boolean): void {
+if (approved) return;
+this.store.db
+.prepare("UPDATE team_approvals SET status = 'rejected', resolved_at =? WHERE id =? AND status = 'pending'")
+.run(this.now(), id);
 }
 
 private get(id: string): ItemRow | undefined {

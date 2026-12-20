@@ -307,6 +307,7 @@ async function createAppInner(
   const settings = new SettingsService({
     store, providers, auth, registry, runtime,
     listInstallSlots: (harness) => install.listSlots(harness).map((s) => ({ id: s.id, version: s.version, status: s.status })),
+    takeover: memoryTakeover,
   });
   // CT3：NexusMemory 独立 SQLite（<dataDir>/memory/memory.sqlite3），启动即 seed 默认用户作用域。
   const memory = new MemoryService({

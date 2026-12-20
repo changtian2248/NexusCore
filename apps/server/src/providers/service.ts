@@ -1662,8 +1662,8 @@ export class ProviderService {
       retries: instance.request_overrides.retries ?? provider.request_overrides.retries,
       proxy: instance.request_overrides.proxy ?? provider.request_overrides.proxy,
     };
-    if (overrides.timeout_ms !== null || overrides.retries !== null) {
-      notes.push("超时/重试已保存，但适配器还没消费它们（A9 公共运行时接）；代理是真生效的。");
+    if (overrides.retries !== null) {
+      notes.push("重试次数已保存，但还没消费——适配器是进程，失败重试要先定「哪类错误可重试」（断路器已分好类），归下一包。超时和代理是真生效的。");
     }
     const env: Record<string, string> = { ...instance.declared_env, ...proxyEnv(overrides.proxy) };
     const session = this.store.db.prepare("SELECT model FROM sessions WHERE id = ?").get(sessionId) as
@@ -1764,6 +1764,7 @@ export class ProviderService {
             : model,
         config_files: configFiles,
         notes,
+        run_timeout_ms: overrides.timeout_ms,
       },
       dispose,
     };

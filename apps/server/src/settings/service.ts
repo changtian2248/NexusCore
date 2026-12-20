@@ -8,6 +8,8 @@ import {
   HARNESS_PROVIDER_SUPPORT,
   authMethodsFor,
   honestStateOf,
+  isPermissionPreset,
+  PERMISSION_PRESET_LABELS,
   type ConnectionTestResult,
   type EffectiveConfigView,
   type EffectiveValueView,
@@ -32,6 +34,8 @@ import { effectiveModel } from "../providers/native-config.js";
 import type { ProviderService } from "../providers/service.js";
 import type { AdapterRegistry } from "../registry.js";
 import type { SessionRuntime } from "../runtime.js";
+import { permissionDeclaration } from "../approvals/permissions.js";
+import { stateLabel, type MemoryTakeoverService } from "../memory/takeover.js";
 import { assertModelShape, capabilitiesFor } from "./selection.js";
 
 /**
@@ -54,6 +58,8 @@ export interface SettingsServiceDeps {
   runtime: SessionRuntime;
   /** 安装中心的槽位登记（npm 版本槽位）。dsh 的包内特征槽位优先于它。 */
   listInstallSlots?: (harness: string) => { id: string; version: string | null; status: string }[];
+  /** C10：接管状态进有效配置和连接测试，设置页不用再去记忆页对。 */
+  takeover?: MemoryTakeoverService;
   now?: () => string;
 }
 
@@ -330,13 +336,34 @@ export class SettingsService {
       source_label: instance.defaults.effort === null ? "未设（不传，工具用自己的默认）" : "实例默认",
       applies: "new_session", note: modelSupport?.effort_note ?? null,
     });
+    const permissionChoice = instance.defaults.permission_preset;
+    const presetInfo = permissionDeclaration(instance.harness);
     push({
-      key: "permission", label: "默认权限", value: instance.defaults.permission_preset,
-      source: instance.defaults.permission_preset === null ? "none" : "instance",
-      source_label: instance.defaults.permission_preset === null ? "未设（适配器自己的默认）" : "实例默认",
+      key: "permission", label: "默认权限",
+      value: permissionChoice === null ? null
+        : isPermissionPreset(permissionChoice) ? `${PERMISSION_PRESET_LABELS[permissionChoice]}（${permissionChoice}）`
+        : `原生档 ${permissionChoice}`,
+      source: permissionChoice === null ? "none" : "instance",
+      source_label: permissionChoice === null ? "未设（落到推荐默认：工作区内自动、工作区外和网络要批）" : "实例默认",
       applies: "new_session",
-      note: "统一权限预设和逐动作审批在 A7；现在这里是这家自己的原生档位，界面会写清它实际意味着什么。",
+      note: permissionChoice !== null && isPermissionPreset(permissionChoice)
+        ? (presetInfo?.presets[permissionChoice].unsupported
+          ?? presetInfo?.presets[permissionChoice].degradation
+          ?? "统一预设，runtime 每轮按这家的声明映射成原生旗；审批通道：" + (presetInfo?.channel ?? "none") + "。")
+        : "统一预设（只读/工作区/每个动作都问/完全放行）和这家的原生档都能选；表达不了的预设建会话时当场拒，不降级假装。",
     });
+    // C10：记忆接管是这个实例能不能在严格模式启动的决定项，设置页必须看得见。
+    const takeover = this.deps.takeover?.statusOf({
+      harness: instance.harness, descriptor, instanceBound: true, slot: instance.slot,
+    }) ?? null;
+    if (takeover !== null) {
+      push({
+        key: "memory_takeover", label: "记忆接管（C10）",
+        value: `${stateLabel(takeover.state)} · ${takeover.mode === "strict" ? "严格统一" : "兼容模式"}`,
+        source: "harness", source_label: "本机核验推导", applies: "next_run",
+        note: takeover.summary + (takeover.next_steps.length > 0 ? ` 下一步：${takeover.next_steps.join("；")}` : ""),
+      });
+    }
 
     const overrides = {
       timeout_ms: instance.request_overrides.timeout_ms ?? provider.request_overrides.timeout_ms,
@@ -355,13 +382,13 @@ export class SettingsService {
       source: overrideSource("timeout_ms"),
       source_label: overrides.timeout_ms === null ? "未设" : overrideSource("timeout_ms") === "instance" ? "实例" : "供应商",
       applies: "next_run",
-      note: overrides.timeout_ms === null ? null : "已保存，但适配器还没消费超时/重试（A9 公共运行时接）。先把这句话摆在这，不装作生效了。",
+      note: overrides.timeout_ms === null ? "没设就用各家自己的默认（多数不设总时限）。" : "整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。",
     });
     push({
       key: "retries", label: "重试次数", value: overrides.retries === null ? null : String(overrides.retries),
       source: overrideSource("retries"),
       source_label: overrides.retries === null ? "未设" : overrideSource("retries") === "instance" ? "实例" : "供应商",
-      applies: "next_run", note: overrides.retries === null ? null : "同超时：存了，适配器还没消费（A9）。",
+      applies: "next_run", note: overrides.retries === null ? null : "存了，还没消费：哪类错误可重试要先定（断路器的错误分类是现成的），归下一包。不装作生效了。",
     });
     if (instance.subscription_account_id !== null || instance.quota_pool_id !== null) {
       const account = instance.subscription_account_id === null ? null
@@ -472,7 +499,16 @@ export class SettingsService {
     if (instance.defaults.effort !== null && !caps.efforts.includes(instance.defaults.effort)) {
       defaultsBad.push(`默认 effort ${instance.defaults.effort} 不合法（合法：${caps.efforts.join(" / ") || "这家不支持"}）`);
     }
-    if (instance.defaults.permission_preset !== null && !caps.permission_modes.includes(instance.defaults.permission_preset)) {
+    if (instance.defaults.permission_preset !== null && isPermissionPreset(instance.defaults.permission_preset)) {
+      // A7：预设按声明判，不拿原生清单误拒；只读落在没权限旗的槽位上照样点名。
+      const decl = permissionDeclaration(instance.harness);
+      const mapping = decl?.presets[instance.defaults.permission_preset];
+      if (mapping?.unsupported != null) {
+        defaultsBad.push(`默认权限预设 ${instance.defaults.permission_preset} 这家表达不了：${mapping.unsupported}`);
+      } else if (instance.defaults.permission_preset === "read_only" && caps.slots.length > 0 && caps.permission_modes.length === 0) {
+        defaultsBad.push(`只读预设在这个槽位上没权限旗可落${caps.permission_note === null ? "" : `：${caps.permission_note}`}`);
+      }
+    } else if (instance.defaults.permission_preset !== null && !caps.permission_modes.includes(instance.defaults.permission_preset)) {
       defaultsBad.push(`默认权限 ${instance.defaults.permission_preset} 在这个槽位上用不了${caps.permission_note === null ? "" : `：${caps.permission_note}`}`);
     }
     checks.push({
@@ -496,6 +532,20 @@ export class SettingsService {
           ? `${drift.relative_path} 被外部改过（或不见了），运行前会停下来让你三选一`
           : plan.files.some((f) => f.drift === "never_applied") ? "还没应用过，首次运行前会自动生成" : "和基线一致，没有漂移",
         next_step: drift !== undefined ? "在实例页的受管配置区三选一" : null,
+      });
+    }
+    const takeover = this.deps.takeover?.statusOf({
+      harness: instance.harness, descriptor, instanceBound: true, slot: instance.slot,
+    }) ?? null;
+    if (takeover !== null) {
+      // C10：严格模式下没证明原生记忆关闭的家启动闸会拦，本地档先把这事说清，
+      // 别让连接测试全绿、发消息才吃闭门羹。
+      checks.push({
+        id: "memory_takeover", label: "记忆接管（C10 启动闸）",
+        state: takeover.state === "full" ? "pass" : takeover.mode === "strict" ? "fail" : "warn",
+        detail: `${stateLabel(takeover.state)}，${takeover.mode === "strict" ? "严格统一" : "兼容模式"}。${takeover.summary}`,
+        next_step: takeover.state === "full" ? null
+          : takeover.next_steps[0] ?? "去记忆页看逐项检查，或逐家切兼容（会话会醒目标注）",
       });
     }
     checks.push({
@@ -562,6 +612,7 @@ export class SettingsService {
           model,
           effort: instance.defaults.effort,
           permission_mode: instance.defaults.permission_preset,
+          confirm_full_access: true, // 主人显式触发的真调用 + 主人设的实例默认
           harness_slot: instance.slot,
           harness_profile: instance.profile,
         },

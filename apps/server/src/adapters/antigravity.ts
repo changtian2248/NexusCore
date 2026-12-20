@@ -590,6 +590,8 @@ export class AntigravityAdapter implements HarnessAdapter {
           diagnostics,
           isAborted: () => state.aborted,
           abortWait,
+          totalTimeoutMs: input.instance_run?.run_timeout_ms ?? null,
+          isPaused: () => input.approval_waiting?.() ?? false,
           // A2：没登录时 print 模式照样弹 OAuth 链接等满 60 秒。
           // 一看见特征串就杀并报未登录，不陪它等那一分钟。
           stderrWatch: [

@@ -11,6 +11,7 @@ import type {
   SubscriptionAccountView,
 } from "@nexuscore/contracts";
 import { installAxisLabel, verificationAxisLabel } from "../../../lib/honestState.js";
+import { PermissionOptions, confirmFullAccess, presetNote, usePermissionPresets } from "../../../lib/permissionPresets.js";
 import { a5Api } from "../a5Api.js";
 import { credentialLabel, dirtyFields, impactSummary, instanceSubtitle, isDangerousPermission, permissionNote } from "../a5Logic.js";
 import { CredentialField, ModelPicker, UnsavedBar } from "../a5Ui.js";
@@ -162,6 +163,7 @@ function SlotAndDefaults({ harness, caps, catalog, form, set }: {
   readonly form: { slot: string; profile: string; model: string | null; effort: string; permission: string };
   readonly set: (patch: Partial<typeof form>) => void;
 }) {
+  const presetInfo = usePermissionPresets(harness);
   return (
     <>
       {caps !== null && caps.slots.length > 0 && (
@@ -191,15 +193,15 @@ function SlotAndDefaults({ harness, caps, catalog, form, set }: {
           {(caps?.efforts ?? []).map((effort) => <option key={effort} value={effort}>{effort}</option>)}
         </select></label>
       <label className="m5-field"><span className="m5-field-label">默认权限</span>
-        <select className="m5-select" value={form.permission} disabled={caps === null || caps.permission_modes.length === 0} data-testid="instance-permission"
-          onChange={(e) => set({ permission: e.target.value })}>
-          <option value="">{caps !== null && caps.permission_modes.length === 0 ? "这个槽位/这家没得选" : "不设（适配器默认）"}</option>
-          {(caps?.permission_modes ?? []).map((mode) => <option key={mode} value={mode}>{mode}</option>)}
+        <select className="m5-select" value={form.permission} disabled={caps === null} data-testid="instance-permission"
+          onChange={(e) => { if (confirmFullAccess(e.target.value)) set({ permission: e.target.value }); }}>
+          <option value="">不设（工作区内自动、工作区外和网络要批）</option>
+          <PermissionOptions info={presetInfo} nativeModes={caps?.permission_modes ?? []} />
         </select>
         {caps?.permission_note != null && <span className="m5-hint">{caps.permission_note}</span>}
         {form.permission !== "" && (
-          <span className={isDangerousPermission(form.permission) ? "m5-warn-text" : "m5-hint"}>
-            {permissionNote(harness, form.permission)}
+          <span className={isDangerousPermission(form.permission) || form.permission === "full_access" ? "m5-warn-text" : "m5-hint"}>
+            {presetNote(presetInfo, form.permission) ?? permissionNote(harness, form.permission)}
           </span>
         )}
       </label>
@@ -420,7 +422,7 @@ function InstanceDetail({ instance, provider, data, nonce, onChanged, onDeleted,
                 <label className="m5-field"><span className="m5-field-label">重试</span>
                   <input className="m5-input" inputMode="numeric" value={form.retries} onChange={(e) => setForm((v) => ({ ...v, retries: e.target.value }))} /></label>
               </div>
-              <p className="m5-hint">超时和重试存下来了，适配器还没消费（A9）。实例环境变量现在只能经接口设，界面还没给编辑器——不装作有。</p>
+              <p className="m5-hint">超时是整轮上限，公共运行时真强制（等审批不算）；重试存下来了，还没消费。实例环境变量现在只能经接口设，界面还没给编辑器——不装作有。</p>
             </div>
           </details>
         </div>

@@ -521,7 +521,7 @@ export class CodexAdapter implements HarnessAdapter {
     void abortWait.catch(() => undefined);
 
     // A7：等审批的时间不算轮次超时——人走开十分钟，轮次不该被判死。
-    let deadline = Date.now() + RUN_TIMEOUT_MS;
+    let deadline = Date.now() + (input.instance_run?.run_timeout_ms ?? RUN_TIMEOUT_MS);
     let nextId = 1;
     let sawSuccess = false;
     let failure: NxcError | null = null;

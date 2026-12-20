@@ -96,6 +96,9 @@ async function boot(dir: string, script: string): Promise<Booted> {
     [cc, new DshAdapter({ dataDir: dir })],
     { a4: { credentials: { backend: "passphrase_vault" } } },
   );
+  // C10：严格是产品默认，假进程没跑过 canary 会被启动闸拦。这里像用户
+  // 逐家放宽那样显式切兼容——闸本身在 c10 测试真测，接管状态在下面断言。
+  app.memoryTakeover.patchSettings({ default_mode: "compat" });
   const address = app.server.app.server.address() as { port: number };
   return { app, base: `http://127.0.0.1:${address.port}`, dir };
 }
@@ -223,6 +226,13 @@ describe("A5 设置保存真生效链路", () => {
       assert.equal(modelValue.source, "instance", "实例默认盖过供应商默认，来源要说对");
       const keyValue = (effective.json["values"] as any[]).find((v) => v.key === "credential");
       assert.match(keyValue.value, /····9876/);
+      // 第三阶段接缝：C10 接管状态进有效配置，设置页不用再去记忆页对。
+      const takeoverValue = (effective.json["values"] as any[]).find((v) => v.key === "memory_takeover");
+      assert.ok(takeoverValue !== undefined, "有效配置里没有记忆接管");
+      assert.match(takeoverValue.value, /有限接入|原生记忆冲突|未授权|完整接管/);
+      assert.match(takeoverValue.value, /兼容模式/);
+      const permissionValue = (effective.json["values"] as any[]).find((v) => v.key === "permission");
+      assert.match(permissionValue.value, /原生档 plan/);
       const terminal = record(await api(booted, "GET", `/api/v1/instances/${instanceId}/terminal-command`));
       assert.ok(!JSON.stringify(terminal.json).includes(FAKE_KEY));
 
@@ -261,6 +271,14 @@ describe("A5 设置保存真生效链路", () => {
       const local = await api(booted, "POST", `/api/v1/instances/${instanceId}/connection-test`, { tier: "local" });
       assert.equal(local.status, 200, JSON.stringify(local.json));
       assert.match(local.json["summary"], /不证明能跑|先修/);
+      // 本地档先说清启动闸：兼容模式是 warn，严格模式同一条会是 fail。
+      const takeoverCheck = (local.json["checks"] as any[]).find((c) => c.id === "memory_takeover");
+      assert.ok(takeoverCheck !== undefined, "连接测试本地档没有记忆接管检查");
+      assert.equal(takeoverCheck.state, "warn");
+      booted.app.memoryTakeover.patchSettings({ default_mode: "strict" });
+      const strictLocal = await api(booted, "POST", `/api/v1/instances/${instanceId}/connection-test`, { tier: "local" });
+      assert.equal((strictLocal.json["checks"] as any[]).find((c) => c.id === "memory_takeover").state, "fail");
+      booted.app.memoryTakeover.patchSettings({ default_mode: "compat" });
       const auth = await api(booted, "POST", `/api/v1/instances/${instanceId}/connection-test`, { tier: "auth" });
       assert.match(JSON.stringify(auth.json), /只证明钥匙在|末四位/);
 

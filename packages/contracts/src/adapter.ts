@@ -100,6 +100,8 @@ export interface AdapterRunInput {
    * 一律拒绝，绝不自动同意。
    */
   approval?: ApprovalCallback | null;
+  /** 第三阶段接缝：这一轮现在挂在审批上没有。公共运行时的总时限靠它暂停——人走开不该判轮次死。 */
+  approval_waiting?: () => boolean;
 }
 
 export interface InstanceRunContext {
@@ -119,6 +121,12 @@ export interface InstanceRunContext {
   config_files: string[];
   /** 这次注入做不到/降级了什么，适配器可以进诊断，不许静默吞。 */
   notes: string[];
+  /**
+   * 实例/供应商设的超时（A5 设置，A9 公共运行时消费）。适配器是进程不是
+   * HTTP 请求，能强制的只有整轮上限；等审批的时间不算。null/缺省 = 各家
+   * 自己的默认（多数不设总时限，长任务靠用户取消和预算闸）。
+   */
+  run_timeout_ms?: number | null;
 }
 
 export interface AdapterRun {

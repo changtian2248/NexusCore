@@ -179,7 +179,9 @@ export function registerProviderRoutes(
         model: body.model ?? null,
         effort: body.effort ?? instance.defaults.effort,
         permission_mode: body.permission_mode ?? instance.defaults.permission_preset,
-        confirm_full_access: body.confirm_full_access,
+        // 实例默认是主人在设置里显式定的（界面弹过确认），沿用它不用每建一个
+        // 会话再确认一次；这次请求显式选的完全放行仍要带确认。
+        confirm_full_access: body.confirm_full_access ?? (body.permission_mode == null ? true : undefined),
         workspace_path: body.workspace_path ?? null,
         harness_slot: instance.slot,
         harness_profile: instance.profile,

@@ -1,9 +1,11 @@
 import {
   ERROR_CODES,
   HARNESS_MODEL_SUPPORT,
+  isPermissionPreset,
   type HarnessDescriptor,
   type SlotCapability,
 } from "@nexuscore/contracts";
+import { permissionDeclaration, resolvePermission } from "../approvals/permissions.js";
 import { HttpError } from "../errors.js";
 
 /**
@@ -160,7 +162,36 @@ export function validateSelection(
         : (HARNESS_MODEL_SUPPORT[harness]?.effort_note ?? "这家不支持设置 effort"),
     );
   }
-  if (selection.permission_mode != null && !resolved.permissionModes.includes(selection.permission_mode)) {
+  if (selection.permission_mode != null && isPermissionPreset(selection.permission_mode)) {
+    // A7 接缝：统一预设不是原生档，拿原生清单验它会把合法选择全拒了。
+    // 预设的合法性由 A7 声明定：表达不了的（Hermes 只读、各家没有
+    // 通道的「每个动作都问」）在建会话时就当场拒，别等发消息才发现。
+    // 没登记的家（测试替身）不发明限制，runtime 那边也按透传处理。
+    if (permissionDeclaration(harness) !== null) {
+      const resolvedPermission = resolvePermission(harness, selection.permission_mode, null);
+      // 槽位收窄对预设照样算：只读落到没权限旗的槽位上就是没闸，
+      // 适配器运行前会拒，建会话时先说清。工作区/完全放行在旧槽位
+      // 上能跑（每轮警告没有沙箱），这里不替适配器收紧。
+      if (
+        selection.permission_mode === "read_only" &&
+        resolvedPermission.native_mode !== null &&
+        resolved.slots.length > 0 &&
+        !resolved.permissionModes.includes(resolvedPermission.native_mode)
+      ) {
+        const supporting = resolved.slots.filter(
+          (item) => item.usable && item.permission_modes.includes(resolvedPermission.native_mode!),
+        );
+        throw invalid(
+          slot === null
+            ? `只读预设不是每个槽位都支持，得先选槽位`
+            : `槽位 ${slot} 没有权限旗，只读预设在它上面强制不了`,
+          supporting.length > 0
+            ? `带权限旗的槽位：${supporting.map((s) => `${s.id}（${s.version ?? "?"}）`).join("、")}。${resolved.permissionNote ?? ""}`
+            : (resolved.permissionNote ?? "换带权限旗的槽位，或者换一家能强制只读的执行器"),
+        );
+      }
+    }
+  } else if (selection.permission_mode != null && !resolved.permissionModes.includes(selection.permission_mode)) {
     // 没选槽位时交集为空、但某个槽位其实支持：这时候该说的是「先选槽位」，
     // 不是「这家不支持」。两种错的下一步完全不同。
     const supporting = resolved.slots.filter(
