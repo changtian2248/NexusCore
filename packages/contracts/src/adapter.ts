@@ -154,5 +154,11 @@ export interface HarnessAdapter {
   readonly tool_channel?: "mcp_stdio" | "controlled_cli" | "none";
   /** 只读元数据。不得执行外部 CLI 的 --version。 */
   describe(): Promise<HarnessDescriptor>;
+  /**
+   * 同步给出探测到的真入口（槽位、手选路径、默认位置都算），给官方
+   * 登录拉起用。只查 PATH 会把「一键装在槽位里」判成没安装。只读，
+   * 不执行任何东西；没实现的家登录仍走 PATH。
+   */
+  detected_executable?(): { command: string; prefix: string[] } | null;
   run(input: AdapterRunInput): AdapterRun;
 }

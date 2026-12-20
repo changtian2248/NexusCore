@@ -200,10 +200,18 @@ async function createAppInner(
     ...(options?.a4?.credentials ?? {}),
   });
   const providers = new ProviderService(store, config.dataDir, credentials, options?.a4?.providers);
-  const auth = new AuthService(store, providers, { env, ...(options?.a4?.auth ?? {}) });
+  let registryRef: AdapterRegistry | null = null;
+  const auth = new AuthService(store, providers, {
+    env,
+    // 官方登录拉起用适配器探测到的真入口：槽位里的 claude 不在 PATH
+    // 上，以前一键装好点登录反而说没安装。
+    detectedExecutable: (harness) => registryRef?.get(harness)?.adapter.detected_executable?.() ?? null,
+    ...(options?.a4?.auth ?? {}),
+  });
   // BUG-A4-2：上次删不掉的临时文件，启动时再删一遍。
   retryQueuedCleanups(config.dataDir);
   const registry = new AdapterRegistry();
+  registryRef = registry;
   for (const adapter of adapters ?? defaultAdapters(config.dataDir)) {
     registry.register(adapter);
   }

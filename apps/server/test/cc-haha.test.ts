@@ -78,12 +78,13 @@ describe("cc-haha describe", () => {
   it("is ready when the sidecar and an oauth file exist, and never spawns", async () => {
     const dir = scratch();
     let spawned = 0;
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), "exe");
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), "exe");
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"), "{}");
     const adapter = new CcHahaAdapter({
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
+      platform: "linux", arch: "x64", dpkgStatusPath: null, envPath: "",
       spawnImpl: () => {
         spawned += 1;
         throw new Error("describe 不应启动进程");
@@ -95,14 +96,14 @@ describe("cc-haha describe", () => {
     assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.auth_state, "configured");
     assert.equal(descriptor.version, null);
-    assert.equal(descriptor.models[0]!.id, "grok-4.7");
+    assert.deepEqual(descriptor.models, [], "包内不许再塞写死的 grok 默认");
     assert.equal(descriptor.capabilities.slots, false);
     assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max", "ultracode"]);
   });
 
   it("reports not_installed when neither sidecar nor shim exists", async () => {
     const dir = scratch();
-    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data });
+    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64", dpkgStatusPath: null, envPath: "", systemDirs: [] });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, false);
     assert.equal(descriptor.availability, "not_installed");
@@ -111,8 +112,8 @@ describe("cc-haha describe", () => {
 
   it("reports not_configured when the exe exists but no login file does", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
-    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data });
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "linux", arch: "x64", dpkgStatusPath: null, envPath: "", systemDirs: [] });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.auth_state, "missing");
@@ -133,7 +134,7 @@ describe("cc-haha describe", () => {
 
 describe("cc-haha argv", () => {
   function ready(dir: ReturnType<typeof scratch>, spawn: SpawnImpl): CcHahaAdapter {
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     return new CcHahaAdapter({
       homeDir: dir.home,
@@ -152,8 +153,10 @@ describe("cc-haha argv", () => {
     const adapter = ready(dir, (command, args, options) => {
       // 文件用完即删，所以只能在 spawn 的这一刻同步读快照。
       const index = args.indexOf("--settings");
-      seenPath = args[index + 1]!;
-      snapshot = JSON.parse(readFileSync(seenPath, "utf8")) as Record<string, unknown>;
+      if (index >= 0) {
+        seenPath = args[index + 1]!;
+        snapshot = JSON.parse(readFileSync(seenPath, "utf8")) as Record<string, unknown>;
+      }
       return rec.spawn(command, args, options);
     });
     await collect(
@@ -169,23 +172,17 @@ describe("cc-haha argv", () => {
       ).events,
     );
     const call = rec.calls[0]!;
-    assert.equal(call.command, join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
-    const args = [...call.args];
-    const settingsIndex = args.indexOf("--settings");
-    assert.ok(settingsIndex > args.indexOf("--model"));
-    assert.ok(settingsIndex < args.indexOf("--effort"));
-    const settingsPath = args[settingsIndex + 1]!;
-    assert.equal(settingsPath, seenPath);
-    args.splice(settingsIndex, 2);
-    assert.deepEqual(args, [
+    assert.equal(call.command, join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    // A13：没选供应商也没选模型，argv 里就不许出现 --model 和
+    // --settings。旧代码在这里强制 grok-4.7 + 7899 代理，用户在
+    // cc-haha 里配的其他供应商全部失效。
+    assert.deepEqual([...call.args], [
       "cli",
       "--app-root",
       dir.ccHome,
       "--resume",
       "sess-9",
       "-p",
-      "--model",
-      "grok-4.7",
       "--effort",
       "high",
       "--permission-mode",
@@ -193,9 +190,23 @@ describe("cc-haha argv", () => {
       "--verbose",
       "--output-format",
       "stream-json",
+      "--include-partial-messages",
     ]);
     assert.equal(call.cwd, dir.data);
+    assert.equal(snapshot, null);
+  });
 
+  it("explicit Grok model takes the Grok channel, without a hard-coded proxy", async () => {
+    const dir = scratch();
+    let snapshot: Record<string, unknown> | null = null;
+    let seenPath = "";
+    const adapter = ready(dir, (_command, args) => {
+      const index = args.indexOf("--settings");
+      seenPath = args[index + 1]!;
+      snapshot = JSON.parse(readFileSync(seenPath, "utf8")) as Record<string, unknown>;
+      return fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
+    });
+    await collect(adapter.run(input({ model: "grok-4.7", workspace_path: dir.data })).events);
     const written = snapshot as unknown as Record<string, unknown>;
     const env = written["env"] as Record<string, string>;
     assert.equal(written["model"], "grok-4.7");
@@ -203,11 +214,9 @@ describe("cc-haha argv", () => {
     assert.equal(env["CC_HAHA_OPENAI_OAUTH_PROVIDER"], "0");
     assert.equal(env["CC_HAHA_GROK_OAUTH_PROVIDER"], "1");
     assert.equal(env["GROK_OAUTH_FILE"], join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
-    assert.equal(env["CC_HAHA_GROK_OFFICIAL_PROXY_URL"], "http://127.0.0.1:7899");
+    assert.equal(env["CC_HAHA_GROK_OFFICIAL_PROXY_URL"], undefined, "7899 是那台机器的代理，不许当默认");
     assert.equal(env["ANTHROPIC_MODEL"], "grok-4.7");
-    assert.equal(env["ANTHROPIC_AUTH_TOKEN"], "");
-    assert.equal(env["ANTHROPIC_BASE_URL"], "");
-    assert.equal(existsSync(settingsPath), false);
+    assert.equal(existsSync(seenPath), false);
   });
 
   it("uses a custom grok proxy url and the requested model, then deletes the settings file", async () => {
@@ -227,7 +236,7 @@ describe("cc-haha argv", () => {
         return fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
       },
     });
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     await collect(adapter.run(input({ model: "grok-4.6", workspace_path: dir.data })).events);
     const written = snapshot as unknown as Record<string, unknown>;
@@ -246,7 +255,7 @@ describe("cc-haha argv", () => {
       throw new Error("boom");
     });
     await assert.rejects(
-      () => collect(adapter.run(input({ workspace_path: dir.data })).events),
+      () => collect(adapter.run(input({ workspace_path: dir.data, model: "grok-4.7" })).events),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
         assert.equal(error.code, ERROR_CODES.HARNESS_RUNTIME_BROKEN);
@@ -309,7 +318,7 @@ describe("cc-haha argv", () => {
 describe("cc-haha stream", () => {
   function adapterFor(stdout: string, stderr = "", exitCode = 0): { adapter: CcHahaAdapter; work: string } {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     return {
       work: dir.work,
@@ -332,6 +341,8 @@ describe("cc-haha stream", () => {
       [
         "harness.session",
         "item.reasoning.delta",
+        "item.reasoning.delta",
+        "item.text.delta",
         "item.text.delta",
         "item.tool_call",
         "item.tool_result",
@@ -341,14 +352,15 @@ describe("cc-haha stream", () => {
     );
     const session = dataOf(events[0]);
     const reasoning = dataOf(events[1]);
-    const text = dataOf(events[2]);
-    const call = dataOf(events[3]);
-    const result = dataOf(events[4]);
-    const usage = dataOf(events[5])["usage"] as Record<string, unknown>;
+    const text = dataOf(events[3]);
+    const call = dataOf(events[5]);
+    const result = dataOf(events[6]);
+    const usage = dataOf(events[7])["usage"] as Record<string, unknown>;
     assert.equal(session["harness_session_id"], "sess-fixture-1");
     assert.equal(reasoning["item_id"], "turn-1:reasoning:0");
-    assert.equal(reasoning["delta"], "先看目录。");
-    assert.equal(text["delta"], "我来列一下。");
+    assert.equal([1,2].map((i)=>dataOf(events[i])["delta"]).join(""), "先看目录。", "增量逐片出，整段 assistant 不许再重复一遍");
+    assert.equal([3,4].map((i)=>dataOf(events[i])["delta"]).join(""), "我来列一下。");
+    assert.equal(text["item_id"], dataOf(events[4])["item_id"]);
     assert.equal(call["call_id"], "call_1");
     assert.equal(call["tool"], "bash");
     assert.deepEqual(call["input"], { command: "ls" });
@@ -438,7 +450,7 @@ describe("cc-haha stream", () => {
 
   it("maps spawn ENOENT to not installed", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     const error = Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
     const adapter = new CcHahaAdapter({
@@ -463,7 +475,7 @@ describe("cc-haha stream", () => {
 describe("cc-haha cancel", () => {
   it("ends the generator with AbortError and does not succeed", async () => {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     const proc = fakeProcess({ hang: true });
     const adapter = new CcHahaAdapter({
@@ -489,7 +501,7 @@ describe("cc-haha cancel", () => {
 describe("cc-haha through the app", () => {
   function appAdapter(stdout: string, exitCode = 0): { adapter: CcHahaAdapter; dir: string } {
     const dir = scratch();
-    touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+    touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
     touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
     const adapter = new CcHahaAdapter({
       homeDir: dir.home,

@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (225 of them). Commands that exist without that
+test suite** (227 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -990,6 +990,42 @@ nexuscore provider models fetch <provider-id>
 
 ```sh
 nexuscore provider models fetch <provider-id>
+```
+
+#### `nexuscore provider import cc-haha preview`
+
+Probe cc-haha's existing providers read-only and preview them item by item (keys only as present or not).
+
+Reads ~/.claude/cc-haha/providers.json by default. Entries it can't recognize say so; nothing gets guessed in.
+
+```sh
+nexuscore provider import cc-haha preview [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--path <string>` |  | Path to providers.json |
+
+```sh
+nexuscore provider import cc-haha preview
+```
+
+#### `nexuscore provider import cc-haha`
+
+Import the cc-haha providers you name from the preview; keys go straight into the vault.
+
+```sh
+nexuscore provider import cc-haha [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--path <string>` |  | Path to providers.json |
+| `--source-ids <csv>` |  | source_id values from the preview, comma-separated; omit for everything importable |
+| `--include-keys <boolean>` |  | Bring keys along (default yes) |
+
+```sh
+nexuscore provider import cc-haha --source-ids minimax,deepseek
 ```
 
 

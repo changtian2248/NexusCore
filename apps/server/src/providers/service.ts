@@ -37,6 +37,7 @@ import {
 } from "./managed-config.js";
 import { effectiveModel, extractExternalChanges, generateNativeConfig, mcodeProviderSlug } from "./native-config.js";
 import { ensureProviderSchema } from "./schema.js";
+import { defaultCcHahaProvidersPath, parseCcHahaProviders, type CcHahaImportPreview } from "./cc-haha-import.js";
 import { scanYamlKeys, yamlProblems } from "./yaml-lite.js";
 import { loc, type LocalizedText } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -207,6 +208,58 @@ export class ProviderService {
   }
 
   /* -------------------------------------------------------------- 供应商 */
+
+  /** A13：只读探测 cc-haha 已有供应商，逐项预览，Key 只报有没有。 */
+  previewCcHahaProviders(path?: string): CcHahaImportPreview {
+    return parseCcHahaProviders(path ?? defaultCcHahaProvidersPath()).preview;
+  }
+
+  /**
+   * A13：确认导入。服务端重新读文件（预览和确认之间文件可能变了，
+   * 按 source_id 对不上就逐条报，不拿旧预览硬导），Key 直接进凭据库。
+   * 同名同端点的跳过并说明，不覆盖用户已经配好的。
+   */
+  importCcHahaProviders(body: { path?: string | undefined; source_ids?: string[] | undefined; include_keys?: boolean | undefined }): {
+    imported: ProviderView[];
+    skipped: { source_id: string; name: string; reason: string }[];
+    notes: string[];
+  } {
+    const { preview, parsed } = parseCcHahaProviders(body.path ?? defaultCcHahaProvidersPath());
+    const wanted = body.source_ids ? new Set(body.source_ids) : null;
+    const imported: ProviderView[] = [];
+    const skipped: { source_id: string; name: string; reason: string }[] = [];
+    const existing = this.listProviders();
+    for (const c of parsed) {
+      if (wanted && !wanted.has(c.source_id)) continue;
+      if (!c.importable || c.protocol === null || c.base_url === null) {
+        skipped.push({ source_id: c.source_id, name: c.name, reason: c.notes.join("；") || "认不全" });
+        continue;
+      }
+      if (existing.some((e) => e.name === c.name && e.base_url === c.base_url)) {
+        skipped.push({ source_id: c.source_id, name: c.name, reason: "已经有一个同名同端点的供应商，没覆盖" });
+        continue;
+      }
+      try {
+        imported.push(this.createProvider({
+          name: c.name.slice(0, 120),
+          protocol: c.protocol,
+          base_url: c.base_url,
+          auth_type: c.protocol === "local" && !c.has_key ? "none" : "api_key",
+          ...(body.include_keys !== false && c.key ? { api_key: c.key } : {}),
+          models: c.models.map((id) => ({ id, label: id, source: "user_entered" as const, context_tokens: null, max_output_tokens: null, multimodal: null, efforts: [] })),
+          default_model: c.default_model,
+        }));
+      } catch (error) {
+        skipped.push({ source_id: c.source_id, name: c.name, reason: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    if (wanted) {
+      for (const id of wanted) {
+        if (!parsed.some((c) => c.source_id === id)) skipped.push({ source_id: id, name: id, reason: "文件里已经没有这一条了（预览之后文件变过？）" });
+      }
+    }
+    return { imported, skipped, notes: preview.notes };
+  }
 
   listProviders(): ProviderView[] {
     const rows = this.store.db
@@ -1681,7 +1734,7 @@ export class ProviderService {
       throw new HttpError(
         ERROR_CODES.PROVIDER_INVALID,
         loc("这个 cc-haha 实例没选模型", "This cc-haha instance has no model selected"),
-        loc("适配器的写死默认是 grok-4.7，自定义供应商上多半不存在。请给供应商设默认模型或在会话里选一个。", "The adapter's hard-coded default is grok-4.7, which most likely doesn't exist on a custom provider. Set a default model for the provider, or pick one in the session."),
+        loc("自定义供应商没有默认模型时 cc-haha 会拿它自己记的那个去打这个端点，多半不存在。请给供应商设默认模型或在会话里选一个。", "Without a default model, cc-haha would send whatever model it remembers to this custom endpoint, and it most likely doesn't exist there. Set a default model for the provider, or pick one in the session."),
       );
     }
     let dispose = (): void => undefined;

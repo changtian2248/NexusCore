@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（225 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（227 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -977,6 +977,42 @@ nexuscore provider models fetch <provider-id>
 
 ```sh
 nexuscore provider models fetch <provider-id>
+```
+
+#### `nexuscore provider import cc-haha preview`
+
+只读探测 cc-haha 已有供应商，逐项预览（Key 只报有没有）。
+
+默认读 ~/.claude/cc-haha/providers.json。认不出的条目会明说认不出，不猜着导。
+
+```sh
+nexuscore provider import cc-haha preview [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--path <string>` |  | providers.json 路径 |
+
+```sh
+nexuscore provider import cc-haha preview
+```
+
+#### `nexuscore provider import cc-haha`
+
+把预览里点名的 cc-haha 供应商导进来，Key 直接进凭据库。
+
+```sh
+nexuscore provider import cc-haha [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--path <string>` |  | providers.json 路径 |
+| `--source-ids <csv>` |  | 预览里的 source_id，逗号分隔；不给就是全部可导入的 |
+| `--include-keys <boolean>` |  | Key 一起导入（默认是） |
+
+```sh
+nexuscore provider import cc-haha --source-ids minimax,deepseek
 ```
 
 

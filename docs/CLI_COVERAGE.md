@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **249 条 `/api/v1` 路由注册**，命令表有
-**254 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **251 条 `/api/v1` 路由注册**，命令表有
+**256 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 225 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 227 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 13 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 16 | 命令在，证据不在 |
 
@@ -103,6 +103,8 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore provider credential import` | 从环境变量、env 文件或纯文本文件导入密钥 | 本地 / 组合 | A |  |
 | `nexuscore provider credential clear` | 清掉密钥 | `DELETE /api/v1/providers/{provider-id}/credential` | A |  |
 | `nexuscore provider models fetch` | 去上游拉模型目录（你点了才发请求，手填条目不被覆盖） | `POST /api/v1/providers/{provider-id}/models/fetch` | A |  |
+| `nexuscore provider import cc-haha preview` | 只读探测 cc-haha 已有供应商，逐项预览（Key 只报有没有） | `POST /api/v1/providers/import/cc-haha/preview` | A |  |
+| `nexuscore provider import cc-haha` | 把预览里点名的 cc-haha 供应商导进来，Key 直接进凭据库 | `POST /api/v1/providers/import/cc-haha` | A |  |
 | `nexuscore instance list` | 执行器实例列表 | `GET /api/v1/instances` | A |  |
 | `nexuscore instance create` | 新建实例：执行器 × 供应商 × 默认值，有自己的受管目录 | `POST /api/v1/instances` | A |  |
 | `nexuscore instance show` | 一个实例的全部配置 | `GET /api/v1/instances/{instance-id}` | A |  |

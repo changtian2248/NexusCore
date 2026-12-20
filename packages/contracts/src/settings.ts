@@ -61,7 +61,7 @@ export const HARNESS_MODEL_SUPPORT: Readonly<Record<string, HarnessModelSupport>
     accepts_model: true,
     model_channel: loc("临时 settings 的 model 字段加 ANTHROPIC_MODEL", "The model field in temporary settings, plus ANTHROPIC_MODEL"),
     catalog_sources: ["provider_models", "bundled", "user_entered"],
-    catalog_note: loc("包内清单只有一个 grok-4.7（Grok 官方）。挂自定义供应商时请拉供应商目录或手填，别拿 grok-4.7 去打中转。", "The bundled list has only grok-4.7 (Grok's own). With a custom provider, pull the provider catalog or hand-enter — don't point grok-4.7 at a relay."),
+    catalog_note: loc("NexusCore 不再塞写死的包内模型。挂供应商时拉它的目录或手填；没挂供应商就沿用 cc-haha 自己激活的供应商和模型，手填 Grok 模型才会走 Grok 官方通道。", "NexusCore no longer ships a hard-coded bundled model. With a provider, pull its catalog or hand-enter; without one, cc-haha keeps whatever provider and model it has active, and only an explicitly chosen Grok model takes the Grok channel."),
     effort_note: loc("A2 黑盒探针：low/medium/high/xhigh/max/ultracode（也收整数，界面只给名字档）。auto 是硬错误。", "A2 black-box probe: low/medium/high/xhigh/max/ultracode (integers work too; the interface offers the named tiers only). auto is a hard error."),
     evidence: "probed",
   },

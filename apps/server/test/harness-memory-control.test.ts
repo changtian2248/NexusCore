@@ -192,13 +192,14 @@ function ccAdapter(
   dir: ReturnType<typeof scratch>,
   over: { isolatedConfigDir?: string } = {},
 ): { adapter: CcHahaAdapter; calls: CcCall[] } {
-  touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+  touch(join(dir.ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
   touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
   const calls: CcCall[] = [];
   const spawn: SpawnImpl = (_command, args, options) => {
     const index = args.indexOf("--settings");
-    const settingsPath = args[index + 1]!;
-    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
+    // A13：不管记忆也不选供应商的轮次不带 --settings。
+    const settingsPath = index >= 0 ? args[index + 1]! : "";
+    const settings = index >= 0 ? JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown> : null;
     const proc = fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
     calls.push({ args: [...args], env: options.env as NodeJS.ProcessEnv | undefined, settings, settingsPath, proc });
     return proc;
@@ -227,10 +228,10 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(settings["autoMemoryEnabled"], false);
     assert.equal(settings["autoDreamEnabled"], false);
     assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
-    assert.equal(settings["providerEnvOwner"], "grok-official");
-    assert.equal(settings["model"], "grok-4.7");
-    assert.equal(env["CC_HAHA_GROK_OAUTH_PROVIDER"], "1");
-    assert.equal(env["GROK_OAUTH_FILE"], join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
+    // A13：记忆开关的临时 settings 不许顺带把供应商切成 Grok。
+    assert.equal(settings["providerEnvOwner"], undefined);
+    assert.equal(settings["model"], undefined);
+    assert.equal(env["CC_HAHA_GROK_OAUTH_PROVIDER"], undefined);
 
     const prompt = call.proc.stdinText;
     assert.ok(prompt.startsWith(inj.instruction_template.trim()));
@@ -277,11 +278,7 @@ describe("cc-haha 受管注入与隔离", () => {
     await collect(adapter.run(input({ workspace_path: dir.data })).events);
 
     const call = calls[0]!;
-    const settings = call.settings!;
-    const env = settings["env"] as Record<string, string>;
-    assert.equal(settings["autoMemoryEnabled"], undefined);
-    assert.equal(settings["autoDreamEnabled"], undefined);
-    assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);
+    assert.equal(call.settings, null, "A13：不管记忆的轮次不带 --settings，供应商原样留给 cc-haha");
     // A4：env 不再是 process.env 本身。旧断言保的是「服务端令牌递给模型」这个 bug。
     assert.notEqual(call.env, process.env);
     assert.equal(call.env?.["CLAUDE_CONFIG_DIR"], undefined);
@@ -302,11 +299,7 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(call.env?.["PATH"], process.env["PATH"]);
     assert.equal(statSync(isolated).isDirectory(), true);
 
-    const settings = call.settings!;
-    const env = settings["env"] as Record<string, string>;
-    assert.equal(settings["autoMemoryEnabled"], undefined);
-    assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);
-    assert.equal(env["CLAUDE_CONFIG_DIR"], undefined);
+    assert.equal(call.settings, null);
     assert.equal(call.proc.stdinText, "你好");
 
     const entry = readInjectionManifest(dir.data).entries[0]!;

@@ -51,6 +51,7 @@ import {
 } from "./common/detect.js";
 import type { HarnessDetection } from "@nexuscore/contracts";
 import { fakeChild } from "./common/fake.js";
+import { resultErrorText, resumeArg } from "./common/claude-transcript.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -187,6 +188,18 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
   }
 
+  detected_executable(): { command: string; prefix: string[] } | null {
+    try {
+      const resolved = this.resolveInstall(null);
+      if (!resolved) return null;
+      return /\.(?:c|m)?js$/i.test(resolved.exe)
+        ? { command: this.nodePath, prefix: [resolved.exe] }
+        : { command: resolved.exe, prefix: [] };
+    } catch {
+      return null;
+    }
+  }
+
   async describe(): Promise<HarnessDescriptor> {
     const resolved = this.resolveInstall(null);
     const installed = resolved !== null;
@@ -221,7 +234,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return {
       id: "claude-code",
       name: "claude-code",
-      description: localized(loc("官方 claude-code 驱动；只读探测入口与凭据文件是否存在。模型目录未接入，真实调用未验证。", "Official claude-code driver; it only probes whether the entry point and credential files exist. The model catalog isn't connected, and real calls are unverified.")),
+      description: localized(loc("官方 Claude Code 驱动：受管配置目录、MCP 工具桥、逐动作审批和记忆接管都接了。模型目录来自供应商或手填，官方订阅没有目录接口。", "Official Claude Code driver with a managed config directory, the MCP tool bridge, per-action approval, and memory takeover. Models come from your provider or hand-entry; the official subscription has no catalog endpoint.")),
       installed,
       version: resolved?.version ?? null,
       auth_state: installed && configured ? "configured" : "missing",
@@ -436,7 +449,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       settingsContent = JSON.stringify({ autoMemoryEnabled: false, autoDreamEnabled: false }, null, 2);
       state.settingsFile = resolve(writeRestrictedTemp(this.dataDirOf(), "settings.json", settingsContent));
     }
-    const logical = this.logicalArgs(input, state.systemPromptFile, state.settingsFile);
+    const slotHomeForResume = input.harness_slot ? resolved.home : null;
+    const resumeConfigDir = input.instance_run?.home_path ?? slotHomeForResume ?? this.isolatedConfigDir ?? join(this.homeDir, ".claude");
+    const logical = this.logicalArgs(input, state.systemPromptFile, state.settingsFile, resumeConfigDir, cwd);
     // A11：会话指名槽位又没实例 home 时，用槽位自己的 home——以前换槽位
     // 只换二进制、数据还共用一个隔离目录，版本间会话格式不兼容时直接炸。
     // 默认解析到槽位时仍用共用隔离目录，免得已有的登录态一夜消失。
@@ -612,6 +627,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     input: AdapterRunInput,
     systemPromptFile: string | null,
     settingsFile: string | null = null,
+    configDir: string | null = null,
+    cwd = "",
   ): string[] {
     const channel = input.tool_channel ?? null;
     return [
@@ -667,7 +684,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         return flags;
       })(),
       ...(input.model ? ["--model", input.model] : []),
-      ...(input.harness_session_id ? ["--resume", input.harness_session_id] : []),
+      // 按 transcript 路径续：官方按 ID 能跨项目找，但重复副本时会
+      // 报 not-found（官方文档），路径没这个歧义。找不到就裸传 ID。
+      ...(input.harness_session_id ? ["--resume", resumeArg(configDir, input.harness_session_id, cwd)] : []),
     ];
   }
 
@@ -900,14 +919,18 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
           cache_read_tokens: numberOrNull(rawUsage["cache_read_input_tokens"]),
           cache_write_tokens: numberOrNull(rawUsage["cache_creation_input_tokens"]),
           reasoning_tokens: null,
-          total_tokens: null,
+          total_tokens: (() => {
+            const parts = [rawUsage["input_tokens"], rawUsage["output_tokens"], rawUsage["cache_read_input_tokens"], rawUsage["cache_creation_input_tokens"]]
+              .map(numberOrNull).filter((n): n is number => n !== null && n >= 0);
+            return numberOrNull(rawUsage["total_tokens"]) ?? (parts.length ? parts.reduce((a, b) => a + b, 0) : null);
+          })(),
           source: "provider",
           final: true,
         };
       }
       // A2：未登录时 subtype 是 "success" 但 is_error:true，只看 subtype 会把失败当成功。
       if (record["is_error"] === true) {
-        const text = typeof record["result"] === "string" ? record["result"] : "claude-code 返回错误";
+        const text = resultErrorText(record, "claude-code 返回错误");
         fatal = classifiedError(
           { harness: "claude-code", exit_code: 1, stdout: stream.rawLine, stderr: "", message: text },
           redact(clip(text, RESULT_MESSAGE_LIMIT)) || "claude-code 返回错误",

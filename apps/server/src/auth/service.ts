@@ -13,6 +13,7 @@ import {
   type LoginAttemptView,
 } from "@nexuscore/contracts";
 import { assembleChildEnv } from "../adapters/child-env.js";
+import { launchSpecFor } from "../adapters/common/process.js";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { redactConfigText } from "../providers/managed-config.js";
@@ -79,6 +80,8 @@ export interface AuthServiceOptions {
   now?: () => string;
   /** 逻辑命令名 → 真命令。默认查 PATH；测试注入替身 CLI。 */
   commandResolver?: (harness: string, argv: string[]) => { command: string; args: string[] } | null;
+  /** 适配器探测到的真入口（槽位等不在 PATH 上的）。优先于 PATH 扫描。 */
+  detectedExecutable?: (harness: string) => { command: string; prefix: string[] } | null;
   env?: NodeJS.ProcessEnv;
 }
 
@@ -110,8 +113,10 @@ export class AuthService {
     this.env = options.env ?? process.env;
     this.resolver =
       options.commandResolver ??
-      ((_harness, argv) => {
+      ((harness, argv) => {
         const [name, ...args] = argv;
+        const detected = options.detectedExecutable?.(harness);
+        if (detected) return { command: detected.command, args: [...detected.prefix, ...args] };
         for (const dir of (this.env["PATH"] ?? "").split(process.platform === "win32" ? ";" : ":")) {
           if (dir === "") continue;
           for (const ext of process.platform === "win32" ? ["", ".exe", ".cmd"] : [""]) {
@@ -163,6 +168,7 @@ export class AuthService {
     }
 
     const methods = authMethodsFor(instance.harness, currentLocale());
+    let authFileMissing = false;
     const files = methods.flatMap((method) => method.auth_files);
     if (instance.home_path !== null && files.length > 0) {
       const found = files.find((file) => {
@@ -179,7 +185,13 @@ export class AuthService {
         }
       }
       if (instance.harness !== "cc-haha") {
-        return { ...base, state: "not_logged_in", basis: "auth_file", detail: localized(loc("受管目录里没有登录态", "There's no sign-in state in the managed directory")), next_step: localized(loc("点「官方登录」，或导入已有的原生配置", "Use “official sign-in”, or import an existing native configuration")) };
+        // 有官方探测命令的家（Claude auth status / codex login status）
+        // 别在文件缺失这一步就定性：登录态可能在系统钥匙串里，文件
+        // 判存在看不见。先跑探测，探测跑不成再回这个结论。
+        if (!methods.some((m) => m.probe_argv !== null)) {
+          return { ...base, state: "not_logged_in", basis: "auth_file", detail: localized(loc("受管目录里没有登录态", "There's no sign-in state in the managed directory")), next_step: localized(loc("点「官方登录」，或导入已有的原生配置", "Use “official sign-in”, or import an existing native configuration")) };
+        }
+        authFileMissing = true;
       }
     }
 
@@ -190,14 +202,28 @@ export class AuthService {
         const { env } = this.instanceEnv(instance);
         const outcome = await this.runCapture(resolved.command, resolved.args, env, probeMethod.probe_timeout_ms);
         const text = `${outcome.stdout}\n${outcome.stderr}`;
-        if (/Not logged in|Please sign in|none connected/i.test(text)) {
+        // Claude auth status 是 JSON：loggedIn 说了算，别拿退出码猜
+        // （未登录退出 1，但别的失败也退出 1）。
+        const loggedIn = text.match(/"loggedIn"\s*:\s*(true|false)/)?.[1];
+        if (loggedIn === "true") {
+          return { ...base, state: "logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）确认已登录`, `The official probe (${probeMethod.probe_argv.join(" ")}) confirms a sign-in`)), next_step: null };
+        }
+        if (loggedIn === "false" || /Not logged in|Please sign in|none connected/i.test(text)) {
           return { ...base, state: "not_logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）说没登录`, `The official probe (${probeMethod.probe_argv.join(" ")}) says not signed in`)), next_step: localized(loc("点「官方登录」", "Use “official sign-in”")) };
+        }
+        // 认证文件缺失时，探测退出 0 但输出认不出不算已登录：
+        // 浏览器里取消的官方流程也会退出 0（A6 回归抓到的）。
+        if (outcome.code === 0 && authFileMissing && !/logged in|signed in|authenticated/i.test(text)) {
+          return { ...base, state: "unknown", basis: "probe_command", detail: localized(loc("受管目录里没有登录态，官方探测退出 0 但输出没认出来，不敢报已登录", "No sign-in state in the managed directory, and the official probe exited 0 with output we don't recognize, so we won't claim a sign-in")), next_step: localized(loc("点「官方登录」走一遍", "Run “official sign-in” once")) };
         }
         if (outcome.code === 0) {
           return { ...base, state: "logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）通过`, `The official probe (${probeMethod.probe_argv.join(" ")}) passed`)), next_step: null };
         }
         return { ...base, state: "unknown", basis: "probe_command", detail: localized(loc(`官方探测退出码 ${outcome.code}，形态没认出来`, `The official probe exited ${outcome.code}, and the shape wasn't recognized`)), next_step: localized(loc("看诊断里的原始输出", "Look at the raw output in diagnostics")) };
       }
+    }
+    if (authFileMissing) {
+      return { ...base, state: "not_logged_in", basis: "auth_file", detail: localized(loc("受管目录里没有登录态，官方探测也没跑成（工具没探测到或不许跑命令）", "No sign-in state in the managed directory, and the official probe couldn't run either (tool not detected, or commands aren't allowed here)")), next_step: localized(loc("点「官方登录」，或导入已有的原生配置", "Use “official sign-in”, or import an existing native configuration")) };
     }
     return {
       ...base,
@@ -273,19 +299,19 @@ export class AuthService {
     const resolved = this.resolver(instance.harness, method.login_argv);
     if (resolved === null) {
       return this.transition(id, "blocked", {
-        hint: localized(loc(`PATH 上找不到 ${method.login_argv[0]}。先安装这家工具，或者用导入已有的原生配置。`, `${method.login_argv[0]} wasn't found on PATH. Install this tool first, or import an existing native configuration.`)),
+        hint: localized(loc(`找不到 ${method.login_argv[0]}（槽位、手选路径、PATH 和官方默认位置都没有）。先在安装中心装好这家工具，或者导入已有的原生配置。`, `${method.login_argv[0]} wasn't found in a slot, a hand-picked path, on PATH, or in the official default locations. Install this tool in the install center first, or import an existing native configuration.`)),
       });
     }
 
     this.transition(id, "launching", { command: [resolved.command, ...resolved.args] });
     let child: ChildProcess;
     try {
-      child = nodeSpawn(resolved.command, resolved.args, {
-        env,
-        cwd: instance.home_path ?? undefined,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
+      // .cmd shim 直接 spawn 在 Windows 上起不来，和适配器共用入口形态。
+      const spec = launchSpecFor({
+        exe: resolved.command, args: resolved.args, platform: process.platform,
+        options: { env, cwd: instance.home_path ?? undefined, stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
       });
+      child = nodeSpawn(spec.command, spec.args, spec.options);
     } catch {
       return this.transition(id, "failed", { hint: localized(loc("官方登录命令没拉起来，看诊断", "The official sign-in command didn't launch; check diagnostics")) });
     }
