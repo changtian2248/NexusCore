@@ -283,7 +283,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         ? join(this.isolatedConfigDir, ".credentials.json")
         : join(this.homeDir, ".claude", ".credentials.json");
     const credentialStat = installed ? fileStat(credentials) : null;
-    const configured = credentialStat?.isFile() === true && credentialStat.size > 0;
+    // A8 真测撞到的：API Key/令牌走环境也是真配置（A2 的 apiKeySource
+    // 信号），只判存在、不读值。只认 .credentials.json 会把 MiniMax 这类
+    // Anthropic 兼容供应商全判成未配置。实例级供应商配置归 A4。
+    const envCredential = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].some(
+      (k) => (process.env[k] ?? "") !== "",
+    );
+    const configured =
+      (credentialStat?.isFile() === true && credentialStat.size > 0) || envCredential;
 
     // A1：装好又登录了也只是「已配置」，没真测过就是 unverified，ready 由注册表按矩阵推导。
     let availability: HarnessDescriptor["availability"] = "unverified";

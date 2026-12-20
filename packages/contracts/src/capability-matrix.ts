@@ -43,7 +43,7 @@ const unsupported = (reason: string | null = null): CapabilityClaim => ({
 
 /** 七家共同的缺口，避免逐家复制时写出互相矛盾的说法。 */
 const NO_APPROVAL = unsupported("没有交互式工具审批通道，权限只能靠启动参数预设（A7）");
-const NO_TOOL_BRIDGE = unsupported("NexusCore 的工具还没桥接给模型（A8）");
+const NO_TOOL_BRIDGE = unsupported("工具桥还没接这家，模板会明说调不了（形态与下一步见 tool-bridge/harness-channels.ts）");
 const NO_MEMORY_TAKEOVER = unsupported(
   "只做提示词侧记忆注入，原生记忆/项目指令的接管与隔离都没实现（T09 待测）",
 );
@@ -96,7 +96,9 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       slots: unsupported(),
       profiles: unsupported(),
       tool_approval: NO_APPROVAL,
-      tool_bridge: NO_TOOL_BRIDGE,
+      // A8：官方二进制黑盒验过 MCP 握手与工具清单（docs/evidence/a8-tool-bridge/），
+      // 真实模型调用还没单独跑，所以不标 verified。
+      tool_bridge: { level: "implemented_unverified", reason: "MCP 握手与清单黑盒验过，真实模型调用未单独验证" },
       memory_takeover: NO_MEMORY_TAKEOVER,
       usage: impl,
     },
@@ -160,7 +162,11 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       slots: impl,
       profiles: unsupported(),
       tool_approval: NO_APPROVAL,
-      tool_bridge: NO_TOOL_BRIDGE,
+      // A8 真链路：Claude Code 2.1.353 + MiniMax-M3.1-Flash 真实模型经
+      // MCP 桥调了状态与记忆写入，审计和条目独立复核过。证据在
+      // docs/evidence/a8-tool-bridge/claude-code-real-call.json。
+      // 整家验证轴不动——续聊、取消、审批都还没真测。
+      tool_bridge: { level: "verified", reason: "2026-12-20 真实模型经 MCP 桥写入记忆，证据 docs/evidence/a8-tool-bridge/" },
       memory_takeover: NO_MEMORY_TAKEOVER,
       usage: impl,
     },
