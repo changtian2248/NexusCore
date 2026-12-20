@@ -91,7 +91,7 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
     // 验证之前不声明。-p 里没人应答的询问会被原生自动拒绝，
     // 所以 workspace 预设下 Bash 等要问的动作实际跑不了——明说。
     channel: "none",
-    native_modes: ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"],
+    native_modes: ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"], // auto 是权限档（A9 --help 实测），effort 的 auto 才是硬错误
     presets: {
       read_only: {
         native_mode: "plan",
@@ -118,7 +118,7 @@ const DECLARATIONS: Record<string, HarnessPermissionDeclaration> = {
     // 通道），所以 ask 不是审批、是挂起或自动拒，行为没真测过。
     // 诚实做法：沙箱定边界 + never，越界直接失败而不是假装问过。
     channel: "none",
-    native_modes: ["read-only", "workspace-write", "danger-full-access", "plan-mode"],
+    native_modes: ["read-only", "workspace-write", "danger-full-access"], // plan-mode 是旧广告编的（A2/A5/A9），存量会话由适配器当场拒
     presets: {
       read_only: {
         native_mode: "read-only",

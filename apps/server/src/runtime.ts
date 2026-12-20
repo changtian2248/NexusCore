@@ -5,7 +5,6 @@ import {
   NxcError,
   eventDataSchemas,
   honestStateOf,
-  isPermissionPreset,
   type AdapterEvent,
   type EventDataMap,
   type EventType,
@@ -30,6 +29,7 @@ import { OUTAGE_TEMPLATE, OUTAGE_WARNING, type MemoryTakeoverService } from "./m
 import { ApprovalService } from "./approvals/service.js";
 import { isFullAccessChoice, resolvePermission } from "./approvals/permissions.js";
 import { nativeRequestFromPrompt, promptReplyOf } from "./approvals/prompt.js";
+import { validateSelection } from "./settings/selection.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -311,7 +311,13 @@ export class SessionRuntime {
       assertFullAccessConfirmed(input.permission_mode, input.confirm_full_access);
     }
     const entry = this.requireAdapter(input.harness);
-    const descriptor = await this.requireRunnable(entry, internal?.allowNotConfigured === true);
+    const descriptor = await this.registry.describe(entry);
+    // A5（CFG-08）：模型/effort/权限/槽位当场验，槽位权限按那个槽位的包内
+    // 特征收窄。以前这里什么都不查，写错要等发消息时子进程炸。手填模型
+    // 不查目录——目录不完整是常态，手填是本来能用的路。顺序也要对：先说
+    // 清选错了哪一项，再说这家还没登录，不然用户修完登录才发现组合是错的。
+    validateSelection(descriptor, entry.adapter, input);
+    this.assertRunnable(descriptor, internal?.allowNotConfigured === true);
     const now = new Date().toISOString();
     const row: SessionRow = {
       id: randomUUID(),
@@ -369,7 +375,7 @@ export class SessionRuntime {
         );
       }
       const entry = this.requireAdapter(patch.harness);
-      const descriptor = await this.requireRunnable(entry);
+      const descriptor = await this.registry.describe(entry);
       next.harness = patch.harness;
       next.harness_session_id = null;
       if (patch.model === undefined) next.model = defaultModel(descriptor);
@@ -381,37 +387,10 @@ export class SessionRuntime {
       next.harness_profile = null;
       next.effort = null;
       next.permission_mode = null;
-      const caps = descriptor.capabilities;
-      const invalid = (field: string, value: string, allowed: string) =>
-        new HttpError(
-          ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          `${field} ${value} 不属于 ${patch.harness}`,
-          allowed,
-        );
-      if (patch.harness_slot != null && !caps.slots)
-        throw invalid("槽位", patch.harness_slot, "这家没有槽位");
-      if (patch.harness_profile != null && !caps.profiles)
-        throw invalid("Profile", patch.harness_profile, "这家没有 Profile");
-      // 空列表是「这家不支持设置」（dsh/hermes 的 effort 就是 []），不是
-      // 「随便什么都行」：显式给值照样拒，不然旧家的 high 会原样跟过去。
-      if (patch.effort != null && !caps.efforts.includes(patch.effort))
-        throw invalid(
-          "effort",
-          patch.effort,
-          caps.efforts.length > 0 ? `合法值：${caps.efforts.join(", ")}` : "这家不支持设置 effort",
-        );
-      if (
-        patch.permission_mode != null &&
-        !isPermissionPreset(patch.permission_mode) &&
-        !caps.permission_modes.includes(patch.permission_mode)
-      )
-        throw invalid(
-          "权限模式",
-          patch.permission_mode,
-          caps.permission_modes.length > 0
-            ? `合法值：${caps.permission_modes.join(", ")}`
-            : "这家不支持设置权限模式",
-        );
+      // A5：校验和建会话共用一份，槽位归属现在也真查（dsh 有包内特征清单），
+      // 不再是 A3 时的「只能查支不支持」。
+      validateSelection(descriptor, entry.adapter, patch);
+      this.assertRunnable(descriptor);
     } else if (row.harness_session_id !== null) {
       // BUG-A3-3：原生会话已经存在，槽位/Profile 决定它住哪个 home。直接改
       // 会让下一轮拿旧 id 去新 home resume。显式迁移（新原生会话+交接）还没
@@ -427,6 +406,23 @@ export class SessionRuntime {
           "新建会话，或等显式迁移（新原生会话加交接）落地",
         );
       }
+    }
+
+    if (
+      (patch.harness === undefined || patch.harness === row.harness) &&
+      ["model", "effort", "permission_mode", "harness_slot", "harness_profile"].some(
+        (key) => patch[key as keyof PatchSessionInput] !== undefined,
+      )
+    ) {
+      // A5：没换家也验。以前只有换家那条路有校验，日常改权限/槽位全裸奔。
+      // 槽位当上下文带上（权限合不合法取决于槽位），其余只验这次真改的字段，
+      // 免得存量非法值把一次无关的修改也堵死。
+      const entry = this.requireAdapter(row.harness);
+      const descriptor = await this.registry.describe(entry);
+      validateSelection(descriptor, entry.adapter, {
+        ...patch,
+        harness_slot: patch.harness_slot !== undefined ? patch.harness_slot : row.harness_slot,
+      });
     }
 
     if (patch.title !== undefined) next.title = patch.title;
@@ -1048,15 +1044,19 @@ export class SessionRuntime {
     allowNotConfigured = false,
   ): Promise<HarnessDescriptor> {
     const descriptor = await this.registry.describe(entry);
+    this.assertRunnable(descriptor, allowNotConfigured);
+    return descriptor;
+  }
+
+  private assertRunnable(descriptor: HarnessDescriptor, allowNotConfigured = false): void {
     // A1：拦的是「没装/明确没登录/被封」，不是「未验证」。未验证的能跑，
     // 界面靠 run_warning 把话说在前头；用户显式选了它，就是显式放行。
     // A4：适配器的「未配置」看的是全局目录，不认实例。绑了实例的会话
     // 由实例层校验凭据和登录态，这里只继续拦没装/被封/不支持。
-    if (allowNotConfigured && descriptor.availability === "not_configured") return descriptor;
+    if (allowNotConfigured && descriptor.availability === "not_configured") return;
     if (!honestStateOf(descriptor).runnable) {
       throw unavailableError(descriptor.availability, descriptor.unavailable_reason);
     }
-    return descriptor;
   }
 }
 

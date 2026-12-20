@@ -12,6 +12,12 @@ import { ExecutorsPanel } from "./panels/ExecutorsPanel.js";
 import { ProfilesPanel } from "./panels/ProfilesPanel.js";
 import { SlotsPanel } from "./panels/SlotsPanel.js";
 import { useAppearance } from "./Appearance.js";
+import { AccountsPanel, DefaultsPanel } from "./panels/AccountsPanel.js";
+import { InstancesPanel } from "./panels/InstancesPanel.js";
+import { ProvidersPanel } from "./panels/ProvidersPanel.js";
+import { a5Api } from "./a5Api.js";
+import { dynamicSearchEntries, searchSettings, type SettingsSearchEntry } from "./a5Logic.js";
+import "./a5.css";
 
 export interface SettingsWorkspaceProps {
   readonly theme: ThemeState;
@@ -62,7 +68,19 @@ function SystemInfoCard({ connectionLabel }: { readonly connectionLabel: string 
 }
 
 export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsWorkspaceProps) {
-  const [tab, setTab] = useState<WorkspaceTabId>("executors");
+  const [tab, setTab] = useState<WorkspaceTabId>("instances");
+  const [focus, setFocus] = useState<{ tab: string; id: string } | null>(null);
+  const [query, setQuery] = useState("");
+  const [dynamic, setDynamic] = useState<readonly SettingsSearchEntry[]>([]);
+  useEffect(() => {
+    // 搜索索引带上实例和供应商名字；拉不到就只有静态索引，不挡设置页本身。
+    let alive = true;
+    Promise.all([a5Api.listInstances(), a5Api.listProviders()])
+      .then(([instances, providers]) => { if (alive) setDynamic(dynamicSearchEntries(instances, providers)); })
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  const results = searchSettings(query, dynamic).slice(0, 12);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const appearance = useAppearance();
   const refreshCurrent = (): void => setRefreshNonce((value) => value + 1);
@@ -74,6 +92,22 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
     <div className="m5-workspace" data-testid="m5-settings-workspace">
       <header className="m5-ws-header">
         <div className="m5-ws-header-main"><span className="m5-eyebrow">NEXUSCORE · PREFERENCES</span><h2 className="m5-ws-title">设置</h2><p className="m5-ws-subtitle">管理本机执行器、模型资源、预算、安全备份与界面偏好。</p></div>
+        <div className="a5-search">
+          <input className="m5-input" value={query} placeholder="搜设置：模型、Key、登录、skills…" aria-label="搜设置"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Escape") setQuery(""); }} />
+          {query.trim() !== "" && (
+            <div className="a5-search-results" role="listbox" aria-label="设置搜索结果">
+              {results.length === 0 && <span className="m5-hint">没搜到。试试「模型」「登录」「备份」。</span>}
+              {results.map((entry) => (
+                <button key={`${entry.tab}-${entry.title}`} type="button" role="option" aria-selected="false"
+                  onClick={() => { setTab(entry.tab as WorkspaceTabId); setFocus(entry.anchor ? { tab: entry.tab, id: entry.anchor } : null); setQuery(""); }}>
+                  {entry.title}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <div className="m5-ws-header-actions"><span className="m5-connection"><i aria-hidden="true" />{connectionLabel}</span><button type="button" className="btn btn-secondary btn-sm" onClick={refreshCurrent}>刷新当前页</button></div>
       </header>
       <nav className="m5-tabs" role="tablist" aria-label="设置分类" onKeyDown={(event) => {
@@ -90,6 +124,10 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
         {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`m5-tab-${item.id}`} aria-selected={tab === item.id} aria-controls={`m5-tabpanel-${item.id}`} tabIndex={tab === item.id ? 0 : -1} className={`m5-tab${tab === item.id ? " is-active" : ""}`} onClick={() => setTab(item.id)}>{item.label}<span aria-hidden="true" className="m5-tab-index">{String(index + 1).padStart(2, "0")}</span></button>)}
       </nav>
       <div className="m5-tab-panel" role="tabpanel" id={`m5-tabpanel-${tab}`} aria-labelledby={`m5-tab-${tab}`} tabIndex={0}>
+        {tab === "instances" && <InstancesPanel refreshNonce={refreshNonce} onToast={onToast} focusId={focus?.tab === "instances" ? focus.id : null} onGoProviders={() => setTab("providers")} />}
+        {tab === "providers" && <ProvidersPanel refreshNonce={refreshNonce} onToast={onToast} focusId={focus?.tab === "providers" ? focus.id : null} />}
+        {tab === "accounts" && <AccountsPanel refreshNonce={refreshNonce} onToast={onToast} />}
+        {tab === "defaults" && <DefaultsPanel refreshNonce={refreshNonce} />}
         {tab === "executors" && <ExecutorsPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "slots" && <SlotsPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "profiles" && <ProfilesPanel refreshNonce={refreshNonce} onToast={onToast} />}

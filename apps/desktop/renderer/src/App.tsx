@@ -367,6 +367,7 @@ export function App() {
           preferredHarnessId={selectedView?.harness ?? null}
           onClose={closeNewSession}
           onCreate={nexus.createSession}
+          onAdopt={nexus.adoptSession}
         />
       )}
 

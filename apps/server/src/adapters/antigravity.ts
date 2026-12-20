@@ -98,7 +98,8 @@ const CAPABILITIES = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  models: true, // A5：--model 真存在；目录要登录，手填标未验证
+
   slots: false,
   profiles: false,
   efforts: [...EFFORTS],

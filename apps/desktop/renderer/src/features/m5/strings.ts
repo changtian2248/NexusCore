@@ -19,11 +19,16 @@ import type {
 
 /** 设置工作空间标签页。 */
 export const M5_SETTINGS_TABS = [
-  { id: "executors", label: "执行器" },
+  // A5：实例是设置的主组织方式，放最前；旧的执行器页降回它本来的身份——安装中心。
+  { id: "instances", label: "执行器实例" },
+  { id: "providers", label: "供应商与凭据" },
+  { id: "accounts", label: "账号与额度池" },
+  { id: "executors", label: "安装中心" },
   { id: "slots", label: "槽位" },
   { id: "profiles", label: "模型画像" },
   { id: "budget", label: "额度与预算" },
   { id: "backup", label: "备份与恢复" },
+  { id: "defaults", label: "全局默认" },
   { id: "about", label: "关于与帮助" },
 ] as const;
 

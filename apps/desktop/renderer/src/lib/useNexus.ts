@@ -60,6 +60,8 @@ export interface NexusHook {
   readonly retryConnect: () => void;
   readonly refreshHarnesses: () => Promise<void>;
   readonly createSession: (body: CreateSessionBody) => Promise<SessionView>;
+  /** A5：经实例端点建好的会话收进列表并选中（创建本身在面板里走实例 API）。 */
+  readonly adoptSession: (session: SessionView) => void;
   readonly patchSession: (
     id: string,
     patch: PatchSessionBody,
@@ -321,6 +323,12 @@ export function useNexus(): NexusHook {
     return session;
   }, []);
 
+  const adoptSession = useCallback((session: SessionView): void => {
+    dispatch({ type: "session.upsert", session });
+    selectedIdRef.current = session.id;
+    setSelectedSessionId(session.id);
+  }, []);
+
   const patchSession = useCallback(
     async (id: string, patch: PatchSessionBody, failureTitle?: string): Promise<boolean> => {
       try {
@@ -379,6 +387,7 @@ export function useNexus(): NexusHook {
     retryConnect,
     refreshHarnesses,
     createSession,
+    adoptSession,
     patchSession,
     sendMessage,
     cancelTurn,

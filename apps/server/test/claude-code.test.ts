@@ -98,8 +98,8 @@ describe("claude-code describe", () => {
     assert.match(descriptor.unavailable_reason ?? "", /config\.json/);
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
-    assert.equal(descriptor.capabilities.models, false);
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
+    assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]); // A5：auto 非法（静默降级）;
   });
 
   it("is ready when config.exe exists and credentials are non-empty", async () => {
@@ -293,7 +293,7 @@ describe("claude-code argv", () => {
     const cases: Partial<AdapterRunInput>[] = [
       { model: "claude sonnet" },
       { model: "a&b" },
-      { effort: "auto" },
+      { effort: "auto" }, // A2/A5：xhigh 合法，auto 才是非法（静默降级）
       { permission_mode: "yolo" },
       { harness_session_id: "id with space" },
       { harness_session_id: "../etc" },

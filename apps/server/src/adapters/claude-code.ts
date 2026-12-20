@@ -94,7 +94,9 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  // A5：models 说的是「适配器吃不吃模型参数」，不是「目录非不非空」。
+  // 目录空时手填必须可用（BUG-A5-1），目录本身走 /model-catalog。
+  models: true,
   slots: true,
   profiles: false,
   permission_modes: [...PERMISSION_MODES],

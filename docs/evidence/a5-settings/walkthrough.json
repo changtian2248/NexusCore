@@ -1,0 +1,284 @@
+{
+  "recorded_at": "2026-12-20T12:59:40.382Z",
+  "peer_level": "真实后端 + Vite + 无头 Chrome 真渲染、真点击；供应商是本机 HTTP 上游加假 Key。真实调用档只走到费用说明和显式确认，没真花钱——真跑的账本链路在服务端测试里（报告脚本子进程），真 MiniMax 目录在 docs/evidence/a4-providers/。七家真账号登录没跑。",
+  "checks": [
+    {
+      "name": "预置供应商和实例",
+      "ok": true,
+      "detail": "{\"instance\":{\"id\":\"inst_e7b393c8-6263-4401-9483-4f1ab84583e3\",\"name\":\"Claude Code · 走查\",\"harness\":\"claude-code\",\"slot\":null,\"provider_id\":\"prov_04250192-cd2d-4091-a212-d31920d9286c\",\"credential_ref\":n"
+    },
+    {
+      "name": "点进设置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：claude-code",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：cc-haha",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：codex",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：dsh",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：mcode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：antigravity",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "七家都在实例页：hermes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dsh 明说选不了模型",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "界面不回显假 Key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "详情有「连接测试」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "详情有「有效配置」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "详情有「受管配置」",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "详情不回显假 Key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "点连接测试 local",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "点连接测试 auth",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "点连接测试 real_call",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "真实调用档要求显式确认并说明费用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "三档分开报",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "供应商页只显示末四位",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "手填模型在目录里并标未验证",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "界面拉目录：上游收到了 Key",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "拉回的模型和手填的都在",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "全局默认页能看",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "新建会话能选实例",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "手机宽度不横向溢出",
+      "ok": true,
+      "detail": "溢出 0px"
+    }
+  ],
+  "catalogs": {
+    "cc-haha": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": true,
+      "handfill_allowed": true,
+      "entries": 1,
+      "unavailable_reason": null,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultracode"
+      ],
+      "permission_modes": [
+        "default",
+        "acceptEdits",
+        "plan",
+        "dontAsk",
+        "bypassPermissions"
+      ],
+      "slots": []
+    },
+    "dsh": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": false,
+      "handfill_allowed": false,
+      "entries": 0,
+      "unavailable_reason": "这家现在选不了模型，不是界面没做：CLI 没有 --model/--effort，模型在槽位 profile 里。patch 写法验通之前，给手填框就是收一个不生效的设置。",
+      "efforts": [],
+      "permission_modes": [],
+      "slots": []
+    },
+    "mcode": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": true,
+      "handfill_allowed": true,
+      "entries": 1,
+      "unavailable_reason": null,
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "permission_modes": [
+        "smart",
+        "full",
+        "off"
+      ],
+      "slots": []
+    },
+    "antigravity": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": true,
+      "handfill_allowed": true,
+      "entries": 0,
+      "unavailable_reason": "目录要登录后跑 agy models，真账号登录还没跑，所以现在只能手填，标未验证。",
+      "efforts": [
+        "none",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "permission_modes": [
+        "accept-edits",
+        "plan",
+        "auto"
+      ],
+      "slots": []
+    },
+    "claude-code": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": true,
+      "handfill_allowed": true,
+      "entries": 0,
+      "unavailable_reason": "官方订阅没有可拉的目录接口（登录后工具自己认模型别名）；API Key 供应商可以拉 /models。两种情况都能手填模型 ID，手填的标未验证。",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "permission_modes": [
+        "default",
+        "acceptEdits",
+        "plan",
+        "dontAsk",
+        "bypassPermissions"
+      ],
+      "slots": []
+    },
+    "codex": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": true,
+      "handfill_allowed": true,
+      "entries": 0,
+      "unavailable_reason": "官方目录要登录后才拿得到，真账号登录还没跑，所以现在目录是空的——手填模型 ID 能用（历史真测用过 gpt-6-luna），标未验证。",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "max"
+      ],
+      "permission_modes": [
+        "read-only",
+        "workspace-write",
+        "danger-full-access"
+      ],
+      "slots": []
+    },
+    "hermes": {
+      "availability": "not_installed",
+      "version": null,
+      "accepts_model": true,
+      "handfill_allowed": true,
+      "entries": 0,
+      "unavailable_reason": "Hermes 自己已配置的供应商目录 NexusCore 还读不到；手填模型 ID 能传进去，标未验证。",
+      "efforts": [
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "permission_modes": [],
+      "slots": []
+    }
+  }
+}

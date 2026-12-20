@@ -123,7 +123,7 @@ describe("antigravity describe", () => {
     assert.equal(descriptor.auth_state, "missing");
     assert.match(descriptor.unavailable_reason ?? "", /agy\.exe/);
     assert.equal(descriptor.models.length, 0);
-    assert.equal(descriptor.capabilities.models, false);
+    assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
     assert.deepEqual(descriptor.capabilities.efforts, ["none", "low", "medium", "high", "xhigh", "max"]);
     assert.deepEqual(descriptor.capabilities.permission_modes, ["accept-edits", "plan", "auto"]);
   });

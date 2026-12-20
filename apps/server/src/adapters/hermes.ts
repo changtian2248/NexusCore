@@ -50,13 +50,15 @@ const GATEWAY_CAPABILITIES: HarnessDescriptor["capabilities"] = {
   // session.resume 在源码里存在（methods_session.py @method("session.resume")）。
   resume: true,
   cancel: true,
-  models: false,
+  models: true, // A5：chat --model / gateway model 都真传，目录空不等于不能选
+
   slots: false,
   profiles: false,
   // 审批/沙箱策略映射【待真测】，M2 不开放。
   permission_modes: [],
-  // reasoning_effort 取值【待真测】，M2 不开放。
-  efforts: [],
+  // A2 探针的 chat 帮助文本给了全表（--reasoning），不再是待真测（A5 补）。
+  // gateway 路径传同名 reasoning_effort，取值是否全同待真实调用。
+  efforts: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
 };
 
 const CHAT_CAPABILITIES: HarnessDescriptor["capabilities"] = {

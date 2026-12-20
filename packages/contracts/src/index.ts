@@ -425,3 +425,5 @@ export * from "./providers.js";
 export * from "./harness-auth.js";
 // A9：错误分类枚举从草案转正（公共运行时和断路器真在用它）。
 export { HARNESS_ERROR_CLASSES, type HarnessErrorClass } from "./contract-v2.js";
+// A5 追加：逐家模型/原生资产声明、模型目录、有效配置、连接测试三档、全局默认。
+export * from "./settings.js";
