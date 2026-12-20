@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
-  HarnessProviderSupport,
+  HarnessProviderSupportView as HarnessProviderSupport,
   ModelCatalogEntry,
   ProviderView,
   VaultState,
@@ -11,6 +11,9 @@ import { CredentialField, UnsavedBar } from "../a5Ui.js";
 import { m5ErrorMessage } from "../api.js";
 import type { M5ToastFn } from "../strings.js";
 import { EmptyHint, ErrorLine, Notice, type UiNotice } from "../ui.js";
+import { providersText } from "./ProvidersPanel.strings.js";
+import { commonText } from "../../../i18n/common.js";
+import { lazy } from "../../../i18n/locale.js";
 
 /**
  * 供应商与凭据（A5）。A4 的数据层早就真了，这页是它的脸：
@@ -55,55 +58,55 @@ export function ProvidersPanel({ refreshNonce = 0, onToast, focusId }: Providers
   const current = providers.find((p) => p.id === selected) ?? null;
 
   return (
-    <section className="m5-panel" aria-label="供应商与凭据">
+    <section className="m5-panel" aria-label={providersText.providersAndCredentials}>
       <div className="m5-panel-head">
         <div>
-          <h3 className="m5-panel-title">供应商与凭据</h3>
-          <p className="m5-hint">一个供应商能被多个实例引用。保存之后真传递到子进程——改了 Base URL，下一轮就打新地址，连接测试能验。</p>
+          <h3 className="m5-panel-title">{providersText.providersAndCredentials}</h3>
+          <p className="m5-hint">{providersText.oneProviderCanBackSeveral}</p>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => { setCreating(true); setSelected(null); }}>加供应商</button>
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => { setCreating(true); setSelected(null); }}>{providersText.addProvider}</button>
       </div>
       <Notice notice={notice} onDismiss={() => setNotice(null)} />
       <ErrorLine message={error} />
       {vault !== null && <VaultCard vault={vault} onChange={(next) => { setVault(next); void reload(); }} onNotice={setNotice} />}
-      {loading ? <p className="m5-muted" role="status">正在读供应商…</p> : (
+      {loading ? <p className="m5-muted" role="status">{providersText.readingProviders}</p> : (
         <div className="a5-split">
-          <div className="a5-list" role="listbox" aria-label="供应商列表">
-            {custom.length === 0 && <EmptyHint text="还没有自定义供应商。加一个 MiniMax、中转或者本地服务，实例就能挂它。" />}
+          <div className="a5-list" role="listbox" aria-label={providersText.providers}>
+            {custom.length === 0 && <EmptyHint text={providersText.noCustomProvidersYetAdd} />}
             {custom.map((provider) => (
               <button key={provider.id} type="button" role="option" aria-selected={selected === provider.id}
                 className={`a5-list-item${selected === provider.id ? " is-active" : ""}`}
                 onClick={() => { setSelected(provider.id); setCreating(false); }}>
                 <strong>{provider.name}</strong>
-                <span className="m5-muted">{PROTOCOL_LABELS[provider.protocol]} · {provider.base_url ?? "官方端点"}</span>
+                <span className="m5-muted">{PROTOCOL_LABELS[provider.protocol]} · {provider.base_url ?? providersText.officialEndpoint}</span>
                 <span className="m5-badge-row">
                   <span className={`m5-badge ${provider.credential?.set || provider.auth_type === "none" ? "m5-badge-ok" : "m5-badge-warn"}`}>{credentialLabel(provider.credential, provider.auth_type)}</span>
-                  <span className="m5-badge m5-badge-muted">{provider.models.length} 个模型</span>
-                  <span className="m5-badge m5-badge-muted">{provider.instance_count} 个实例</span>
+                  <span className="m5-badge m5-badge-muted">{provider.models.length}{providersText.models}</span>
+                  <span className="m5-badge m5-badge-muted">{provider.instance_count}{providersText.instances}</span>
                 </span>
               </button>
             ))}
-            <h4 className="m5-subsection-title">官方订阅</h4>
-            <p className="m5-hint">订阅家在模型里就是这个特殊供应商。它们的配置面是官方登录和模型目录，不是 Base URL——点进去只能管模型，登录在实例页。</p>
+            <h4 className="m5-subsection-title">{providersText.officialSubscription}</h4>
+            <p className="m5-hint">{providersText.inTheModelASubscription}</p>
             {official.map((provider) => (
               <button key={provider.id} type="button" role="option" aria-selected={selected === provider.id}
                 className={`a5-list-item${selected === provider.id ? " is-active" : ""}`}
                 onClick={() => { setSelected(provider.id); setCreating(false); }}>
                 <strong>{provider.name}</strong>
-                <span className="m5-muted">{provider.official_harness} · {provider.instance_count} 个实例 · {provider.models.length} 个手填模型</span>
+                <span className="m5-muted">{provider.official_harness} · {provider.instance_count}{providersText.instances2}{provider.models.length}{providersText.handEnteredModels}</span>
               </button>
             ))}
           </div>
           <div className="a5-detail">
             {creating && (
               <CreateProvider support={support} onCancel={() => setCreating(false)}
-                onDone={async (provider) => { setCreating(false); await reload(); setSelected(provider.id); setNotice({ kind: "success", message: `供应商「${provider.name}」建好了。下一步：拉模型目录，或者去实例页挂它。` }); onToast?.("success", "供应商已创建"); }} />
+                onDone={async (provider) => { setCreating(false); await reload(); setSelected(provider.id); setNotice({ kind: "success", message: providersText.providerIsReadyNextFetch(provider.name) }); onToast?.("success", providersText.providerCreated); }} />
             )}
-            {!creating && current === null && <EmptyHint text="选左边的供应商看完整配置，或者加一个新的。" />}
+            {!creating && current === null && <EmptyHint text={providersText.pickAProviderOnThe} />}
             {!creating && current !== null && (
               <ProviderDetail key={current.id} provider={current} support={support}
                 onChanged={async (message) => { await reload(); if (message) setNotice({ kind: "success", message }); }}
-                onDeleted={async () => { setSelected(null); await reload(); setNotice({ kind: "success", message: "供应商删了。" }); }}
+                onDeleted={async () => { setSelected(null); await reload(); setNotice({ kind: "success", message: providersText.providerDeleted }); }}
                 onNotice={setNotice} />
             )}
           </div>
@@ -129,41 +132,41 @@ function VaultCard({ vault, onChange, onNotice }: {
   return (
     <article className="m5-card">
       <div className="m5-card-head">
-        <h4 className="m5-card-title">凭据库</h4>
+        <h4 className="m5-card-title">{providersText.credentialVault}</h4>
         <span className={`m5-badge ${vault.passphrase_state === "locked" || vault.passphrase_state === "uninitialized" ? "m5-badge-warn" : "m5-badge-ok"}`}>
-          {{ not_needed: "系统凭据库在管", uninitialized: "还没设口令", locked: "锁着", unlocked: "已解锁" }[vault.passphrase_state]}
+          {{ not_needed: providersText.theSystemCredentialStoreHas, uninitialized: providersText.noPassphraseSetYet, locked: providersText.locked, unlocked: providersText.unlocked }[vault.passphrase_state]}
         </span>
       </div>
-      <p className="m5-hint">{vault.backend.label}。{vault.backend.strength}{vault.backend.verified_here ? "" : "（这台机器上还没真验过这个后端，老实说。）"}</p>
+      <p className="m5-hint">{vault.backend.label}{commonText.period}{vault.backend.strength}{vault.backend.verified_here ? "" : providersText.honestlyThisBackendHasnT}</p>
       {vault.alternatives.filter((a) => !a.available && a.unavailable_reason !== null).map((a) => (
-        <p key={a.id} className="m5-hint">{a.label}用不了：{a.unavailable_reason}</p>
+        <p key={a.id} className="m5-hint">{a.label}{providersText.isnTUsable}{a.unavailable_reason}</p>
       ))}
       {vault.passphrase_state === "uninitialized" && (
         <div className="a5-inline a5-wrap">
-          <input className="m5-input a5-grow" type="password" value={passphrase} placeholder="设一个口令（忘了就只能重新录 Key）" autoComplete="new-password" onChange={(e) => setPassphrase(e.target.value)} />
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy || passphrase === ""} onClick={() => void act(() => a5Api.vaultInitialize(passphrase))}>建立加密库</button>
+          <input className="m5-input a5-grow" type="password" value={passphrase} placeholder={providersText.setAPassphraseForgetIt} autoComplete="new-password" onChange={(e) => setPassphrase(e.target.value)} />
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy || passphrase === ""} onClick={() => void act(() => a5Api.vaultInitialize(passphrase))}>{providersText.createTheEncryptedVault}</button>
         </div>
       )}
       {vault.passphrase_state === "locked" && (
         <div className="a5-inline a5-wrap">
-          <input className="m5-input a5-grow" type="password" value={passphrase} placeholder="口令" autoComplete="current-password" onChange={(e) => setPassphrase(e.target.value)} />
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy || passphrase === ""} onClick={() => void act(() => a5Api.vaultUnlock(passphrase))}>解锁</button>
-          <span className="m5-hint">锁着的时候录不了 Key、也跑不了要 Key 的实例。口令只在内存里。</span>
+          <input className="m5-input a5-grow" type="password" value={passphrase} placeholder={providersText.passphrase} autoComplete="current-password" onChange={(e) => setPassphrase(e.target.value)} />
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy || passphrase === ""} onClick={() => void act(() => a5Api.vaultUnlock(passphrase))}>{providersText.unlock}</button>
+          <span className="m5-hint">{providersText.whileItSLockedYou}</span>
         </div>
       )}
       {vault.passphrase_state === "unlocked" && (
-        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act(() => a5Api.vaultLock())}>锁定</button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act(() => a5Api.vaultLock())}>{providersText.lock}</button>
       )}
     </article>
   );
 }
 
-const PRESETS = [
-  { name: "MiniMax（国内）", protocol: "openai_compat", base_url: "https://api.minimaxi.com/v1", note: "2026-12-20 真拉过目录，11 个模型" },
-  { name: "MiniMax Anthropic 兼容", protocol: "anthropic_compat", base_url: "https://api.minimaxi.com/anthropic", note: "Claude Code 工具桥真调通用的就是这条" },
-  { name: "DeepSeek", protocol: "openai_compat", base_url: "https://api.deepseek.com/v1", note: "地址按官方文档，这台机器没真连过" },
-  { name: "本地 OpenAI 兼容", protocol: "local", base_url: "http://127.0.0.1:11434/v1", note: "Ollama 之类的本地服务，通常不需要 Key" },
-] as const;
+const PRESETS = lazy(() => ([
+  { name: providersText.miniMaxChina, protocol: "openai_compat", base_url: "https://api.minimaxi.com/v1", note: providersText.catalogReallyFetchedOn2026 },
+  { name: providersText.miniMaxAnthropicCompatible, protocol: "anthropic_compat", base_url: "https://api.minimaxi.com/anthropic", note: providersText.thisIsTheRouteClaude },
+  { name: "DeepSeek", protocol: "openai_compat", base_url: "https://api.deepseek.com/v1", note: providersText.addressFromTheOfficialDocumentation },
+  { name: providersText.localOpenAICompatible, protocol: "local", base_url: "http://127.0.0.1:11434/v1", note: providersText.aLocalServiceLikeOllama },
+] as const));
 
 function CreateProvider({ support, onCancel, onDone }: {
   readonly support: readonly HarnessProviderSupport[];
@@ -182,7 +185,7 @@ function CreateProvider({ support, onCancel, onDone }: {
 
   return (
     <article className="m5-card">
-      <h4 className="m5-card-title">加供应商</h4>
+      <h4 className="m5-card-title">{providersText.addProvider}</h4>
       <div className="m5-badge-row">
         {PRESETS.map((preset) => (
           <button key={preset.name} type="button" className="btn btn-secondary btn-sm" title={preset.note}
@@ -191,34 +194,34 @@ function CreateProvider({ support, onCancel, onDone }: {
           </button>
         ))}
       </div>
-      <p className="m5-hint">预设只是帮你填地址，Key 还得自己给。地址对不对，拉一次模型目录就知道了。</p>
+      <p className="m5-hint">{providersText.aPresetOnlyFillsIn}</p>
       <ErrorLine message={error} />
       <div className="m5-form-grid">
-        <label className="m5-field"><span className="m5-field-label">名字</span>
-          <input className="m5-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="比如 MiniMax 国内" /></label>
-        <label className="m5-field"><span className="m5-field-label">协议</span>
+        <label className="m5-field"><span className="m5-field-label">{providersText.name}</span>
+          <input className="m5-input" value={name} onChange={(e) => setName(e.target.value)} placeholder={providersText.forExampleMiniMaxChina} /></label>
+        <label className="m5-field"><span className="m5-field-label">{providersText.protocol}</span>
           <select className="m5-select" value={protocol} onChange={(e) => setProtocol(e.target.value as typeof protocol)}>
-            <option value="openai_compat">OpenAI 兼容</option>
-            <option value="anthropic_compat">Anthropic 兼容</option>
-            <option value="local">本地服务</option>
+            <option value="openai_compat">{providersText.openAICompatible}</option>
+            <option value="anthropic_compat">{providersText.anthropicCompatible}</option>
+            <option value="local">{providersText.localService}</option>
           </select></label>
         <label className="m5-field m5-field-full"><span className="m5-field-label">Base URL</span>
           <input className="m5-input" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://api.example.com/v1" autoComplete="off" spellCheck={false} /></label>
-        <label className="m5-field"><span className="m5-field-label">认证</span>
+        <label className="m5-field"><span className="m5-field-label">{providersText.authentication}</span>
           <select className="m5-select" value={authType} onChange={(e) => setAuthType(e.target.value as typeof authType)}>
-            <option value="api_key">API Key</option><option value="none">不需要</option>
+            <option value="api_key">API Key</option><option value="none">{providersText.notNeeded}</option>
           </select></label>
         {authType === "api_key" && (
-          <label className="m5-field"><span className="m5-field-label">API Key（可稍后补）</span>
+          <label className="m5-field"><span className="m5-field-label">{providersText.apiKeyCanComeLater}</span>
             <input className="m5-input" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} autoComplete="off" /></label>
         )}
       </div>
       <p className="m5-hint">
-        这个协议现在能挂的执行器：{fits.length === 0 ? "一家都没有" : fits.map((f) => f.harness).join("、")}。
-        {fits.filter((f) => f.blocked_reason !== null).map((f) => ` ${f.harness} 还没放行自定义供应商（${f.blocked_reason}）`).join("")}
+        {providersText.executorsThisProtocolCanAttach}{fits.length === 0 ? providersText.noneOfThem : fits.map((f) => f.harness).join(commonText.listSep)}{commonText.period}
+        {fits.filter((f) => f.blocked_reason !== null).map((f) => providersText.hasnTAllowedCustomProviders(f.harness, f.blocked_reason)).join("")}
       </p>
       <div className="m5-field">
-        <span className="m5-field-label">适用范围（不勾 = 不限，仍要过每家的协议声明）</span>
+        <span className="m5-field-label">{providersText.appliesToNothingSelectedMeans}</span>
         <div className="m5-check-row">
           {fits.map((item) => (
             <label key={item.harness} className="m5-check">
@@ -230,7 +233,7 @@ function CreateProvider({ support, onCancel, onDone }: {
         </div>
       </div>
       <div className="m5-form-actions">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>取消</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>{providersText.cancel}</button>
         <button type="button" className="btn btn-primary btn-sm" disabled={busy || name.trim() === ""}
           onClick={() => void (async () => {
             setBusy(true); setError(null);
@@ -246,7 +249,7 @@ function CreateProvider({ support, onCancel, onDone }: {
               await onDone(provider);
             } catch (cause) { setError(m5ErrorMessage(cause)); }
             finally { setBusy(false); }
-          })()}>建供应商</button>
+          })()}>{providersText.createProvider}</button>
       </div>
     </article>
   );
@@ -292,7 +295,7 @@ function ProviderDetail({ provider, support, onChanged, onDeleted, onNotice }: {
           });
       const pending = Array.isArray(result.raw["pending_instances"]) ? (result.raw["pending_instances"] as unknown[]).length : 0;
       setImpactText(impactSummary(result.impact));
-      await onChanged(`存好了，下一轮生效。${pending > 0 ? `${pending} 个实例的受管配置还没应用，去实例页应用。` : "引用它的实例配置已经重新生成。"}`);
+      await onChanged(providersText.savedItAppliesNextTurn(pending > 0 ? providersText.theManagedConfigurationOfInstances(pending) : providersText.theConfigurationOfInstancesThat));
     } catch (cause) { setError(m5ErrorMessage(cause)); }
     finally { setBusy(false); }
   };
@@ -306,29 +309,29 @@ function ProviderDetail({ provider, support, onChanged, onDeleted, onNotice }: {
         </div>
         <ErrorLine message={error} />
         {provider.official && (
-          <p className="m5-hint">官方订阅删不掉、也改不了端点。想用 API Key 就新建供应商；想登录去实例页，那里拉起的是官方工具自己的登录流程。</p>
+          <p className="m5-hint">{providersText.anOfficialSubscriptionCanT}</p>
         )}
         <div className="m5-form-grid">
-          <label className="m5-field"><span className="m5-field-label">名字</span>
+          <label className="m5-field"><span className="m5-field-label">{providersText.name}</span>
             <input className="m5-input" value={form.name} onChange={(e) => set("name", e.target.value)} /></label>
           {!provider.official && (
             <label className="m5-field m5-field-full"><span className="m5-field-label">Base URL <span className="m5-muted">{APPLIES_LABELS["next_run"]}</span></span>
-              <input className="m5-input" value={form.base_url} onChange={(e) => set("base_url", e.target.value)} autoComplete="off" spellCheck={false} placeholder="空 = 工具自己的官方端点" /></label>
+              <input className="m5-input" value={form.base_url} onChange={(e) => set("base_url", e.target.value)} autoComplete="off" spellCheck={false} placeholder={providersText.emptyMeansTheToolS} /></label>
           )}
-          <label className="m5-field m5-field-full"><span className="m5-field-label">默认模型</span>
-            <input className="m5-input" value={form.default_model} onChange={(e) => set("default_model", e.target.value)} list={`models-${provider.id}`} autoComplete="off" spellCheck={false} placeholder="从目录选，或者手填（手填标未验证）" />
+          <label className="m5-field m5-field-full"><span className="m5-field-label">{providersText.defaultModel}</span>
+            <input className="m5-input" value={form.default_model} onChange={(e) => set("default_model", e.target.value)} list={`models-${provider.id}`} autoComplete="off" spellCheck={false} placeholder={providersText.pickFromTheCatalogOr} />
             <datalist id={`models-${provider.id}`}>{provider.models.map((m) => <option key={m.id} value={m.id} />)}</datalist>
           </label>
           {!provider.official && (
             <>
-              <label className="m5-field"><span className="m5-field-label">代理</span>
+              <label className="m5-field"><span className="m5-field-label">{providersText.proxy}</span>
                 <input className="m5-input" value={form.proxy} onChange={(e) => set("proxy", e.target.value)} placeholder="http://127.0.0.1:7890" autoComplete="off" spellCheck={false} /></label>
-              <label className="m5-field"><span className="m5-field-label">超时 ms</span>
+              <label className="m5-field"><span className="m5-field-label">{providersText.timeoutMs}</span>
                 <input className="m5-input" inputMode="numeric" value={form.timeout_ms} onChange={(e) => set("timeout_ms", e.target.value)} /></label>
-              <label className="m5-field"><span className="m5-field-label">重试次数</span>
+              <label className="m5-field"><span className="m5-field-label">{providersText.retries}</span>
                 <input className="m5-input" inputMode="numeric" value={form.retries} onChange={(e) => set("retries", e.target.value)} /></label>
               <div className="m5-field m5-field-full">
-                <span className="m5-field-label">适用范围（全不勾 = 不限）</span>
+                <span className="m5-field-label">{providersText.appliesToNothingSelectedMeansUnrestricted}</span>
                 <div className="m5-check-row">
                   {support.filter((s) => s.protocols.includes(provider.protocol === "local" ? "openai_compat" : provider.protocol as never)).map((item) => {
                     const scope = form.harness_scope === "" ? [] : form.harness_scope.split(",");
@@ -341,7 +344,7 @@ function ProviderDetail({ provider, support, onChanged, onDeleted, onNotice }: {
                     );
                   })}
                 </div>
-                <p className="m5-hint">代理是真生效的（只给这个供应商的子进程）；超时是整轮上限真生效（等审批不算）；重试存下来了，还没消费，先把话说明白。</p>
+                <p className="m5-hint">{providersText.theProxyReallyAppliesOnly}</p>
               </div>
             </>
           )}
@@ -354,15 +357,15 @@ function ProviderDetail({ provider, support, onChanged, onDeleted, onNotice }: {
               setBusy(true);
               try {
                 const result = await a5Api.putProviderCredential(provider.id, secret);
-                await onChanged(`Key 存进凭据库了（末四位 ${result.credential.last4 ?? ""}）。${result.running_turns_keep_old_secret > 0 ? `${result.running_turns_keep_old_secret} 轮正在跑，用旧钥匙跑完。` : ""}`);
+                await onChanged(providersText.keyStoredInTheCredential(result.credential.last4 ?? "", result.running_turns_keep_old_secret > 0 ? providersText.turnsAreRunningAndWill(result.running_turns_keep_old_secret) : ""));
                 return true;
               } catch (cause) { setError(m5ErrorMessage(cause)); return false; }
               finally { setBusy(false); }
             }}
-            onClear={async () => { await a5Api.clearProviderCredential(provider.id); await onChanged("Key 清除了。引用它的实例下次运行会当场报错，不会悄悄用别的。"); }}
+            onClear={async () => { await a5Api.clearProviderCredential(provider.id); await onChanged(providersText.keyClearedInstancesThatReference); }}
             onImport={async (path, variable) => {
               setBusy(true);
-              try { await a5Api.importProviderCredential(provider.id, { kind: "env_file", path, variable }); await onChanged("Key 从本机文件导入了，明文没经过界面。"); return true; }
+              try { await a5Api.importProviderCredential(provider.id, { kind: "env_file", path, variable }); await onChanged(providersText.keyImportedFromALocal); return true; }
               catch (cause) { setError(m5ErrorMessage(cause)); return false; }
               finally { setBusy(false); }
             }} />
@@ -373,29 +376,29 @@ function ProviderDetail({ provider, support, onChanged, onDeleted, onNotice }: {
 
       {!provider.official && (
         <article className="m5-card">
-          <h4 className="m5-card-title">删掉这个供应商</h4>
+          <h4 className="m5-card-title">{providersText.deleteThisProvider}</h4>
           {confirmDelete === null ? (
             <button type="button" className="btn btn-sm m5-btn-danger" disabled={busy}
               onClick={() => void (async () => {
                 try {
                   const impact = await a5Api.providerImpact(provider.id);
                   setConfirmDelete(impact.instances.length > 0
-                    ? `还有 ${impact.instances.length} 个实例引用它：${impact.instances.map((i) => i.name).join("、")}。服务端不会留悬空引用，先把这些实例换供应商或删掉。`
-                    : "没有实例引用它。Key 会一起从凭据库清掉，这步不能撤销。");
+                    ? providersText.instancesStillReferenceItThe(impact.instances.length, impact.instances.map((i) => i.name).join(commonText.listSep))
+                    : providersText.noInstanceReferencesItThe);
                 } catch (cause) { setError(m5ErrorMessage(cause)); }
-              })()}>删除…</button>
+              })()}>{providersText.delete}</button>
           ) : (
             <>
               <p className="m5-hint" role="alert">{confirmDelete}</p>
               <div className="a5-inline">
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDelete(null)}>算了</button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmDelete(null)}>{providersText.neverMind}</button>
                 <button type="button" className="btn btn-sm m5-btn-danger" disabled={busy || provider.instance_count > 0}
                   onClick={() => void (async () => {
                     setBusy(true);
                     try { await a5Api.deleteProvider(provider.id); await onDeleted(); }
                     catch (cause) { setError(m5ErrorMessage(cause)); }
                     finally { setBusy(false); }
-                  })()}>真删</button>
+                  })()}>{providersText.reallyDelete}</button>
               </div>
             </>
           )}
@@ -425,53 +428,53 @@ function ModelCatalogEditor({ provider, onChanged, onNotice }: {
   return (
     <article className="m5-card">
       <div className="m5-card-head">
-        <h4 className="m5-card-title">模型目录</h4>
-        <span className="m5-muted">{provider.models_fetched_at === null ? "没拉过" : `拉取于 ${timeAgo(provider.models_fetched_at)}`}</span>
+        <h4 className="m5-card-title">{providersText.modelCatalog}</h4>
+        <span className="m5-muted">{provider.models_fetched_at === null ? providersText.neverFetched : providersText.fetched(timeAgo(provider.models_fetched_at))}</span>
       </div>
       <ErrorLine message={error} />
       {!provider.official && provider.base_url !== null && (
         confirmFetch ? (
           <div className="a5-inline a5-wrap">
-            <span className="m5-hint">这会向 {provider.base_url}/models 发一次请求（带 Key，不消耗输出额度）。</span>
+            <span className="m5-hint">{providersText.thisSendsOneRequestTo}{provider.base_url}{providersText.modelsWithTheKeyIt}</span>
             <button type="button" className="btn btn-primary btn-sm" disabled={busy}
               onClick={() => void (async () => {
                 setBusy(true); setConfirmFetch(false); setError(null);
                 try {
                   const result = await a5Api.fetchProviderModels(provider.id);
-                  await onChanged(`拉回 ${result.fetched} 个模型。${result.note}`);
+                  await onChanged(providersText.fetchedModels(result.fetched, result.note));
                 } catch (cause) {
-                  setError(`${m5ErrorMessage(cause)} 目录拉不到不挡路：下面手填一样能用，只是标未验证。`);
+                  setError(providersText.aCatalogThatWonT(m5ErrorMessage(cause)));
                 } finally { setBusy(false); }
-              })()}>发请求拉取</button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmFetch(false)}>算了</button>
+              })()}>{providersText.sendTheRequest}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setConfirmFetch(false)}>{providersText.neverMind}</button>
           </div>
         ) : (
           <button type="button" className="btn btn-secondary btn-sm a5-self-start" disabled={busy} onClick={() => setConfirmFetch(true)}>
-            拉取模型目录（会发请求）
+            {providersText.fetchTheModelCatalogSends}
           </button>
         )
       )}
-      {provider.official && <p className="m5-hint">官方订阅没有可拉的目录。把你知道的模型 ID 手填进来，实例和会话就能选——手填的一直标未验证，真调用过了你自己心里有数。</p>}
+      {provider.official && <p className="m5-hint">{providersText.officialSubscriptionsHaveNoCatalog}</p>}
       {provider.models.length === 0
-        ? <EmptyHint text="目录是空的。空不等于不能选模型：会话里能手填，这里手填一次以后就不用重复打。" />
+        ? <EmptyHint text={providersText.theCatalogIsEmptyEmpty} />
         : (
           <div className="m5-table-wrap"><table className="m5-table">
-            <thead><tr><th>模型</th><th>来源</th><th>上下文</th><th>输出</th><th>多模态</th><th /></tr></thead>
+            <thead><tr><th>{providersText.model}</th><th>{providersText.source}</th><th>{providersText.context}</th><th>{providersText.output}</th><th>{providersText.multimodal}</th><th /></tr></thead>
             <tbody>
               {provider.models.map((model) => (
                 <tr key={model.id}>
-                  <td><strong>{model.id}</strong>{provider.default_model === model.id && <span className="m5-badge m5-badge-accent">默认</span>}{model.label !== model.id && <div className="m5-muted">{model.label}</div>}</td>
+                  <td><strong>{model.id}</strong>{provider.default_model === model.id && <span className="m5-badge m5-badge-accent">{providersText.default}</span>}{model.label !== model.id && <div className="m5-muted">{model.label}</div>}</td>
                   <td><span className={`m5-badge ${model.source === "user_entered" ? "m5-badge-warn" : "m5-badge-muted"}`}>{MODEL_SOURCE_LABELS[model.source]}</span></td>
                   <td>{formatTokens(model.context_tokens)}</td>
                   <td>{formatTokens(model.max_output_tokens)}</td>
-                  <td>{model.multimodal === null ? "未知" : model.multimodal ? "是" : "否"}</td>
+                  <td>{model.multimodal === null ? providersText.unknown : model.multimodal ? providersText.yes : providersText.no}</td>
                   <td className="a5-inline">
                     {provider.default_model !== model.id && (
                       <button type="button" className="btn btn-ghost btn-sm" disabled={busy}
-                        onClick={() => void (async () => { await a5Api.patchProvider(provider.id, { default_model: model.id }); await onChanged(`默认模型设成 ${model.id}，下一轮生效。`); })()}>设默认</button>
+                        onClick={() => void (async () => { await a5Api.patchProvider(provider.id, { default_model: model.id }); await onChanged(providersText.defaultModelSetToIt(model.id)); })()}>{providersText.makeDefault}</button>
                     )}
-                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label={`移除 ${model.id}`}
-                      onClick={() => void saveModels(provider.models.filter((m) => m.id !== model.id), `目录里移除了 ${model.id}。已经选了它的会话不受影响。`)}>移除</button>
+                    <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label={providersText.remove(model.id)}
+                      onClick={() => void saveModels(provider.models.filter((m) => m.id !== model.id), providersText.removedFromTheCatalogSessions(model.id))}>{providersText.remove2}</button>
                   </td>
                 </tr>
               ))}
@@ -479,17 +482,17 @@ function ModelCatalogEditor({ provider, onChanged, onNotice }: {
           </table></div>
         )}
       <div className="m5-form-grid">
-        <label className="m5-field"><span className="m5-field-label">手填模型 ID</span>
-          <input className="m5-input" value={draft.id} onChange={(e) => setDraft({ ...draft, id: e.target.value })} placeholder="比如 gpt-6-luna" autoComplete="off" spellCheck={false} /></label>
-        <label className="m5-field"><span className="m5-field-label">显示名（可选）</span>
+        <label className="m5-field"><span className="m5-field-label">{providersText.handEnteredModelId}</span>
+          <input className="m5-input" value={draft.id} onChange={(e) => setDraft({ ...draft, id: e.target.value })} placeholder={providersText.forExampleGpt6Luna} autoComplete="off" spellCheck={false} /></label>
+        <label className="m5-field"><span className="m5-field-label">{providersText.displayNameOptional}</span>
           <input className="m5-input" value={draft.label} onChange={(e) => setDraft({ ...draft, label: e.target.value })} /></label>
-        <label className="m5-field"><span className="m5-field-label">上下文 token（不知道就空着）</span>
+        <label className="m5-field"><span className="m5-field-label">{providersText.contextTokensLeaveEmptyIf}</span>
           <input className="m5-input" inputMode="numeric" value={draft.context} onChange={(e) => setDraft({ ...draft, context: e.target.value })} placeholder="512000" /></label>
-        <label className="m5-field"><span className="m5-field-label">输出上限</span>
+        <label className="m5-field"><span className="m5-field-label">{providersText.outputCap}</span>
           <input className="m5-input" inputMode="numeric" value={draft.output} onChange={(e) => setDraft({ ...draft, output: e.target.value })} /></label>
-        <label className="m5-field"><span className="m5-field-label">多模态</span>
+        <label className="m5-field"><span className="m5-field-label">{providersText.multimodal}</span>
           <select className="m5-select" value={draft.multimodal} onChange={(e) => setDraft({ ...draft, multimodal: e.target.value })}>
-            <option value="">不知道</option><option value="yes">是</option><option value="no">否</option>
+            <option value="">{providersText.unknown2}</option><option value="yes">{providersText.yes}</option><option value="no">{providersText.no}</option>
           </select></label>
       </div>
       <button type="button" className="btn btn-secondary btn-sm a5-self-start" disabled={busy || draft.id.trim() === "" || provider.models.some((m) => m.id === draft.id.trim())}
@@ -501,10 +504,10 @@ function ModelCatalogEditor({ provider, onChanged, onNotice }: {
             max_output_tokens: draft.output.trim() === "" ? null : Number(draft.output),
             multimodal: draft.multimodal === "" ? null : draft.multimodal === "yes",
             efforts: [],
-          }], `${id} 进目录了，标手填未验证。`);
+          }], providersText.isInTheCatalogMarked(id));
           setDraft({ id: "", label: "", context: "", output: "", multimodal: "" });
-          onNotice({ kind: "info", message: "手填模型不会因为进目录就变成已验证。" });
-        })()}>加进目录</button>
+          onNotice({ kind: "info", message: providersText.aHandEnteredModelDoesn });
+        })()}>{providersText.addToCatalog}</button>
     </article>
   );
 }

@@ -10,10 +10,10 @@
 import { useEffect, useState } from "react";
 import { isPermissionPreset } from "@nexuscore/contracts";
 import { api, type PermissionPresetsInfo } from "./api.js";
-import { localized } from "../i18n/locale.js";
+import { localized, useLocale } from "../i18n/locale.js";
 
-// 预设自己的 label / unsupported / degradation 是服务端下发的，还只有中文；
-// 这里只管界面自己的话，服务端文案双版归后续（见 docs/I18N.md）。
+// 预设自己的 label / unsupported / degradation 是服务端声明，服务端按
+// Accept-Language 出双版；这里只管界面自己的话。
 const t = localized("permissions", {
   fullAccessConfirm: "完全放行：模型能写任何文件、跑任何命令，NexusCore 不会再逐个问你。确定？",
   mappingMissing: "统一预设；这家的映射声明没拉到，服务端建会话时还会再验一遍。",
@@ -30,6 +30,8 @@ const t = localized("permissions", {
 
 export function usePermissionPresets(harness: string | null): PermissionPresetsInfo | null {
   const [info, setInfo] = useState<PermissionPresetsInfo | null>(null);
+  // 服务端文案是请求时定语言的，界面切语言后手里这份还是旧语言，得重拉。
+  const { locale } = useLocale();
   useEffect(() => {
     if (harness === null || harness === "") {
       setInfo(null);
@@ -41,7 +43,7 @@ export function usePermissionPresets(harness: string | null): PermissionPresetsI
       () => { if (alive) setInfo(null); },
     );
     return () => { alive = false; };
-  }, [harness]);
+  }, [harness, locale]);
   return info;
 }
 

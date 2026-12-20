@@ -1,6 +1,8 @@
 import {
   HARNESS_MODEL_SUPPORT,
   HARNESS_NATIVE_SUPPORT,
+  modelSupportView,
+  nativeSupportView,
   bindMemberInstanceBodySchema,
   connectionTestBodySchema,
   nativeImportConfirmBodySchema,
@@ -9,6 +11,7 @@ import {
 } from "@nexuscore/contracts";
 import type { FastifyInstance } from "fastify";
 import { parseBody } from "../providers/routes.js";
+import { currentLocale } from "../locale.js";
 import type { SettingsService } from "./service.js";
 
 /**
@@ -18,8 +21,8 @@ import type { SettingsService } from "./service.js";
 export function registerSettingsRoutes(app: FastifyInstance, settings: SettingsService): void {
   /* 声明：界面按它说清每家能配什么、目录为什么不全 */
   app.get("/api/v1/model-support", async () => ({
-    harnesses: Object.values(HARNESS_MODEL_SUPPORT),
-    native: Object.values(HARNESS_NATIVE_SUPPORT),
+    harnesses: Object.values(HARNESS_MODEL_SUPPORT).map((support) => modelSupportView(support, currentLocale())),
+    native: Object.values(HARNESS_NATIVE_SUPPORT).map((support) => nativeSupportView(support, currentLocale())),
   }));
 
   /* 模型目录与真实能力 */

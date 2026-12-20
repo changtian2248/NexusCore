@@ -39,6 +39,8 @@ import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { ensureHermesMemoryOff, HERMES_MANAGED_TOOLSETS } from "./hermes-memory.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const MESSAGE_LIMIT = 300;
 const READY_TIMEOUT_MS = 30_000;
@@ -257,9 +259,9 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   private descriptionOf(probe: Probe): string {
-    const channel = probe.channel === "chat" ? "chat（stream-json，工具卡片待真实调用）" : "gateway（stdio JSON-RPC）";
-    const where = probe.root && probe.home ? `root=${probe.root}，home=${probe.home}` : "未配置 root/home";
-    return `Hermes ${channel} 驱动；${where}。协议按旧 runtime 源码只读核实，真实进程未拉起【待真测】。`;
+    const channel = probe.channel === "chat" ? localized(loc("chat（stream-json，工具卡片待真实调用）", "chat (stream-json; tool cards wait on a real call)")) : localized(loc("gateway（stdio JSON-RPC）", "gateway (stdio JSON-RPC)"));
+    const where = probe.root && probe.home ? `root=${probe.root}, home=${probe.home}` : localized(loc("未配置 root/home", "root/home not configured"));
+    return localized(loc(`Hermes ${channel} 驱动；${where}。协议按旧 runtime 源码只读核实，真实进程未拉起【待真测】。`, `Hermes ${channel} driver; ${where}. The protocol was checked read-only against the old runtime source, and no real process has been launched yet.`));
   }
 
   /** 只 stat 文件，绝不执行进程、绝不读 config.yaml 内容。 */
@@ -280,16 +282,16 @@ export class HermesAdapter implements HarnessAdapter {
     if (config.invalid) return missing(config.invalid);
     if (!config.root || !config.home) {
       return missing(
-        `未配置 hermes；在 ${configPath} 写入 {"root":"<含 entry.py 与 _internal 的 runtime 目录>","home":"<隔离的 HERMES_HOME>","python":"<可选 python.exe>","channel":"gateway"|"chat"}`,
+        localized(loc(`未配置 hermes；在 ${configPath} 写入 {"root":"<含 entry.py 与 _internal 的 runtime 目录>","home":"<隔离的 HERMES_HOME>","python":"<可选 python.exe>","channel":"gateway"|"chat"}`, `hermes isn't configured; write {"root":"<runtime directory with entry.py and _internal>","home":"<isolated HERMES_HOME>","python":"<optional python.exe>","channel":"gateway"|"chat"} into ${configPath}`)),
       );
     }
     if (fileStat(join(config.root, "entry.py"))?.isFile() !== true) {
-      return missing(`hermes root 缺少 entry.py（${join(config.root, "entry.py")}）；检查 ${configPath} 的 root`);
+      return missing(localized(loc(`hermes root 缺少 entry.py（${join(config.root, "entry.py")}）；检查 ${configPath} 的 root`, `The hermes root is missing entry.py (${join(config.root, "entry.py")}); check the root in ${configPath}`)));
     }
     const python = this.resolvePython(config);
     if (!python) {
       return missing(
-        `未找到 python.exe；在 ${configPath} 填写 python，或放到 ${join(config.root, "python", "python.exe")}，或确保 PATH 上有 python.exe`,
+        localized(loc(`未找到 python.exe；在 ${configPath} 填写 python，或放到 ${join(config.root, "python", "python.exe")}，或确保 PATH 上有 python.exe`, `python.exe wasn't found; set python in ${configPath}, put it at ${join(config.root, "python", "python.exe")}, or make sure python.exe is on PATH`)),
       );
     }
     const yaml = join(config.home, "config.yaml");
@@ -297,7 +299,7 @@ export class HermesAdapter implements HarnessAdapter {
     const configured = yamlStat?.isFile() === true && yamlStat.size > 0;
     return {
       installed: true,
-      reason: configured ? null : `未配置 HERMES_HOME（${yaml} 不存在）`,
+      reason: configured ? null : localized(loc(`未配置 HERMES_HOME（${yaml} 不存在）`, `HERMES_HOME isn't configured (${yaml} doesn't exist)`)),
       python,
       root: config.root,
       home: config.home,
@@ -318,10 +320,10 @@ export class HermesAdapter implements HarnessAdapter {
     try {
       parsed = JSON.parse(readFileSync(file, "utf8"));
     } catch {
-      return { ...empty, invalid: `${file} 不是合法 JSON` };
+      return { ...empty, invalid: localized(loc(`${file} 不是合法 JSON`, `${file} isn't valid JSON`)) };
     }
     const record = asRecord(parsed);
-    if (!record) return { ...empty, invalid: `${file} 必须是对象` };
+    if (!record) return { ...empty, invalid: localized(loc(`${file} 必须是对象`, `${file} must be an object`)) };
     const text = (key: string): string | null => {
       const value = record[key];
       return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
@@ -392,16 +394,16 @@ export class HermesAdapter implements HarnessAdapter {
     if (!probe.installed) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        probe.reason ?? "hermes 未安装",
-        `在 ${this.configPath()} 配置 root 与 home`,
+        probe.reason ?? localized(loc("hermes 未安装", "hermes isn't installed")),
+        localized(loc(`在 ${this.configPath()} 配置 root 与 home`, `Configure root and home in ${this.configPath()}`)),
       );
     }
     if (!probe.configured) {
       // 没有更贴切的码：不是登录态（HARNESS_NOT_LOGGED_IN），是隔离 home 缺 config.yaml。
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        probe.reason ?? "hermes 未配置",
-        `在 ${probe.home ?? "<home>"}/config.yaml 放一份非空配置（只检查文件存在，不读内容）`,
+        probe.reason ?? localized(loc("hermes 未配置", "hermes isn't configured")),
+        localized(loc(`在 ${probe.home ?? "<home>"}/config.yaml 放一份非空配置（只检查文件存在，不读内容）`, `Put a non-empty configuration in ${probe.home ?? "<home>"}/config.yaml (only the file's existence is checked, never its contents)`)),
       );
     }
     // A7：预设在 runtime 解析过——只读/逐动作问到不了这里（运行前
@@ -411,8 +413,8 @@ export class HermesAdapter implements HarnessAdapter {
     if (nativeMode !== null && nativeMode !== "") {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        "Hermes 没有权限模式，NexusCore 没法替它强制",
-        "改用权限预设（工作区预设能跑但没有强制；只读任务换一家）",
+        localized(loc("Hermes 没有权限模式，NexusCore 没法替它强制", "Hermes has no permission modes, and NexusCore can't enforce them on its behalf")),
+        localized(loc("改用权限预设（工作区预设能跑但没有强制；只读任务换一家）", "Use a permission preset (the workspace preset runs without enforcement; give read-only tasks to another executor)")),
       );
     }
 
@@ -623,8 +625,8 @@ export class HermesAdapter implements HarnessAdapter {
         if (sid === "") {
           throw new NxcError(
             ERROR_CODES.HARNESS_EXEC_FAILED,
-            "hermes session.resume 没有返回 session_id",
-            "检查 HERMES_HOME 里的会话记录",
+            localized(loc("hermes session.resume 没有返回 session_id", "hermes session.resume didn't return a session_id")),
+            localized(loc("检查 HERMES_HOME 里的会话记录", "Check the session records in HERMES_HOME")),
           );
         }
         state.sessionId = sid;
@@ -640,8 +642,8 @@ export class HermesAdapter implements HarnessAdapter {
         if (sid === "") {
           throw new NxcError(
             ERROR_CODES.HARNESS_EXEC_FAILED,
-            "hermes session.create 没有返回 session_id",
-            "检查 HERMES_HOME 配置与供应商连接",
+            localized(loc("hermes session.create 没有返回 session_id", "hermes session.create didn't return a session_id")),
+            localized(loc("检查 HERMES_HOME 配置与供应商连接", "Check the HERMES_HOME configuration and the provider connection")),
           );
         }
         state.sessionId = sid;

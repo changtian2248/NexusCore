@@ -15,6 +15,8 @@ import { MISSION_STATUS_LABELS, completionLabels, missionText as t, ui } from ".
 import type { MissionFormInput } from "./logic.js";
 import { ActivityIcon, Loading, Notice, Retry, useCardData } from "./WorkspaceUI.js";
 import { DecisionCenter, ReviewCenter } from "./MissionReviews.js";
+import { commonText } from "../../i18n/common.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface MissionWorkspaceProps {
   readonly focusMissionId?: string | null;
@@ -127,11 +129,11 @@ function ContractCard({ mission }: { mission: MissionDetail["mission"] }) {
   const wake = contract.wake_policy;
   const label = (key: string) => completionLabels[key] ?? key;
   const fields = [
-    [t.why, contract.purpose], [t.goal, contract.objective], [t.scope, contract.scope.join("、") || ui.empty],
-    [t.excluded, contract.non_goals.join("、") || ui.empty], [t.authority, decisionAuthorityLabel(contract.decision_authority)],
+    [t.why, contract.purpose], [t.goal, contract.objective], [t.scope, contract.scope.join(commonText.listSep) || ui.empty],
+    [t.excluded, contract.non_goals.join(commonText.listSep) || ui.empty], [t.authority, decisionAuthorityLabel(contract.decision_authority)],
     [t.behavior, behaviorTendencyLabel(contract.behavior_tendency)],
     [t.completion, t.completionSummary(label(policy.on_target), label(policy.on_behind), label(policy.on_deadline))],
-    [t.strategy, `${resourceStrategyLabel(contract.resource_strategy)}（${resourceStrategyHint(contract.resource_strategy)}）`],
+    [t.strategy, `${resourceStrategyLabel(contract.resource_strategy)}${commonText.openParen}${resourceStrategyHint(contract.resource_strategy)}${commonText.closeParen}`],
     [t.wake, t.wakeSummary(wakeModeLabel(wake.mode), wake.min_cooldown_seconds, wake.max_next_wake_days, wake.timezone, wake.interval_seconds)],
   ] as const;
   return <section className="ct5-card">
@@ -287,7 +289,7 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
         <span className="ct5-muted">{t.eventCount(events.data?.length ?? 0, EVENT_DISPLAY_LIMIT)}</span>
         <button type="button" className="btn btn-secondary btn-sm" disabled={events.loading} onClick={() => { void events.reload(); void detail.reload(); }}>{ui.refresh}</button>
       </div>
-      {cycle && <p className="ct5-note">{t.latest}{cycle.cycle_no}（{cycle.status}）：{cycle.summary ?? t.noSummary}</p>}
+      {cycle && <p className="ct5-note">{t.latest}{cycle.cycle_no}{commonText.openParen}{cycle.status}{`${commonText.closeParen}${commonText.colon}`}{cycle.summary ?? t.noSummary}</p>}
       {events.error ? <Retry message={events.error} retry={events.reload} /> : events.loading ? <Loading /> : !events.data?.length ? <p className="ct5-muted">{t.noEvents}</p> : (
         <ol className="ct5-list ct5-event-list" tabIndex={0} aria-label={t.events}>
           {events.data.map((event) => <li className="ct5-event-row" key={event.id}>
@@ -313,7 +315,7 @@ function LeadExecutorNotice() {
   const [lead, setLead] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
-    void fetch("/api/v1/runtime", { method: "GET" })
+    void fetchWithLocale("/api/v1/runtime", { method: "GET" })
       .then(async (response) => (response.ok ? ((await response.json()) as unknown) : null))
       .then((raw) => {
         if (!alive || raw === null || typeof raw !== "object") return;

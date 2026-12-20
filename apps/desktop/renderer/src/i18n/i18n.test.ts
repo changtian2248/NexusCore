@@ -16,6 +16,27 @@ import "../features/m5/strings.js";
 import "../features/m5/chromeStrings.js";
 import "../features/evolution/strings.js";
 import "../lib/permissionPresets.js";
+import "../components/team/TeamControlPanel.strings.js";
+import "../features/ct5/MemoryWorkspace.strings.js";
+import "../features/ct5/TakeoverTab.strings.js";
+import "../features/ct5/logic.strings.js";
+import "../features/m5/OnboardingWizard.strings.js";
+import "../features/m5/a5Logic.strings.js";
+import "../features/m5/a5Ui.strings.js";
+import "../features/m5/logic.strings.js";
+import "../features/m5/panels/AboutPanel.strings.js";
+import "../features/m5/panels/AccountsPanel.strings.js";
+import "../features/m5/panels/BackupPanel.strings.js";
+import "../features/m5/panels/BudgetPanel.strings.js";
+import "../features/m5/panels/ExecutorsPanel.strings.js";
+import "../features/m5/panels/InstanceSections.strings.js";
+import "../features/m5/panels/InstancesPanel.strings.js";
+import "../features/m5/panels/ProfilesPanel.strings.js";
+import "../features/m5/panels/ProvidersPanel.strings.js";
+import "../features/m5/panels/SlotsPanel.strings.js";
+import "../features/packs/UiPackCenter.strings.js";
+import "../host/HostApp.strings.js";
+import "../host/bridge.strings.js";
 import { copy } from "./index.js";
 import { compactTokens } from "./common.js";
 import {
@@ -45,7 +66,9 @@ function compareShape(name: string, zh: unknown, en: unknown, path: string, prob
   const where = `${name}${path}`;
   if (typeof zh === "string") {
     if (typeof en !== "string") { problems.push(`${where}: 英文不是字符串`); return; }
-    if (en.trim() === "") problems.push(`${where}: 英文是空的`);
+    // 拼在表达式之间的碎片（中文带头尾空格的）英文可以整片消失——
+    // 「给 X 建实例」的后半片、量词这类，硬凑一个词只会更难看。整句为空仍是漏译。
+    if (en.trim() === "" && !/^\s|\s$/.test(zh)) problems.push(`${where}: 英文是空的`);
     if (placeholders(zh).join(",") !== placeholders(en).join(",")) {
       problems.push(`${where}: 占位符对不上 zh=[${placeholders(zh)}] en=[${placeholders(en)}]`);
     }
@@ -197,4 +220,81 @@ describe("切换与记住", () => {
     expect(compactTokens(1_234_567)).toBe("1.23M");
     expect(compactTokens(12_345)).toBe("12.3k");
   });
+});
+
+describe("硬编码不回潮", () => {
+  /**
+   * 第二刀把界面硬编码收干净了，这条测试守住它：字典之外的源码里不许再出现
+   * 汉字或全角标点的字符串/JSX 文本。全角标点也算——英文界面里拼着「：」「；」
+   * 一眼就是半成品，join("、") 同理（用 commonText 的标点）。
+   *
+   * 例外都是点过名的，新增例外前先想清楚它为什么不该进字典：
+   * - 字典文件本身和 permissionPresets 里内联的那份 localized()；
+   * - apiLabel("…") 的中文键（键本身就是中文文案，英文在 apiLabels）；
+   * - 设置搜索的 keywords：中英文词都留着才搜得宽，翻译它反而变窄；
+   * - formatDuration / m4Logic 里已经按语言分支的中文格式（"3 分 20 秒"）；
+   * - perf.ts 的本地自测夹具数据、两个 main.tsx 的挂载点报错（给开发者看的）。
+   */
+  it("字典之外的源码没有汉字或全角标点硬编码", async () => {
+    const ts = (await import("typescript")).default;
+    const { readdirSync, readFileSync } = await import("node:fs");
+    const { join, relative, dirname } = await import("node:path");
+    const { fileURLToPath } = await import("node:url");
+    const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+    const bad = /[一-鿿：；，。（）「」、！？]/;
+    const skipFile = (rel: string) =>
+      rel.startsWith("i18n/") ||
+      /(\.strings|strings|Strings|Copy)\.ts$/.test(rel) ||
+      rel === "lib/permissionPresets.tsx" ||
+      rel === "lib/m4Logic.ts" ||
+      rel === "features/m5/perf.ts" ||
+      rel === "main.tsx" ||
+      rel === "host/main.tsx";
+    const files: string[] = [];
+    (function walk(dir: string) {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) files.push(path);
+      }
+    })(root);
+
+    const offenders: string[] = [];
+    for (const file of files) {
+      const rel = relative(root, file).split("\\").join("/");
+      if (skipFile(rel)) continue;
+      const src = readFileSync(file, "utf8");
+      const sf = ts.createSourceFile(
+        file, src, ts.ScriptTarget.Latest, true,
+        file.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+      );
+      const visit = (node: import("typescript").Node, parent: import("typescript").Node | null, fn: string | null) => {
+        const here = ts.isFunctionDeclaration(node) && node.name ? node.name.text : fn;
+        const report = (text: string) => {
+          if (!bad.test(text)) return;
+          if (fn === "formatDuration") return;
+          if (parent && ts.isPropertyAssignment(parent) && parent.name.getText(sf) === "keywords") return;
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          offenders.push(`${rel}:${line} ${JSON.stringify(text.slice(0, 60))}`);
+        };
+        if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+          const isApiLabel = parent !== null && ts.isCallExpression(parent) &&
+            ts.isIdentifier(parent.expression) && parent.expression.text === "apiLabel";
+          const isSpecifier = parent !== null && (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent));
+          if (!isApiLabel && !isSpecifier) report(node.text);
+          return;
+        }
+        if (ts.isTemplateExpression(node)) {
+          report([node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(""));
+          node.templateSpans.forEach((s) => visit(s.expression, s, here));
+          return;
+        }
+        if (ts.isJsxText(node)) { report(node.text); return; }
+        ts.forEachChild(node, (child) => visit(child, node, here));
+      };
+      visit(sf, null, null);
+    }
+    expect(offenders).toEqual([]);
+    // 真解析整个渲染端，冷机器上会超过默认的 5 秒。
+  }, 60_000);
 });

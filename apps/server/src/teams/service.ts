@@ -4,7 +4,7 @@
 // 本单（04c）追加：消息发送/收件箱/repair、团队与成员生命周期。
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import {
+import { type LocalizedText, loc,
   ERROR_CODES,
   dispatchRecordSchema,
   honestStateOf,
@@ -276,31 +276,31 @@ export function teamEventView(row: TeamEventRow): TeamEvent {
   };
 }
 
-function messageInvalid(message: string, hint: string): HttpError {
+function messageInvalid(message: string | LocalizedText, hint: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.TEAM_MESSAGE_INVALID, message, hint);
 }
 
 function taskNotFound(taskId: string): HttpError {
-  return new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, `找不到团队任务: ${taskId}`, "检查任务 id");
+  return new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到团队任务: ${taskId}`, `Team task not found: ${taskId}`), loc("检查任务 id", "Check the task id"));
 }
 
 function teamNotFound(teamId: string): HttpError {
-  return new HttpError(ERROR_CODES.TEAM_NOT_FOUND, `找不到团队: ${teamId}`, "检查团队 id");
+  return new HttpError(ERROR_CODES.TEAM_NOT_FOUND, loc(`找不到团队: ${teamId}`, `Team not found: ${teamId}`), loc("检查团队 id", "Check the team id"));
 }
 
 function memberNotFound(memberId: string): HttpError {
-  return new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, `找不到团队成员: ${memberId}`, "检查成员 id");
+  return new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, loc(`找不到团队成员: ${memberId}`, `Team member not found: ${memberId}`), loc("检查成员 id", "Check the member id"));
 }
 
 function duplicateName(name: string): HttpError {
   return new HttpError(
     ERROR_CODES.VALIDATION_INVALID_REQUEST,
-    `成员名称重复: ${name}`,
-    "同一团队内成员名称必须唯一",
+    loc(`成员名称重复: ${name}`, `Duplicate member name: ${name}`),
+    loc("同一团队内成员名称必须唯一", "Member names must be unique within a team"),
   );
 }
 
-function invalidTeamState(message: string, hint: string): HttpError {
+function invalidTeamState(message: string | LocalizedText, hint: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.TEAM_INVALID_STATE, message, hint);
 }
 
@@ -347,14 +347,14 @@ export class TeamService {
   ): Promise<{ session: SessionView; instanceId: string | null }> {
     if (spec.instance_id !== undefined) {
       if (this.instances === null) {
-        throw invalidTeamState("实例服务没接线，不能按实例建成员", "这是服务端装配问题");
+        throw invalidTeamState(loc("实例服务没接线，不能按实例建成员", "The instance service isn't wired up, so members can't be created from instances"), loc("这是服务端装配问题", "This is a server assembly problem"));
       }
       const instance = this.instances.getInstance(spec.instance_id);
       if (spec.harness_id !== instance.harness) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          `实例是 ${instance.harness} 的，成员规格却写了 ${spec.harness_id}`,
-          "两者对齐，或者只给 instance_id",
+          loc(`实例是 ${instance.harness} 的，成员规格却写了 ${spec.harness_id}`, `The instance belongs to ${instance.harness}, but the member spec says ${spec.harness_id}`),
+          loc("两者对齐，或者只给 instance_id", "Align the two, or give only instance_id"),
         );
       }
       const session = await this.runtime.createSession(
@@ -428,8 +428,8 @@ export class TeamService {
     if (descriptor === undefined) {
       throw new HttpError(
         ERROR_CODES.HARNESS_NOT_FOUND,
-        `执行器 ${harnessId} 不存在`,
-        "查看 /api/v1/harnesses",
+        loc(`执行器 ${harnessId} 不存在`, `Executor ${harnessId} doesn't exist`),
+        loc("查看 /api/v1/harnesses", "See /api/v1/harnesses"),
       );
     }
     if (!honestStateOf(descriptor).runnable) {
@@ -447,7 +447,7 @@ export class TeamService {
 
   private assertTeamMutable(team: TeamRow): void {
     if (team.status === "archived" || team.status === "completed") {
-      throw invalidTeamState(`团队已 ${team.status}，不能再修改成员`, "团队归档或完成后成员不可再变更");
+      throw invalidTeamState(loc(`团队已 ${team.status}，不能再修改成员`, `The team is ${team.status}; members can't change any more`), loc("团队归档或完成后成员不可再变更", "Members can't change once a team is archived or done"));
     }
   }
 
@@ -459,8 +459,8 @@ export class TeamService {
     if (this.store.activeTeamsForParent(body.parent_session_id).length > 0) {
       throw new HttpError(
         ERROR_CODES.TEAM_ALREADY_ACTIVE,
-        "该父会话已有活动或暂停中的团队",
-        "先归档或结束现有团队",
+        loc("该父会话已有活动或暂停中的团队", "That parent session already has an active or paused team"),
+        loc("先归档或结束现有团队", "Archive or finish the existing team first"),
       );
     }
 
@@ -479,8 +479,8 @@ export class TeamService {
     if (this.creatingParents.has(parentId)) {
       throw new HttpError(
         ERROR_CODES.TEAM_ALREADY_ACTIVE,
-        "该父会话已有活动或暂停中的团队",
-        "先归档或结束现有团队",
+        loc("该父会话已有活动或暂停中的团队", "That parent session already has an active or paused team"),
+        loc("先归档或结束现有团队", "Archive or finish the existing team first"),
       );
     }
     this.creatingParents.add(parentId);
@@ -498,8 +498,8 @@ export class TeamService {
       if (body.lead.harness_id !== parent.harness) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          `lead 就是父会话本人（${parent.harness}），不能指定成 ${body.lead.harness_id}`,
-          "想换 lead 的执行器，先在父会话里换；成员可以各自选",
+          loc(`lead 就是父会话本人（${parent.harness}），不能指定成 ${body.lead.harness_id}`, `The lead is the parent session itself (${parent.harness}) and can't be specified as ${body.lead.harness_id}`),
+          loc("想换 lead 的执行器，先在父会话里换；成员可以各自选", "To change the lead's executor, change it in the parent session first; members can each pick their own"),
         );
       }
       const memberSpecs = body.members ?? [];
@@ -507,8 +507,8 @@ export class TeamService {
       if (memberSpecs.length + 1 > maxMembers) {
         throw new HttpError(
           ERROR_CODES.TEAM_LIMIT_EXCEEDED,
-          `成员数 ${memberSpecs.length + 1} 超过团队上限 ${maxMembers}`,
-          "调大 max_members，或少建几个",
+          loc(`成员数 ${memberSpecs.length + 1} 超过团队上限 ${maxMembers}`, `Member count ${memberSpecs.length + 1} exceeds the team cap ${maxMembers}`),
+          loc("调大 max_members，或少建几个", "Raise max_members, or create fewer"),
         );
       }
       for (const spec of memberSpecs) {
@@ -617,8 +617,8 @@ export class TeamService {
         if (error instanceof Error && /UNIQUE|teams_one_active/.test(error.message)) {
           throw new HttpError(
             ERROR_CODES.TEAM_ALREADY_ACTIVE,
-            "该父会话已有活动或暂停中的团队",
-            "先归档或结束现有团队",
+            loc("该父会话已有活动或暂停中的团队", "That parent session already has an active or paused team"),
+            loc("先归档或结束现有团队", "Archive or finish the existing team first"),
           );
         }
         throw error;
@@ -676,8 +676,8 @@ export class TeamService {
     if (opts.bypassLimit !== true && active.length >= (team.max_members ?? 8)) {
       throw new HttpError(
         ERROR_CODES.TEAM_LIMIT_EXCEEDED,
-        `团队成员已达上限（${team.max_members ?? 8}）`,
-        "在团队设置里调大 max_members，或先移除不用的成员",
+        loc(`团队成员已达上限（${team.max_members ?? 8}）`, `The team has reached its member cap (${team.max_members ?? 8})`),
+        loc("在团队设置里调大 max_members，或先移除不用的成员", "Raise max_members in the team settings, or remove members you don't use first"),
       );
     }
 
@@ -774,7 +774,7 @@ export class TeamService {
         // 但还没锁的会话也要拦在这里，不然会先撞上新家的登录检查，
         // 报错指错方向。
         if (session.harness_locked || session.status === "running") {
-          throw invalidTeamState("成员会话已开始使用，不能更换执行器", "新建成员代替");
+          throw invalidTeamState(loc("成员会话已开始使用，不能更换执行器", "The member session is already in use; its executor can't change"), loc("新建成员代替", "Create a new member instead"));
         }
         await this.requireHarness(patch.harness_id);
       }
@@ -830,8 +830,8 @@ export class TeamService {
     if (row.parent_session_id !== parentSessionId) {
       throw new HttpError(
         ERROR_CODES.TEAM_PARENT_MISMATCH,
-        "父会话不一致",
-        "请求里的 parent_session_id 与团队所属父会话不符",
+        loc("父会话不一致", "Parent session mismatch"),
+        loc("请求里的 parent_session_id 与团队所属父会话不符", "The parent_session_id in the request doesn't match the team's parent session"),
       );
     }
     return teamView(row);
@@ -856,10 +856,10 @@ export class TeamService {
 
   private assertTaskMutable(task: TeamTaskRow): void {
     if (task.status === "succeeded" || task.status === "cancelled") {
-      throw invalidTeamState(`任务已 ${task.status}，不能再修改`, "终态任务不可再变更");
+      throw invalidTeamState(loc(`任务已 ${task.status}，不能再修改`, `The task is ${task.status} and can't be edited`), loc("终态任务不可再变更", "Tasks in a final state can't change"));
     }
     if (task.status === "failed") {
-      throw invalidTeamState("任务已失败，先走裁决（重试/改派/放弃）", "裁决会保留 attempt 历史并给新 attempt");
+      throw invalidTeamState(loc("任务已失败，先走裁决（重试/改派/放弃）", "The task failed; adjudicate first (retry / reassign / abandon)"), loc("裁决会保留 attempt 历史并给新 attempt", "Adjudication keeps the attempt history and gives a new attempt"));
     }
   }
 
@@ -981,7 +981,7 @@ export class TeamService {
   ): TeamTask {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
-      throw invalidTeamState(`团队已 ${team.status}，不能再新建任务`, "团队归档或完成后任务不可再变更");
+      throw invalidTeamState(loc(`团队已 ${team.status}，不能再新建任务`, `The team is ${team.status}; new tasks can't be created`), loc("团队归档或完成后任务不可再变更", "Tasks can't change once a team is archived or done"));
     }
 
     const taskId = this.newId();
@@ -1066,8 +1066,8 @@ export class TeamService {
         patch.writable_scope !== undefined)
     ) {
       throw invalidTeamState(
-        "任务正在运行，负责人、依赖和可写范围不能中途改",
-        "先取消任务，或者等这一轮结束",
+        loc("任务正在运行，负责人、依赖和可写范围不能中途改", "The task is running; its owner, dependencies and writable scope can't change mid-flight"),
+        loc("先取消任务，或者等这一轮结束", "Cancel the task first, or wait for this turn to end"),
       );
     }
 
@@ -1135,12 +1135,12 @@ export class TeamService {
       const { status: _s, ...rest } = columns;
       const moved = this.store.transitionTeamTask(taskId, [oldStatus], { ...rest, status: newStatus });
       if (!moved) {
-        throw invalidTeamState("任务状态刚被别人改了", "刷新后按当前状态重试");
+        throw invalidTeamState(loc("任务状态刚被别人改了", "Someone else just changed this task's state"), loc("刷新后按当前状态重试", "Refresh and retry against the current state"));
       }
     } else {
       // 非状态字段也带上读到的状态做条件，别盖掉并发迁移。
       const ok = this.store.transitionTeamTask(taskId, [oldStatus], columns);
-      if (!ok) throw invalidTeamState("任务状态刚被别人改了", "刷新后按当前状态重试");
+      if (!ok) throw invalidTeamState(loc("任务状态刚被别人改了", "Someone else just changed this task's state"), loc("刷新后按当前状态重试", "Refresh and retry against the current state"));
     }
 
     const latest = this.store.getTeamTask(taskId) ?? task;
@@ -1201,7 +1201,7 @@ export class TeamService {
   private requireMutableTeam(teamId: string): TeamRow {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
-      throw invalidTeamState(`团队已 ${team.status}，不能再变更`, "团队归档或完成后不可再变更");
+      throw invalidTeamState(loc(`团队已 ${team.status}，不能再变更`, `The team is ${team.status} and can't change`), loc("团队归档或完成后不可再变更", "Archived or done teams can't change"));
     }
     return team;
   }
@@ -1349,30 +1349,30 @@ export class TeamService {
   ): { message: TeamMessage; deliveries: TeamDelivery[]; deduped: boolean } {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
-      throw invalidTeamState(`团队已 ${team.status}，不能再发送消息`, "团队归档或完成后不可再发消息");
+      throw invalidTeamState(loc(`团队已 ${team.status}，不能再发送消息`, `The team is ${team.status}; messages can't be sent`), loc("团队归档或完成后不可再发消息", "Archived or done teams can't take messages"));
     }
 
     const fromMember = this.store.getTeamMember(body.from_member_id);
     if (fromMember === undefined || fromMember.team_id !== teamId) {
-      throw messageInvalid("发送者不是该团队成员", "from_member_id 必须是本团队成员");
+      throw messageInvalid(loc("发送者不是该团队成员", "The sender isn't a member of this team"), loc("from_member_id 必须是本团队成员", "from_member_id must be a member of this team"));
     }
 
     let to: TeamMemberRow | null = null;
     if (body.kind === "dm") {
       const toId = body.to_member_id;
       if (typeof toId !== "string" || toId.length === 0) {
-        throw messageInvalid("dm 必须指定收件人", "to_member_id 不能为空");
+        throw messageInvalid(loc("dm 必须指定收件人", "A DM needs a recipient"), loc("to_member_id 不能为空", "to_member_id can't be empty"));
       }
       const candidate = this.store.getTeamMember(toId);
       if (candidate === undefined || candidate.team_id !== teamId) {
-        throw messageInvalid("收件人不是该团队成员", "to_member_id 必须是本团队成员");
+        throw messageInvalid(loc("收件人不是该团队成员", "The recipient isn't a member of this team"), loc("to_member_id 必须是本团队成员", "to_member_id must be a member of this team"));
       }
       if (candidate.id === fromMember.id) {
-        throw messageInvalid("不能给自己发私信", "to_member_id 必须不同于 from_member_id");
+        throw messageInvalid(loc("不能给自己发私信", "You can't DM yourself"), loc("to_member_id 必须不同于 from_member_id", "to_member_id must differ from from_member_id"));
       }
       to = candidate;
     } else if (body.to_member_id !== undefined && body.to_member_id !== null) {
-      throw messageInvalid("广播不能指定收件人", "广播的 to_member_id 必须为空");
+      throw messageInvalid(loc("广播不能指定收件人", "A broadcast can't name a recipient"), loc("广播的 to_member_id 必须为空", "A broadcast's to_member_id must be empty"));
     }
 
     // 幂等优先于限额：已存在的 client_message_id 直接返回，不新增任何行/文件。
@@ -1389,13 +1389,13 @@ export class TeamService {
     }
 
     if (fromMember.removed_at || (to !== null && to.removed_at)) {
-      throw messageInvalid("成员已被移除，不能再收发团队消息", "看当前成员名单");
+      throw messageInvalid(loc("成员已被移除，不能再收发团队消息", "This member was removed and can't send or receive team messages"), loc("看当前成员名单", "Check the current member list"));
     }
     if (this.store.countTeamMessages(teamId) >= team.max_messages) {
       throw new HttpError(
         ERROR_CODES.TEAM_LIMIT_EXCEEDED,
-        `团队消息数已达上限（${team.max_messages}）`,
-        "在团队设置里调大消息上限（PATCH /teams/:id 的 max_messages），或归档团队",
+        loc(`团队消息数已达上限（${team.max_messages}）`, `The team has reached its message cap (${team.max_messages})`),
+        loc("在团队设置里调大消息上限（PATCH /teams/:id 的 max_messages），或归档团队", "Raise the message cap in the team settings (max_messages on PATCH /teams/:id), or archive the team"),
       );
     }
     // B5 防环的另外两道（轮次预算在 worker）：广播冷却 + 原样重复检测。
@@ -1408,8 +1408,8 @@ export class TeamService {
         if (last !== undefined && Date.parse(this.now()) - Date.parse(last.created_at) < cooldown * 1000) {
           throw new HttpError(
             ERROR_CODES.TEAM_LIMIT_EXCEEDED,
-            `广播冷却中（${cooldown} 秒内只能广播一次）`,
-            "重要的话先私信相关成员，别拿广播刷屏",
+            loc(`广播冷却中（${cooldown} 秒内只能广播一次）`, `Broadcast is cooling down (one broadcast per ${cooldown} seconds)`),
+            loc("重要的话先私信相关成员，别拿广播刷屏", "Send the important part to the relevant members directly instead of flooding everyone"),
           );
         }
       }
@@ -1422,8 +1422,8 @@ export class TeamService {
       );
       if (dup) {
         throw messageInvalid(
-          "这条和你刚发过的一模一样，没再发",
-          "对方已经收到了；等回复，或者换个说法补新信息",
+          loc("这条和你刚发过的一模一样，没再发", "This is identical to what you just sent, so it wasn't sent again"),
+          loc("对方已经收到了；等回复，或者换个说法补新信息", "They already got it; wait for a reply, or add something new"),
         );
       }
     }
@@ -1452,29 +1452,29 @@ export class TeamService {
   ): { message: TeamMessage; deliveries: TeamDelivery[] } {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
-      throw invalidTeamState(`团队已 ${team.status}，不能再发送消息`, "团队归档或完成后不可再发消息");
+      throw invalidTeamState(loc(`团队已 ${team.status}，不能再发送消息`, `The team is ${team.status}; messages can't be sent`), loc("团队归档或完成后不可再发消息", "Archived or done teams can't take messages"));
     }
 
     const fromMember = this.store.getTeamMember(input.from_member_id);
     if (fromMember === undefined || fromMember.team_id !== teamId) {
-      throw messageInvalid("发送者不是该团队成员", "from_member_id 必须是本团队成员");
+      throw messageInvalid(loc("发送者不是该团队成员", "The sender isn't a member of this team"), loc("from_member_id 必须是本团队成员", "from_member_id must be a member of this team"));
     }
     const to = this.store.getTeamMember(input.to_member_id);
     if (to === undefined || to.team_id !== teamId) {
-      throw messageInvalid("收件人不是该团队成员", "to_member_id 必须是本团队成员");
+      throw messageInvalid(loc("收件人不是该团队成员", "The recipient isn't a member of this team"), loc("to_member_id 必须是本团队成员", "to_member_id must be a member of this team"));
     }
     if (to.id === fromMember.id) {
-      throw messageInvalid("不能给自己发私信", "to_member_id 必须不同于 from_member_id");
+      throw messageInvalid(loc("不能给自己发私信", "You can't DM yourself"), loc("to_member_id 必须不同于 from_member_id", "to_member_id must differ from from_member_id"));
     }
     if (input.body.trim() === "") {
-      throw messageInvalid("消息内容不能为空", "body 不能为空白字符串");
+      throw messageInvalid(loc("消息内容不能为空", "Message content can't be empty"), loc("body 不能为空白字符串", "body can't be a blank string"));
     }
 
     if (this.store.countTeamMessages(teamId) >= team.max_messages) {
       throw new HttpError(
         ERROR_CODES.TEAM_LIMIT_EXCEEDED,
-        `团队消息数已达上限（${team.max_messages}）`,
-        "归档团队或提高 max_messages",
+        loc(`团队消息数已达上限（${team.max_messages}）`, `The team has reached its message cap (${team.max_messages})`),
+        loc("归档团队或提高 max_messages", "Archive the team or raise max_messages"),
       );
     }
 
@@ -1612,7 +1612,7 @@ export class TeamService {
   async pauseTeam(teamId: string): Promise<Team> {
     const team = this.requireTeam(teamId);
     if (team.status !== "active") {
-      throw invalidTeamState(`团队当前为 ${team.status}，不能暂停`, "只有活动中的团队可以暂停");
+      throw invalidTeamState(loc(`团队当前为 ${team.status}，不能暂停`, `The team is ${team.status} and can't pause`), loc("只有活动中的团队可以暂停", "Only an active team can pause"));
     }
     const now = this.now();
 
@@ -1650,7 +1650,7 @@ export class TeamService {
   resumeTeam(teamId: string): Team {
     const team = this.requireTeam(teamId);
     if (team.status !== "paused") {
-      throw invalidTeamState(`团队当前为 ${team.status}，不能恢复`, "只有暂停中的团队可以恢复");
+      throw invalidTeamState(loc(`团队当前为 ${team.status}，不能恢复`, `The team is ${team.status} and can't resume`), loc("只有暂停中的团队可以恢复", "Only a paused team can resume"));
     }
     const now = this.now();
     for (const member of this.store.listTeamMembers(teamId)) {
@@ -1668,7 +1668,7 @@ export class TeamService {
   async archiveTeam(teamId: string): Promise<Team> {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
-      throw invalidTeamState(`团队已 ${team.status}，不能再归档`, "归档或完成的团队不可再归档");
+      throw invalidTeamState(loc(`团队已 ${team.status}，不能再归档`, `The team is ${team.status} and can't be archived again`), loc("归档或完成的团队不可再归档", "Archived or done teams can't be archived again"));
     }
     const now = this.now();
 
@@ -1710,7 +1710,7 @@ export class TeamService {
     this.requireMutableTeam(teamId);
     const member = this.requireMember(teamId, memberId);
     if (member.status === "suspended" || member.status === "stopped") {
-      throw invalidTeamState(`成员当前为 ${member.status}，不能暂停`, "已暂停或已停止的成员不可再暂停");
+      throw invalidTeamState(loc(`成员当前为 ${member.status}，不能暂停`, `The member is ${member.status} and can't pause`), loc("已暂停或已停止的成员不可再暂停", "Paused or stopped members can't pause again"));
     }
     const now = this.now();
 
@@ -1742,10 +1742,10 @@ export class TeamService {
     const team = this.requireTeam(teamId);
     const member = this.requireMember(teamId, memberId);
     if (team.status === "paused") {
-      throw invalidTeamState("团队处于暂停状态，先恢复团队", "先调用 resumeTeam 再恢复成员");
+      throw invalidTeamState(loc("团队处于暂停状态，先恢复团队", "The team is paused; resume the team first"), loc("先调用 resumeTeam 再恢复成员", "Call resumeTeam before resuming the member"));
     }
     if (member.status !== "suspended") {
-      throw invalidTeamState(`成员当前为 ${member.status}，不能恢复`, "只有暂停中的成员可以恢复");
+      throw invalidTeamState(loc(`成员当前为 ${member.status}，不能恢复`, `The member is ${member.status} and can't resume`), loc("只有暂停中的成员可以恢复", "Only a paused member can resume"));
     }
     this.setMemberStatus(teamId, member, "idle", this.now());
     return memberView(this.store.getTeamMember(memberId) ?? member);
@@ -1757,8 +1757,8 @@ export class TeamService {
     const member = this.requireMember(teamId, memberId);
     if (member.status !== "failed" && member.status !== "unavailable" && member.status !== "stopped") {
       throw invalidTeamState(
-        `成员当前为 ${member.status}，不能重置`,
-        "只有 failed / unavailable / stopped 的成员可以重置",
+        loc(`成员当前为 ${member.status}，不能重置`, `The member is ${member.status} and can't reset`),
+        loc("只有 failed / unavailable / stopped 的成员可以重置", "Only failed / unavailable / stopped members can reset"),
       );
     }
     const now = this.now();
@@ -1809,7 +1809,7 @@ export class TeamService {
     this.requireMutableTeam(teamId);
     const task = this.requireTask(teamId, taskId);
     if (task.status !== "review" && task.status !== "failed") {
-      throw invalidTeamState(`任务当前为 ${task.status}，不需要裁决`, "只有 review/failed 能裁决");
+      throw invalidTeamState(loc(`任务当前为 ${task.status}，不需要裁决`, `The task is ${task.status} and doesn't need adjudication`), loc("只有 review/failed 能裁决", "Only review/failed can be adjudicated"));
     }
     const now = this.now();
     let moved: TeamTaskRow | null = null;
@@ -1820,7 +1820,7 @@ export class TeamService {
       });
     } else if (body.action === "accept") {
       if (task.status !== "review") {
-        throw invalidTeamState("failed 任务不能直接接受", "重试、改派或放弃");
+        throw invalidTeamState(loc("failed 任务不能直接接受", "A failed task can't be accepted directly"), loc("重试、改派或放弃", "Retry, reassign or abandon"));
       }
       moved = this.transitionTask(teamId, taskId, "succeeded", {
         ended_at: now,
@@ -1833,7 +1833,7 @@ export class TeamService {
           : (body.member_id ?? task.assignee_member_id);
       if (assignee !== null) {
         const member = this.requireMemberOfTeam(teamId, assignee);
-        if (member.removed_at) throw invalidTeamState("这个成员已被移除", "选还在队的成员");
+        if (member.removed_at) throw invalidTeamState(loc("这个成员已被移除", "This member was removed"), loc("选还在队的成员", "Pick a member still on the team"));
       }
       const consumed = consumedAttempts(this.store.listTeamAttempts(taskId));
       const others = this.store.listTeamTasks(teamId).filter((t) => t.id !== taskId);
@@ -1850,7 +1850,7 @@ export class TeamService {
         status_reason: body.note ?? (body.action === "reassign" ? "裁决改派" : "裁决重试"),
       });
     }
-    if (moved === null) throw invalidTeamState("任务状态刚被别人改了", "刷新后重试");
+    if (moved === null) throw invalidTeamState(loc("任务状态刚被别人改了", "Someone else just changed this task's state"), loc("刷新后重试", "Refresh and retry"));
     const view = taskView(moved);
     this.emitEvent(teamId, "task.adjudicated", { task: view, action: body.action, note: body.note ?? null });
     return view;
@@ -1897,14 +1897,14 @@ export class TeamService {
       return { task: view, completed: false };
     }
     if (task.status !== "waiting" && task.status !== "ready" && task.status !== "review") {
-      throw invalidTeamState(`任务当前为 ${task.status}，不能提交结果`, "看任务状态");
+      throw invalidTeamState(loc(`任务当前为 ${task.status}，不能提交结果`, `The task is ${task.status}; results can't be submitted`), loc("看任务状态", "Check the task state"));
     }
     const moved = this.transitionTask(teamId, taskId, "succeeded", {
       ...extra,
       ended_at: this.now(),
       status_reason: null,
     });
-    if (moved === null) throw invalidTeamState("任务状态刚被别人改了", "刷新后重试");
+    if (moved === null) throw invalidTeamState(loc("任务状态刚被别人改了", "Someone else just changed this task's state"), loc("刷新后重试", "Refresh and retry"));
     const view = taskView(moved);
     this.emitEvent(teamId, "task.submitted", { task: view });
     this.notifyTaskDone(teamId, moved);
@@ -1944,7 +1944,7 @@ export class TeamService {
       status_reason: reason,
     }, { from: ["running", "ready"] });
     if (moved === null) {
-      throw invalidTeamState(`任务当前为 ${task.status}，不能转 waiting`, "只有 running/ready 能等");
+      throw invalidTeamState(loc(`任务当前为 ${task.status}，不能转 waiting`, `The task is ${task.status} and can't go waiting`), loc("只有 running/ready 能等", "Only running/ready can wait"));
     }
     const view = taskView(moved);
     this.emitEvent(teamId, "task.waiting", { task: view, reason });
@@ -1955,7 +1955,7 @@ export class TeamService {
   completeTeam(teamId: string, body: CompleteTeamBody = {}): { team: Team; closeout: Record<string, unknown> } {
     const team = this.requireTeam(teamId);
     if (team.status === "completed" || team.status === "archived") {
-      throw invalidTeamState(`团队已 ${team.status}`, "不用重复收尾");
+      throw invalidTeamState(loc(`团队已 ${team.status}`, `The team is already ${team.status}`), loc("不用重复收尾", "No need to wrap up twice"));
     }
     const tasks = this.store.listTeamTasks(teamId);
     const open = tasks.filter((t) => !["succeeded", "cancelled", "failed"].includes(t.status));
@@ -1973,8 +1973,8 @@ export class TeamService {
     if (body.force !== true && (open.length > 0 || running.length > 0)) {
       throw new HttpError(
         ERROR_CODES.TEAM_INVALID_STATE,
-        "还有任务没到终态，不能收尾",
-        "等它们完成/裁决，或者明确 force",
+        loc("还有任务没到终态，不能收尾", "Some tasks haven't reached a final state, so the team can't wrap up"),
+        loc("等它们完成/裁决，或者明确 force", "Wait for them to finish or get adjudicated, or explicitly force it"),
         { checklist },
       );
     }
@@ -1999,7 +1999,7 @@ export class TeamService {
     this.requireMutableTeam(teamId);
     const member = this.requireMember(teamId, memberId);
     if (member.role === "lead") {
-      throw invalidTeamState("lead 是父会话本人，不能移除", "想结束团队就收尾或归档");
+      throw invalidTeamState(loc("lead 是父会话本人，不能移除", "The lead is the parent session itself and can't be removed"), loc("想结束团队就收尾或归档", "To end the team, wrap it up or archive it"));
     }
     if (member.removed_at) return memberView(member);
     const now = this.now();
@@ -2038,7 +2038,7 @@ export class TeamService {
     transferTasks = true,
   ): Promise<{ removed: TeamMember; member: TeamMember; transferred_task_ids: string[] }> {
     const old = this.requireMember(teamId, memberId);
-    if (old.role === "lead") throw invalidTeamState("lead 不能替换", "lead 是父会话本人");
+    if (old.role === "lead") throw invalidTeamState(loc("lead 不能替换", "The lead can't be replaced"), loc("lead 是父会话本人", "The lead is the parent session itself"));
     const mine = this.store
       .listTeamTasks(teamId)
       .filter((t) => t.assignee_member_id === memberId && !["succeeded", "cancelled", "failed"].includes(t.status))
@@ -2132,10 +2132,10 @@ export class TeamService {
       .prepare("SELECT * FROM team_approvals WHERE id = ? AND team_id = ?")
       .get(approvalId, teamId) as Record<string, unknown> | undefined;
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, `找不到审批请求: ${approvalId}`, "检查 approval id");
+      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, loc(`找不到审批请求: ${approvalId}`, `Approval request not found: ${approvalId}`), loc("检查 approval id", "Check the approval id"));
     }
     if (row["status"] !== "pending") {
-      throw invalidTeamState(`审批已经 ${String(row["status"])}`, "不用重复处理");
+      throw invalidTeamState(loc(`审批已经 ${String(row["status"])}`, `The approval is already ${String(row["status"])}`), loc("不用重复处理", "No need to handle it twice"));
     }
     let result: Record<string, unknown> | null = null;
     if (approve && row["kind"] === "spawn_member") {

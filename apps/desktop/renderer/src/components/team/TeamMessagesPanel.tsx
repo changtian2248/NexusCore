@@ -12,6 +12,7 @@ import type { TeamDetail } from "../../lib/teamState.js";
 import { deliveryStatusLabel, excerpt, shortId } from "../../lib/teamFormat.js";
 import type { TeamWorkspaceHook } from "../../lib/useTeamWorkspace.js";
 import type { TeamNotifyInput } from "./TeamTasksPanel.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 消息面板（M3-FE-02b）：发送消息（私信 / 广播）+ 成员收件箱（筛选 / 修复隔离）+ 消息记录。
@@ -379,7 +380,7 @@ export function TeamMessagesPanel({
                 </p>
                 {delivery.validation_error !== null && (
                   <p className="team-error-text">
-                    {copy.team.messages.validationError}：{delivery.validation_error}
+                    {copy.team.messages.validationError}{commonText.colon}{delivery.validation_error}
                   </p>
                 )}
               </article>

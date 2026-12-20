@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_LOCALE, loc, resolveLocalized, type LocalizedText, type SupportedLocale } from "./i18n.js";
 import { HARNESS_ERROR_CLASSES } from "./contract-v2.js";
 
 /**
@@ -42,12 +43,18 @@ export interface HarnessAuthMethod {
   note: string;
 }
 
-export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
+/** 声明的存储形态；`authMethodsFor` 按请求语言解析成线上的 HarnessAuthMethod。 */
+type LocalizedHarnessAuthMethod = Omit<HarnessAuthMethod, "label" | "note"> & {
+  label: LocalizedText;
+  note: LocalizedText;
+};
+
+export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
   {
     harness: "codex",
     id: "codex_official_login",
     kind: "official_oauth",
-    label: "ChatGPT 官方登录",
+    label: loc("ChatGPT 官方登录", "ChatGPT official sign-in"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: ["codex", "login"],
@@ -55,13 +62,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: ["codex", "login", "status"],
     probe_timeout_ms: 15_000,
     auth_files: ["auth.json"],
-    note: "app-server 握手不查登录（A2），所以 login status 是 spawn 前必需探测。受管 CODEX_HOME 必须预先存在，拉起前服务端会建好。",
+    note: loc("app-server 握手不查登录（A2），所以 login status 是 spawn 前必需探测。受管 CODEX_HOME 必须预先存在，拉起前服务端会建好。", "The app-server handshake doesn't check sign-in (A2), so login status is a required probe before spawning. The managed CODEX_HOME has to exist beforehand, and the server creates it before launching."),
   },
   {
     harness: "codex",
     id: "codex_api_key",
     kind: "api_key",
-    label: "OpenAI API Key（官方端点）",
+    label: loc("OpenAI API Key（官方端点）", "OpenAI API key (official endpoint)"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -69,13 +76,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 15_000,
     auth_files: [],
-    note: "凭据变量是 CODEX_API_KEY，OPENAI_API_KEY 实测不改变行为。自定义端点待 config.toml 写法验证。",
+    note: loc("凭据变量是 CODEX_API_KEY，OPENAI_API_KEY 实测不改变行为。自定义端点待 config.toml 写法验证。", "The credential variable is CODEX_API_KEY; OPENAI_API_KEY measurably changes nothing. Custom endpoints wait on verifying the config.toml syntax."),
   },
   {
     harness: "claude-code",
     id: "claude_official_login",
     kind: "official_oauth",
-    label: "Claude 官方登录",
+    label: loc("Claude 官方登录", "Claude official sign-in"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: ["claude", "auth", "login"],
@@ -83,13 +90,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 15_000,
     auth_files: [".credentials.json"],
-    note: "auth 子命令在 A2 帮助文本里真见过；auth login 的确切旗标待真账号确认，拉起失败会把官方报错原样（脱敏后）摆出来，不吞。",
+    note: loc("auth 子命令在 A2 帮助文本里真见过；auth login 的确切旗标待真账号确认，拉起失败会把官方报错原样（脱敏后）摆出来，不吞。", "The auth subcommand really appears in the A2 help text; auth login's exact flags need a real account to confirm, and a failed launch shows the official error as it came (redacted) rather than swallowing it."),
   },
   {
     harness: "claude-code",
     id: "claude_api_key",
     kind: "api_key",
-    label: "Anthropic 兼容 API Key",
+    label: loc("Anthropic 兼容 API Key", "Anthropic-compatible API key"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -97,13 +104,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 15_000,
     auth_files: [],
-    note: "A2 用假 key + 本机 mock 验过 401 形状；真调用等青柠给 API 平台地址和限额 Key。",
+    note: loc("A2 用假 key + 本机 mock 验过 401 形状；真调用等青柠给 API 平台地址和限额 Key。", "A2 verified the 401 shape with a fake key and a local mock; a real call waits on an API platform address and a quota-limited key."),
   },
   {
     harness: "cc-haha",
     id: "cc_haha_api_key",
     kind: "api_key",
-    label: "Anthropic 兼容 API Key",
+    label: loc("Anthropic 兼容 API Key", "Anthropic-compatible API key"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -111,13 +118,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 15_000,
     auth_files: [],
-    note: "黑盒探针验过 ANTHROPIC_API_KEY + ANTHROPIC_BASE_URL。订阅登录按官方文档，NexusCore 不碰它的 OAuth 文件内容。",
+    note: loc("黑盒探针验过 ANTHROPIC_API_KEY + ANTHROPIC_BASE_URL。订阅登录按官方文档，NexusCore 不碰它的 OAuth 文件内容。", "The black-box probe verified ANTHROPIC_API_KEY plus ANTHROPIC_BASE_URL. Subscription sign-in follows the official docs, and NexusCore doesn't touch the contents of its OAuth file."),
   },
   {
     harness: "cc-haha",
     id: "cc_haha_subscription",
     kind: "official_oauth",
-    label: "cc-haha 自己的订阅登录",
+    label: loc("cc-haha 自己的订阅登录", "cc-haha's own subscription sign-in"),
     command_evidence: "official_docs",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -125,13 +132,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 15_000,
     auth_files: ["cc-haha/grok-oauth.json"],
-    note: "sidecar 的登录入口没黑盒验过，login_argv 先留空并报阻塞，不猜命令。合法接入确认还挂在拍板清单上（A13）。",
+    note: loc("sidecar 的登录入口没黑盒验过，login_argv 先留空并报阻塞，不猜命令。合法接入确认还挂在拍板清单上（A13）。", "The sidecar's sign-in entry point hasn't been black-box verified, so login_argv stays empty and reports blocked rather than guessing a command. Confirming legitimate access is still on the decision list (A13)."),
   },
   {
     harness: "mcode",
     id: "mcode_official_login",
     kind: "official_oauth",
-    label: "MiniMax 官方登录",
+    label: loc("MiniMax 官方登录", "MiniMax official sign-in"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: ["mcode", "login"],
@@ -139,13 +146,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 30_000,
     auth_files: ["auth.json"],
-    note: "未登录退出码 3、stderr 一行人话（A2）。冷启动能到 20 秒，探测超时按家放宽。",
+    note: loc("未登录退出码 3、stderr 一行人话（A2）。冷启动能到 20 秒，探测超时按家放宽。", "Not signed in means exit code 3 and one human line on stderr (A2). Cold starts can reach 20 seconds, so probe timeouts loosen per executor."),
   },
   {
     harness: "mcode",
     id: "mcode_api_key",
     kind: "api_key",
-    label: "供应商 API Key",
+    label: loc("供应商 API Key", "Provider API key"),
     command_evidence: "official_docs",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -153,13 +160,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 30_000,
     auth_files: [],
-    note: "config.yaml 的 provider.<slug>.options.apiKey，轮次期间物化、用完 scrub。",
+    note: loc("config.yaml 的 provider.<slug>.options.apiKey，轮次期间物化、用完 scrub。", "provider.<slug>.options.apiKey in config.yaml, materialized during the turn and scrubbed after."),
   },
   {
     harness: "antigravity",
     id: "agy_google_oauth",
     kind: "official_oauth",
-    label: "Google 账号登录",
+    label: loc("Google 账号登录", "Google account sign-in"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: ["agy", "login"],
@@ -167,13 +174,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: ["agy", "models"],
     probe_timeout_ms: 15_000,
     auth_files: [],
-    note: "只认 Google 账号。agy models 无登录立刻退出，是便宜探针；认证文件位置没验过，所以不靠文件判登录。青柠的账号之前被 403 过，这家可能长期停在待真实账号。",
+    note: loc("只认 Google 账号。agy models 无登录立刻退出，是便宜探针；认证文件位置没验过，所以不靠文件判登录。青柠的账号之前被 403 过，这家可能长期停在待真实账号。", "Google accounts only. agy models exits immediately without a sign-in, which makes a cheap probe; the auth file location isn't verified, so sign-in isn't judged from files. This account has seen a 403 before, and this executor may stay waiting on a real account for a long time."),
   },
   {
     harness: "dsh",
     id: "dsh_api_key",
     kind: "api_key",
-    label: "DeepSeek API Key",
+    label: loc("DeepSeek API Key", "DeepSeek API key"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -181,13 +188,13 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 30_000,
     auth_files: [".credentials.yaml"],
-    note: "无凭据是结构化 MISSING_CREDENTIAL，七家最干净。",
+    note: loc("无凭据是结构化 MISSING_CREDENTIAL，七家最干净。", "Missing credentials come back as a structured MISSING_CREDENTIAL, the cleanest of the seven."),
   },
   {
     harness: "hermes",
     id: "hermes_own_config",
     kind: "api_key",
-    label: "Hermes 自己已配置的供应商",
+    label: loc("Hermes 自己已配置的供应商", "A provider Hermes already configured"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -195,12 +202,16 @@ export const HARNESS_AUTH_METHODS: readonly HarnessAuthMethod[] = [
     probe_argv: ["hermes", "status"],
     probe_timeout_ms: 30_000,
     auth_files: [],
-    note: "status 无凭据退出码 0 可当探针；doctor 90 秒没跑完，不进健康检查。自定义供应商等非 argv 形态验完。",
+    note: loc("status 无凭据退出码 0 可当探针；doctor 90 秒没跑完，不进健康检查。自定义供应商等非 argv 形态验完。", "status exits 0 without credentials and works as a probe; doctor didn't finish in 90 seconds, so it stays out of health checks. Custom providers wait on verifying a form that isn't argv."),
   },
 ];
 
-export function authMethodsFor(harness: string): HarnessAuthMethod[] {
-  return HARNESS_AUTH_METHODS.filter((method) => method.harness === harness);
+export function authMethodsFor(harness: string, locale: SupportedLocale = DEFAULT_LOCALE): HarnessAuthMethod[] {
+  return HARNESS_AUTH_METHODS.filter((method) => method.harness === harness).map((method) => ({
+    ...method,
+    label: resolveLocalized(method.label, locale),
+    note: resolveLocalized(method.note, locale),
+  }));
 }
 
 /* ------------------------------------------------------------ 登录状态机 */

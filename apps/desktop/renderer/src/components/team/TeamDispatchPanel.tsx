@@ -14,6 +14,7 @@ import type { TeamDetail } from "../../lib/teamState.js";
 import { taskStatusLabel } from "../../lib/teamFormat.js";
 import type { NexusHook } from "../../lib/useNexus.js";
 import type { TeamWorkspaceHook } from "../../lib/useTeamWorkspace.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 派单面板（M4-FE-02a）：团队派单/隔离策略表单 + 派单推荐预览 + 指派/自动重派。
@@ -210,7 +211,7 @@ export function TeamDispatchPanel({
     budget === null
       ? ""
       : budget.hard_cap_tokens === null
-        ? `${m4.recommend.budgetUnlimited} · ${m4.recommend.budgetSummary}：${formatTokenCount(
+        ? `${m4.recommend.budgetUnlimited} · ${m4.recommend.budgetSummary}${commonText.colon}${formatTokenCount(
             budget.used_tokens,
           )}`
         : fmt(m4.recommend.budgetLine, {
@@ -237,7 +238,7 @@ export function TeamDispatchPanel({
           <p className="form-note">{copy.team.workspace.loading}</p>
         ) : policyError !== null ? (
           <p className="team-error-text" data-testid="m4-policy-error">
-            {m4.policy.loadFailed}：{policyError}
+            {m4.policy.loadFailed}{commonText.colon}{policyError}
           </p>
         ) : null}
 
@@ -338,7 +339,7 @@ export function TeamDispatchPanel({
               <option value="">{m4.recommend.taskPlaceholder}</option>
               {tasks.map((task) => (
                 <option key={task.id} value={task.id}>
-                  {task.title}（{taskStatusLabel(task.status)}）
+                  {task.title}{commonText.openParen}{taskStatusLabel(task.status)}{commonText.closeParen}
                 </option>
               ))}
             </select>
@@ -416,7 +417,7 @@ export function TeamDispatchPanel({
         ) : (
           <div className="m4-dispatch-result" data-testid="m4-dispatch-result">
             <p className="m4-dispatch-recommended-line">
-              {m4.recommend.recommended}：
+              {m4.recommend.recommended}{commonText.colon}
               <strong data-testid="m4-dispatch-recommended">
                 {recommendedName ?? m4.recommend.noCandidate}
               </strong>
@@ -461,12 +462,12 @@ export function TeamDispatchPanel({
                       </span>
                       {candidate.reasons.length > 0 && (
                         <span className="m4-dispatch-reasons">
-                          {m4.recommend.reasons}：{candidate.reasons.join("；")}
+                          {m4.recommend.reasons}{commonText.colon}{candidate.reasons.join(commonText.semi)}
                         </span>
                       )}
                       {(candidate.warnings ?? []).length > 0 && (
                         <span className="m4-dispatch-blockers" data-testid="m4-dispatch-warnings">
-                          {inline.team.warnings((candidate.warnings ?? []).join("；"))}
+                          {inline.team.warnings((candidate.warnings ?? []).join(commonText.semi))}
                         </span>
                       )}
                     </li>
@@ -491,7 +492,7 @@ export function TeamDispatchPanel({
                         {memberName(item.member_id) ?? item.name}
                       </span>
                       <span className="m4-dispatch-blockers">
-                        {m4.recommend.blockers}：{item.message}
+                        {m4.recommend.blockers}{commonText.colon}{item.message}
                       </span>
                     </li>
                   ))

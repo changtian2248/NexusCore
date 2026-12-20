@@ -76,6 +76,11 @@ export const inline = localized(
       activated: (name: string) => `${name} 已启用。`,
       reviewRecorded: "人工审批结果已记录。",
     },
+    misc: {
+      setupWizard: "首次上手向导",
+      proposalSubmitted: "提案已提交，等待人工审批。",
+      dismissNotice: "关闭提示",
+    },
     api: {
       timeout: "请求超时",
       timeoutHint: "本地服务长时间没有响应，请稍后重试",
@@ -151,6 +156,11 @@ export const inline = localized(
     evolution: {
       activated: (name: string) => `${name} is active now.`,
       reviewRecorded: "The human review decision is recorded.",
+    },
+    misc: {
+      setupWizard: "Setup wizard",
+      proposalSubmitted: "Proposal submitted; it's waiting for human approval.",
+      dismissNotice: "Dismiss",
     },
     api: {
       timeout: "Request timed out",

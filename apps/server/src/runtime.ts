@@ -31,6 +31,8 @@ import { isFullAccessChoice, resolvePermission } from "./approvals/permissions.j
 import { nativeRequestFromPrompt, promptReplyOf } from "./approvals/prompt.js";
 import { validateSelection } from "./settings/selection.js";
 import { buildNativeReplacementHandoff } from "./session-handoff.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "./locale.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -360,7 +362,7 @@ export class SessionRuntime {
   async patchSession(id: string, patch: PatchSessionInput): Promise<SessionView> {
     const row = this.requireSession(id);
     if (row.status === "running" || this.live.has(id)) {
-      throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行，不能修改", "等本轮结束或取消后再改");
+      throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在运行，不能修改", "The session is running and can't be modified"), loc("等本轮结束或取消后再改", "Wait for this turn to end or cancel it, then change it"));
     }
     if (patch.permission_mode !== undefined && patch.permission_mode !== row.permission_mode) {
       assertFullAccessConfirmed(patch.permission_mode, patch.confirm_full_access);
@@ -371,8 +373,8 @@ export class SessionRuntime {
       if (row.harness_locked === 1) {
         throw new HttpError(
           ERROR_CODES.SESSION_HARNESS_LOCKED,
-          "会话已有原生上下文或成功轮次，不能更换执行器",
-          "新建会话以使用别的执行器",
+          loc("会话已有原生上下文或成功轮次，不能更换执行器", "The session already has native context or a successful turn, so the executor can't change"),
+          loc("新建会话以使用别的执行器", "Create a new session to use another executor"),
         );
       }
       const entry = this.requireAdapter(patch.harness);
@@ -403,8 +405,8 @@ export class SessionRuntime {
       if (slotChanged || profileChanged) {
         throw new HttpError(
           ERROR_CODES.SESSION_HARNESS_LOCKED,
-          "会话已有原生上下文，不能直接换槽位或 Profile",
-          "新建会话，或等显式迁移（新原生会话加交接）落地",
+          loc("会话已有原生上下文，不能直接换槽位或 Profile", "The session already has native context, so the slot or profile can't just be swapped"),
+          loc("新建会话，或等显式迁移（新原生会话加交接）落地", "Create a new session, or wait for explicit migration (a new native session plus a handoff) to land"),
         );
       }
     }
@@ -476,8 +478,8 @@ export class SessionRuntime {
       if (member !== undefined && member.role !== "lead" && member.team_status !== "active") {
         throw new HttpError(
           ERROR_CODES.TEAM_INVALID_STATE,
-          `团队「${member.team_name}」当前是 ${member.team_status}，成员会话不能单独开跑`,
-          "先恢复团队，或者去父会话跟 lead 说",
+          loc(`团队「${member.team_name}」当前是 ${member.team_status}，成员会话不能单独开跑`, `Team “${member.team_name}” is currently ${member.team_status}, so a member session can't start on its own`),
+          loc("先恢复团队，或者去父会话跟 lead 说", "Resume the team first, or talk to the lead in the parent session"),
         );
       }
       if (member === undefined && (row.kind === "team_member" || row.kind === "mission_member")) {
@@ -488,14 +490,14 @@ export class SessionRuntime {
         if (anyMember !== undefined && anyMember.role !== "lead" && row.mission_id == null) {
           throw new HttpError(
             ERROR_CODES.TEAM_INVALID_STATE,
-            "这个成员的团队已经结束或成员已被移除，会话只供查看",
-            "去父会话继续，或者建新团队",
+            loc("这个成员的团队已经结束或成员已被移除，会话只供查看", "This member's team has ended or the member was removed; the session is for viewing only"),
+            loc("去父会话继续，或者建新团队", "Continue in the parent session, or create a new team"),
           );
         }
       }
     }
     if (row.status === "running" || this.live.has(id) || this.posting.has(id)) {
-      throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行", "等本轮结束或取消后再发");
+      throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在运行", "The session is running"), loc("等本轮结束或取消后再发", "Wait for this turn to end or cancel it, then send again"));
     }
     const entry = this.requireAdapter(row.harness);
     // await 预检期间占位，避免两个并发请求同时通过上面的检查。
@@ -512,6 +514,7 @@ export class SessionRuntime {
       // C10 启动闸：在备凭据、过预算、建轮次之前问。严格模式拦下的回合
       // 不占预留、不留 running 轮次，错误里直接写清差什么、怎么放宽。
       let takeoverWarning: string | null = null;
+      let takeoverWarningCode: string | null = null;
       if (this.options?.takeover !== undefined && this.options.memoryInjection !== undefined) {
         const decision = this.options.takeover.gate({
           harness: row.harness,
@@ -524,12 +527,13 @@ export class SessionRuntime {
           throw new HttpError(ERROR_CODES[decision.code], decision.message, decision.hint);
         }
         takeoverWarning = decision.warning;
+        takeoverWarningCode = decision.warning_code;
       }
 
       // 预检后重新读一次会话：await 期间可能被并发修改/启动。
       const fresh = this.requireSession(id);
       if (fresh.status === "running" || this.live.has(id)) {
-        throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行", "等本轮结束或取消后再发");
+        throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在运行", "The session is running"), loc("等本轮结束或取消后再发", "Wait for this turn to end or cancel it, then send again"));
       }
 
       // A4：建轮次之前先备运行上下文。漂移、库锁着、没钥匙都在这里
@@ -554,8 +558,8 @@ export class SessionRuntime {
       if (open) {
         throw new HttpError(
           ERROR_CODES.HARNESS_CIRCUIT_OPEN,
-          `${fresh.harness} 这个实例在冷却（${open.last_class}，连续 ${open.consecutive_failures} 次）：${open.reason ?? ""}`,
-          `预计 ${open.recover_at ?? "稍后"} 自动探测恢复；认证类先去设置里重新登录或换 Key，修好了可以手动闭合断路器`,
+          loc(`${fresh.harness} 这个实例在冷却（${open.last_class}，连续 ${open.consecutive_failures} 次）：${open.reason ?? ""}`, `This ${fresh.harness} instance is cooling down (${open.last_class}, ${open.consecutive_failures} times in a row): ${open.reason ?? ""}`),
+          loc(`预计 ${open.recover_at ?? "稍后"} 自动探测恢复；认证类先去设置里重新登录或换 Key，修好了可以手动闭合断路器`, `It should probe for recovery around ${open.recover_at ?? "later"}. For authentication failures, log in again or change the key in Settings first; once it's fixed you can close the circuit breaker by hand`),
         );
       }
       // 接缝4：这轮真跑的实例/供应商进闸，额度池才找得到；调用方明说的优先。
@@ -618,7 +622,7 @@ export class SessionRuntime {
       if (takeoverWarning !== null) {
         // 兼容/降级标注进会话事件流，界面照着它醒目展示，不是日志里一行。
         this.emit(id, turnId, "adapter.warning", {
-          code: takeoverWarning.startsWith("长期记忆") ? "MEMORY_UNAVAILABLE_DEGRADED" : "MEMORY_TAKEOVER_COMPAT",
+          code: takeoverWarningCode ?? "MEMORY_TAKEOVER_COMPAT",
           message: takeoverWarning,
         });
       }
@@ -633,7 +637,7 @@ export class SessionRuntime {
       if (permission.preset === "full_access" || isFullAccessChoice(permission.legacy_native_mode)) {
         this.emit(id, turnId, "adapter.warning", {
           code: "PERMISSION_FULL_ACCESS",
-          message: "这一轮是完全放行：模型能写任何文件、跑任何命令，NexusCore 不会逐个问你",
+          message: localized(loc("这一轮是完全放行：模型能写任何文件、跑任何命令，NexusCore 不会逐个问你", "This turn runs with full access: the model can write any file and run any command, and NexusCore won't ask you one by one")),
         });
       }
       const approvalContext = {
@@ -679,8 +683,8 @@ export class SessionRuntime {
             code: "TOOL_BRIDGE_UNAVAILABLE",
             message:
               permission.approval_channel === "permission_prompt_tool"
-                ? "本轮工具桥没起来，模型调不了 NexusCore 工具；需要审批的动作会被原生自动拒绝（不会偷偷放行）"
-                : "本轮工具桥没起来，模型这一轮调不了 NexusCore 工具（记忆写入不会生效）",
+                ? localized(loc("本轮工具桥没起来，模型调不了 NexusCore 工具；需要审批的动作会被原生自动拒绝（不会偷偷放行）", "The tool bridge didn't come up this turn, so the model can't call NexusCore tools. Actions that need approval get refused by the tool itself; nothing slips through quietly"))
+                : localized(loc("本轮工具桥没起来，模型这一轮调不了 NexusCore 工具（记忆写入不会生效）", "The tool bridge didn't come up this turn, so the model can't call NexusCore tools this turn (memory writes won't take effect)")),
           });
         }
       }
@@ -700,7 +704,7 @@ export class SessionRuntime {
       if (rawInjection?.degradation_labels.includes("memory_unavailable") && takeoverWarning === null) {
         this.emit(id, turnId, "adapter.warning", {
           code: "MEMORY_UNAVAILABLE_DEGRADED",
-          message: OUTAGE_WARNING,
+          message: localized(OUTAGE_WARNING),
         });
       }
       const planned =
@@ -790,7 +794,7 @@ export class SessionRuntime {
   async cancel(id: string): Promise<{ turn_id: string }> {
     const live = this.live.get(id);
     if (!live) {
-      throw new HttpError(ERROR_CODES.SESSION_NOT_RUNNING, "没有正在运行的轮次", "先发送消息");
+      throw new HttpError(ERROR_CODES.SESSION_NOT_RUNNING, loc("没有正在运行的轮次", "No turn is running"), loc("先发送消息", "Send a message first"));
     }
     // A7：先作废挂着的审批（promise 以拒绝解开），原生进程才不会
     // 在取消后还等一个永远不来的决定。
@@ -1061,7 +1065,7 @@ export class SessionRuntime {
   private requireSession(id: string): SessionRow {
     const row = this.store.getSession(id);
     if (!row) {
-      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在", "检查会话 id");
+      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc("会话不存在", "Session doesn't exist"), loc("检查会话 id", "Check the session id"));
     }
     return row;
   }
@@ -1101,7 +1105,7 @@ export class SessionRuntime {
   private requireAdapter(id: string): RegisteredAdapter {
     const entry = this.registry.get(id);
     if (!entry) {
-      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, `执行器 ${id} 不存在`, "查看 /harnesses");
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, loc(`执行器 ${id} 不存在`, `Executor ${id} doesn't exist`), loc("查看 /harnesses", "See /harnesses"));
     }
     return entry;
   }
@@ -1188,8 +1192,8 @@ function assertFullAccessConfirmed(
   if (isFullAccessChoice(mode) && confirmed !== true) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      "完全放行需要显式确认：这个会话将能写任何文件、跑任何命令，NexusCore 不会再问你",
-      "确认后带 confirm_full_access: true 重新提交；拿不准就用默认的「工作区内自动、工作区外和网络要批」",
+      loc("完全放行需要显式确认：这个会话将能写任何文件、跑任何命令，NexusCore 不会再问你", "Full access needs explicit confirmation: this session will be able to write any file and run any command, and NexusCore won't ask you again"),
+      loc("确认后带 confirm_full_access: true 重新提交；拿不准就用默认的「工作区内自动、工作区外和网络要批」", "Confirm, then resubmit with confirm_full_access: true. If you're unsure, use the default: automatic inside the workspace, approval for anything outside it and for the network"),
       { permission_mode: mode },
     );
   }

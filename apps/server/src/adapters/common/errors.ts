@@ -16,6 +16,8 @@
 import { ERROR_CODES, NxcError, type HarnessErrorClass } from "@nexuscore/contracts";
 import { classifyAuthFailure } from "../../auth/classify.js";
 import { redactText } from "../../tool-bridge/redact.js";
+import { loc, type LocalizedText } from "@nexuscore/contracts";
+import { localized } from "../../locale.js";
 
 export type ErrorDisposition = "retry" | "wait_reset" | "user_action" | "our_bug";
 
@@ -75,25 +77,25 @@ const DISPOSITION: Record<HarnessErrorClass, ErrorDisposition> = {
   unknown: "retry",
 };
 
-const NEXT: Record<HarnessErrorClass, string> = {
-  not_installed: "这个执行器没装好或入口不存在，去设置里安装或重新探测",
-  bad_cwd: "工作目录不存在，检查会话的工作区路径",
-  usage_error: "NexusCore 传给执行器的参数它不认，这是适配器的问题；诊断里有原始报错",
-  not_logged_in: "在设置里给这个实例点「官方登录」，或者导入已有的原生配置",
-  auth_rejected: "凭据被上游拒了。检查 Key 是不是填错或已撤销，替换后下一轮生效",
-  auth_expired: "登录过期了，重新走一次官方登录；自动重试没用",
-  rate_limited: "被限流了。断路器会暂停派单并到点探测，也可以降低并发",
-  quota_exhausted: "额度用完了。等窗口重置、换账号，或在预算里调整",
-  banned: "账号可能被限制。换账号，或者去官方渠道申诉；重试没用",
-  model_revoked: "这个模型上游不给了，换一个模型",
-  network: "网络不通。检查代理和 Base URL，退避后可以重试",
-  session_not_found: "原生会话不在了。新建会话，或者清掉续接 ID 再发",
-  runtime_broken: "执行器的安装坏了（比如原生绑定缺失），在设置里重装这个槽位",
-  killed: "执行器进程被信号杀掉了。可以重试；反复出现就查系统内存和杀毒软件",
-  timeout: "这一轮超过了总时限。长任务可以调大时限，或者把任务拆小",
-  no_terminal_event: "执行器结束了但没给出终局事件，协议可能变了；诊断里有原始输出摘要",
-  protocol_error: "执行器的输出和适配器认的协议对不上；诊断里有原始输出摘要",
-  unknown: "没认出这个失败形态，原始输出在诊断里",
+const NEXT: Record<HarnessErrorClass, LocalizedText> = {
+  not_installed: loc("这个执行器没装好或入口不存在，去设置里安装或重新探测", "This executor isn't installed properly or its entry point doesn't exist. Install it or re-probe in Settings"),
+  bad_cwd: loc("工作目录不存在，检查会话的工作区路径", "The working directory doesn't exist. Check the session's workspace path"),
+  usage_error: loc("NexusCore 传给执行器的参数它不认，这是适配器的问题；诊断里有原始报错", "The executor doesn't recognize the arguments NexusCore passed it, which is an adapter problem; diagnostics hold the raw error"),
+  not_logged_in: loc("在设置里给这个实例点「官方登录」，或者导入已有的原生配置", "Use “official sign-in” for this instance in Settings, or import an existing native configuration"),
+  auth_rejected: loc("凭据被上游拒了。检查 Key 是不是填错或已撤销，替换后下一轮生效", "The upstream refused the credential. Check whether the key is wrong or revoked; a replacement takes effect next turn"),
+  auth_expired: loc("登录过期了，重新走一次官方登录；自动重试没用", "The sign-in expired. Run the official sign-in again; automatic retries won't help"),
+  rate_limited: loc("被限流了。断路器会暂停派单并到点探测，也可以降低并发", "Rate limited. The circuit breaker pauses dispatch and probes when the time comes; lowering concurrency helps too"),
+  quota_exhausted: loc("额度用完了。等窗口重置、换账号，或在预算里调整", "The quota is used up. Wait for the window to reset, switch accounts, or adjust the budget"),
+  banned: loc("账号可能被限制。换账号，或者去官方渠道申诉；重试没用", "The account may be restricted. Switch accounts or appeal through official channels; retrying won't help"),
+  model_revoked: loc("这个模型上游不给了，换一个模型", "The upstream doesn't offer this model any more. Pick another model"),
+  network: loc("网络不通。检查代理和 Base URL，退避后可以重试", "The network isn't getting through. Check the proxy and the Base URL; retrying after backoff is fine"),
+  session_not_found: loc("原生会话不在了。新建会话，或者清掉续接 ID 再发", "The native session is gone. Create a new session, or clear the resume id and send again"),
+  runtime_broken: loc("执行器的安装坏了（比如原生绑定缺失），在设置里重装这个槽位", "The executor's install is broken (missing native bindings, say). Reinstall this slot in Settings"),
+  killed: loc("执行器进程被信号杀掉了。可以重试；反复出现就查系统内存和杀毒软件", "A signal killed the executor process. Retrying is fine; if it keeps happening, check system memory and antivirus software"),
+  timeout: loc("这一轮超过了总时限。长任务可以调大时限，或者把任务拆小", "This turn exceeded the overall limit. Long tasks can raise the limit, or split the work smaller"),
+  no_terminal_event: loc("执行器结束了但没给出终局事件，协议可能变了；诊断里有原始输出摘要", "The executor ended without a terminal event, so the protocol may have changed; diagnostics hold a raw output summary"),
+  protocol_error: loc("执行器的输出和适配器认的协议对不上；诊断里有原始输出摘要", "The executor's output doesn't match the protocol the adapter knows; diagnostics hold a raw output summary"),
+  unknown: loc("没认出这个失败形态，原始输出在诊断里", "This failure shape wasn't recognized; the raw output is in diagnostics"),
 };
 
 export function classified(
@@ -111,7 +113,7 @@ export function classified(
     // user_action / our_bug 重试一百次也是同一个结果。
     retryable: disposition === "retry",
     circuit: ["rate_limited", "quota_exhausted", "auth_rejected", "auth_expired", "not_logged_in", "banned", "network", "model_revoked"].includes(cls),
-    next_step: NEXT[cls],
+    next_step: localized(NEXT[cls]),
     basis,
     evidence,
     retry_after_ms: retryAfterMs,
@@ -265,7 +267,7 @@ export function failureError(
   message: string,
   details: Record<string, unknown> = {},
 ): NxcError {
-  return new NxcError(verdict.code, redact(clip(message, 600)) || "执行器运行失败", verdict.next_step, {
+  return new NxcError(verdict.code, redact(clip(message, 600)) || localized(loc("执行器运行失败", "The executor run failed")), verdict.next_step, {
     error_class: verdict.class,
     disposition: verdict.disposition,
     retryable: verdict.retryable,

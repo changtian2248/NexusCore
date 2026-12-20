@@ -7,6 +7,7 @@ import { budgetRatios, budgetTone, formatTokenCount } from "../../lib/m4Logic.js
 import { shortId } from "../../lib/teamFormat.js";
 import type { TeamDetail } from "../../lib/teamState.js";
 import type { NexusHook } from "../../lib/useNexus.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 团队预算面板（M4-FE-02b）：预算汇总 + 进度条 + 编辑表单 + 成员用量 + 预留/结算记录。
@@ -304,7 +305,7 @@ export function TeamBudgetPanel({ teamId, detail, notify }: TeamBudgetPanelProps
               <div key={member.id} className="m4-budget-member">
                 <span className="m4-budget-member-name">{member.name}</span>
                 <span className="m4-budget-member-meta">
-                  {m4.memberHard}：
+                  {m4.memberHard}{commonText.colon}
                   {usage === undefined || usage.hard_cap_tokens === null
                     ? m4.memberNotSet
                     : formatTokenCount(usage.hard_cap_tokens)}

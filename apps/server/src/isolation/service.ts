@@ -25,6 +25,7 @@ import {
 import type { Store, TaskIsolationRow, TeamMemberRow, TeamTaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import { taskView, type TeamService } from "../teams/service.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 接线用：只暴露可注入的时钟 / id / git 执行器。 */
 export interface IsolationWiringOptions {
@@ -143,14 +144,14 @@ export class IsolationService {
 
   private requireTeam(teamId: string): void {
     if (this.store.getTeam(teamId) === undefined) {
-      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, `团队不存在: ${teamId}`);
+      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, loc(`团队不存在: ${teamId}`, `Team doesn't exist: ${teamId}`));
     }
   }
 
   private requireTask(teamId: string, taskId: string): TeamTaskRow {
     const task = this.store.getTeamTask(taskId);
     if (task === undefined || task.team_id !== teamId) {
-      throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, `任务不存在: ${taskId}`);
+      throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`任务不存在: ${taskId}`, `Task doesn't exist: ${taskId}`));
     }
     return task;
   }
@@ -158,7 +159,7 @@ export class IsolationService {
   private requireMember(teamId: string, memberId: string): TeamMemberRow {
     const member = this.store.getTeamMember(memberId);
     if (member === undefined || member.team_id !== teamId) {
-      throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, `成员不存在: ${memberId}`);
+      throw new HttpError(ERROR_CODES.TEAM_MEMBER_NOT_FOUND, loc(`成员不存在: ${memberId}`, `Member doesn't exist: ${memberId}`));
     }
     return member;
   }
@@ -282,7 +283,7 @@ export class IsolationService {
   private latestRow(id: string): TaskIsolationRow {
     const row = this.store.getTaskIsolation(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "隔离记录不存在", "可能已被清理");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("隔离记录不存在", "That isolation record doesn't exist"), loc("可能已被清理", "It may already have been cleaned up"));
     }
     return row;
   }
@@ -500,7 +501,7 @@ export class IsolationService {
   }): Promise<{ isolation: TaskIsolation; restored: boolean }> {
     const row = this.store.getTaskIsolation(input.isolationId);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "隔离记录不存在", "可能已被清理");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("隔离记录不存在", "That isolation record doesn't exist"), loc("可能已被清理", "It may already have been cleaned up"));
     }
     if (row.status !== "active" && row.status !== "prepared") {
       return { isolation: this.view(row), restored: false };
@@ -818,7 +819,7 @@ export class IsolationService {
     if (body.isolation_id !== undefined) {
       row = rows.find((r) => r.id === body.isolation_id);
       if (row === undefined) {
-        throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "隔离记录不存在或不属于该任务");
+        throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("隔离记录不存在或不属于该任务", "That isolation record doesn't exist or doesn't belong to this task"));
       }
     } else {
       const candidates = rows.filter((r) => r.status === "active" || r.status === "conflict");
@@ -826,20 +827,20 @@ export class IsolationService {
         a.created_at === b.created_at ? (a.id < b.id ? 1 : -1) : a.created_at < b.created_at ? 1 : -1,
       )[0];
       if (row === undefined) {
-        throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "没有可合并的隔离记录");
+        throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("没有可合并的隔离记录", "There's no isolation record to merge"));
       }
     }
 
     if (row.status === "merged") {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "已合并", "无需重复合并");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("已合并", "Already merged"), loc("无需重复合并", "No need to merge again"));
     }
     if (row.status === "conflict") {
-      throw new HttpError(ERROR_CODES.ISOLATION_CONFLICT, "隔离存在冲突", "先解决主工作区冲突", {
+      throw new HttpError(ERROR_CODES.ISOLATION_CONFLICT, loc("隔离存在冲突", "The isolation has conflicts"), loc("先解决主工作区冲突", "Resolve the conflicts in the main workspace first"), {
         conflict_files: this.view(row).conflict_files,
       });
     }
     if (row.status !== "active" && row.status !== "prepared") {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, `隔离状态不可合并: ${row.status}`);
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc(`隔离状态不可合并: ${row.status}`, `Isolation in this state can't merge: ${row.status}`));
     }
 
     let latest: TaskIsolationRow;
@@ -859,7 +860,7 @@ export class IsolationService {
           isolation: this.view(latest),
           conflict_files: merged.conflictFiles,
         });
-        throw new HttpError(ERROR_CODES.ISOLATION_CONFLICT, "隔离存在冲突", "先解决主工作区冲突", {
+        throw new HttpError(ERROR_CODES.ISOLATION_CONFLICT, loc("隔离存在冲突", "The isolation has conflicts"), loc("先解决主工作区冲突", "Resolve the conflicts in the main workspace first"), {
           conflict_files: merged.conflictFiles,
         });
       }
@@ -878,7 +879,7 @@ export class IsolationService {
           isolation: this.view(latest),
           conflict_files: plan.conflicts,
         });
-        throw new HttpError(ERROR_CODES.ISOLATION_CONFLICT, "隔离存在冲突", "先解决主工作区冲突", {
+        throw new HttpError(ERROR_CODES.ISOLATION_CONFLICT, loc("隔离存在冲突", "The isolation has conflicts"), loc("先解决主工作区冲突", "Resolve the conflicts in the main workspace first"), {
           conflict_files: plan.conflicts,
         });
       }
@@ -911,25 +912,25 @@ export class IsolationService {
       row = merged[merged.length - 1];
     }
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "没有可回滚的已合并隔离");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("没有可回滚的已合并隔离", "There's no merged isolation to roll back"));
     }
     if (row.status !== "merged") {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, `隔离状态不可回滚: ${row.status}`);
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc(`隔离状态不可回滚: ${row.status}`, `Isolation in this state can't roll back: ${row.status}`));
     }
 
     const dir = this.checkpointDir(teamId, row.id);
     const manifestPath = join(dir, "checkpoint.json");
     if (!existsSync(manifestPath)) {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "缺少检查点，无法回滚");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("缺少检查点，无法回滚", "The checkpoint is missing, so there's no rollback"));
     }
     let checkpoint: Checkpoint;
     try {
       checkpoint = JSON.parse(readFileSync(manifestPath, "utf8")) as Checkpoint;
     } catch {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "检查点损坏，无法回滚");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("检查点损坏，无法回滚", "The checkpoint is damaged, so there's no rollback"));
     }
     if (!Array.isArray(checkpoint.files)) {
-      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, "检查点损坏，无法回滚");
+      throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc("检查点损坏，无法回滚", "The checkpoint is damaged, so there's no rollback"));
     }
 
     const main = row.main_workspace;
@@ -949,8 +950,8 @@ export class IsolationService {
     if (conflictFiles.length > 0) {
       throw new HttpError(
         ERROR_CODES.ISOLATION_CONFLICT,
-        "主工作区在合并后已被修改，无法安全回滚",
-        "请先手动处理这些文件",
+        loc("主工作区在合并后已被修改，无法安全回滚", "The main workspace changed after the merge, so a rollback wouldn't be safe"),
+        loc("请先手动处理这些文件", "Handle these files by hand first"),
         { conflict_files: conflictFiles },
       );
     }
@@ -960,7 +961,7 @@ export class IsolationService {
       if (file.existed_before) {
         const saved = join(dir, "files", file.rel);
         if (!existsSync(saved)) {
-          throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, `检查点缺少文件内容: ${file.rel}`);
+          throw new HttpError(ERROR_CODES.ISOLATION_INVALID_STATE, loc(`检查点缺少文件内容: ${file.rel}`, `The checkpoint is missing file contents: ${file.rel}`));
         }
         mkdirSync(dirname(abs), { recursive: true });
         copyFileSync(saved, abs);

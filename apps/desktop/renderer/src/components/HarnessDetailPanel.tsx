@@ -15,6 +15,7 @@ import {
 } from "../lib/honestState.js";
 import { availabilityLabel, harnessTone } from "../lib/format.js";
 import { AlertCircleIcon, RefreshIcon, ServerIcon, XIcon } from "./Icons.js";
+import { commonText } from "../i18n/common.js";
 
 export interface HarnessDetailPanelProps {
   readonly harnesses: readonly HarnessDescriptor[];
@@ -136,13 +137,13 @@ function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor })
               className={`cap-tag ${tag.verified ? "is-on" : "is-off"}`}
               data-cap={tag.key}
               data-level={tag.level}
-              title={tag.reason === null ? `${tag.key}：${tag.levelLabel}` : `${tag.key}：${tag.levelLabel}（${tag.reason}）`}
+              title={tag.reason === null ? `${tag.key}${commonText.colon}${tag.levelLabel}` : `${tag.key}${commonText.colon}${tag.levelLabel}${commonText.openParen}${tag.reason}${commonText.closeParen}`}
             >
               <span className="cap-tag-mark" aria-hidden="true">
                 {tag.verified ? "✓" : tag.present ? "?" : "–"}
               </span>
               {tag.label} · {tag.levelLabel}
-              {tag.reason !== null && <span className="sr-only">（{tag.reason}）</span>}
+              {tag.reason !== null && <span className="sr-only">{commonText.openParen}{tag.reason}{commonText.closeParen}</span>}
             </span>
           ))}
         </div>
@@ -325,7 +326,7 @@ export function HarnessDetailPanel({
               <div className="detail-error-banner" role="alert">
                 <AlertCircleIcon size={15} />
                 <span>
-                  {copy.harnessDetail.errorTitle}：{error}
+                  {copy.harnessDetail.errorTitle}{commonText.colon}{error}
                 </span>
                 <button type="button" className="text-btn" onClick={onRefresh} disabled={loading}>
                   {copy.harnessDetail.retry}

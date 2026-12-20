@@ -6,6 +6,7 @@ import type {
   SessionView,
 } from "@nexuscore/contracts";
 import { copy } from "../i18n/index.js";
+import { commonText } from "../i18n/common.js";
 
 /**
  * 执行器能力驱动的纯逻辑层：
@@ -177,5 +178,5 @@ export function versionLabel(version: string | null): string {
 /** 字符串列表展示：空列表给出明确说明，非空用顿号连接。 */
 export function formatValueList(values: readonly string[]): string {
   if (values.length === 0) return copy.harnessDetail.listEmpty;
-  return values.join("、");
+  return values.join(commonText.listSep);
 }

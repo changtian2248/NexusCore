@@ -4,6 +4,7 @@ import { copy, fmt, lazy } from "../../i18n/index.js";
 import { api, toApiError } from "../../lib/api.js";
 import { formatTokenCount, sortProfiles } from "../../lib/m4Logic.js";
 import type { NexusHook } from "../../lib/useNexus.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 画像面板（M4-FE-02a）：全局能力画像列表（主观评分可编辑 / 恢复默认，实测统计只读）。
@@ -159,7 +160,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
         </p>
       ) : error !== null ? (
         <p className="team-error-text" data-testid="m4-profiles-error">
-          {m4.loadFailed}：{error}
+          {m4.loadFailed}{commonText.colon}{error}
         </p>
       ) : profiles.length === 0 ? (
         <p className="team-empty" data-testid="m4-profiles-empty">

@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { ERROR_CODES, type CredentialBackendInfo } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 import { writeFileAtomicRestricted, type SecretBackend } from "./backend.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /**
  * 口令加密的本地凭据库——系统凭据库不可用时的退路（A4）。
@@ -77,13 +79,15 @@ export class PassphraseVault implements SecretBackend {
   info(): CredentialBackendInfo {
     return {
       id: this.id,
-      label: "口令加密的本地凭据库",
+      label: localized(loc("口令加密的本地凭据库", "Passphrase-encrypted local credential vault")),
       available: true,
       verified_here: true,
-      strength:
+      strength: localized(loc(
         "退路，不是系统凭据库。文件用 AES-256-GCM 加密，密钥由你的口令经 scrypt 派生；" +
         "拿到文件的人只能离线猜口令，安全性基本等于口令强度。服务端重启后要重新输口令解锁，" +
         "口令忘了里面的 Key 就找不回来，只能去各家平台重新签发。",
+        "A fallback, not a system credential store. The file is encrypted with AES-256-GCM and the key comes from your passphrase through scrypt, so whoever gets the file can only guess the passphrase offline — the security is basically the passphrase's strength. After a server restart you'll enter the passphrase again to unlock it, and a forgotten passphrase means the keys inside aren't coming back; reissue them on each platform.",
+      )),
       unavailable_reason: null,
     };
   }
@@ -97,15 +101,15 @@ export class PassphraseVault implements SecretBackend {
     if (existsSync(this.path)) {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_VAULT_UNINITIALIZED,
-        "凭据库已经初始化过了",
-        "直接用原来的口令解锁；忘了口令只能删库重建，里面的 Key 要去各家平台重新签发",
+        loc("凭据库已经初始化过了", "The credential vault is already initialized"),
+        loc("直接用原来的口令解锁；忘了口令只能删库重建，里面的 Key 要去各家平台重新签发", "Unlock it with the original passphrase. A forgotten passphrase means deleting the vault and rebuilding it, with the keys inside reissued at each provider"),
       );
     }
     if (passphrase.length < MIN_PASSPHRASE_LENGTH) {
       throw new HttpError(
         ERROR_CODES.PROVIDER_INVALID,
-        `口令至少 ${MIN_PASSPHRASE_LENGTH} 位`,
-        "这把口令是整库唯一的防线，长一点比复杂更管用",
+        loc(`口令至少 ${MIN_PASSPHRASE_LENGTH} 位`, `The passphrase needs at least ${MIN_PASSPHRASE_LENGTH} characters`),
+        loc("这把口令是整库唯一的防线，长一点比复杂更管用", "This passphrase is the whole vault's only line of defense; length helps more than complexity"),
       );
     }
     const salt = randomBytes(32);
@@ -143,15 +147,15 @@ export class PassphraseVault implements SecretBackend {
       key.fill(0);
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_BAD_PASSPHRASE,
-        "口令不对",
-        "再试一次；忘了口令没有找回，只能删库重建并重新签发各家的 Key",
+        loc("口令不对", "That passphrase isn't right"),
+        loc("再试一次；忘了口令没有找回，只能删库重建并重新签发各家的 Key", "Try again. A forgotten passphrase can't be recovered — the vault has to be deleted and rebuilt, and each provider's key reissued"),
       );
     }
     const expected = Buffer.from(CHECK_PLAINTEXT);
     const got = Buffer.from(check);
     if (got.length !== expected.length || !timingSafeEqual(got, expected)) {
       key.fill(0);
-      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, "凭据库校验值对不上", "文件可能被改过");
+      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, loc("凭据库校验值对不上", "The credential vault's check value doesn't match"), loc("文件可能被改过", "The file may have been modified"));
     }
     this.key?.fill(0);
     this.key = key;
@@ -178,8 +182,8 @@ export class PassphraseVault implements SecretBackend {
     } catch {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_CORRUPT,
-        "这条凭据解不开",
-        "文件可能被改过或损坏了。去对应平台重新签发一把 Key，再在这里替换",
+        loc("这条凭据解不开", "This credential won't decrypt"),
+        loc("文件可能被改过或损坏了。去对应平台重新签发一把 Key，再在这里替换", "The file may have been modified or damaged. Reissue a key at the provider, then replace it here"),
         { ref },
       );
     }
@@ -197,15 +201,15 @@ export class PassphraseVault implements SecretBackend {
     if (!existsSync(this.path)) {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_VAULT_UNINITIALIZED,
-        "凭据库还没初始化",
-        "先在设置里给本地凭据库设一把口令",
+        loc("凭据库还没初始化", "The credential vault isn't initialized yet"),
+        loc("先在设置里给本地凭据库设一把口令", "Set a passphrase for the local credential vault in Settings first"),
       );
     }
     if (this.key === null) {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_VAULT_LOCKED,
-        "凭据库锁着",
-        "输口令解锁后才能存取 Key；这台机器没有可用的系统凭据库，所以每次服务端重启都要解一次",
+        loc("凭据库锁着", "The credential vault is locked"),
+        loc("输口令解锁后才能存取 Key；这台机器没有可用的系统凭据库，所以每次服务端重启都要解一次", "Enter the passphrase to unlock it before keys can be stored or read. This machine has no usable system credential store, so every service restart needs one unlock"),
       );
     }
     return this.key;
@@ -215,22 +219,22 @@ export class PassphraseVault implements SecretBackend {
     if (!existsSync(this.path)) {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_VAULT_UNINITIALIZED,
-        "凭据库还没初始化",
-        "先在设置里给本地凭据库设一把口令",
+        loc("凭据库还没初始化", "The credential vault isn't initialized yet"),
+        loc("先在设置里给本地凭据库设一把口令", "Set a passphrase for the local credential vault in Settings first"),
       );
     }
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(this.path, "utf8"));
     } catch {
-      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, "凭据库文件不是合法 JSON", "文件可能损坏了");
+      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, loc("凭据库文件不是合法 JSON", "The credential vault file isn't valid JSON"), loc("文件可能损坏了", "The file may be damaged"));
     }
     const file = parsed as VaultFile;
     if (file.version !== VAULT_VERSION || file.kdf?.algo !== "scrypt" || typeof file.entries !== "object") {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_CORRUPT,
-        `凭据库版本不认识（${String(file.version)}）`,
-        "别用旧版本硬开新库",
+        loc(`凭据库版本不认识（${String(file.version)}）`, `Unrecognized credential vault version (${String(file.version)})`),
+        loc("别用旧版本硬开新库", "Don't force a new vault open with an old version"),
       );
     }
     return file;

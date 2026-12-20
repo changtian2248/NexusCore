@@ -36,8 +36,10 @@ import {
 import { honestStateOf, installAxisLabel, isRunnable, isSimulated, verificationAxisLabel } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
 import { api, type PermissionPresetsInfo } from "../lib/api.js";
-import { PERMISSION_PRESET_LABELS, isPermissionPreset } from "@nexuscore/contracts";
+import { PERMISSION_PRESET_LABELS, isPermissionPreset, resolveLocalized } from "@nexuscore/contracts";
 import { Picker, type PickerOption } from "./Picker.js";
+import { commonText } from "../i18n/common.js";
+import { getLocale } from "../i18n/locale.js";
 
 export interface SessionHeaderProps {
   readonly session: SessionView;
@@ -518,7 +520,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     session.permission_mode === null
       ? inline.session.workspaceAuto
       : isPermissionPreset(session.permission_mode)
-        ? PERMISSION_PRESET_LABELS[session.permission_mode]
+        ? resolveLocalized(PERMISSION_PRESET_LABELS[session.permission_mode], getLocale())
         : session.permission_mode;
 
   const workspaceValue = session.workspace_path;
@@ -561,7 +563,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
 
         <div className="session-controls" role="group" aria-label={sessionCopy.settings}>
           <Picker
-            ariaLabel={`${copy.header.harnessLabel}：${harnessName}`}
+            ariaLabel={`${copy.header.harnessLabel}${commonText.colon}${harnessName}`}
             className="picker-harness"
             triggerContent={
               <PillContent
@@ -590,7 +592,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
           )}
 
           <Picker
-            ariaLabel={`${copy.header.modelLabel}：${modelTriggerValue}`}
+            ariaLabel={`${copy.header.modelLabel}${commonText.colon}${modelTriggerValue}`}
             triggerContent={
               <PillContent
                 icon={<LayersIcon size={13} />}
@@ -635,7 +637,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
           )}
 
           <Picker
-            ariaLabel={`${copy.header.effortLabel}：${effortTriggerValue}`}
+            ariaLabel={`${copy.header.effortLabel}${commonText.colon}${effortTriggerValue}`}
             triggerContent={
               <PillContent
                 icon={<GaugeIcon size={13} />}
@@ -664,7 +666,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
           )}
 
           <Picker
-            ariaLabel={`${copy.header.permissionLabel}：${permissionTriggerValue}`}
+            ariaLabel={`${copy.header.permissionLabel}${commonText.colon}${permissionTriggerValue}`}
             triggerContent={
               <PillContent
                 icon={<ShieldIcon size={13} />}
@@ -705,7 +707,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
             <div className="session-extra">
           {caps.slotsSupported && (
             <Picker
-              ariaLabel={`${copy.header.slotLabel}：${session.harness_slot ?? copy.header.slotDefault}`}
+              ariaLabel={`${copy.header.slotLabel}${commonText.colon}${session.harness_slot ?? copy.header.slotDefault}`}
               className="picker-slot"
               triggerContent={
                 <PillContent
@@ -740,7 +742,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
 
           {caps.profilesSupported && (
             <Picker
-              ariaLabel={`${copy.header.profileLabel}：${session.harness_profile ?? copy.header.profileUnset}`}
+              ariaLabel={`${copy.header.profileLabel}${commonText.colon}${session.harness_profile ?? copy.header.profileUnset}`}
               className="picker-profile"
               triggerContent={
                 <PillContent
@@ -776,7 +778,7 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
           <Picker
             ariaLabel={
               workspaceValue !== null
-                ? `${copy.header.workspaceLabel}：${workspaceValue}`
+                ? `${copy.header.workspaceLabel}${commonText.colon}${workspaceValue}`
                 : copy.header.workspaceUnset
             }
             className="picker-workspace"

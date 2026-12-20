@@ -6,6 +6,7 @@ import { api } from "../../lib/api.js";
 import { harnessOptionLabel, isRunnable, isSimulated, pickDefaultRealHarness } from "../../lib/honestState.js";
 import { shortId } from "../../lib/teamFormat.js";
 import { ChevronDownIcon, XIcon } from "../Icons.js";
+import { commonText } from "../../i18n/common.js";
 
 /** 成员行上限（负责人之外）。 */
 const MAX_MEMBER_ROWS = 5;
@@ -224,7 +225,7 @@ export function TeamCreatePanel({
                   >
                     {sessions.map((session) => (
                       <option key={session.id} value={session.id}>
-                        {session.title || shortId(session.id)}（{shortId(session.id)}）
+                        {session.title || shortId(session.id)}{commonText.openParen}{shortId(session.id)}{commonText.closeParen}
                       </option>
                     ))}
                   </select>

@@ -44,6 +44,7 @@ import type { Store} from "../db.js";
 import { HttpError} from "../errors.js";
 import { evaluatePolicy, latestPolicyConfig} from "../missions/policy.js";
 import { redactText} from "../tool-bridge/redact.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 默认等多久。长到够人走开一会儿，短到轮次不会挂一夜。 */
 export const DEFAULT_APPROVAL_TIMEOUT_MS = 30 * 60 * 1000;
@@ -442,7 +443,7 @@ getItem(id: string): ApprovalItem {
 this.expireStale();
 const row = this.get(id);
 if (row === undefined) {
-throw new HttpError(ERROR_CODES.APPROVAL_NOT_FOUND, "审批条目不存在", "检查条目 id");
+throw new HttpError(ERROR_CODES.APPROVAL_NOT_FOUND, loc("审批条目不存在", "That approval item doesn't exist"), loc("检查条目 id", "Check the item id"));
 }
 return toItem(row);
 }
@@ -455,21 +456,21 @@ return toItem(row);
 decide(id: string, body: ApprovalDecideBody): ApprovalItem {
 const row = this.get(id);
 if (row === undefined) {
-throw new HttpError(ERROR_CODES.APPROVAL_NOT_FOUND, "审批条目不存在", "检查条目 id");
+throw new HttpError(ERROR_CODES.APPROVAL_NOT_FOUND, loc("审批条目不存在", "That approval item doesn't exist"), loc("检查条目 id", "Check the item id"));
 }
 if (row.status === "expired") {
 throw new HttpError(
 ERROR_CODES.APPROVAL_EXPIRED,
-"这条审批已经过期，不会执行",
-"模型已经收到拒绝；需要的话让它重新发起，你再看新的条目",
+loc("这条审批已经过期，不会执行", "This approval has expired and won't run"),
+loc("模型已经收到拒绝；需要的话让它重新发起，你再看新的条目", "The model already received a rejection; if you still want it, have it ask again and look at the new item"),
 { id, expires_at: row.expires_at},
 );
 }
 if (row.status!== "pending" || row.consumed_at!== null) {
 throw new HttpError(
 ERROR_CODES.APPROVAL_ALREADY_DECIDED,
-`这条审批已经${row.status === "cancelled"? "作废": "决定过了"}，不可重放`,
-"批准只对那一次具体动作有效；新的动作会有新的条目",
+loc(`这条审批已经${row.status === "cancelled"? "作废": "决定过了"}，不可重放`, `This approval is already ${row.status === "cancelled" ? "void" : "decided"} and can't be replayed`),
+loc("批准只对那一次具体动作有效；新的动作会有新的条目", "An approval only covers that one specific action; a new action gets a new item"),
 { id, status: row.status},
 );
 }
@@ -498,24 +499,24 @@ consumed: true,
 this.hooks().onDecided?.(decided, "timeout");
 throw new HttpError(
 ERROR_CODES.APPROVAL_EXPIRED,
-"这条审批已经过期，不会执行",
-"模型已经收到拒绝；需要的话让它重新发起",
+loc("这条审批已经过期，不会执行", "This approval has expired and won't run"),
+loc("模型已经收到拒绝；需要的话让它重新发起", "The model already received a rejection; if you still want it, have it ask again"),
 { id, expires_at: row.expires_at},
 );
 }
 if (body.action_hash!== row.action_hash || body.version!== row.version) {
 throw new HttpError(
 ERROR_CODES.APPROVAL_MISMATCH,
-"动作哈希或版本对不上：你看见的条目和库里的不是同一份，拒绝执行",
-"刷新收件箱，看清现在的动作和参数再决定",
+loc("动作哈希或版本对不上：你看见的条目和库里的不是同一份，拒绝执行", "The action hash or version doesn't match: the item you saw isn't the one in the database, so it won't run"),
+loc("刷新收件箱，看清现在的动作和参数再决定", "Refresh the inbox, look at the current action and parameters, then decide"),
 { id, version: row.version},
 );
 }
 if (body.decision === "allow_session" && row.scope_key === null) {
 throw new HttpError(
 ERROR_CODES.VALIDATION_INVALID_REQUEST,
-"这条不许本会话批准（风险太高或目标不明确），只能批准一次或拒绝",
-"选「批准一次」，下次同类动作还会再问你",
+loc("这条不许本会话批准（风险太高或目标不明确），只能批准一次或拒绝", "This one can't be approved for the session (the risk is too high or the target isn't clear); approve it once, or reject it"),
+loc("选「批准一次」，下次同类动作还会再问你", "Pick “approve once”, and the next action of this kind will ask you again"),
 { id, risk: row.risk},
 );
 }
@@ -523,16 +524,16 @@ if (body.decision === "allow_modified") {
 if (row.supports_modify!== 1) {
 throw new HttpError(
 ERROR_CODES.VALIDATION_INVALID_REQUEST,
-"这条通道不支持修改条件后批准（原生进程只认批或拒）",
-"拒绝并说明要改什么，让模型按新条件重新发起",
+loc("这条通道不支持修改条件后批准（原生进程只认批或拒）", "This channel doesn't support approving with modified conditions (the native process only understands approve or reject)"),
+loc("拒绝并说明要改什么，让模型按新条件重新发起", "Reject it and say what needs to change, so the model asks again under the new conditions"),
 { id},
 );
 }
 if (body.modified_input === undefined) {
 throw new HttpError(
 ERROR_CODES.VALIDATION_INVALID_REQUEST,
-"allow_modified 需要 modified_input",
-"把修改后的完整参数带上",
+loc("allow_modified 需要 modified_input", "allow_modified needs modified_input"),
+loc("把修改后的完整参数带上", "Include the complete modified parameters"),
 { id},
 );
 }

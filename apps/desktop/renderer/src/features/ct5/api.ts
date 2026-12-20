@@ -116,7 +116,9 @@ import type {
   WakeMissionBody,
   WakeMissionResponse,
 } from "@nexuscore/contracts";
+import { commonText } from "../../i18n/common.js";
 import { ApiError, parseErrorEnvelope, toApiError } from "../../lib/api.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 // ---------------------------------------------------------------------------
 // 底层请求
@@ -125,7 +127,7 @@ import { ApiError, parseErrorEnvelope, toApiError } from "../../lib/api.js";
 /** 同源 fetch 类型（便于测试注入）。 */
 export type Ct5Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: Ct5Fetch = (input, init) => fetch(input, init);
+const defaultFetch: Ct5Fetch = (input, init) => fetchWithLocale(input, init);
 
 /** 底层封装返回值。 */
 export interface Ct5Response<T = unknown> {
@@ -167,7 +169,7 @@ function issuesToText(issues: ReadonlyArray<ZodIssueLike>): string {
   return issues
     .slice(0, 3)
     .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`)
-    .join("；");
+    .join(commonText.semi);
 }
 
 function badResponseError(label: string, detail: string, status: number): ApiError {
@@ -301,7 +303,7 @@ export async function ct5Request(
 /** 把任意异常归一为 `code: message（hint）` 的可读错误文本。 */
 export function ct5ErrorMessage(error: unknown): string {
   const apiError = toApiError(error);
-  const hint = apiError.hint !== null && apiError.hint.length > 0 ? `（${apiError.hint}）` : "";
+  const hint = apiError.hint !== null && apiError.hint.length > 0 ? `${commonText.openParen}${apiError.hint}${commonText.closeParen}` : "";
   return `${apiError.code}: ${apiError.message}${hint}`;
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Team } from "@nexuscore/contracts";
 import { lazy, fmt, copy  } from "../../i18n/index.js";
+import { useLocale } from "../../i18n/locale.js";
 import { api } from "../../lib/api.js";
 import { sessionStatusLabel } from "../../lib/format.js";
 import { teamStatusLabel } from "../../lib/teamFormat.js";
@@ -23,6 +24,7 @@ function readPins(): Set<string> {
 }
 
 export function useSidebarLists(sessions: SidebarProps["sessions"], teams: readonly Team[]) {
+  const { locale } = useLocale(); // 搜索文本含状态标签，语言变了要重算
   const [filter, setFilter] = useState("");
   const [pins, setPins] = useState(readPins);
   const query = filter.trim().toLowerCase();
@@ -52,11 +54,11 @@ export function useSidebarLists(sessions: SidebarProps["sessions"], teams: reado
       else others.push(session);
     }
     return [...pinned, ...others];
-  }, [sessions, query, pins]);
+  }, [sessions, query, pins, locale]);
 
   const filteredTeams = useMemo(() => query
     ? teams.filter((team) => `${team.name} ${teamStatusLabel(team.status)}`.toLowerCase().includes(query))
-    : teams, [teams, query]);
+    : teams, [teams, query, locale]);
 
   return { filter, setFilter, filtering: !!query, filteredSessions, filteredTeams, pins, togglePin };
 }

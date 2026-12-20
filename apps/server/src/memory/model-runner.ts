@@ -9,6 +9,7 @@ import { usageFromJson } from "../budget/usage.js";
 import type { Store, TurnRow } from "../db.js";
 import { executorNotConfiguredError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 记忆模型请求（自动提取 / AutoDream 整理共用）。 */
 export interface MemoryModelRequest {
@@ -96,7 +97,7 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
 
   async run(req: MemoryModelRequest): Promise<MemoryModelResult> {
     const harness = req.harnessId || this.defaultHarness || null;
-    if (harness === null) throw executorNotConfiguredError("记忆自动化");
+    if (harness === null) throw executorNotConfiguredError(loc("记忆自动化", "Memory automation"));
     const label = req.kind === "extract" ? "自动提取" : "AutoDream 整理";
     const session = await this.runtime.createSession(
       { harness, title: `NexusMemory ${label} ${req.jobId}`, model: req.model },

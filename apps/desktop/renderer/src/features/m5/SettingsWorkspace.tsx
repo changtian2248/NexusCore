@@ -19,6 +19,7 @@ import { a5Api } from "./a5Api.js";
 import { dynamicSearchEntries, searchSettings, type SettingsSearchEntry } from "./a5Logic.js";
 import "./a5.css";
 import { settingsChrome as sc } from "./chromeStrings.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface SettingsWorkspaceProps {
   readonly theme: ThemeState;
@@ -41,8 +42,8 @@ function SystemInfoCard({ connectionLabel }: { readonly connectionLabel: string 
       setInfo({ loading: true, runtime: null, health: null, error: null });
       try {
         const [runtimeResponse, healthResponse] = await Promise.all([
-          fetch("/api/v1/runtime", { method: "GET" }),
-          fetch("/health", { method: "GET" }),
+          fetchWithLocale("/api/v1/runtime", { method: "GET" }),
+          fetchWithLocale("/health", { method: "GET" }),
         ]);
         if (!runtimeResponse.ok || !healthResponse.ok) throw new Error(`HTTP ${runtimeResponse.status}/${healthResponse.status}`);
         const [runtime, health] = await Promise.all([runtimeResponse.json(), healthResponse.json()]);

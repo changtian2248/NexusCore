@@ -49,6 +49,8 @@ import {
   scopeKindLabel,
   summarizeJson,
 } from "./logic.js";
+import { memoryWorkspaceText } from "./MemoryWorkspace.strings.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * CT5 统一记忆管理工作空间：
@@ -237,7 +239,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
       summary: createSummary,
       body_md: createBody,
       tags: createTags,
-      change_reason: "界面新建",
+      change_reason: memoryWorkspaceText.createdInTheUi,
     });
     if (!built.ok) {
       setCreateErrors(built.errors);
@@ -246,7 +248,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     setCreating(true);
     try {
       const result = await ct5Api.createEntry(scopeId, built.body);
-      onNotify("success", `已新建条目「${result.entry.title}」`);
+      onNotify("success", memoryWorkspaceText.createdEntry(result.entry.title));
       setShowCreate(false);
       resetCreateForm();
       setSearchNonce((n) => n + 1);
@@ -291,7 +293,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     setSavingEdit(true);
     try {
       const result = await ct5Api.patchEntry(scopeId, selected.entry.id, built.body);
-      onNotify("success", `已保存条目「${result.entry.title}」（修订 r${result.revision}）`);
+      onNotify("success", memoryWorkspaceText.savedEntryRevisionR(result.entry.title, result.revision));
       setEditing(false);
       setSearchNonce((n) => n + 1);
       try {
@@ -313,14 +315,14 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     if (selected === null || forgetMode === null || forgetting) return;
     const reason = forgetReason.trim();
     if (reason.length === 0) {
-      setForgetError("请填写归档/删除原因");
+      setForgetError(memoryWorkspaceText.giveAReasonForArchiving);
       return;
     }
     setForgetting(true);
     setForgetError(null);
     try {
       await ct5Api.forgetEntry(scopeId, selected.entry.id, { reason, mode: forgetMode });
-      onNotify("success", forgetMode === "delete" ? "已删除条目（写入遗忘墓碑）" : "已归档条目");
+      onNotify("success", forgetMode === "delete" ? memoryWorkspaceText.entryDeletedForgettingTombstoneWritten : memoryWorkspaceText.entryArchived);
       setForgetMode(null);
       setForgetReason("");
       setEditing(false);
@@ -368,13 +370,13 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
       {showCreate && (
         <form className="ct5-card ct5-form" onSubmit={(event) => void handleCreate(event)}>
           <div className="ct5-card-head">
-            <h3 className="ct5-card-title">新建条目</h3>
-            <span className="ct5-muted ct5-small">写入后自动进入当前作用域与索引</span>
+            <h3 className="ct5-card-title">{memoryWorkspaceText.newEntry}</h3>
+            <span className="ct5-muted ct5-small">{memoryWorkspaceText.itJoinsTheCurrentScope}</span>
           </div>
           <div className="ct5-form-grid">
             <div className="ct5-field">
               <label className="field-label" htmlFor="ct5-entry-create-type">
-                类型
+                {memoryWorkspaceText.type}
               </label>
               <select
                 id="ct5-entry-create-type"
@@ -391,32 +393,32 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
             </div>
             <div className="ct5-field">
               <label className="field-label" htmlFor="ct5-entry-create-title">
-                标题
+                {memoryWorkspaceText.title}
               </label>
               <input
                 id="ct5-entry-create-title"
                 className="text-input"
                 value={createTitle}
                 maxLength={200}
-                placeholder="简短标题"
+                placeholder={memoryWorkspaceText.shortTitle}
                 onChange={(event) => setCreateTitle(event.target.value)}
               />
             </div>
             <div className="ct5-field ct5-field-full">
               <label className="field-label" htmlFor="ct5-entry-create-summary">
-                摘要（可选，≤600 字）
+                {memoryWorkspaceText.summaryOptionalUpTo600}
               </label>
               <input
                 id="ct5-entry-create-summary"
                 className="text-input"
                 value={createSummary}
-                placeholder="一句话摘要"
+                placeholder={memoryWorkspaceText.oneLineSummary}
                 onChange={(event) => setCreateSummary(event.target.value)}
               />
             </div>
             <div className="ct5-field ct5-field-full">
               <label className="field-label" htmlFor="ct5-entry-create-body">
-                正文（Markdown）
+                {memoryWorkspaceText.bodyMarkdown}
               </label>
               <textarea
                 id="ct5-entry-create-body"
@@ -430,13 +432,13 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
             </div>
             <div className="ct5-field ct5-field-full">
               <label className="field-label" htmlFor="ct5-entry-create-tags">
-                标签（逗号分隔）
+                {memoryWorkspaceText.tagsCommaSeparated}
               </label>
               <input
                 id="ct5-entry-create-tags"
                 className="text-input"
                 value={createTags}
-                placeholder="例如：偏好, 工作流"
+                placeholder={memoryWorkspaceText.forExamplePreferencesWorkflow}
                 onChange={(event) => setCreateTags(event.target.value)}
               />
             </div>
@@ -450,7 +452,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
           )}
           <div className="ct5-form-actions">
             <button type="submit" className="btn btn-primary btn-sm" disabled={creating}>
-              {creating ? "保存中…" : "保存条目"}
+              {creating ? memoryWorkspaceText.saving : memoryWorkspaceText.saveEntry}
             </button>
             <button
               type="button"
@@ -461,7 +463,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                 resetCreateForm();
               }}
             >
-              取消
+              {memoryWorkspaceText.cancel}
             </button>
           </div>
         </form>
@@ -470,9 +472,9 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
       <div className="ct5-entries-grid">
         <section className="ct5-card ct5-entries-list">
           <div className="ct5-card-head">
-            <h3 className="ct5-card-title">条目列表</h3>
+            <h3 className="ct5-card-title">{memoryWorkspaceText.entries}</h3>
             <span className="ct5-muted ct5-small">
-              共 {total} 条（显示 {items.length} 条）
+              {memoryWorkspaceText.total}{total}{memoryWorkspaceText.itemsShowing}{items.length}{memoryWorkspaceText.text}
             </span>
             <button
               type="button"
@@ -480,14 +482,14 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
               disabled={searching}
               onClick={() => setSearchNonce((n) => n + 1)}
             >
-              刷新
+              {memoryWorkspaceText.refresh}
             </button>
           </div>
           {searchError !== null && <ErrorBlock message={searchError} />}
           {searching && items.length === 0 ? (
-            <p className="ct5-muted">搜索中…</p>
+            <p className="ct5-muted">{memoryWorkspaceText.searching}</p>
           ) : items.length === 0 ? (
-            <p className="ct5-muted">暂无条目。</p>
+            <p className="ct5-muted">{memoryWorkspaceText.noEntriesYet}</p>
           ) : (
             <ul className="ct5-list">
               {items.map((entry) => (
@@ -515,7 +517,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
 
         <section className="ct5-card ct5-entry-detail">
           {selectedLoading ? (
-            <p className="ct5-muted">正在加载条目详情…</p>
+            <p className="ct5-muted">{memoryWorkspaceText.loadingEntryDetails}</p>
           ) : selectedError !== null ? (
             <div className="ct5-error-block" role="alert">
               <p>{selectedError}</p>
@@ -524,11 +526,11 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                 className="btn btn-secondary btn-sm"
                 onClick={() => void refreshSelected()}
               >
-                重试
+                {memoryWorkspaceText.retry}
               </button>
             </div>
           ) : selected === null ? (
-            <p className="ct5-muted">点击左侧条目查看正文、标签、来源引用与修订记录。</p>
+            <p className="ct5-muted">{memoryWorkspaceText.pickAnEntryOnThe}</p>
           ) : (
             <>
               <div className="ct5-card-head">
@@ -545,7 +547,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                       className="btn btn-secondary btn-sm"
                       onClick={() => beginEdit(selected.entry)}
                     >
-                      编辑
+                      {memoryWorkspaceText.edit}
                     </button>
                   )}
                   <button
@@ -554,7 +556,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     disabled={selectedLoading}
                     onClick={() => void refreshSelected()}
                   >
-                    刷新
+                    {memoryWorkspaceText.refresh}
                   </button>
                   <button
                     type="button"
@@ -565,7 +567,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                       setForgetReason("");
                     }}
                   >
-                    归档
+                    {memoryWorkspaceText.archive}
                   </button>
                   <button
                     type="button"
@@ -576,13 +578,13 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                       setForgetReason("");
                     }}
                   >
-                    删除
+                    {memoryWorkspaceText.delete}
                   </button>
                 </div>
               </div>
               <p className="ct5-muted ct5-small">
-                更新：{formatTime(selected.entry.updated_at)} · 创建：
-                {formatTime(selected.entry.created_at)} · 验证：
+                {memoryWorkspaceText.updated}{formatTime(selected.entry.updated_at)}{memoryWorkspaceText.created}
+                {formatTime(selected.entry.created_at)}{memoryWorkspaceText.verified}
                 {formatTime(selected.entry.verified_at)}
               </p>
               {actionError !== null && <ErrorBlock message={actionError} />}
@@ -592,7 +594,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                   <div className="ct5-form-grid">
                     <div className="ct5-field">
                       <label className="field-label" htmlFor="ct5-entry-edit-type">
-                        类型
+                        {memoryWorkspaceText.type}
                       </label>
                       <select
                         id="ct5-entry-edit-type"
@@ -611,7 +613,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     </div>
                     <div className="ct5-field">
                       <label className="field-label" htmlFor="ct5-entry-edit-title">
-                        标题
+                        {memoryWorkspaceText.title}
                       </label>
                       <input
                         id="ct5-entry-edit-title"
@@ -623,7 +625,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     </div>
                     <div className="ct5-field ct5-field-full">
                       <label className="field-label" htmlFor="ct5-entry-edit-summary">
-                        摘要（≤600 字）
+                        {memoryWorkspaceText.summaryUpTo600Characters}
                       </label>
                       <input
                         id="ct5-entry-edit-summary"
@@ -634,7 +636,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     </div>
                     <div className="ct5-field ct5-field-full">
                       <label className="field-label" htmlFor="ct5-entry-edit-body">
-                        正文（Markdown）
+                        {memoryWorkspaceText.bodyMarkdown}
                       </label>
                       <textarea
                         id="ct5-entry-edit-body"
@@ -647,7 +649,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     </div>
                     <div className="ct5-field ct5-field-full">
                       <label className="field-label" htmlFor="ct5-entry-edit-tags">
-                        标签（逗号分隔）
+                        {memoryWorkspaceText.tagsCommaSeparated}
                       </label>
                       <input
                         id="ct5-entry-edit-tags"
@@ -666,7 +668,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                   )}
                   <div className="ct5-form-actions">
                     <button type="submit" className="btn btn-primary btn-sm" disabled={savingEdit}>
-                      {savingEdit ? "保存中…" : "保存修改"}
+                      {savingEdit ? memoryWorkspaceText.saving : memoryWorkspaceText.saveChanges}
                     </button>
                     <button
                       type="button"
@@ -677,14 +679,14 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                         setEditErrors([]);
                       }}
                     >
-                      取消
+                      {memoryWorkspaceText.cancel}
                     </button>
                   </div>
                 </form>
               ) : (
                 <>
                   {selected.entry.summary.length > 0 && (
-                    <p className="ct5-note">摘要：{selected.entry.summary}</p>
+                    <p className="ct5-note">{memoryWorkspaceText.summary}{selected.entry.summary}</p>
                   )}
                   <div className="ct5-markdown-body">
                     <Markdown source={selected.entry.body_md} />
@@ -696,13 +698,13 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                 <div className="ct5-confirm-box">
                   <p className="ct5-warn-text">
                     {forgetMode === "delete"
-                      ? "删除会写入遗忘墓碑（防止复活），且不可恢复。"
-                      : "归档后条目将不再出现在默认搜索与索引中（可通过导出查看）。"}
+                      ? memoryWorkspaceText.deletingWritesAForgettingTombstone
+                      : memoryWorkspaceText.archivedEntriesNoLongerShow}
                   </p>
                   <div className="ct5-forget-row">
                     <input
                       className="text-input text-input-sm ct5-grow"
-                      placeholder="请填写归档/删除原因（必填）"
+                      placeholder={memoryWorkspaceText.giveAReasonForArchivingOrDeleting}
                       value={forgetReason}
                       onChange={(event) => setForgetReason(event.target.value)}
                     />
@@ -713,10 +715,10 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                       onClick={() => void handleForget()}
                     >
                       {forgetting
-                        ? "处理中…"
+                        ? memoryWorkspaceText.working
                         : forgetMode === "delete"
-                          ? "确认删除"
-                          : "确认归档"}
+                          ? memoryWorkspaceText.confirmDelete
+                          : memoryWorkspaceText.confirmArchive}
                     </button>
                     <button
                       type="button"
@@ -727,7 +729,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                         setForgetError(null);
                       }}
                     >
-                      取消
+                      {memoryWorkspaceText.cancel}
                     </button>
                   </div>
                   {forgetError !== null && <ErrorBlock message={forgetError} />}
@@ -735,7 +737,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
               )}
 
               <div className="ct5-detail-section">
-                <h4 className="ct5-subtitle">标签</h4>
+                <h4 className="ct5-subtitle">{memoryWorkspaceText.tags}</h4>
                 {selected.entry.tags.length > 0 ? (
                   <div className="ct5-tag-row">
                     {selected.entry.tags.map((tag) => (
@@ -745,11 +747,11 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     ))}
                   </div>
                 ) : (
-                  <p className="ct5-muted ct5-small">无标签</p>
+                  <p className="ct5-muted ct5-small">{memoryWorkspaceText.noTags}</p>
                 )}
               </div>
               <div className="ct5-detail-section">
-                <h4 className="ct5-subtitle">来源引用</h4>
+                <h4 className="ct5-subtitle">{memoryWorkspaceText.sourceReferences}</h4>
                 {selected.entry.source_refs.length > 0 ? (
                   <ul className="ct5-bullet-list">
                     {selected.entry.source_refs.map((ref) => (
@@ -759,13 +761,13 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     ))}
                   </ul>
                 ) : (
-                  <p className="ct5-muted ct5-small">无来源引用</p>
+                  <p className="ct5-muted ct5-small">{memoryWorkspaceText.noSourceReferences}</p>
                 )}
               </div>
               <div className="ct5-detail-section">
-                <h4 className="ct5-subtitle">修订记录（{selected.revisions.length}）</h4>
+                <h4 className="ct5-subtitle">{memoryWorkspaceText.revisions}{selected.revisions.length}{commonText.closeParen}</h4>
                 {selected.revisions.length === 0 ? (
-                  <p className="ct5-muted ct5-small">暂无修订记录。</p>
+                  <p className="ct5-muted ct5-small">{memoryWorkspaceText.noRevisionsYet}</p>
                 ) : (
                   <ul className="ct5-bullet-list">
                     {selected.revisions.map((revision) => (
@@ -819,43 +821,43 @@ function IndexTab({ scopeId }: { readonly scopeId: string }) {
     <div className="ct5-tab-body" data-testid="ct5-memory-index">
       <section className="ct5-card">
         <div className="ct5-card-head">
-          <h3 className="ct5-card-title">作用域索引（MEMORY.md 风格）</h3>
+          <h3 className="ct5-card-title">{memoryWorkspaceText.scopeIndexMEMORYMdStyle}</h3>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={loading}
             onClick={() => setNonce((n) => n + 1)}
           >
-            刷新索引
+            {memoryWorkspaceText.refreshIndex}
           </button>
         </div>
         {error !== null ? (
           <ErrorBlock message={error} />
         ) : loading && index === null ? (
-          <p className="ct5-muted">加载中…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loading}</p>
         ) : index === null ? (
-          <p className="ct5-muted">暂无索引。</p>
+          <p className="ct5-muted">{memoryWorkspaceText.noIndexYet}</p>
         ) : (
           <>
             <div className="ct5-stat-grid">
               <div className="ct5-stat">
-                <span>条目数</span>
+                <span>{memoryWorkspaceText.entries2}</span>
                 <strong>{index.entry_count}</strong>
               </div>
               <div className="ct5-stat">
-                <span>估算 token</span>
+                <span>{memoryWorkspaceText.estimatedTokens}</span>
                 <strong>{formatTokenCount(index.token_estimate)}</strong>
               </div>
               <div className="ct5-stat">
-                <span>是否截断</span>
-                <strong>{index.truncated ? "是" : "否"}</strong>
+                <span>{memoryWorkspaceText.truncated}</span>
+                <strong>{index.truncated ? memoryWorkspaceText.yes : memoryWorkspaceText.no}</strong>
               </div>
               <div className="ct5-stat">
-                <span>生成时间</span>
+                <span>{memoryWorkspaceText.generatedAt}</span>
                 <strong className="ct5-small">{formatTime(index.generated_at)}</strong>
               </div>
             </div>
-            <pre className="ct5-pre">{index.content.length > 0 ? index.content : "（索引为空）"}</pre>
+            <pre className="ct5-pre">{index.content.length > 0 ? index.content : memoryWorkspaceText.theIndexIsEmpty}</pre>
           </>
         )}
       </section>
@@ -971,11 +973,11 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
     const hours = Number(intervalHours);
     const sessions = Number(minSessions);
     if (!Number.isFinite(hours) || hours < 0) {
-      setSettingsFormError("AutoDream 最小间隔必须是非负数（小时）");
+      setSettingsFormError(memoryWorkspaceText.theAutoDreamMinimumIntervalMust);
       return;
     }
     if (!Number.isInteger(sessions) || sessions < 1) {
-      setSettingsFormError("AutoDream 最少会话数必须是 ≥1 的整数");
+      setSettingsFormError(memoryWorkspaceText.theAutoDreamMinimumSessionCount);
       return;
     }
     setSavingSettings(true);
@@ -987,7 +989,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
         dream_min_sessions: sessions,
       });
       applyLoadedSettings(next);
-      onNotify("success", "已保存记忆自动化设置");
+      onNotify("success", memoryWorkspaceText.memoryAutomationSettingsSaved);
     } catch (cause) {
       const message = ct5ErrorMessage(cause);
       setSettingsFormError(message);
@@ -1003,7 +1005,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
     setActionError(null);
     try {
       const run = await ct5Api.requestDream(scopeId);
-      onNotify("success", `已提交手跑整理（${memoryDreamStatusLabel(run.status)}，运行 ${run.id}）`);
+      onNotify("success", memoryWorkspaceText.manualConsolidationSubmittedRun(memoryDreamStatusLabel(run.status), run.id));
       setNonce((n) => n + 1);
     } catch (cause) {
       const message = ct5ErrorMessage(cause);
@@ -1022,7 +1024,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
     if (action === "rollback") {
       const confirmed =
         typeof window !== "undefined" && typeof window.confirm === "function"
-          ? window.confirm("确定回滚这次 AutoDream 整理吗？将恢复被合并/归档的条目。")
+          ? window.confirm(memoryWorkspaceText.rollBackThisAutoDreamConsolidation)
           : true;
       if (!confirmed) return;
     }
@@ -1032,7 +1034,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
       const updated =
         action === "cancel" ? await ct5Api.cancelDream(run.id) : await ct5Api.rollbackDream(run.id);
       setDreams((previous) => previous.map((item) => (item.id === updated.id ? updated : item)));
-      onNotify("success", action === "cancel" ? "已取消整理运行" : "已回滚整理运行");
+      onNotify("success", action === "cancel" ? memoryWorkspaceText.consolidationRunCanceled : memoryWorkspaceText.consolidationRunRolledBack);
       setNonce((n) => n + 1);
     } catch (cause) {
       const message = ct5ErrorMessage(cause);
@@ -1049,20 +1051,20 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
 
       <form className="ct5-card ct5-form" onSubmit={(event) => void handleSaveSettings(event)}>
         <div className="ct5-card-head">
-          <h3 className="ct5-card-title">自动化设置</h3>
+          <h3 className="ct5-card-title">{memoryWorkspaceText.automationSettings}</h3>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={settingsLoading}
             onClick={() => setNonce((n) => n + 1)}
           >
-            刷新
+            {memoryWorkspaceText.refresh}
           </button>
         </div>
         {settingsError !== null ? (
           <ErrorBlock message={settingsError} />
         ) : settingsLoading && settings === null ? (
-          <p className="ct5-muted">加载中…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loading}</p>
         ) : (
           <>
             <div className="ct5-check-row">
@@ -1072,7 +1074,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                   checked={extractEnabled}
                   onChange={(event) => setExtractEnabled(event.target.checked)}
                 />
-                启用回合后自动提取（extract_enabled）
+                {memoryWorkspaceText.extractMemoryAutomaticallyAfterEach}
               </label>
               <label className="ct5-check">
                 <input
@@ -1080,13 +1082,13 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                   checked={dreamEnabled}
                   onChange={(event) => setDreamEnabled(event.target.checked)}
                 />
-                启用 AutoDream 周期整理（dream_enabled）
+                {memoryWorkspaceText.runAutoDreamConsolidationOnA}
               </label>
             </div>
             <div className="ct5-form-grid">
               <div className="ct5-field">
                 <label className="field-label" htmlFor="ct5-dream-hours">
-                  AutoDream 最小间隔（小时）
+                  {memoryWorkspaceText.autoDreamMinimumIntervalHours}
                 </label>
                 <input
                   id="ct5-dream-hours"
@@ -1098,7 +1100,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
               </div>
               <div className="ct5-field">
                 <label className="field-label" htmlFor="ct5-dream-sessions">
-                  AutoDream 最少会话数
+                  {memoryWorkspaceText.autoDreamMinimumSessions}
                 </label>
                 <input
                   id="ct5-dream-sessions"
@@ -1111,14 +1113,14 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
             </div>
             {settings !== null && (
               <p className="ct5-muted ct5-small">
-                预留估算：提取 {formatTokenCount(settings.extract_reserve_tokens)} token · 整理{" "}
+                {memoryWorkspaceText.reserveEstimatesExtraction}{formatTokenCount(settings.extract_reserve_tokens)}{memoryWorkspaceText.tokensConsolidation}{" "}
                 {formatTokenCount(settings.dream_reserve_tokens)} token
               </p>
             )}
             {settingsFormError !== null && <ErrorBlock message={settingsFormError} />}
             <div className="ct5-form-actions">
               <button type="submit" className="btn btn-primary btn-sm" disabled={savingSettings}>
-                {savingSettings ? "保存中…" : "保存设置"}
+                {savingSettings ? memoryWorkspaceText.saving : memoryWorkspaceText.saveSettings}
               </button>
               <button
                 type="button"
@@ -1126,7 +1128,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                 disabled={dreamBusy !== null}
                 onClick={() => void handleRequestDream()}
               >
-                {dreamBusy === "request" ? "提交中…" : "手跑整理"}
+                {dreamBusy === "request" ? memoryWorkspaceText.submitting : memoryWorkspaceText.runConsolidationNow}
               </button>
             </div>
           </>
@@ -1137,15 +1139,15 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
 
       <section className="ct5-card">
         <div className="ct5-card-head">
-          <h3 className="ct5-card-title">AutoDream 运行记录</h3>
-          <span className="ct5-muted ct5-small">{dreams.length} 条</span>
+          <h3 className="ct5-card-title">{memoryWorkspaceText.autoDreamRuns}</h3>
+          <span className="ct5-muted ct5-small">{dreams.length}{memoryWorkspaceText.items}</span>
         </div>
         {dreamsError !== null ? (
           <ErrorBlock message={dreamsError} />
         ) : dreamsLoading && dreams.length === 0 ? (
-          <p className="ct5-muted">加载中…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loading}</p>
         ) : dreams.length === 0 ? (
-          <p className="ct5-muted">暂无整理运行。</p>
+          <p className="ct5-muted">{memoryWorkspaceText.noConsolidationRunsYet}</p>
         ) : (
           <ul className="ct5-list">
             {dreams.map((run) => {
@@ -1159,28 +1161,28 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                     </span>
                     <span className="ct5-mono ct5-small">{run.id}</span>
                     <span className="ct5-muted ct5-small">
-                      创建：{formatTime(run.created_at)}
+                      {memoryWorkspaceText.created2}{formatTime(run.created_at)}
                     </span>
                     {run.rolled_back_at !== null && (
                       <span className="ct5-tag ct5-tag-warn">
-                        已回滚（{formatTime(run.rolled_back_at)}）
+                        {memoryWorkspaceText.rolledBack}{formatTime(run.rolled_back_at)}{commonText.closeParen}
                       </span>
                     )}
                   </div>
                   <p className="ct5-text">
-                    摘要：{run.report?.summary ?? "（暂无报告）"}
+                    {memoryWorkspaceText.summary}{run.report?.summary ?? memoryWorkspaceText.noReportYet}
                   </p>
                   {run.report !== null && (
                     <div className="ct5-meta-row">
-                      <span>新建 {run.report.created_entry_ids.length}</span>
-                      <span>归档 {run.report.archived_entry_ids.length}</span>
-                      <span>冲突 {run.report.conflicts.length}</span>
-                      <span>跳过 {run.report.skipped.length}</span>
+                      <span>{memoryWorkspaceText.created3}{run.report.created_entry_ids.length}</span>
+                      <span>{memoryWorkspaceText.archived}{run.report.archived_entry_ids.length}</span>
+                      <span>{memoryWorkspaceText.conflicts}{run.report.conflicts.length}</span>
+                      <span>{memoryWorkspaceText.skipped}{run.report.skipped.length}</span>
                       <span>
-                        tokens：
+                        {`tokens${commonText.colon}`}
                         {run.report.tokens === null ? "—" : formatTokenCount(run.report.tokens)}
                       </span>
-                      <span>用量来源：{run.report.usage_source ?? "—"}</span>
+                      <span>{memoryWorkspaceText.usageSource}{run.report.usage_source ?? "—"}</span>
                     </div>
                   )}
                   {(canCancel || canRollback) && (
@@ -1192,7 +1194,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                           disabled={dreamBusy !== null}
                           onClick={() => void handleDreamAction(run, "cancel")}
                         >
-                          {dreamBusy === `cancel:${run.id}` ? "取消中…" : "取消"}
+                          {dreamBusy === `cancel:${run.id}` ? memoryWorkspaceText.canceling : memoryWorkspaceText.cancel}
                         </button>
                       )}
                       {canRollback && (
@@ -1202,7 +1204,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                           disabled={dreamBusy !== null}
                           onClick={() => void handleDreamAction(run, "rollback")}
                         >
-                          {dreamBusy === `rollback:${run.id}` ? "回滚中…" : "回滚"}
+                          {dreamBusy === `rollback:${run.id}` ? memoryWorkspaceText.rollingBack : memoryWorkspaceText.rollBack}
                         </button>
                       )}
                     </div>
@@ -1216,15 +1218,15 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
 
       <section className="ct5-card">
         <div className="ct5-card-head">
-          <h3 className="ct5-card-title">记忆后台任务（最近 20 条）</h3>
-          <span className="ct5-muted ct5-small">{jobs.length} 条</span>
+          <h3 className="ct5-card-title">{memoryWorkspaceText.backgroundMemoryJobsLatest20}</h3>
+          <span className="ct5-muted ct5-small">{jobs.length}{memoryWorkspaceText.items}</span>
         </div>
         {jobsError !== null ? (
           <ErrorBlock message={jobsError} />
         ) : jobsLoading && jobs.length === 0 ? (
-          <p className="ct5-muted">加载中…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loading}</p>
         ) : jobs.length === 0 ? (
-          <p className="ct5-muted">暂无后台任务。</p>
+          <p className="ct5-muted">{memoryWorkspaceText.noBackgroundJobsYet}</p>
         ) : (
           <ul className="ct5-list">
             {jobs.map((job) => (
@@ -1232,12 +1234,12 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                 <span className="ct5-tag">{memoryJobKindLabel(job.kind)}</span>
                 <span className="ct5-tag">{memoryJobStatusLabel(job.status)}</span>
                 <span className="ct5-muted ct5-small">
-                  尝试 {job.attempts}/{job.max_attempts}
+                  {memoryWorkspaceText.attempts}{job.attempts}/{job.max_attempts}
                 </span>
                 <span className="ct5-muted ct5-small">{formatTime(job.created_at)}</span>
                 <span className="ct5-event-data">
                   {job.error !== null && job.error.length > 0
-                    ? `错误：${job.error}`
+                    ? memoryWorkspaceText.error(job.error)
                     : summarizeJson(job.result, 100)}
                 </span>
               </li>
@@ -1313,7 +1315,7 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
       const grant = await ct5Api.grantScope(scopeId, built.body);
       setGrants((previous) => [...previous, grant]);
       setPrincipalId("");
-      onNotify("success", `已授权 ${principalKindLabel(grant.principal_kind)} ${grant.principal_id}`);
+      onNotify("success", memoryWorkspaceText.granted(principalKindLabel(grant.principal_kind), grant.principal_id));
       setNonce((n) => n + 1);
     } catch (cause) {
       const message = ct5ErrorMessage(cause);
@@ -1324,28 +1326,28 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
     }
   };
 
-  const flag = (value: boolean): string => (value ? "是" : "否");
+  const flag = (value: boolean): string => (value ? memoryWorkspaceText.yes : memoryWorkspaceText.no);
 
   return (
     <div className="ct5-tab-body" data-testid="ct5-memory-grants">
       <section className="ct5-card">
         <div className="ct5-card-head">
-          <h3 className="ct5-card-title">作用域授权</h3>
+          <h3 className="ct5-card-title">{memoryWorkspaceText.scopeGrants}</h3>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={loading}
             onClick={() => setNonce((n) => n + 1)}
           >
-            刷新
+            {memoryWorkspaceText.refresh}
           </button>
         </div>
         {error !== null ? (
           <ErrorBlock message={error} />
         ) : loading && grants.length === 0 ? (
-          <p className="ct5-muted">加载中…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loading}</p>
         ) : grants.length === 0 ? (
-          <p className="ct5-muted">暂无授权记录。</p>
+          <p className="ct5-muted">{memoryWorkspaceText.noGrantsYet}</p>
         ) : (
           <ul className="ct5-list">
             {grants.map((grant) => (
@@ -1353,7 +1355,7 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
                 <span className="ct5-tag">{principalKindLabel(grant.principal_kind)}</span>
                 <span className="ct5-mono">{grant.principal_id}</span>
                 <span className="ct5-muted ct5-small">
-                  读：{flag(grant.can_read)} · 写：{flag(grant.can_write)} · 遗忘：
+                  {memoryWorkspaceText.read}{flag(grant.can_read)}{memoryWorkspaceText.write}{flag(grant.can_write)}{memoryWorkspaceText.forget}
                   {flag(grant.can_forget)}
                 </span>
                 <span className="ct5-muted ct5-small">{formatTime(grant.created_at)}</span>
@@ -1364,11 +1366,11 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
       </section>
 
       <form className="ct5-card ct5-form" onSubmit={(event) => void handleGrant(event)}>
-        <h3 className="ct5-card-title">新增授权</h3>
+        <h3 className="ct5-card-title">{memoryWorkspaceText.addAGrant}</h3>
         <div className="ct5-form-grid">
           <div className="ct5-field">
             <label className="field-label" htmlFor="ct5-grant-kind">
-              主体种类
+              {memoryWorkspaceText.principalKind}
             </label>
             <select
               id="ct5-grant-kind"
@@ -1385,13 +1387,13 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
           </div>
           <div className="ct5-field">
             <label className="field-label" htmlFor="ct5-grant-id">
-              主体 ID
+              {memoryWorkspaceText.principalId}
             </label>
             <input
               id="ct5-grant-id"
               className="text-input"
               value={principalId}
-              placeholder="例如：会话 / 智能体 / 团队 / 使命 ID"
+              placeholder={memoryWorkspaceText.forExampleASessionAgent}
               onChange={(event) => setPrincipalId(event.target.value)}
             />
           </div>
@@ -1403,7 +1405,7 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
               checked={canRead}
               onChange={(event) => setCanRead(event.target.checked)}
             />
-            可读取（read）
+            {memoryWorkspaceText.canReadRead}
           </label>
           <label className="ct5-check">
             <input
@@ -1411,7 +1413,7 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
               checked={canWrite}
               onChange={(event) => setCanWrite(event.target.checked)}
             />
-            可写入（write）
+            {memoryWorkspaceText.canWriteWrite}
           </label>
           <label className="ct5-check">
             <input
@@ -1419,7 +1421,7 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
               checked={canForget}
               onChange={(event) => setCanForget(event.target.checked)}
             />
-            可遗忘（forget）
+            {memoryWorkspaceText.canForgetForget}
           </label>
         </div>
         {formErrors.length > 0 && (
@@ -1431,7 +1433,7 @@ function GrantsTab({ scopeId, onNotify }: GrantsTabProps) {
         )}
         <div className="ct5-form-actions">
           <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
-            {saving ? "授权中…" : "添加授权"}
+            {saving ? memoryWorkspaceText.granting : memoryWorkspaceText.addGrant}
           </button>
         </div>
       </form>
@@ -1489,7 +1491,7 @@ function ProposalsTab({ scopeId, onNotify }: ProposalsTabProps) {
       setProposals((previous) =>
         previous.map((item) => (item.id === updated.id ? updated : item)),
       );
-      onNotify("success", `规则提案「${proposal.title}」已${ruleProposalStatusLabel(updated.status)}`);
+      onNotify("success", memoryWorkspaceText.ruleProposalIsNow(proposal.title, ruleProposalStatusLabel(updated.status)));
     } catch (cause) {
       const message = ct5ErrorMessage(cause);
       setActionError(message);
@@ -1503,24 +1505,24 @@ function ProposalsTab({ scopeId, onNotify }: ProposalsTabProps) {
     <div className="ct5-tab-body" data-testid="ct5-memory-proposals">
       <section className="ct5-card">
         <div className="ct5-card-head">
-          <h3 className="ct5-card-title">规则提案（仅人工审批）</h3>
-          <span className="ct5-muted ct5-small">{proposals.length} 条</span>
+          <h3 className="ct5-card-title">{memoryWorkspaceText.ruleProposalsHumanApprovalOnly}</h3>
+          <span className="ct5-muted ct5-small">{proposals.length}{memoryWorkspaceText.items}</span>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={loading}
             onClick={() => setNonce((n) => n + 1)}
           >
-            刷新
+            {memoryWorkspaceText.refresh}
           </button>
         </div>
         {actionError !== null && <ErrorBlock message={actionError} />}
         {error !== null ? (
           <ErrorBlock message={error} />
         ) : loading && proposals.length === 0 ? (
-          <p className="ct5-muted">加载中…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loading}</p>
         ) : proposals.length === 0 ? (
-          <p className="ct5-muted">暂无规则提案。</p>
+          <p className="ct5-muted">{memoryWorkspaceText.noRuleProposalsYet}</p>
         ) : (
           <ul className="ct5-list">
             {proposals.map((proposal) => {
@@ -1536,11 +1538,11 @@ function ProposalsTab({ scopeId, onNotify }: ProposalsTabProps) {
                     </span>
                     <span className="ct5-muted ct5-small">{formatTime(proposal.created_at)}</span>
                   </div>
-                  <p className="ct5-note">理由：{proposal.rationale}</p>
-                  <p className="ct5-text">拟定规则：{proposal.proposed_rule}</p>
+                  <p className="ct5-note">{memoryWorkspaceText.rationale}{proposal.rationale}</p>
+                  <p className="ct5-text">{memoryWorkspaceText.proposedRule}{proposal.proposed_rule}</p>
                   {proposal.source_entry_ids.length > 0 && (
                     <p className="ct5-muted ct5-small">
-                      来源条目：{proposal.source_entry_ids.join("、")}
+                      {memoryWorkspaceText.sourceEntries}{proposal.source_entry_ids.join(commonText.listSep)}
                     </p>
                   )}
                   {pending && (
@@ -1551,7 +1553,7 @@ function ProposalsTab({ scopeId, onNotify }: ProposalsTabProps) {
                         disabled={respondingId !== null}
                         onClick={() => void handleRespond(proposal, "approve")}
                       >
-                        批准
+                        {memoryWorkspaceText.approve}
                       </button>
                       <button
                         type="button"
@@ -1559,7 +1561,7 @@ function ProposalsTab({ scopeId, onNotify }: ProposalsTabProps) {
                         disabled={respondingId !== null}
                         onClick={() => void handleRespond(proposal, "reject")}
                       >
-                        拒绝
+                        {memoryWorkspaceText.reject}
                       </button>
                     </div>
                   )}
@@ -1612,11 +1614,11 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
     setImportResult(null);
     const paths = parseLegacyPaths(pathsInput);
     if (paths.length === 0) {
-      setScanError("请输入至少一个本机路径（每行一个，或用逗号分隔）");
+      setScanError(memoryWorkspaceText.enterAtLeastOneLocal);
       return;
     }
     if (paths.length > 20) {
-      setScanError(`一次最多扫描 20 个路径（当前 ${paths.length} 个）`);
+      setScanError(memoryWorkspaceText.atMost20PathsPer(paths.length));
       return;
     }
     setScanning(true);
@@ -1644,11 +1646,11 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
     if (importing || scanResult === null) return;
     const chosen = scanResult.candidates.filter((candidate) => selectedIds.has(candidate.candidate_id));
     if (chosen.length === 0) {
-      setImportError("请先勾选要导入的候选（不会自动导入）");
+      setImportError(memoryWorkspaceText.selectTheCandidatesToImport);
       return;
     }
     if (chosen.length > 50) {
-      setImportError(`单次最多导入 50 条（当前勾选 ${chosen.length} 条）`);
+      setImportError(memoryWorkspaceText.atMost50ItemsPer(chosen.length));
       return;
     }
     setImporting(true);
@@ -1658,7 +1660,7 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
       const items = chosen.map((candidate) => legacyCandidateToImportItem(candidate, scopeId));
       const result = await ct5Api.importLegacy(scopeId, items);
       setImportResult(result);
-      onNotify("success", `旧记忆导入完成：新建 ${result.created} · 更新 ${result.updated}`);
+      onNotify("success", memoryWorkspaceText.legacyMemoryImportDoneCreated(result.created, result.updated));
       setSelectedIds(new Set());
       onImported();
     } catch (cause) {
@@ -1673,20 +1675,19 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
   return (
     <div className="ct5-tab-body" data-testid="ct5-memory-legacy">
       <section className="ct5-card">
-        <h3 className="ct5-card-title">旧记忆只读扫描与逐项确认导入（D-041）</h3>
+        <h3 className="ct5-card-title">{memoryWorkspaceText.readOnlyLegacyMemoryScan}</h3>
         <p className="ct5-policy-note">
-          仅只读扫描本机路径（旧 harness 记忆 / AGENTS.md / CLAUDE.md 等规则文件），不自动导入、不删除、不改写源文件；
-          勾选候选并点击「全部确认导入」后才写入当前作用域。
+          {memoryWorkspaceText.thisOnlyScansLocalPaths}
         </p>
         <div className="ct5-field">
           <label className="field-label" htmlFor="ct5-legacy-paths">
-            本机路径（每行一个，或用逗号分隔；最多 20 个）
+            {memoryWorkspaceText.localPathsOnePerLine}
           </label>
           <textarea
             id="ct5-legacy-paths"
             className="ct5-textarea ct5-mono-box"
             rows={3}
-            placeholder="例如：C:\Users\you\.claude\CLAUDE.md"
+            placeholder={memoryWorkspaceText.forExampleCUsersYou}
             value={pathsInput}
             onChange={(event) => setPathsInput(event.target.value)}
           />
@@ -1698,9 +1699,9 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
             disabled={scanning}
             onClick={() => void handleScan()}
           >
-            {scanning ? "扫描中…" : "只读扫描"}
+            {scanning ? memoryWorkspaceText.scanning : memoryWorkspaceText.scanReadOnly}
           </button>
-          <span className="ct5-muted ct5-small">当前导入目标：{scopeId}</span>
+          <span className="ct5-muted ct5-small">{memoryWorkspaceText.currentImportTarget}{scopeId}</span>
         </div>
         {scanError !== null && <ErrorBlock message={scanError} />}
       </section>
@@ -1708,14 +1709,13 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
       {scanResult !== null && (
         <section className="ct5-card">
           <div className="ct5-card-head">
-            <h3 className="ct5-card-title">扫描候选</h3>
+            <h3 className="ct5-card-title">{memoryWorkspaceText.scanCandidates}</h3>
             <span className="ct5-muted ct5-small">
-              扫描文件 {scanResult.scanned_files} 个 · 候选 {scanResult.candidates.length} 条 ·
-              已勾选 {selectedIds.size} 条
+              {memoryWorkspaceText.scanned}{scanResult.scanned_files}{memoryWorkspaceText.files}{scanResult.candidates.length}{memoryWorkspaceText.candidatesSelected}{selectedIds.size}{memoryWorkspaceText.items}
             </span>
           </div>
           {scanResult.candidates.length === 0 ? (
-            <p className="ct5-muted">未发现可导入的候选。</p>
+            <p className="ct5-muted">{memoryWorkspaceText.noImportableCandidatesFound}</p>
           ) : (
             <ul className="ct5-list">
               {scanResult.candidates.map((candidate: LegacyCandidate) => {
@@ -1736,15 +1736,15 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
                             {memoryEntryTypeLabel(candidate.suggested_type)}
                           </span>
                           <span className="ct5-tag">
-                            建议作用域：{scopeKindLabel(candidate.suggested_scope_kind)}
+                            {memoryWorkspaceText.suggestedScope}{scopeKindLabel(candidate.suggested_scope_kind)}
                           </span>
                           <span className="ct5-muted ct5-small">
-                            置信度 {Math.round(candidate.confidence * 100)}%
+                            {memoryWorkspaceText.confidence}{Math.round(candidate.confidence * 100)}%
                           </span>
                         </span>
                         <span className="ct5-text">{candidate.excerpt}</span>
                         <span className="ct5-mono ct5-small ct5-muted">
-                          来源：{candidate.source_path}
+                          {memoryWorkspaceText.source}{candidate.source_path}
                         </span>
                       </span>
                     </label>
@@ -1756,7 +1756,7 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
 
           {scanResult.skipped.length > 0 && (
             <div className="ct5-detail-section">
-              <h4 className="ct5-subtitle">已跳过（{scanResult.skipped.length}）</h4>
+              <h4 className="ct5-subtitle">{memoryWorkspaceText.skipped2}{scanResult.skipped.length}{commonText.closeParen}</h4>
               <ul className="ct5-bullet-list">
                 {scanResult.skipped.map((item, index) => (
                   <li key={`${index}-${item}`} className="ct5-small ct5-muted">
@@ -1774,16 +1774,16 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
               disabled={importing || selectedIds.size === 0}
               onClick={() => void handleImport()}
             >
-              {importing ? "导入中…" : `全部确认导入（已勾选 ${selectedIds.size} 条）`}
+              {importing ? memoryWorkspaceText.importing : memoryWorkspaceText.confirmImportOfAllSelected(selectedIds.size)}
             </button>
             <span className="ct5-muted ct5-small">
-              导入到当前作用域 {scopeId}；不会自动勾选或自动导入
+              {memoryWorkspaceText.importsIntoTheCurrentScope}{scopeId}{memoryWorkspaceText.nothingIsSelectedOrImported}
             </span>
           </div>
           {importError !== null && <ErrorBlock message={importError} />}
           {importResult !== null && (
             <p className="ct5-success-text">
-              导入完成：新建 {importResult.created} 条 · 更新 {importResult.updated} 条（条目列表已刷新）
+              {memoryWorkspaceText.importDone}{importResult.created}{memoryWorkspaceText.created4}{importResult.updated}{memoryWorkspaceText.updatedEntryListRefreshed}
             </p>
           )}
         </section>
@@ -1882,7 +1882,7 @@ export function MemoryWorkspace() {
     if (creatingScope) return;
     const name = newScopeName.trim();
     if (name.length === 0) {
-      setScopeFormErrors(["作用域名称不能为空"]);
+      setScopeFormErrors([memoryWorkspaceText.theScopeNameCanT]);
       return;
     }
     setScopeFormErrors([]);
@@ -1895,7 +1895,7 @@ export function MemoryWorkspace() {
         access_policy: "granted",
       });
       if (!mountedRef.current) return;
-      notify("success", `已创建作用域「${created.name}」`);
+      notify("success", memoryWorkspaceText.createdScope(created.name));
       setShowNewScope(false);
       setNewScopeName("");
       await loadScopes(created.id);
@@ -1934,7 +1934,7 @@ export function MemoryWorkspace() {
       } catch {
         /* 浏览器下载失败时，仍可使用下方文本框手动复制 */
       }
-      notify("success", `已导出 ${exportJson.entries.length} 条记忆（${download.filename}）`);
+      notify("success", memoryWorkspaceText.exportedMemories(exportJson.entries.length, download.filename));
     } catch (cause) {
       if (mountedRef.current) setExportError(ct5ErrorMessage(cause));
     } finally {
@@ -1968,7 +1968,7 @@ export function MemoryWorkspace() {
       });
       notify(
         "success",
-        `记忆导入完成：新建 ${result.created} · 更新 ${result.updated} · 跳过 ${result.skipped}`,
+        memoryWorkspaceText.memoryImportDoneCreatedUpdated(result.created, result.updated, result.skipped),
       );
       setEntriesNonce((n) => n + 1);
     } catch (cause) {
@@ -2003,7 +2003,7 @@ export function MemoryWorkspace() {
           <button
             type="button"
             className="ct5-notice-close"
-            aria-label="关闭提示"
+            aria-label={memoryWorkspaceText.dismiss}
             onClick={() => setNotice(null)}
           >
             ×
@@ -2046,12 +2046,12 @@ export function MemoryWorkspace() {
               className="btn btn-secondary btn-sm"
               onClick={() => void loadScopes()}
             >
-              重试
+              {memoryWorkspaceText.retry}
             </button>
           </div>
         )}
         {scopesLoading && scopes.length === 0 && scopesError === null && (
-          <p className="ct5-muted">正在加载作用域…</p>
+          <p className="ct5-muted">{memoryWorkspaceText.loadingScopes}</p>
         )}
         {!scopesLoading && scopes.length === 0 && scopesError === null && <p className="ct5-muted">{mt.emptyScopes}</p>}
 
@@ -2060,7 +2060,7 @@ export function MemoryWorkspace() {
             <div className="ct5-form-grid">
               <div className="ct5-field">
                 <label className="field-label" htmlFor="ct5-scope-kind">
-                  作用域种类
+                  {memoryWorkspaceText.scopeKind}
                 </label>
                 <select
                   id="ct5-scope-kind"
@@ -2077,20 +2077,20 @@ export function MemoryWorkspace() {
               </div>
               <div className="ct5-field">
                 <label className="field-label" htmlFor="ct5-scope-name">
-                  名称
+                  {memoryWorkspaceText.name}
                 </label>
                 <input
                   id="ct5-scope-name"
                   className="text-input"
                   value={newScopeName}
                   maxLength={120}
-                  placeholder="例如：项目 Alpha 记忆"
+                  placeholder={memoryWorkspaceText.forExampleProjectAlphaMemory}
                   onChange={(event) => setNewScopeName(event.target.value)}
                 />
               </div>
             </div>
             <p className="ct5-hint">
-              新作用域所有者固定为 owner，访问策略固定为「按授权访问（granted）」。
+              {memoryWorkspaceText.newScopesAlwaysBelongTo}
             </p>
             {scopeFormErrors.length > 0 && (
               <div className="ct5-error-block" role="alert">
@@ -2113,7 +2113,7 @@ export function MemoryWorkspace() {
                   setScopeFormErrors([]);
                 }}
               >
-                取消
+                {memoryWorkspaceText.cancel}
               </button>
             </div>
           </form>
@@ -2139,14 +2139,14 @@ export function MemoryWorkspace() {
               {exportResult !== null && (
                 <>
                   <span className="ct5-muted ct5-small">
-                    已生成 {exportResult.filename}（若未自动下载，可复制下方文本）
+                    {memoryWorkspaceText.generated}{exportResult.filename}{memoryWorkspaceText.ifItDidnTDownload}
                   </span>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     onClick={() => void handleCopyExport()}
                   >
-                    {copied ? "已复制" : "复制 JSON"}
+                    {copied ? memoryWorkspaceText.copied : memoryWorkspaceText.copyJson}
                   </button>
                 </>
               )}
@@ -2158,21 +2158,21 @@ export function MemoryWorkspace() {
                 rows={4}
                 readOnly
                 value={exportResult.text}
-                aria-label="导出 JSON 文本框（可手动复制）"
+                aria-label={memoryWorkspaceText.exportJsonTextBoxYou}
                 onFocus={(event) => event.currentTarget.select()}
               />
             )}
 
             <div className="ct5-field">
               <label className="field-label" htmlFor="ct5-import-json">
-                导入 JSON（粘贴导出包或 {"{ entries: [...] }"}；导入到当前作用域）
+                {memoryWorkspaceText.importJsonPasteAnExport}{"{ entries: [...] }"}{memoryWorkspaceText.importsIntoTheCurrentScope2}
               </label>
               <textarea
                 id="ct5-import-json"
                 className="ct5-textarea ct5-mono-box"
                 rows={4}
                 value={importText}
-                placeholder='{"entries":[{"type":"user","title":"标题","body_md":"正文"}]}'
+                placeholder={memoryWorkspaceText.entriesTypeUserTitleTitle}
                 onChange={(event) => setImportText(event.target.value)}
               />
             </div>
@@ -2195,11 +2195,11 @@ export function MemoryWorkspace() {
                   setImportResult(null);
                 }}
               >
-                清空
+                {memoryWorkspaceText.clear}
               </button>
               {importResult !== null && (
                 <span className="ct5-success-text">
-                  导入完成：新建 {importResult.created} · 更新 {importResult.updated} · 跳过{" "}
+                  {memoryWorkspaceText.importDone}{importResult.created}{memoryWorkspaceText.updated2}{importResult.updated}{memoryWorkspaceText.skipped3}{" "}
                   {importResult.skipped}
                 </span>
               )}

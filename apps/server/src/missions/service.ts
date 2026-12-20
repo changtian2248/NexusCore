@@ -44,6 +44,7 @@ import type {
   TriggerEventRow,
 } from "../db.js";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 供 app 选项注入的可控时钟 / id 生成器（与 M4 服务同风格）。 */
 export interface MissionWiringOptions {
@@ -227,7 +228,7 @@ export class MissionService {
   requireMissionRow(id: string): MissionRow {
     const row = this.store.getMission(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, `使命不存在: ${id}`);
+      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, loc(`使命不存在: ${id}`, `Mission doesn't exist: ${id}`));
     }
     return row;
   }
@@ -236,8 +237,8 @@ export class MissionService {
     if (!(allowed as readonly string[]).includes(row.status)) {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${row.status} 不允许 ${action}`,
-        `允许的状态：${allowed.join("/")}`,
+        loc(`使命当前状态 ${row.status} 不允许 ${action}`, `The mission's current status ${row.status} doesn't allow ${action}`),
+        loc(`允许的状态：${allowed.join("/")}`, `Allowed statuses: ${allowed.join("/")}`),
       );
     }
   }
@@ -421,8 +422,8 @@ export class MissionService {
     if (body.base_version !== row.current_version) {
       throw new HttpError(
         ERROR_CODES.MISSION_VERSION_CONFLICT,
-        `契约版本冲突：base_version=${body.base_version}，当前版本=${row.current_version}`,
-        "先 GET 详情取最新 current_version 再提交",
+        loc(`契约版本冲突：base_version=${body.base_version}，当前版本=${row.current_version}`, `Contract version conflict: base_version=${body.base_version}, current version=${row.current_version}`),
+        loc("先 GET 详情取最新 current_version 再提交", "GET the details for the latest current_version first, then submit"),
       );
     }
     const contract = missionContractSchema.parse(body.contract);
@@ -580,8 +581,8 @@ export class MissionService {
     if (row.status === "archived") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${row.status} 不允许 stop`,
-        "已归档的使命只读",
+        loc(`使命当前状态 ${row.status} 不允许 stop`, `The mission's current status ${row.status} doesn't allow stop`),
+        loc("已归档的使命只读", "An archived mission is read-only"),
       );
     }
     const ts = this.now();
@@ -941,8 +942,8 @@ export class MissionService {
     if (mission.status === "archived") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${mission.status} 不允许完成`,
-        "已归档的使命只读",
+        loc(`使命当前状态 ${mission.status} 不允许完成`, `The mission's current status ${mission.status} doesn't allow completing`),
+        loc("已归档的使命只读", "An archived mission is read-only"),
       );
     }
     const ts = this.now();

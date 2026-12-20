@@ -1,4 +1,14 @@
 export {
+  SUPPORTED_LOCALES,
+  DEFAULT_LOCALE,
+  loc,
+  isLocalizedText,
+  resolveLocalized,
+  parseAcceptLanguage,
+} from "./i18n.js";
+export type { SupportedLocale, LocalizedText } from "./i18n.js";
+
+export {
   API_VERSION,
   ADAPTER_PROTOCOL_VERSION,
 } from "./version.js";

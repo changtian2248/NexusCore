@@ -40,6 +40,7 @@ import type {
   TeamTask,
 } from "@nexuscore/contracts";
 import { fmt, copy } from "../i18n/index.js";
+import { fetchWithLocale } from "../i18n/locale.js";
 
 /**
  * REST 客户端：只访问同源 `/api/v1/...`（开发期由 Vite 代理注入 token）。
@@ -156,7 +157,7 @@ export function toApiError(error: unknown): ApiError {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: FetchLike = (input, init) => fetch(input, init);
+const defaultFetch: FetchLike = (input, init) => fetchWithLocale(input, init);
 
 export interface RequestOptions {
   readonly method?: "GET" | "POST" | "PATCH" | "DELETE";

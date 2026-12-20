@@ -70,6 +70,8 @@ import type {
   UserBackupPreset,
 } from "@nexuscore/contracts";
 import { ApiError, parseErrorEnvelope, toApiError } from "../../lib/api.js";
+import { commonText } from "../../i18n/common.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 // ---------------------------------------------------------------------------
 // 底层请求（风格同 features/ct5/api.ts，额外支持 DELETE 与无 body 的 POST）
@@ -77,7 +79,7 @@ import { ApiError, parseErrorEnvelope, toApiError } from "../../lib/api.js";
 
 export type M5Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: M5Fetch = (input, init) => fetch(input, init);
+const defaultFetch: M5Fetch = (input, init) => fetchWithLocale(input, init);
 
 export interface M5Response<T = unknown> {
   readonly status: number;
@@ -117,7 +119,7 @@ function issuesToText(issues: ReadonlyArray<ZodIssueLike>): string {
   return issues
     .slice(0, 3)
     .map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "(root)"}: ${issue.message}`)
-    .join("；");
+    .join(commonText.semi);
 }
 
 function badResponseError(label: string, detail: string, status: number): ApiError {
@@ -253,7 +255,7 @@ export async function m5Request(
 /** 把任意异常归一为 `code: message（hint）` 的可读错误文本。 */
 export function m5ErrorMessage(error: unknown): string {
   const apiError = toApiError(error);
-  const hint = apiError.hint !== null && apiError.hint.length > 0 ? `（${apiError.hint}）` : "";
+  const hint = apiError.hint !== null && apiError.hint.length > 0 ? `${commonText.openParen}${apiError.hint}${commonText.closeParen}` : "";
   return `${apiError.code}: ${apiError.message}${hint}`;
 }
 

@@ -15,6 +15,7 @@ import { LockIcon, RefreshIcon, SparklesIcon } from "../../components/Icons.js";
 import { ct5Api, ct5ErrorMessage } from "./api.js";
 import { memoryModeLabel } from "./logic.js";
 import { memoryEntryTypeLabel, stripText as t, ui } from "./strings.js";
+import { commonText } from "../../i18n/common.js";
 
 export interface SessionMemoryStripProps {
   readonly sessionId: string;
@@ -224,7 +225,7 @@ export function SessionMemoryStrip({ sessionId, onOpenMemory, onDeleted }: Sessi
                 {counts && inline.memoryStrip.deleteCounts(counts)}
               </p>
               {preview.blockers.map((blocker) => <p key={blocker} className="ct5-strip-message ct5-error">{blocker}</p>)}
-              <p className="ct5-strip-message ct5-small">{t.deleteRetained}{preview.retained.join("；")}</p>
+              <p className="ct5-strip-message ct5-small">{t.deleteRetained}{preview.retained.join(commonText.semi)}</p>
               <label className="ct5-strip-check">
                 <input type="checkbox" checked={deleteDerived}
                   onChange={(event) => setDeleteDerived(event.target.checked)} />

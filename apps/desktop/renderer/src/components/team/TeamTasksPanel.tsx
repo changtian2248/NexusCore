@@ -12,6 +12,7 @@ import { api } from "../../lib/api.js";
 import type { TeamDetail } from "../../lib/teamState.js";
 import { attemptStatusLabel, excerpt, shortId, taskStatusLabel } from "../../lib/teamFormat.js";
 import type { TeamWorkspaceHook } from "../../lib/useTeamWorkspace.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 任务面板（M3-FE-02b）：状态概览 + 新建任务表单 + 任务卡片列表（尝试记录可展开）。
@@ -458,32 +459,32 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                 </header>
 
                 <p className="team-task-meta">
-                  {copy.team.tasks.priorityLabel} {task.priority} · {copy.team.tasks.assigneeLabel}：
+                  {copy.team.tasks.priorityLabel} {task.priority} · {copy.team.tasks.assigneeLabel}{commonText.colon}
                   {memberName(task.assignee_member_id)} · {inline.team.attempts(task.attempt_count, task.max_attempts)}
                 </p>
 
                 {task.depends_on.length > 0 && (
                   <p className="team-task-meta">
                     {copy.team.tasks.dependsPrefix}
-                    {task.depends_on.map((id) => taskTitle(id)).join("、")}
+                    {task.depends_on.map((id) => taskTitle(id)).join(commonText.listSep)}
                   </p>
                 )}
 
                 {task.writable_scope !== null && task.writable_scope.length > 0 && (
                   <p className="team-task-meta">
-                    {copy.team.tasks.writableScopeLabel}：{task.writable_scope.join(", ")}
+                    {copy.team.tasks.writableScopeLabel}{commonText.colon}{task.writable_scope.join(", ")}
                   </p>
                 )}
 
                 {task.result_summary !== null && excerpt(task.result_summary, 160).length > 0 && (
                   <p className="team-task-summary">
-                    {copy.team.tasks.resultSummary}：{excerpt(task.result_summary, 160)}
+                    {copy.team.tasks.resultSummary}{commonText.colon}{excerpt(task.result_summary, 160)}
                   </p>
                 )}
 
                 {dispatch !== null && (
                   <p className="m4-dispatch-summary" data-testid="team-task-dispatch">
-                    {m4.dispatchPrefix}：{dispatch.member_id === null ? "-" : memberName(dispatch.member_id)} ·{" "}
+                    {m4.dispatchPrefix}{commonText.colon}{dispatch.member_id === null ? "-" : memberName(dispatch.member_id)} ·{" "}
                     {dispatch.reason_summary}
                   </p>
                 )}
@@ -492,7 +493,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                     className="team-error-text m4-dispatch-blocker"
                     data-testid="team-task-dispatch-blockers"
                   >
-                    {m4.blockersPrefix}：{dispatch.blockers.map((blocker) => blocker.message).join("；")}
+                    {m4.blockersPrefix}{commonText.colon}{dispatch.blockers.map((blocker) => blocker.message).join(commonText.semi)}
                   </p>
                 )}
 
@@ -500,9 +501,9 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                   <ul className="m4-task-artifacts" data-testid="team-task-artifacts">
                     {task.artifacts.map((artifact, index) => (
                       <li key={`${artifact.kind}:${artifact.ref}:${index}`} className="m4-task-artifact">
-                        {artifact.kind}：{artifact.ref}
+                        {artifact.kind}{commonText.colon}{artifact.ref}
                         {artifact.label !== undefined && artifact.label.length > 0
-                          ? `（${artifact.label}）`
+                          ? `${commonText.openParen}${artifact.label}${commonText.closeParen}`
                           : ""}
                       </li>
                     ))}
@@ -651,7 +652,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                               className="team-error-text m4-task-isolation-conflicts"
                               data-testid="team-task-isolation-conflicts"
                             >
-                              {m4.isolationConflictFiles}：{isolation.conflict_files.join(", ")}
+                              {m4.isolationConflictFiles}{commonText.colon}{isolation.conflict_files.join(", ")}
                             </p>
                           )}
                           {!readOnly && isolation.status === "active" && (

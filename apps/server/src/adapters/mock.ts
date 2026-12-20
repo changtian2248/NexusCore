@@ -10,6 +10,8 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const SLOW_LIMIT_MS = 15_000;
 const STEP_MS = 40;
@@ -65,8 +67,8 @@ export class MockAdapter implements HarnessAdapter {
   async describe(): Promise<HarnessDescriptor> {
     return {
       id: "mock",
-      name: "模拟执行器 (Mock)",
-      description: "离线演练执行器，不调用任何真实模型。默认不在正式列表里，也不会被选成默认值。",
+      name: localized(loc("模拟执行器 (Mock)", "Simulated executor (Mock)")),
+      description: localized(loc("离线演练执行器，不调用任何真实模型。默认不在正式列表里，也不会被选成默认值。", "An offline practice executor that calls no real model. It isn't in the regular list by default, and it never gets picked as a default.")),
       installed: true,
       version: "1.0.0",
       auth_state: "configured",
@@ -169,8 +171,8 @@ export class MockAdapter implements HarnessAdapter {
       yield { type: "item.text.delta", data: { item_id: textId, delta: "准备失败。" } };
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        "模拟执行失败（按指令触发）",
-        "可重试或更换执行器",
+        localized(loc("模拟执行失败（按指令触发）", "Simulated execution failed (triggered as instructed)")),
+        localized(loc("可重试或更换执行器", "Retry, or switch executors")),
       );
     }
 

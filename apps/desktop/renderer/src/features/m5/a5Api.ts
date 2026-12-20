@@ -48,9 +48,9 @@ import type {
   GlobalDefaults,
   HarnessAuthMethod,
   HarnessDescriptor,
-  HarnessModelSupport,
-  HarnessNativeSupport,
-  HarnessProviderSupport,
+  HarnessModelSupportView as HarnessModelSupport,
+  HarnessNativeSupportView as HarnessNativeSupport,
+  HarnessProviderSupportView as HarnessProviderSupport,
   InstanceCapabilities,
   LoginAttemptView,
   ManagedConfigPlanView,
@@ -71,8 +71,10 @@ import type {
 } from "@nexuscore/contracts";
 import { ApiError } from "../../lib/api.js";
 import { m5Request, type M5Fetch, type M5RequestOptions } from "./api.js";
+import { commonText } from "../../i18n/common.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
-const defaultFetch: M5Fetch = (input, init) => fetch(input, init);
+const defaultFetch: M5Fetch = (input, init) => fetchWithLocale(input, init);
 const seg = (value: string): string => encodeURIComponent(value);
 
 interface SchemaLike<T> {
@@ -87,7 +89,7 @@ function parse<T>(schema: SchemaLike<T>, raw: unknown, label: string, status: nu
     const detail = result.error.issues
       .slice(0, 3)
       .map((issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`)
-      .join("；");
+      .join(commonText.semi);
     throw new ApiError({
       code: "NXC-CLIENT-BAD_RESPONSE",
       message: apiErrors.badContract(label, detail),

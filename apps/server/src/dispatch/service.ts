@@ -34,6 +34,8 @@ import { taskView, type TeamService } from "../teams/service.js";
 import { BudgetGate } from "../budget/gate.js";
 import { periodWindow, usageInScope } from "../budget/ledger.js";
 import { compareDispatchCandidates, estimateReserve, scoreProfile, weightsFor } from "./engine.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /** 派单只需要「列出 harness 描述符」；SessionRuntime 满足。 */
 export interface DispatchRuntimePort {
@@ -80,7 +82,7 @@ export class DispatchService {
   private requireTeam(teamId: string): TeamRow {
     const team = this.store.getTeam(teamId);
     if (!team) {
-      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, "团队不存在", "检查 team id", { team_id: teamId });
+      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, loc("团队不存在", "Team doesn't exist"), loc("检查 team id", "Check the team id"), { team_id: teamId });
     }
     return team;
   }
@@ -165,8 +167,8 @@ export class DispatchService {
       if (!task || task.team_id !== teamId) {
         throw new HttpError(
           ERROR_CODES.TEAM_TASK_NOT_FOUND,
-          "任务不存在",
-          "检查 task id 与所属团队",
+          loc("任务不存在", "Task doesn't exist"),
+          loc("检查 task id 与所属团队", "Check the task id and which team it belongs to"),
           { task_id: body.task_id },
         );
       }
@@ -237,20 +239,20 @@ export class DispatchService {
       const blockers: DispatchBlocker[] = [];
       const warnings: string[] = [];
       if (excludedIds.has(member.id)) {
-        blockers.push({ code: "excluded", message: "请求排除了该成员" });
+        blockers.push({ code: "excluded", message: localized(loc("请求排除了该成员", "The request excluded this member")) });
       }
       if (lockedId !== null && member.id !== lockedId) {
-        blockers.push({ code: "task_locked", message: "任务已锁定给其他成员" });
+        blockers.push({ code: "task_locked", message: localized(loc("任务已锁定给其他成员", "The task is locked to another member")) });
       }
       if (strategy === "manual" && lockedId === null) {
-        blockers.push({ code: "manual", message: "手动策略仅支持用户指定的成员" });
+        blockers.push({ code: "manual", message: localized(loc("手动策略仅支持用户指定的成员", "The manual strategy supports only members you name")) });
       }
       if (member.status !== "idle") {
-        blockers.push({ code: "member_unavailable", message: `成员当前不可用（${member.status}）` });
+        blockers.push({ code: "member_unavailable", message: localized(loc(`成员当前不可用（${member.status}）`, `The member isn't available right now (${member.status})`)) });
       }
       const descriptor = descriptorById.get(member.harness_id);
       if (!descriptor) {
-        blockers.push({ code: "harness_not_ready", message: `执行器 ${member.harness_id} 未注册` });
+        blockers.push({ code: "harness_not_ready", message: localized(loc(`执行器 ${member.harness_id} 未注册`, `Executor ${member.harness_id} isn't registered`)) });
       } else {
         // A1：调度只认能力矩阵声明。跑不了的阻塞；未验证/模拟能派，但警告必须跟着候选走；
         // 任务点名要的能力，默认只有 verified 算满足，用户显式放行才算，并留警告。
@@ -259,16 +261,16 @@ export class DispatchService {
           const reason = descriptor.unavailable_reason ? `（${descriptor.unavailable_reason}）` : "";
           blockers.push({
             code: "harness_not_ready",
-            message: `执行器 ${member.harness_id} 不可用：${descriptor.availability}${reason}`,
+            message: localized(loc(`执行器 ${member.harness_id} 不可用：${descriptor.availability}${reason}`, `Executor ${member.harness_id} isn't available: ${descriptor.availability}${reason}`)),
           });
         }
         if (honest.simulated) {
-          warnings.push("模拟执行器：派给它只会得到本地编的输出，不是真实工作结果");
+          warnings.push(localized(loc("模拟执行器：派给它只会得到本地编的输出，不是真实工作结果", "Simulated executor: dispatching to it gets locally made-up output only, not real work")));
         } else if (honest.verification.level !== "e2e_verified") {
           warnings.push(
             honest.verification.level === "probe_passed"
-              ? `执行器 ${member.harness_id} 只过零成本探针，真实调用未验证`
-              : `执行器 ${member.harness_id} 未真测过，这次派单的结果别当成已验收`,
+              ? localized(loc(`执行器 ${member.harness_id} 只过零成本探针，真实调用未验证`, `Executor ${member.harness_id} passed zero-cost probes only; real calls are unverified`))
+              : localized(loc(`执行器 ${member.harness_id} 未真测过，这次派单的结果别当成已验收`, `Executor ${member.harness_id} hasn't been run for real, so don't treat this dispatch's result as accepted`)),
           );
         }
         if (honest.run_warning !== null && honest.install_state === "installed_unconfigured") {
@@ -283,7 +285,7 @@ export class DispatchService {
           if (!check.satisfied) {
             blockers.push({
               code: "capability_unverified",
-              message: `执行器 ${member.harness_id} 的${check.warning ?? `能力 ${key} 不满足`}`,
+              message: localized(loc(`执行器 ${member.harness_id} 的${check.warning ?? `能力 ${key} 不满足`}`, `Executor ${member.harness_id}: ${check.warning ?? `capability ${key} isn't satisfied`}`)),
             });
           } else if (check.warning !== null) {
             warnings.push(check.warning);
@@ -300,14 +302,14 @@ export class DispatchService {
       }
 
       if (estimate.unknown_usage) {
-        reasons.push(`无历史观测：按未知用量保守预留 ${estimate.reserved_tokens} token`);
+        reasons.push(localized(loc(`无历史观测：按未知用量保守预留 ${estimate.reserved_tokens} token`, `No historical observations: reserving ${estimate.reserved_tokens} tokens conservatively as unknown usage`)));
       } else {
         reasons.push(
-          `按历史平均 ${observed.avg_tokens} token 的 1.5 倍预留 ${estimate.reserved_tokens} token`,
+          localized(loc(`按历史平均 ${observed.avg_tokens} token 的 1.5 倍预留 ${estimate.reserved_tokens} token`, `Reserving ${estimate.reserved_tokens} tokens at 1.5 times the historical average of ${observed.avg_tokens} tokens`)),
         );
       }
       if (!budgetBlocked) {
-        reasons.push(hardCap === null ? "未设置硬上限" : `预算可用（剩余 ${available} token）`);
+        reasons.push(hardCap === null ? localized(loc("未设置硬上限", "No hard limit set")) : localized(loc(`预算可用（剩余 ${available} token）`, `Budget available (${available} tokens remaining)`)));
       }
 
       candidates.push({
@@ -345,7 +347,7 @@ export class DispatchService {
       reason:
         recommended !== null
           ? null
-          : (excluded[0]?.blockers[0]?.message ?? "没有可派单的候选成员"),
+          : (excluded[0]?.blockers[0]?.message ?? localized(loc("没有可派单的候选成员", "There's no candidate member to dispatch to"))),
     };
 
     return {
@@ -387,10 +389,10 @@ export class DispatchService {
       reason_summary:
         firstExcluded?.blockers.map((b) => b.message).join("；") ||
         decision.budget.reason ||
-        "没有可派单的候选成员",
+        localized(loc("没有可派单的候选成员", "There's no candidate member to dispatch to")),
       blockers:
         firstExcluded?.blockers ?? [
-          { code: "no_candidate", message: decision.budget.reason ?? "没有可派单的候选成员" },
+          { code: "no_candidate", message: decision.budget.reason ?? localized(loc("没有可派单的候选成员", "There's no candidate member to dispatch to")) },
         ],
     };
   }
@@ -403,8 +405,8 @@ export class DispatchService {
     if (!task || task.team_id !== teamId) {
       throw new HttpError(
         ERROR_CODES.TEAM_TASK_NOT_FOUND,
-        "任务不存在",
-        "检查 task id 与所属团队",
+        loc("任务不存在", "Task doesn't exist"),
+        loc("检查 task id 与所属团队", "Check the task id and which team it belongs to"),
         { task_id: taskId },
       );
     }
@@ -510,8 +512,8 @@ export class DispatchService {
     if (!["ready", "blocked", "failed", "review", "waiting"].includes(from)) {
       throw new HttpError(
         ERROR_CODES.DISPATCH_INVALID_STATE,
-        `任务当前为 ${task.status}，不能重派`,
-        "仅 ready/blocked/failed/review/waiting 可重派",
+        loc(`任务当前为 ${task.status}，不能重派`, `The task is currently ${task.status} and can't be reassigned`),
+        loc("仅 ready/blocked/failed/review/waiting 可重派", "Only ready/blocked/failed/review/waiting tasks can be reassigned"),
       );
     }
 
@@ -526,8 +528,8 @@ export class DispatchService {
       if (!member || member.team_id !== teamId) {
         throw new HttpError(
           ERROR_CODES.TEAM_MEMBER_NOT_FOUND,
-          "成员不存在",
-          "检查 member id 与所属团队",
+          loc("成员不存在", "Member doesn't exist"),
+          loc("检查 member id 与所属团队", "Check the member id and which team they belong to"),
           { member_id: body.member_id },
         );
       }
@@ -536,7 +538,7 @@ export class DispatchService {
         decided_at: now,
         member_id: member.id,
         score: null,
-        reason_summary: `用户重派给 ${member.name}`,
+        reason_summary: localized(loc(`用户重派给 ${member.name}`, `You reassigned it to ${member.name}`)),
         blockers: [],
       };
       assignee = member.id;
@@ -575,12 +577,12 @@ export class DispatchService {
       attempt_count: consumed,
       max_attempts:
         from === "failed" || from === "review" ? Math.max(task.max_attempts, consumed + 1) : task.max_attempts,
-      status_reason: nextStatus === from ? (task.status_reason ?? null) : "重新派单",
+      status_reason: nextStatus === from ? (task.status_reason ?? null) : localized(loc("重新派单", "Dispatch again")),
       ended_at: nextStatus === from ? task.ended_at : null,
       updated_at: now,
     });
     if (!ok) {
-      throw new HttpError(ERROR_CODES.DISPATCH_INVALID_STATE, "任务状态刚被别人改了", "刷新后重试");
+      throw new HttpError(ERROR_CODES.DISPATCH_INVALID_STATE, loc("任务状态刚被别人改了", "The task's status was just changed by someone else"), loc("刷新后重试", "Refresh and try again"));
     }
     const latest = this.store.getTeamTask(taskId) ?? task;
 

@@ -13,6 +13,11 @@ export const commonText = localized(
       category: "类别", preset: "预设",
     },
     systemNotification: "系统通知",
+    // 拼在表达式之间的标点。英文界面里留着「：」「；」一眼就是半成品，
+    // 而且 join("、") 的分隔符本来就该跟语言走，所以标点也进字典。
+    colon: "：", semi: "；", comma: "，", listSep: "、",
+    openParen: "（", closeParen: "）", period: "。", question: "？",
+    exclaim: "！", openQuote: "「", closeQuote: "」",
     systemNotificationOf: (kind: string) => `系统通知：${kind}`,
   },
   {
@@ -25,6 +30,9 @@ export const commonText = localized(
       category: "category", preset: "preset",
     },
     systemNotification: "System notification",
+    colon: ": ", semi: "; ", comma: ", ", listSep: ", ",
+    openParen: " (", closeParen: ")", period: ".", question: "?",
+    exclaim: "!", openQuote: "“", closeQuote: "”",
     systemNotificationOf: (kind: string) => `System notification: ${kind}`,
   },
 );

@@ -30,6 +30,7 @@ import {
   type SlotRecord,
 } from "../src/install/slots.js";
 import { HttpError } from "../src/errors.js";
+import { resolveLocalized } from "@nexuscore/contracts";
 
 const roots: string[] = [];
 
@@ -255,9 +256,9 @@ describe("CATALOG", () => {
     );
     assert.equal(catalogEntry("mock")?.source?.kind, "builtin");
     assert.equal(catalogEntry("cc-haha")?.source?.kind, "manual");
-    assert.match(catalogEntry("cc-haha")?.manualHint ?? "", /不自动下载/);
-    assert.match(catalogEntry("antigravity")?.manualHint ?? "", /antigravity\.google\.com\/appeal/);
-    assert.match(catalogEntry("hermes")?.manualHint ?? "", /harness\/hermes\/config\.json/);
+    assert.match(resolveLocalized(catalogEntry("cc-haha")?.manualHint ?? null, "zh-CN") ?? "", /不自动下载/);
+    assert.match(resolveLocalized(catalogEntry("antigravity")?.manualHint ?? null, "zh-CN") ?? "", /antigravity\.google\.com\/appeal/);
+    assert.match(resolveLocalized(catalogEntry("hermes")?.manualHint ?? null, "zh-CN") ?? "", /harness\/hermes\/config\.json/);
     assert.equal(catalogEntry("mcode")?.hasConfig, true);
     assert.equal(catalogEntry("nope"), undefined);
   });

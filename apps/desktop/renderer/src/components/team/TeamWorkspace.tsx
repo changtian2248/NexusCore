@@ -13,6 +13,7 @@ import { TeamMessagesPanel } from "./TeamMessagesPanel.js";
 import { TeamProfilesPanel } from "./TeamProfilesPanel.js";
 import { TeamTasksPanel } from "./TeamTasksPanel.js";
 import { TeamControlPanel } from "./TeamControlPanel.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 团队工作区外壳（M3-FE-02a）：头部（名称 / 状态 / 负责人 / 摘要 / 团队级操作）+ 标签页。
@@ -113,7 +114,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
             </span>
           </div>
           <p className="team-summary">
-            {copy.team.workspace.leadLabel}：{lead?.name ?? copy.usage.empty} ·{" "}
+            {copy.team.workspace.leadLabel}{commonText.colon}{lead?.name ?? copy.usage.empty} ·{" "}
             {fmt(copy.team.workspace.summary, { members: members.length, tasks: tasks.length })}
           </p>
           <p className="team-meta">

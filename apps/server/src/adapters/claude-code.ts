@@ -41,6 +41,8 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const CLAUDE_PKG = "@anthropic-ai/claude-code";
 const RESULT_MESSAGE_LIMIT = 500;
@@ -200,19 +202,19 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let reason: string | null = null;
     if (!installed) {
       availability = "not_installed";
-      reason = `未找到 claude-code（claude.exe / claude.cmd）；可在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 配置 exe`;
+      reason = localized(loc(`未找到 claude-code（claude.exe / claude.cmd）；可在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 配置 exe`, `claude-code wasn't found (claude.exe / claude.cmd); you can configure the exe in ${join(this.dataDirOf(), "harness", "claude-code", "config.json")}`));
     } else if (!configured) {
       availability = "not_configured";
       reason =
         this.isolatedConfigDir !== undefined
-          ? `未发现隔离目录下的 .credentials.json（只检查文件是否存在且非空，不读取内容）；在 NexusCore 隔离目录完成一次官方登录（CLAUDE_CONFIG_DIR=${this.isolatedConfigDir}），不会影响 ~/.claude`
-          : "未发现 ~/.claude/.credentials.json（只检查文件是否存在且非空，不读取内容）";
+          ? localized(loc(`未发现隔离目录下的 .credentials.json（只检查文件是否存在且非空，不读取内容）；在 NexusCore 隔离目录完成一次官方登录（CLAUDE_CONFIG_DIR=${this.isolatedConfigDir}），不会影响 ~/.claude`, `No .credentials.json in the isolated directory (only existence and non-emptiness are checked, never contents). Complete one official login in the NexusCore isolated directory (CLAUDE_CONFIG_DIR=${this.isolatedConfigDir}); ~/.claude won't be touched`))
+          : localized(loc("未发现 ~/.claude/.credentials.json（只检查文件是否存在且非空，不读取内容）", "No ~/.claude/.credentials.json was found (only existence and non-emptiness are checked, never contents)"));
     }
 
     return {
       id: "claude-code",
       name: "claude-code",
-      description: "官方 claude-code 驱动；只读探测入口与凭据文件是否存在。模型目录未接入，真实调用未验证。",
+      description: localized(loc("官方 claude-code 驱动；只读探测入口与凭据文件是否存在。模型目录未接入，真实调用未验证。", "Official claude-code driver; it only probes whether the entry point and credential files exist. The model catalog isn't connected, and real calls are unverified.")),
       installed,
       version: resolved?.version ?? null,
       auth_state: installed && configured ? "configured" : "missing",
@@ -268,16 +270,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       if (record === undefined) {
         throw new NxcError(
           ERROR_CODES.HARNESS_EXEC_FAILED,
-          `claude-code 槽位不存在: ${slotId}`,
-          "检查会话的 harness_slot 或 slots.json",
+          localized(loc(`claude-code 槽位不存在: ${slotId}`, `claude-code slot doesn't exist: ${slotId}`)),
+          localized(loc("检查会话的 harness_slot 或 slots.json", "Check the session's harness_slot or slots.json")),
         );
       }
       const install = this.slotInstall(record);
       if (install === null) {
         throw new NxcError(
           ERROR_CODES.HARNESS_NOT_INSTALLED,
-          `claude-code 槽位 ${slotId} 的包不完整`,
-          "重新安装该槽位，或在会话里换一个槽位",
+          localized(loc(`claude-code 槽位 ${slotId} 的包不完整`, `The claude-code slot ${slotId} package is incomplete`)),
+          localized(loc("重新安装该槽位，或在会话里换一个槽位", "Reinstall that slot, or pick another slot in the session")),
         );
       }
       return install;
@@ -323,8 +325,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (!resolved) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `未找到 claude-code（claude.exe / claude.cmd）；可在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 配置 exe`,
-        "安装 claude-code 或在配置里填写 exe 路径",
+        localized(loc(`未找到 claude-code（claude.exe / claude.cmd）；可在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 配置 exe`, `claude-code wasn't found (claude.exe / claude.cmd); you can configure the exe in ${join(this.dataDirOf(), "harness", "claude-code", "config.json")}`)),
+        localized(loc("安装 claude-code 或在配置里填写 exe 路径", "Install claude-code, or set the exe path in the configuration")),
       );
     }
 
@@ -493,15 +495,15 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (input.model !== null && input.model !== "" && !MODEL_RE.test(input.model)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        "model 含非法字符，已拒绝启动 claude-code",
-        "model 只允许字母、数字与 . _ : / @ + -",
+        localized(loc("model 含非法字符，已拒绝启动 claude-code", "The model contains illegal characters, so claude-code wasn't started")),
+        localized(loc("model 只允许字母、数字与 . _ : / @ + -", "A model may only contain letters, digits, and . _ : / @ + -")),
       );
     }
     if (input.effort !== null && input.effort !== "" && !EFFORTS.includes(input.effort as (typeof EFFORTS)[number])) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `effort「${input.effort}」不在 claude-code 支持列表内`,
-        "改用 low / medium / high / xhigh / max（官方没有 auto，传了会静默降级）",
+        localized(loc(`effort「${input.effort}」不在 claude-code 支持列表内`, `Effort “${input.effort}” isn't in claude-code's supported list`)),
+        localized(loc("改用 low / medium / high / xhigh / max（官方没有 auto，传了会静默降级）", "Use low / medium / high / xhigh / max (the official tool has no auto, and passing it silently degrades)")),
       );
     }
     // A7：runtime 给了解析好的权限就校验原生旗（预设名不是原生档）；
@@ -514,15 +516,15 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     ) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `permission_mode「${nativeMode}」不在 claude-code 支持列表内`,
-        "改用权限预设（read_only / workspace / ask / full_access），或原生档 default / acceptEdits / plan / dontAsk / bypassPermissions / auto / manual",
+        localized(loc(`permission_mode「${nativeMode}」不在 claude-code 支持列表内`, `permission_mode “${nativeMode}” isn't in claude-code's supported list`)),
+        localized(loc("改用权限预设（read_only / workspace / ask / full_access），或原生档 default / acceptEdits / plan / dontAsk / bypassPermissions / auto / manual", "Use a permission preset (read_only / workspace / ask / full_access), or a native mode: default / acceptEdits / plan / dontAsk / bypassPermissions / auto / manual")),
       );
     }
     if (input.harness_session_id !== null && input.harness_session_id !== "" && !SESSION_RE.test(input.harness_session_id)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        "harness_session_id 含非法字符，已拒绝启动 claude-code",
-        "session id 只允许字母、数字与 . _ -",
+        localized(loc("harness_session_id 含非法字符，已拒绝启动 claude-code", "harness_session_id contains illegal characters, so claude-code wasn't started")),
+        localized(loc("session id 只允许字母、数字与 . _ -", "A session id may only contain letters, digits, and . _ -")),
       );
     }
   }

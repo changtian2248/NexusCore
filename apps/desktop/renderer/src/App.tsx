@@ -13,6 +13,7 @@ import { WelcomeView } from "./components/shell/WelcomeView.js";
 import { WorkspaceBar, pages, useShellShortcuts, type Overlay, type Workspace } from "./components/shell/WorkspaceBar.js";
 import { LogoMark, RefreshIcon, ServerIcon } from "./components/Icons.js";
 import { copy, fmt, useLocale } from "./i18n/index.js";
+import { inline } from "./i18n/inline.js";
 import { toApiError } from "./lib/api.js";
 import { selectOrderedSessions } from "./lib/eventStore.js";
 import { useTheme } from "./lib/theme.js";
@@ -97,7 +98,7 @@ export function App() {
   const nexus = useNexus();
   const theme = useTheme();
   // 订阅语言：切换时整树重渲染，文案活代理随即落到新字典，不刷新页面。
-  useLocale();
+  const { locale } = useLocale();
   const nowMs = useNow(30_000);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [harnessDetailsOpen, setHarnessDetailsOpen] = useState(false);
@@ -133,7 +134,8 @@ export function App() {
       return { label: copy.sidebar.serviceConnecting, tone: "warn" };
     }
     return { label: copy.sidebar.serviceDisconnected, tone: "bad" };
-  }, [nexus.phase, nexus.wsStatus, nexus.hasConnectedOnce]);
+    // locale 在依赖里：文案是活代理，useMemo 不重算就一直是旧语言。
+  }, [nexus.phase, nexus.wsStatus, nexus.hasConnectedOnce, locale]);
 
   const showReconnectBanner =
     nexus.phase === "ready" &&
@@ -387,7 +389,7 @@ export function App() {
         <OnboardingWizard
           onDone={(dismissError) => {
             if (dismissError !== null) {
-              nexus.pushToast({ kind: "error", title: "首次上手向导", message: dismissError });
+              nexus.pushToast({ kind: "error", title: inline.misc.setupWizard, message: dismissError });
             }
           }}
         />

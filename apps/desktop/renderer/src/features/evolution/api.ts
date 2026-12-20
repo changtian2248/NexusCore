@@ -16,9 +16,10 @@ import type {
 } from "@nexuscore/contracts";
 import { ApiError, parseErrorEnvelope, toApiError } from "../../lib/api.js";
 import { createCt5Api } from "../ct5/api.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export type EvolutionFetch = (input: string, init?: RequestInit) => Promise<Response>;
-const defaultFetch: EvolutionFetch = (input, init) => fetch(input, init);
+const defaultFetch: EvolutionFetch = (input, init) => fetchWithLocale(input, init);
 
 export interface EvolutionError {
   readonly code: string;

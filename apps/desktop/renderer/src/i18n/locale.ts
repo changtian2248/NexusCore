@@ -198,3 +198,15 @@ export function localized<T extends object>(name: string, zh: T, en: DictionaryO
 export function lazy<T extends object>(make: () => T): T {
   return liveProxy(make);
 }
+
+/**
+ * 带上界面语言的 fetch。服务端按 `Accept-Language` 出文案（权限预设、
+ * 能力矩阵、错误信封），而浏览器自己发的头只知道系统语言——用户在设置里
+ * 手动切过之后，那个头就是错的，所以这里显式盖上当前选择。
+ * 所有 API 客户端和散落的 fetch 都走它，别再直接用全局 fetch 打本地服务。
+ */
+export function fetchWithLocale(input: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set("accept-language", state.locale);
+  return fetch(input, { ...init, headers });
+}

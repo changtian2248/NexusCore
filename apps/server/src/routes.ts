@@ -164,9 +164,11 @@ import {
   type Actor,
   type IdentityService,
 } from "./identity.js";
+import { loc } from "@nexuscore/contracts";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { SessionPrivacyService } from "./session-privacy.js";
 import { permissionDeclaration } from "./approvals/permissions.js";
+import { localized } from "./locale.js";
 
 /** onRequest 鉴权后挂在请求上的真实身份。路由只许从这里取，别再读自报请求头。 */
 function actorOf(request: { nxcActor?: Actor }): Actor {
@@ -231,8 +233,8 @@ export async function registerRoutes(
     if (actor === null) {
       throw new HttpError(
         ERROR_CODES.AUTH_UNAUTHORIZED,
-        "未授权",
-        "带上服务端签发的凭据（Authorization: Bearer <credential>）",
+        loc("未授权", "Unauthorized"),
+        loc("带上服务端签发的凭据（Authorization: Bearer <credential>）", "Bring a credential the service issued (Authorization: Bearer <credential>)"),
       );
     }
     if (actor.kind === "session") {
@@ -240,16 +242,16 @@ export async function registerRoutes(
       // 轮次 capability，工具端点也只认那一份（和主人本人的令牌）。
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
-        "长效会话凭据不能直接调用 API",
-        "工具调用走本轮的工具桥（轮次 capability），长效凭据只留在服务端内部",
+        loc("长效会话凭据不能直接调用 API", "A long-lived session credential can't call the API directly"),
+        loc("工具调用走本轮的工具桥（轮次 capability），长效凭据只留在服务端内部", "Tool calls go through this turn's tool bridge (the per-turn capability); the long-lived credential stays inside the service"),
         { actor: `session:${actor.id}` },
       );
     }
     if (actor.kind === "tool" && !toolActorMayAccess(actor, pathname)) {
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
-        "轮次工具凭据只能调用工具端点",
-        "决策审批、备份、事件、会话管理和预算都是用户本人的事，智能体碰不了，也不能自批",
+        loc("轮次工具凭据只能调用工具端点", "A per-turn tool credential can only call tool endpoints"),
+        loc("决策审批、备份、事件、会话管理和预算都是用户本人的事，智能体碰不了，也不能自批", "Decision approvals, backups, events, session management, and budgets are yours alone. Agents can't touch them, and they can't approve themselves"),
         { actor: `tool:${actor.id}` },
       );
     }
@@ -333,7 +335,7 @@ export async function registerRoutes(
   app.get("/api/v1/approvals", async (request) => {
     const query = approvalListQuerySchema.safeParse(request.query);
     if (!query.success) {
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "查询参数不合法", "status/kind 取契约里的枚举，limit 取 1..500");
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("查询参数不合法", "Invalid query parameters"), loc("status/kind 取契约里的枚举，limit 取 1..500", "status/kind take the contract's enums, and limit takes 1..500"));
     }
     return { items: runtime.approvals.list(query.data) };
   });
@@ -353,7 +355,7 @@ export async function registerRoutes(
     if (item.kind === "team_approval" && item.status === "approved") {
       const teamId = (item.detail as Record<string, unknown>)["team_id"];
       if (typeof teamId !== "string" || teams === undefined) {
-        throw new HttpError(ERROR_CODES.INTERNAL_ERROR, "团队审批条目缺 team_id 或团队服务没接线", "去团队页处理这条");
+        throw new HttpError(ERROR_CODES.INTERNAL_ERROR, loc("团队审批条目缺 team_id 或团队服务没接线", "The team approval item is missing team_id, or the team service isn't wired up"), loc("去团队页处理这条", "Handle this one on the team page"));
       }
       const execution = await teams.resolveApproval(teamId, item.id, true);
       return { item, execution };
@@ -376,7 +378,7 @@ export async function registerRoutes(
       approval_channel: declaration?.channel ?? "none",
       presets: PERMISSION_PRESETS.map((preset) => ({
         preset,
-        label: PERMISSION_PRESET_LABELS[preset],
+        label: localized(PERMISSION_PRESET_LABELS[preset]),
         degradation: declaration?.presets[preset].degradation ?? null,
         unsupported: declaration?.presets[preset].unsupported ?? null,
       })),
@@ -388,8 +390,8 @@ export async function registerRoutes(
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "after_seq >= 0，limit 取 1..1000",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("after_seq >= 0，limit 取 1..1000", "after_seq >= 0, and limit takes 1..1000"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -443,8 +445,8 @@ function registerImprovementRoutes(
     if (!parsed.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "status 取提案状态枚举，layer 取提案层级枚举，mission_id 非空，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("status 取提案状态枚举，layer 取提案层级枚举，mission_id 非空，limit 取 1..200", "status takes the proposal-status enum, layer takes the proposal-layer enum, mission_id is non-empty, and limit takes 1..200"),
         { issues: parsed.error.issues.map((issue) => issue.message) },
       );
     }
@@ -481,8 +483,8 @@ function registerNotificationRoutes(app: FastifyInstance, notifications: Notific
     if (!parsed.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "unread 取 1/0/true/false，mission_id 非空，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("unread 取 1/0/true/false，mission_id 非空，limit 取 1..200", "unread takes 1/0/true/false, mission_id is non-empty, and limit takes 1..200"),
         { issues: parsed.error.issues.map((issue) => issue.message) },
       );
     }
@@ -516,8 +518,8 @@ function registerMissionRoutes(
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "status 取使命状态枚举，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("status 取使命状态枚举，limit 取 1..200", "status takes the mission-status enum, and limit takes 1..200"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -571,8 +573,8 @@ function registerMissionRoutes(
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "after_seq >= 0，limit 取 1..500",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("after_seq >= 0，limit 取 1..500", "after_seq >= 0, and limit takes 1..500"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -594,7 +596,7 @@ function registerMissionRoutes(
       if (body.mission_id !== request.params.id) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "mission_id 与路径不一致",
+          loc("mission_id 与路径不一致", "mission_id doesn't match the path"),
           null,
         );
       }
@@ -620,8 +622,8 @@ function registerMissionRoutes(
       if (!parsed.success) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "查询参数不合法",
-          "status 取决策状态枚举",
+          loc("查询参数不合法", "Invalid query parameters"),
+          loc("status 取决策状态枚举", "status takes the decision-status enum"),
           { issues: parsed.error.issues.map((issue) => issue.message) },
         );
       }
@@ -713,8 +715,8 @@ function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService, store
       if (!query.success) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "查询参数不合法",
-          "status 取 reserved/settled/released，limit 取 1..500",
+          loc("查询参数不合法", "Invalid query parameters"),
+          loc("status 取 reserved/settled/released，limit 取 1..500", "status takes reserved/settled/released, and limit takes 1..500"),
           { issues: query.error.issues.map((issue) => issue.message) },
         );
       }
@@ -910,8 +912,8 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
       if (typeof status !== "string" || !(TEAM_DELIVERY_STATUSES as readonly string[]).includes(status)) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "status 查询参数不合法",
-          "可选值：pending/claimed/delivered/quarantined",
+          loc("status 查询参数不合法", "Invalid status query parameter"),
+          loc("可选值：pending/claimed/delivered/quarantined", "Possible values: pending/claimed/delivered/quarantined"),
         );
       }
       return teams.getInbox(request.params.id, request.params.mid, {
@@ -1018,8 +1020,8 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "after_seq >= 0，limit 取 1..1000",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("after_seq >= 0，limit 取 1..1000", "after_seq >= 0, and limit takes 1..1000"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -1044,8 +1046,8 @@ function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void 
     if (!removed) {
       throw new HttpError(
         ERROR_CODES.BACKUP_NOT_FOUND,
-        `找不到备份预设: ${id}`,
-        "内置预设不可删除，只能删除「我的预设」",
+        loc(`找不到备份预设: ${id}`, `Backup preset not found: ${id}`),
+        loc("内置预设不可删除，只能删除「我的预设」", "Built-in presets can't be deleted; only your own presets can"),
       );
     }
     return { removed: true };
@@ -1146,8 +1148,8 @@ function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): vo
     if (typeof harness !== "string" || harness === "") {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "缺少 harness 查询参数",
-        "带上 ?harness=dsh",
+        loc("缺少 harness 查询参数", "The harness query parameter is missing"),
+        loc("带上 ?harness=dsh", "Bring ?harness=dsh"),
       );
     }
     return { slots: install.listSlots(harness) };
@@ -1176,7 +1178,7 @@ function parseBody<T>(
   if (!parsed.success) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      "请求体不合法",
+      loc("请求体不合法", "Invalid request body"),
       parsed.error.issues.map((issue) => issue.message).join("；"),
       { issues: parsed.error.issues.map((issue) => issue.message) },
     );
@@ -1216,7 +1218,7 @@ function registerMemoryRoutes(
     "/api/v1/memory/scopes/:scopeId/grants/:principalKind/:principalId",
     async (request) => {
       if (!(MEMORY_SCOPE_PRINCIPAL_KINDS as readonly string[]).includes(request.params.principalKind)) {
-        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "principal_kind 不合法");
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("principal_kind 不合法", "Invalid principal_kind"));
       }
       return memory.revokeScopeGrant(
         { kind: "owner" },
@@ -1232,7 +1234,7 @@ function registerMemoryRoutes(
     app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/memory-binding", async (request) => {
       const binding = scopeBinder.bindSession(request.params.id);
       if (binding === null) {
-        throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在", "检查会话 id");
+        throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc("会话不存在", "Session doesn't exist"), loc("检查会话 id", "Check the session id"));
       }
       return { binding };
     });
@@ -1254,8 +1256,8 @@ function registerMemoryRoutes(
         if (!Number.isInteger(parsed) || parsed < 100 || parsed > 8000) {
           throw new HttpError(
             ERROR_CODES.VALIDATION_INVALID_REQUEST,
-            "max_tokens 不合法",
-            "max_tokens 取 100..8000 的整数",
+            loc("max_tokens 不合法", "Invalid max_tokens"),
+            loc("max_tokens 取 100..8000 的整数", "max_tokens takes an integer from 100 to 8000"),
           );
         }
         maxTokens = parsed;
@@ -1275,8 +1277,8 @@ function registerMemoryRoutes(
       if (body.scope_id !== request.params.scopeId) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "scope_id 与路径不一致",
-          "请求体 scope_id 必须与路径作用域一致",
+          loc("scope_id 与路径不一致", "scope_id doesn't match the path"),
+          loc("请求体 scope_id 必须与路径作用域一致", "The body's scope_id must match the scope in the path"),
         );
       }
       return reply.status(201).send(memory.upsertEntry({ kind: "owner" }, body));
@@ -1323,7 +1325,7 @@ function registerMemoryRoutes(
     const actor = actorOf(request as { nxcActor?: Actor });
     if (actor.kind === "tool") {
       if (toolBridge === undefined) {
-        throw new HttpError(ERROR_CODES.AUTH_FORBIDDEN, "工具桥没接进来");
+        throw new HttpError(ERROR_CODES.AUTH_FORBIDDEN, loc("工具桥没接进来", "The tool bridge isn't connected"));
       }
       const body =
         request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
@@ -1332,7 +1334,7 @@ function registerMemoryRoutes(
       return toolBridge.callTool(actor.credential, tool, body, "http_api");
     }
     if (!memoryToolNameSchema.safeParse(tool).success) {
-      throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
+      throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, loc(`未知记忆工具: ${tool}`, `Unknown memory tool: ${tool}`));
     }
     return memory.invokeTool({ kind: "owner" }, tool, request.body ?? {});
   });
@@ -1406,8 +1408,8 @@ function registerInjectionRoutes(
     if (typeof mode !== "string" || !(SESSION_MEMORY_MODES as readonly string[]).includes(mode)) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "mode 不合法",
-        `mode 取 ${SESSION_MEMORY_MODES.join(" / ")}`,
+        loc("mode 不合法", "Invalid mode"),
+        loc(`mode 取 ${SESSION_MEMORY_MODES.join(" / ")}`, `mode takes ${SESSION_MEMORY_MODES.join(" / ")}`),
       );
     }
     // 注意：?mode= 只能预览模板形状，绕不过服务端强制——会话关了读取时，
@@ -1514,8 +1516,8 @@ function registerMemoryAutomationRoutes(
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "kind 取 extract/dream，status 取任务状态枚举，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("kind 取 extract/dream，status 取任务状态枚举，limit 取 1..200", "kind takes extract/dream, status takes the job-status enum, and limit takes 1..200"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -1542,8 +1544,8 @@ function registerMemoryAutomationRoutes(
         if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
           throw new HttpError(
             ERROR_CODES.VALIDATION_INVALID_REQUEST,
-            "limit 不合法",
-            "limit 取 1..100 的整数",
+            loc("limit 不合法", "Invalid limit"),
+            loc("limit 取 1..100 的整数", "limit takes an integer from 1 to 100"),
           );
         }
         limit = parsed;
@@ -1641,8 +1643,8 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
         ) {
           throw new HttpError(
             ERROR_CODES.UI_PACK_INVALID,
-            "不支持的 Content-Type",
-            "使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）",
+            loc("不支持的 Content-Type", "Unsupported Content-Type"),
+            loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
           );
         }
       },
@@ -1660,16 +1662,16 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
         if (!Buffer.isBuffer(request.body)) {
           throw new HttpError(
             ERROR_CODES.UI_PACK_INVALID,
-            "请求体必须是 ZIP 二进制",
-            "Content-Type 设为 application/zip 并上传 ZIP 文件",
+            loc("请求体必须是 ZIP 二进制", "The request body must be ZIP binary"),
+            loc("Content-Type 设为 application/zip 并上传 ZIP 文件", "Set Content-Type to application/zip and upload the ZIP file"),
           );
         }
         result = uiPacks.importZip(request.body);
       } else {
         throw new HttpError(
           ERROR_CODES.UI_PACK_INVALID,
-          "不支持的 Content-Type",
-          "使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）",
+          loc("不支持的 Content-Type", "Unsupported Content-Type"),
+          loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
         );
       }
       return reply
@@ -1706,7 +1708,7 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
       const rel = request.params["*"];
       const file = uiPacks.resolveFile(request.params.id, rel);
       if (file === null) {
-        throw new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, "UI 包资源不存在", null);
+        throw new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, loc("UI 包资源不存在", "That UI pack resource doesn't exist"), null);
       }
       return reply
         .header("Content-Type", file.contentType)

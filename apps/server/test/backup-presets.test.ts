@@ -26,7 +26,7 @@ describe("内置预设", () => {
   it("三个内置预设的标签、类别和密钥标记正确", () => {
     for (const id of ["settings", "standard", "full"] as const) {
       const resolved = resolvePreset({ preset: id }, []);
-      assert.equal(resolved.label, BUILTIN_PRESETS[id].label);
+      assert.equal(resolved.label, BUILTIN_PRESETS[id].label["zh-CN"]);
       assert.deepEqual(resolved.categories, BUILTIN_PRESETS[id].categories);
       assert.equal(resolved.contains_secrets, id === "full");
       assert.equal(resolved.requires_password, id === "full");

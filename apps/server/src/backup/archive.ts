@@ -11,7 +11,7 @@ import { closeSync, createWriteStream, openSync, promises as fs, readSync } from
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
-import { ERROR_CODES } from "@nexuscore/contracts";
+import { type LocalizedText, loc, ERROR_CODES } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 
 export const ARCHIVE_MAGIC = Buffer.from("NXCB", "ascii");
@@ -71,17 +71,17 @@ export interface WriteArchiveOptions {
   createdAt?: string;
 }
 
-function corrupt(message: string): HttpError {
+function corrupt(message: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.BACKUP_CORRUPT, message);
 }
 
 function assertSafePath(path: string): void {
-  if (typeof path !== "string" || path.length === 0) throw corrupt("归档条目路径非法");
-  if (path.includes("\\") || path.includes("\0")) throw corrupt("归档条目路径非法");
-  if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) throw corrupt("归档条目路径非法");
+  if (typeof path !== "string" || path.length === 0) throw corrupt(loc("归档条目路径非法", "An archive entry path isn't valid"));
+  if (path.includes("\\") || path.includes("\0")) throw corrupt(loc("归档条目路径非法", "An archive entry path isn't valid"));
+  if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) throw corrupt(loc("归档条目路径非法", "An archive entry path isn't valid"));
   for (const segment of path.split("/")) {
     if (segment.length === 0 || segment === "." || segment === "..") {
-      throw corrupt("归档条目路径非法");
+      throw corrupt(loc("归档条目路径非法", "An archive entry path isn't valid"));
     }
   }
 }
@@ -90,11 +90,11 @@ function splitUstarPath(path: string): { name: string; prefix: string } {
   if (Buffer.byteLength(path) <= 100) return { name: path, prefix: "" };
   const slash = path.lastIndexOf("/");
   if (slash <= 0 || slash > 155 || Buffer.byteLength(path.slice(slash + 1)) > 100) {
-    throw corrupt("归档条目路径超出 ustar 长度上限");
+    throw corrupt(loc("归档条目路径超出 ustar 长度上限", "An archive entry path exceeds the ustar length limit"));
   }
   const prefix = path.slice(0, slash);
   const name = path.slice(slash + 1);
-  if (Buffer.byteLength(prefix) > 155) throw corrupt("归档条目路径超出 ustar 长度上限");
+  if (Buffer.byteLength(prefix) > 155) throw corrupt(loc("归档条目路径超出 ustar 长度上限", "An archive entry path exceeds the ustar length limit"));
   return { name, prefix };
 }
 
@@ -152,9 +152,9 @@ export function tarStream(items: AsyncIterable<TarItem>): Readable {
           hash?.update(buf);
           yield buf;
         }
-        if (seen !== item.size) throw corrupt("条目校验和不匹配：字节数不符");
+        if (seen !== item.size) throw corrupt(loc("条目校验和不匹配：字节数不符", "Entry checksum mismatch: byte count differs"));
         if (hash && hash.digest("hex") !== item.verify?.sha256) {
-          throw corrupt("条目校验和不匹配：sha256 不符");
+          throw corrupt(loc("条目校验和不匹配：sha256 不符", "Entry checksum mismatch: sha256 differs"));
         }
         const pad = padding(item.size);
         if (pad > 0) yield Buffer.alloc(pad, 0);
@@ -168,7 +168,7 @@ function parseOctal(buf: Buffer): number {
   const text = buf.toString("ascii").replace(/\0.*/, "").trim();
   if (text.length === 0) return 0;
   const value = Number.parseInt(text, 8);
-  if (!Number.isFinite(value)) throw corrupt("归档 tar 头损坏");
+  if (!Number.isFinite(value)) throw corrupt(loc("归档 tar 头损坏", "The archive tar header is damaged"));
   return value;
 }
 
@@ -194,19 +194,19 @@ export function parseTar(buf: Buffer): ParsedTarEntry[] {
     const stored = header.subarray(148, 156);
     const copy = Buffer.from(header);
     copy.fill(0x20, 148, 156);
-    if (`${checksumOctal(copy)}\0 ` !== stored.toString("ascii")) throw corrupt("归档 tar 头校验失败");
+    if (`${checksumOctal(copy)}\0 ` !== stored.toString("ascii")) throw corrupt(loc("归档 tar 头校验失败", "The archive tar header failed its checksum"));
     const typeflag = header[156] ?? 0x30;
-    if (typeflag !== 0x30 && typeflag !== 0x00) throw corrupt("归档含不支持的 tar 条目类型");
+    if (typeflag !== 0x30 && typeflag !== 0x00) throw corrupt(loc("归档含不支持的 tar 条目类型", "The archive contains an unsupported tar entry type"));
     const name = header.subarray(0, 100).toString("utf8").replace(/\0.*/, "");
     const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*/, "");
     const path = prefix.length > 0 ? `${prefix}/${name}` : name;
     const size = parseOctal(header.subarray(124, 136));
-    if (offset + size > buf.length) throw corrupt("归档 tar 条目被截断");
+    if (offset + size > buf.length) throw corrupt(loc("归档 tar 条目被截断", "An archive tar entry is truncated"));
     const data = Buffer.from(buf.subarray(offset, offset + size));
     offset += size + padding(size);
     entries.push({ path, data });
   }
-  if (zeroRun < 2) throw corrupt("归档 tar 缺少结束块");
+  if (zeroRun < 2) throw corrupt(loc("归档 tar 缺少结束块", "The archive tar is missing its end blocks"));
   return entries;
 }
 
@@ -229,24 +229,24 @@ interface FramedHeader {
 }
 
 function readFramedHeader(buf: Buffer): FramedHeader {
-  if (buf.length < 9 || !buf.subarray(0, 4).equals(ARCHIVE_MAGIC)) throw corrupt("不是 NexusCore 备份归档");
-  if (buf[4] !== HEADER_VERSION) throw corrupt("不支持的归档版本");
+  if (buf.length < 9 || !buf.subarray(0, 4).equals(ARCHIVE_MAGIC)) throw corrupt(loc("不是 NexusCore 备份归档", "This isn't a NexusCore backup archive"));
+  if (buf[4] !== HEADER_VERSION) throw corrupt(loc("不支持的归档版本", "Unsupported archive version"));
   const headerLen = buf.readUInt32BE(5);
-  if (headerLen <= 0 || 9 + headerLen > buf.length) throw corrupt("归档头长度非法");
+  if (headerLen <= 0 || 9 + headerLen > buf.length) throw corrupt(loc("归档头长度非法", "The archive header length isn't valid"));
   const headerBytes = buf.subarray(9, 9 + headerLen);
   let parsed: unknown;
   try {
     parsed = JSON.parse(headerBytes.toString("utf8"));
   } catch {
-    throw corrupt("归档头不是合法 JSON");
+    throw corrupt(loc("归档头不是合法 JSON", "The archive header isn't valid JSON"));
   }
-  if (typeof parsed !== "object" || parsed === null) throw corrupt("归档头结构非法");
+  if (typeof parsed !== "object" || parsed === null) throw corrupt(loc("归档头结构非法", "The archive header structure isn't valid"));
   const header = parsed as ArchiveHeader;
   if (header.format !== BACKUP_FORMAT || header.format_version !== BACKUP_FORMAT_VERSION) {
-    throw corrupt("归档头格式标识非法");
+    throw corrupt(loc("归档头格式标识非法", "The archive header format marker isn't valid"));
   }
   if (typeof header.created_at !== "string" || typeof header.encrypted !== "boolean") {
-    throw corrupt("归档头缺少必要字段");
+    throw corrupt(loc("归档头缺少必要字段", "The archive header is missing required fields"));
   }
   return { header, headerBytes: Buffer.from(headerBytes), bodyOffset: 9 + headerLen };
 }
@@ -257,13 +257,13 @@ export function readArchiveHeader(filePath: string): ArchiveHeader {
     const prefix = Buffer.alloc(9);
     const read = readSync(fd, prefix, 0, 9, 0);
     if (read < 9 || !prefix.subarray(0, 4).equals(ARCHIVE_MAGIC) || prefix[4] !== HEADER_VERSION) {
-      throw corrupt("不是 NexusCore 备份归档");
+      throw corrupt(loc("不是 NexusCore 备份归档", "This isn't a NexusCore backup archive"));
     }
     const headerLen = prefix.readUInt32BE(5);
-    if (headerLen <= 0 || headerLen > 1024 * 1024) throw corrupt("归档头长度非法");
+    if (headerLen <= 0 || headerLen > 1024 * 1024) throw corrupt(loc("归档头长度非法", "The archive header length isn't valid"));
     const headerBytes = Buffer.alloc(headerLen);
     const got = readSync(fd, headerBytes, 0, headerLen, 9);
-    if (got !== headerLen) throw corrupt("归档头被截断");
+    if (got !== headerLen) throw corrupt(loc("归档头被截断", "The archive header is truncated"));
     return readFramedHeader(Buffer.concat([prefix, headerBytes])).header;
   } finally {
     closeSync(fd);
@@ -277,7 +277,7 @@ async function entriesOf(entries: WriteArchiveOptions["entries"]): Promise<Archi
 }
 
 function validateManifestEntries(entries: ManifestEntry[]): void {
-  if (!Array.isArray(entries)) throw corrupt("归档清单缺少 entries");
+  if (!Array.isArray(entries)) throw corrupt(loc("归档清单缺少 entries", "The archive manifest has no entries"));
   const seen = new Set<string>();
   for (const entry of entries) {
     if (
@@ -288,10 +288,10 @@ function validateManifestEntries(entries: ManifestEntry[]): void {
       typeof entry.sha256 !== "string" ||
       !/^[0-9a-f]{64}$/.test(entry.sha256)
     ) {
-      throw corrupt("归档清单条目非法");
+      throw corrupt(loc("归档清单条目非法", "An archive manifest entry isn't valid"));
     }
     assertSafePath(entry.path);
-    if (seen.has(entry.path)) throw corrupt("归档清单含重复路径");
+    if (seen.has(entry.path)) throw corrupt(loc("归档清单含重复路径", "The archive manifest contains duplicate paths"));
     seen.add(entry.path);
   }
 }
@@ -299,7 +299,7 @@ function validateManifestEntries(entries: ManifestEntry[]): void {
 export async function writeArchive(filePath: string, opts: WriteArchiveOptions): Promise<ArchiveHeader> {
   const password = opts.password && opts.password.length > 0 ? opts.password : undefined;
   if (password !== undefined && [...password].length < MIN_PASSWORD_LENGTH) {
-    throw new HttpError(ERROR_CODES.BACKUP_WEAK_PASSWORD, "密码至少 8 个字符", "请使用更长的密码");
+    throw new HttpError(ERROR_CODES.BACKUP_WEAK_PASSWORD, loc("密码至少 8 个字符", "The password needs at least 8 characters"), loc("请使用更长的密码", "Use a longer password"));
   }
   const inputs = await entriesOf(opts.entries);
   const manifest: BackupManifest = {
@@ -312,12 +312,12 @@ export async function writeArchive(filePath: string, opts: WriteArchiveOptions):
     })),
   };
   validateManifestEntries(manifest.entries);
-  if (inputs.length !== manifest.entries.length) throw corrupt("条目与清单数量不一致");
+  if (inputs.length !== manifest.entries.length) throw corrupt(loc("条目与清单数量不一致", "Entry count doesn't match the manifest"));
   const byPath = new Map(manifest.entries.map((entry) => [entry.path, entry]));
   for (const input of inputs) {
     const declared = byPath.get(input.path);
     if (!declared || declared.size !== input.size || declared.sha256 !== input.sha256) {
-      throw corrupt("条目与清单不一致");
+      throw corrupt(loc("条目与清单不一致", "Entries don't match the manifest"));
     }
   }
 
@@ -386,7 +386,7 @@ async function inflateBody(body: Buffer, header: ArchiveHeader, headerBytes: Buf
   let compressed = body;
   if (header.encrypted) {
     if (password === undefined || password.length === 0) {
-      throw new HttpError(ERROR_CODES.BACKUP_PASSWORD_REQUIRED, "该归档已加密，需要密码");
+      throw new HttpError(ERROR_CODES.BACKUP_PASSWORD_REQUIRED, loc("该归档已加密，需要密码", "That archive is encrypted and needs a password"));
     }
     if (
       header.cipher !== "aes-256-gcm" ||
@@ -394,9 +394,9 @@ async function inflateBody(body: Buffer, header: ArchiveHeader, headerBytes: Buf
       typeof header.salt !== "string" ||
       typeof header.nonce !== "string"
     ) {
-      throw corrupt("加密归档头缺少密钥参数");
+      throw corrupt(loc("加密归档头缺少密钥参数", "The encrypted archive header is missing key parameters"));
     }
-    if (body.length < TAG_LEN) throw corrupt("加密归档被截断");
+    if (body.length < TAG_LEN) throw corrupt(loc("加密归档被截断", "The encrypted archive is truncated"));
     const tag = body.subarray(body.length - TAG_LEN);
     const ciphertext = body.subarray(0, body.length - TAG_LEN);
     const key = await deriveKey(password, Buffer.from(header.salt, "base64"));
@@ -406,7 +406,7 @@ async function inflateBody(body: Buffer, header: ArchiveHeader, headerBytes: Buf
       decipher.setAuthTag(tag);
       compressed = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     } catch {
-      throw new HttpError(ERROR_CODES.BACKUP_DECRYPT_FAILED, "密码错误或归档被篡改");
+      throw new HttpError(ERROR_CODES.BACKUP_DECRYPT_FAILED, loc("密码错误或归档被篡改", "The password is wrong, or the archive was tampered with"));
     } finally {
       key.fill(0);
     }
@@ -418,11 +418,11 @@ async function inflateBody(body: Buffer, header: ArchiveHeader, headerBytes: Buf
         .pipe(createGunzip())
         .on("data", (chunk: Buffer) => chunks.push(chunk))
         .on("end", () => resolve(Buffer.concat(chunks)))
-        .on("error", () => reject(corrupt("归档内容无法解压")));
+        .on("error", () => reject(corrupt(loc("归档内容无法解压", "The archive contents won't decompress"))));
     });
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw corrupt("归档内容无法解压");
+    throw corrupt(loc("归档内容无法解压", "The archive contents won't decompress"));
   }
 }
 
@@ -431,11 +431,11 @@ function parseManifest(data: Buffer): BackupManifest {
   try {
     parsed = JSON.parse(data.toString("utf8"));
   } catch {
-    throw corrupt("归档清单不是合法 JSON");
+    throw corrupt(loc("归档清单不是合法 JSON", "The archive manifest isn't valid JSON"));
   }
-  if (typeof parsed !== "object" || parsed === null) throw corrupt("归档清单结构非法");
+  if (typeof parsed !== "object" || parsed === null) throw corrupt(loc("归档清单结构非法", "The archive manifest structure isn't valid"));
   const manifest = parsed as BackupManifest;
-  if (manifest.format_version !== 1) throw corrupt("归档清单版本不受支持");
+  if (manifest.format_version !== 1) throw corrupt(loc("归档清单版本不受支持", "The archive manifest version isn't supported"));
   validateManifestEntries(manifest.entries);
   return manifest;
 }
@@ -452,24 +452,24 @@ export async function readArchive(
     raw = parseTar(tar);
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw corrupt("归档内容无法解析");
+    throw corrupt(loc("归档内容无法解析", "The archive contents won't parse"));
   }
-  if (raw.length === 0 || raw[0]?.path !== "manifest.json") throw corrupt("归档缺少清单");
+  if (raw.length === 0 || raw[0]?.path !== "manifest.json") throw corrupt(loc("归档缺少清单", "The archive has no manifest"));
   const manifest = parseManifest(raw[0].data);
   const payloads = raw.slice(1);
-  if (payloads.length !== manifest.entries.length) throw corrupt("归档内容与清单不一致");
+  if (payloads.length !== manifest.entries.length) throw corrupt(loc("归档内容与清单不一致", "Archive contents don't match the manifest"));
   const expected = new Map(manifest.entries.map((entry) => [entry.path, entry]));
   const entries: ArchiveEntry[] = [];
   const seen = new Set<string>();
   for (const payload of payloads) {
-    if (!payload.path.startsWith("payload/")) throw corrupt("归档含清单外的条目");
+    if (!payload.path.startsWith("payload/")) throw corrupt(loc("归档含清单外的条目", "The archive contains entries outside the manifest"));
     const path = payload.path.slice("payload/".length);
     const declared = expected.get(path);
-    if (!declared || seen.has(path)) throw corrupt("归档内容与清单不一致");
+    if (!declared || seen.has(path)) throw corrupt(loc("归档内容与清单不一致", "Archive contents don't match the manifest"));
     seen.add(path);
-    if (payload.data.length !== declared.size) throw corrupt("归档条目大小与清单不符");
+    if (payload.data.length !== declared.size) throw corrupt(loc("归档条目大小与清单不符", "An archive entry size doesn't match the manifest"));
     if (createHash("sha256").update(payload.data).digest("hex") !== declared.sha256) {
-      throw corrupt("归档条目校验和不匹配");
+      throw corrupt(loc("归档条目校验和不匹配", "An archive entry checksum doesn't match"));
     }
     entries.push({ path, data: payload.data });
   }

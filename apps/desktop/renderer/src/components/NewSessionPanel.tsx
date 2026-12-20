@@ -39,6 +39,7 @@ import {
 } from "../lib/honestState.js";
 import { AlertCircleIcon, ChevronDownIcon, XIcon } from "./Icons.js";
 import { sessionCopy, validateSessionTitle } from "./sessionCopy.js";
+import { commonText } from "../i18n/common.js";
 
 const MODEL_DEFAULT = "__default__";
 const MODEL_CUSTOM = "__custom__";
@@ -510,7 +511,7 @@ export function NewSessionPanel({
               <option value={MODEL_DEFAULT}>{copy.newSession.modelDefault}</option>
               {models.map((model) => (
                 <option key={model.id} value={model.id}>
-                  {model.label}（{model.id}）{model.is_default === true ? inline.session.defaultSuffix : ""}
+                  {model.label}{commonText.openParen}{model.id}{commonText.closeParen}{model.is_default === true ? inline.session.defaultSuffix : ""}
                 </option>
               ))}
               <option value={MODEL_CUSTOM}>{copy.newSession.modelCustom}</option>
@@ -574,7 +575,7 @@ export function NewSessionPanel({
                   <option value="">{inline.session.slotAuto}</option>
                   {harnessCaps.slots.map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.usable}>
-                      {item.id}（{item.version ?? inline.session.versionUnknown}）{item.usable ? item.permission_modes.length > 0 ? inline.session.hasPermissionFlag : inline.session.noPermissionFlag : inline.session.cannotRun}
+                      {item.id}{commonText.openParen}{item.version ?? inline.session.versionUnknown}{commonText.closeParen}{item.usable ? item.permission_modes.length > 0 ? inline.session.hasPermissionFlag : inline.session.noPermissionFlag : inline.session.cannotRun}
                     </option>
                   ))}
                 </SelectField>

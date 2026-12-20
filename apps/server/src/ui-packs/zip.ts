@@ -4,6 +4,8 @@
  * 校验路径安全、符号链接、条目数、单文件与总解压大小（防 zip bomb）。
  */
 import { inflateRawSync } from "node:zlib";
+import { loc, type LocalizedText } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 export interface ZipEntry {
   name: string;
@@ -34,8 +36,8 @@ const DEFAULT_MAX_ENTRIES = 2000;
 const DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024;
 const DEFAULT_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 
-function invalid(message: string): ZipError {
-  return new ZipError("zip_invalid", message);
+function invalid(message: string | LocalizedText): ZipError {
+  return new ZipError("zip_invalid", localized(message));
 }
 
 /** 从文件尾部搜索 EOCD（注释长度 ≤ 65535）。 */
@@ -46,12 +48,12 @@ function findEocd(buffer: Buffer): number {
     const commentLen = buffer.readUInt16LE(pos + 20);
     if (pos + 22 + commentLen === buffer.length) return pos;
   }
-  throw invalid("找不到 ZIP 结束记录（EOCD），文件可能损坏或被截断");
+  throw invalid(loc("找不到 ZIP 结束记录（EOCD），文件可能损坏或被截断", "No ZIP end record (EOCD) found; the file may be damaged or truncated"));
 }
 
 /** 条目路径安全：相对路径、`/` 分隔，禁止绝对路径/反斜杠/NUL/盘符/`.`/`..`/空段。 */
 function assertSafeEntryName(name: string): void {
-  if (name.length === 0) throw invalid("ZIP 条目名称为空");
+  if (name.length === 0) throw invalid(loc("ZIP 条目名称为空", "A ZIP entry name is empty"));
   if (name.startsWith("/")) throw new ZipError("zip_path_unsafe", `ZIP 条目不得为绝对路径: ${name}`);
   if (name.includes("\\")) throw new ZipError("zip_path_unsafe", `ZIP 条目不得包含反斜杠: ${name}`);
   if (name.includes("\0")) throw new ZipError("zip_path_unsafe", "ZIP 条目名称包含 NUL 字符");
@@ -74,8 +76,8 @@ export function extractZip(
   buffer: Buffer,
   limits: { maxEntries?: number; maxFileBytes?: number; maxTotalBytes?: number } = {},
 ): ZipEntry[] {
-  if (!Buffer.isBuffer(buffer)) throw invalid("ZIP 输入不是 Buffer");
-  if (buffer.length < 22) throw invalid("ZIP 文件过短，不是合法 ZIP");
+  if (!Buffer.isBuffer(buffer)) throw invalid(loc("ZIP 输入不是 Buffer", "The ZIP input isn't a Buffer"));
+  if (buffer.length < 22) throw invalid(loc("ZIP 文件过短，不是合法 ZIP", "The ZIP is too short to be valid"));
 
   const maxEntries = limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const maxFileBytes = limits.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
@@ -103,7 +105,7 @@ export function extractZip(
 
   const cdEnd = cdOffset + cdSize;
   if (cdOffset > buffer.length || cdEnd > buffer.length || cdEnd > eocd) {
-    throw invalid("ZIP 中央目录越界");
+    throw invalid(loc("ZIP 中央目录越界", "The ZIP central directory is out of bounds"));
   }
 
   const entries: ZipEntry[] = [];
@@ -112,10 +114,10 @@ export function extractZip(
 
   for (let i = 0; i < entriesTotal; i++) {
     if (pos + 46 > cdEnd || pos + 46 > buffer.length) {
-      throw invalid("ZIP 中央目录条目被截断");
+      throw invalid(loc("ZIP 中央目录条目被截断", "A ZIP central directory entry is truncated"));
     }
     if (buffer.readUInt32LE(pos) !== CENTRAL_SIGNATURE) {
-      throw invalid("ZIP 中央目录签名不合法");
+      throw invalid(loc("ZIP 中央目录签名不合法", "The ZIP central directory signature isn't valid"));
     }
     const flags = buffer.readUInt16LE(pos + 8);
     const method = buffer.readUInt16LE(pos + 10);
@@ -128,7 +130,7 @@ export function extractZip(
     const localHeaderOffset = buffer.readUInt32LE(pos + 42);
     const next = pos + 46 + nameLen + extraLen + commentLen;
     if (next > cdEnd || next > buffer.length) {
-      throw invalid("ZIP 中央目录条目长度越界");
+      throw invalid(loc("ZIP 中央目录条目长度越界", "A ZIP central directory entry length is out of bounds"));
     }
     // 兼容 Windows 打包工具（资源管理器「压缩为 ZIP」/ PowerShell Compress-Archive 等）：
     // ZIP 条目名可能用反斜杠分隔，先规范化为 "/" 再做安全校验（".."、绝对路径、盘符、NUL 仍会被拒绝）。
@@ -163,7 +165,7 @@ export function extractZip(
       throw new ZipError("zip_symlink", `ZIP 不允许包含符号链接: ${name}`);
     }
     if (fileType !== 0 && fileType !== 0o100000) {
-      throw invalid(`ZIP 包含非普通文件: ${name}`);
+      throw invalid(loc(`ZIP 包含非普通文件: ${name}`, `The ZIP contains something that isn't a regular file: ${name}`));
     }
 
     if (entries.length >= maxEntries) {
@@ -181,17 +183,17 @@ export function extractZip(
 
     // 本地文件头：取 nameLen/extraLen 定位数据偏移。
     if (localHeaderOffset + 30 > buffer.length) {
-      throw invalid(`ZIP 本地文件头越界: ${name}`);
+      throw invalid(loc(`ZIP 本地文件头越界: ${name}`, `A ZIP local file header is out of bounds: ${name}`));
     }
     if (buffer.readUInt32LE(localHeaderOffset) !== LOCAL_SIGNATURE) {
-      throw invalid(`ZIP 本地文件头签名不合法: ${name}`);
+      throw invalid(loc(`ZIP 本地文件头签名不合法: ${name}`, `A ZIP local file header signature isn't valid: ${name}`));
     }
     const localNameLen = buffer.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = buffer.readUInt16LE(localHeaderOffset + 28);
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > buffer.length || dataEnd < dataStart) {
-      throw invalid(`ZIP 条目数据越界: ${name}`);
+      throw invalid(loc(`ZIP 条目数据越界: ${name}`, `ZIP entry data is out of bounds: ${name}`));
     }
     const compressed = buffer.subarray(dataStart, dataEnd);
 

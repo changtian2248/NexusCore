@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
+import { type LocalizedText, loc,
   BACKUP_CATEGORIES,
   ERROR_CODES,
   type BackupCategory,
@@ -8,6 +8,7 @@ import {
 } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { localized } from "../locale.js";
 
 export interface ResolvedPreset {
   preset_id: BackupPresetId;
@@ -20,15 +21,15 @@ export interface ResolvedPreset {
 
 export const BUILTIN_PRESETS: Record<
   "settings" | "standard" | "full",
-  { label: string; categories: BackupCategory[] }
+  { label: LocalizedText; categories: BackupCategory[] }
 > = {
-  settings: { label: "轻量备份（仅设置）", categories: ["settings", "prompts"] },
+  settings: { label: loc("轻量备份（仅设置）", "Light backup (settings only)"), categories: ["settings", "prompts"] },
   standard: {
-    label: "标准备份（设置 + 技能 + 记忆）",
+    label: loc("标准备份（设置 + 技能 + 记忆）", "Standard backup (settings + skills + memory)"),
     categories: ["settings", "prompts", "skills", "memory"],
   },
   full: {
-    label: "完整备份（含密钥）",
+    label: loc("完整备份（含密钥）", "Full backup (keys included)"),
     categories: ["settings", "prompts", "skills", "memory", "plugins", "secrets"],
   },
 };
@@ -37,7 +38,7 @@ const USER_PRESETS_KEY = "backup.user_presets";
 const MAX_USER_PRESETS = 20;
 const CATEGORY_SET = new Set<string>(BACKUP_CATEGORIES);
 
-function invalid(message: string): HttpError {
+function invalid(message: string | LocalizedText): HttpError {
   return new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, message);
 }
 
@@ -52,20 +53,20 @@ export function resolvePreset(
 
   if (input.user_preset_id !== undefined) {
     const found = userPresets.find((preset) => preset.id === input.user_preset_id);
-    if (found === undefined) throw invalid(`找不到用户预设: ${input.user_preset_id}`);
+    if (found === undefined) throw invalid(loc(`找不到用户预设: ${input.user_preset_id}`, `User preset not found: ${input.user_preset_id}`));
     presetId = "custom";
     label = found.name;
     categories = [...found.categories];
     userPresetId = found.id;
   } else if (presetId === "custom") {
     if (input.custom_categories === undefined || input.custom_categories.length === 0) {
-      throw invalid("自定义预设必须给出非空的 categories");
+      throw invalid(loc("自定义预设必须给出非空的 categories", "A custom preset needs non-empty categories"));
     }
-    label = "自定义备份";
+    label = localized(loc("自定义备份", "Custom backup"));
     categories = dedupeCategories(input.custom_categories);
   } else {
     const builtin = BUILTIN_PRESETS[presetId];
-    label = builtin.label;
+    label = localized(builtin.label);
     categories = [...builtin.categories];
   }
 
@@ -114,17 +115,17 @@ export function saveUserPreset(
   now: () => string = () => new Date().toISOString(),
 ): UserBackupPreset {
   const name = input.name.trim();
-  if (name.length < 1 || name.length > 40) throw invalid("预设名称必须是 1 到 40 个字符");
+  if (name.length < 1 || name.length > 40) throw invalid(loc("预设名称必须是 1 到 40 个字符", "Preset names must be 1 to 40 characters"));
   const categories = dedupeCategories(input.categories);
-  if (categories.length === 0) throw invalid("预设至少要选一个内容类别");
+  if (categories.length === 0) throw invalid(loc("预设至少要选一个内容类别", "A preset needs at least one content category"));
   for (const category of categories) {
-    if (!CATEGORY_SET.has(category)) throw invalid(`非法的内容类别: ${category}`);
+    if (!CATEGORY_SET.has(category)) throw invalid(loc(`非法的内容类别: ${category}`, `Invalid content category: ${category}`));
   }
 
   const presets = listUserPresets(store);
   const existing = input.id === undefined ? undefined : presets.find((preset) => preset.id === input.id);
   if (existing === undefined && presets.length >= MAX_USER_PRESETS) {
-    throw invalid(`用户预设最多 ${MAX_USER_PRESETS} 个`);
+    throw invalid(loc(`用户预设最多 ${MAX_USER_PRESETS} 个`, `At most ${MAX_USER_PRESETS} user presets`));
   }
   const saved: UserBackupPreset = {
     id: existing?.id ?? input.id ?? randomUUID(),

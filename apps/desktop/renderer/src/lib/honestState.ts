@@ -6,6 +6,7 @@ import {
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
 import { copy } from "../i18n/index.js";
+import { commonText } from "../i18n/common.js";
 
 /**
  * A1 诚实状态的界面层。
@@ -59,7 +60,7 @@ export function installAxisLabel(harness: HarnessDescriptor): string {
   const state = honestStateOf(harness);
   const base = copy.harnessState.install[state.install_state];
   if (state.install_state === "installed_unconfigured" && harness.auth_state === "unknown") {
-    return `${base}（${copy.harnessState.authUnknownSuffix}）`;
+    return `${base}${commonText.openParen}${copy.harnessState.authUnknownSuffix}${commonText.closeParen}`;
   }
   return base;
 }
@@ -74,7 +75,7 @@ export function verificationAxisLabel(harness: HarnessDescriptor): string {
   const details = [verified_at, harness_version === null ? null : `v${harness_version}`]
     .filter((part): part is string => part !== null && part !== "")
     .join(" · ");
-  return details === "" ? base : `${base}（${details}）`;
+  return details === "" ? base : `${base}${commonText.openParen}${details}${commonText.closeParen}`;
 }
 
 export interface CapabilityClaimTag {
@@ -111,5 +112,5 @@ export function harnessOptionLabel(harness: HarnessDescriptor): string {
   const tag = state.simulated
     ? copy.harnessDetail.simulatedBadge
     : copy.harnessState.verification[state.verification.level];
-  return `${harness.name}（${harness.id} · ${tag}）`;
+  return `${harness.name}${commonText.openParen}${harness.id} · ${tag}${commonText.closeParen}`;
 }

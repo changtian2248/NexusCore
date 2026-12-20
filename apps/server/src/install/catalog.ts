@@ -6,12 +6,13 @@ import {
   type InstallableKind,
   type InstallSource,
 } from "@nexuscore/contracts";
+import { loc, type LocalizedText } from "@nexuscore/contracts";
 
 export interface CatalogEntry {
   id: string;
   installable: InstallableKind;
   source: InstallSource | null;
-  manualHint: string | null;
+  manualHint: LocalizedText | null;
   npmPackage: string | null;
   installer: "dsh" | "mcode" | "claude-code" | "codex" | null;
   /** 该 harness 的 `<dataDir>/harness/<id>/config.json` 是否被适配器用作入口配置。 */
@@ -68,7 +69,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     id: "cc-haha",
     installable: "manual",
     source: { kind: "manual" },
-    manualHint: "使用本机既有 cc-haha 安装渠道，NexusCore 不自动下载。",
+    manualHint: loc("使用本机既有 cc-haha 安装渠道，NexusCore 不自动下载。", "Use the cc-haha install channel already on this machine; NexusCore doesn't download it automatically."),
     npmPackage: null,
     installer: null,
     hasConfig: false,
@@ -77,7 +78,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     id: "antigravity",
     installable: "manual",
     source: { kind: "manual" },
-    manualHint: "需官方安装并登录；账号受限时走官方申诉 https://antigravity.google.com/appeal ，不绕过限制。",
+    manualHint: loc("需官方安装并登录；账号受限时走官方申诉 https://antigravity.google.com/appeal ，不绕过限制。", "It needs the official install and login. A restricted account goes through the official appeal at https://antigravity.google.com/appeal, never around the restriction."),
     npmPackage: null,
     installer: null,
     hasConfig: false,
@@ -86,7 +87,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     id: "hermes",
     installable: "manual",
     source: { kind: "manual" },
-    manualHint: "按 <data_dir>/harness/hermes/config.json 配置既有 runtime 的 root/home（可选 python/channel）。",
+    manualHint: loc("按 <data_dir>/harness/hermes/config.json 配置既有 runtime 的 root/home（可选 python/channel）。", "Configure the existing runtime's root/home (python/channel optional) in <data_dir>/harness/hermes/config.json."),
     npmPackage: null,
     installer: null,
     hasConfig: false,

@@ -15,6 +15,7 @@ import { ERROR_CODES } from "@nexuscore/contracts";
 import type { CapabilityProfileRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { SEED_HARNESSES, emptyObserved, seedForHarness } from "./seed.js";
+import { loc } from "@nexuscore/contracts";
 
 export interface ProfileServiceOptions {
   store: Store;
@@ -284,7 +285,7 @@ export class ProfileService {
   private requireRow(id: string): CapabilityProfileRow {
     const row = this.store.getCapabilityProfile(id);
     if (!row) {
-      throw new HttpError(ERROR_CODES.PROFILE_NOT_FOUND, "画像不存在", "检查 profile id");
+      throw new HttpError(ERROR_CODES.PROFILE_NOT_FOUND, loc("画像不存在", "That profile doesn't exist"), loc("检查 profile id", "Check the profile id"));
     }
     return row;
   }

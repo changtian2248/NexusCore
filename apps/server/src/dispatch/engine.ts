@@ -6,6 +6,8 @@ import {
   type ProfileObserved,
   type ProfileSubjective,
 } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
+import { loc } from "@nexuscore/contracts";
 
 export interface DispatchWeightTriple {
   quality: number;
@@ -49,7 +51,7 @@ export function scoreProfile(input: {
   let score = (weights.quality * quality) / 5 + (weights.cost * cost) / 5 + (weights.speed * speed) / 5;
   const reasons: string[] = [];
   reasons.push(
-    `策略 ${strategy}：加权得分 ${score.toFixed(2)}（质量 ${quality}/5×${weights.quality}，成本 ${cost}/5×${weights.cost}，速度 ${speed}/5×${weights.speed}）`,
+    localized(loc(`策略 ${strategy}：加权得分 ${score.toFixed(2)}（质量 ${quality}/5×${weights.quality}，成本 ${cost}/5×${weights.cost}，速度 ${speed}/5×${weights.speed}）`, `Strategy ${strategy}: weighted score ${score.toFixed(2)} (quality ${quality}/5×${weights.quality}, cost ${cost}/5×${weights.cost}, speed ${speed}/5×${weights.speed})`)),
   );
 
   if (typeof taskKind === "string" && taskKind !== "") {
@@ -59,7 +61,7 @@ export function scoreProfile(input: {
       const haystack = entry.toLowerCase();
       if (needle.includes(haystack) || haystack.includes(needle)) {
         score += 0.1;
-        reasons.push(`任务类型命中 best_for「${entry}」`);
+        reasons.push(localized(loc(`任务类型命中 best_for「${entry}」`, `The task type matched best_for “${entry}”`)));
         break; // 只加一次。
       }
     }
@@ -68,9 +70,9 @@ export function scoreProfile(input: {
   if (strategy === "reserve_flagship") {
     if (subjective.flagship === true) {
       score -= 0.5;
-      reasons.push("旗舰组合：保留旗舰额度策略扣分");
+      reasons.push(localized(loc("旗舰组合：保留旗舰额度策略扣分", "Flagship combination: the preserve-flagship-quota strategy deducts points")));
     } else {
-      reasons.push("非旗舰组合，无扣分");
+      reasons.push(localized(loc("非旗舰组合，无扣分", "Not a flagship combination, no deduction")));
     }
   }
 

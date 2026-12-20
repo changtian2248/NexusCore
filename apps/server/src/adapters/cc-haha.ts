@@ -38,6 +38,8 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const SIDECAR_NAME = "claude-sidecar-x86_64-pc-windows-msvc.exe";
 const SHIM_NAME = "cc-haha.cmd";
@@ -174,7 +176,7 @@ export class CcHahaAdapter implements HarnessAdapter {
     let sizeNote = "";
     if (fileStat(sidecar)?.isFile() === true) {
       try {
-        sizeNote = ` sidecar ${statSync(sidecar).size} 字节。`;
+        sizeNote = localized(loc(` sidecar ${statSync(sidecar).size} 字节。`, ` Sidecar: ${statSync(sidecar).size} bytes.`));
       } catch {
         sizeNote = "";
       }
@@ -185,16 +187,16 @@ export class CcHahaAdapter implements HarnessAdapter {
     let reason: string | null = null;
     if (!installed) {
       availability = "not_installed";
-      reason = "未找到 cc-haha sidecar 或 cc-haha.cmd";
+      reason = localized(loc("未找到 cc-haha sidecar 或 cc-haha.cmd", "The cc-haha sidecar or cc-haha.cmd wasn't found"));
     } else if (!configured) {
       availability = "not_configured";
-      reason = "未发现 cc-haha 的登录/供应商配置";
+      reason = localized(loc("未发现 cc-haha 的登录/供应商配置", "No cc-haha login or provider configuration was found"));
     }
 
     return {
       id: "cc-haha",
       name: "cc-haha",
-      description: `cc-haha sidecar 驱动；按规范不执行 --version，只读文件元数据。${sizeNote}`.trim(),
+      description: localized(loc(`cc-haha sidecar 驱动；按规范不执行 --version，只读文件元数据。${sizeNote}`, `cc-haha sidecar driver; by policy it never runs --version and only reads file metadata.${sizeNote}`)).trim(),
       installed,
       version: null,
       auth_state: configured ? "configured" : "missing",
@@ -202,7 +204,7 @@ export class CcHahaAdapter implements HarnessAdapter {
       availability,
       unavailable_reason: reason,
       capabilities: CAPABILITIES,
-      models: [{ id: "grok-4.7", label: "Grok 4.7（Grok 官方）", is_default: true }],
+      models: [{ id: "grok-4.7", label: localized(loc("Grok 4.7（Grok 官方）", "Grok 4.7 (official Grok)")), is_default: true }],
     };
   }
 
@@ -252,8 +254,8 @@ export class CcHahaAdapter implements HarnessAdapter {
     if (!launched) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 cc-haha sidecar 或 cc-haha.cmd",
-        "安装 cc-haha 后再试",
+        localized(loc("未找到 cc-haha sidecar 或 cc-haha.cmd", "The cc-haha sidecar or cc-haha.cmd wasn't found")),
+        localized(loc("安装 cc-haha 后再试", "Install cc-haha and try again")),
       );
     }
 
@@ -666,8 +668,8 @@ export class CcHahaAdapter implements HarnessAdapter {
         } catch {
           throw new NxcError(
             ERROR_CODES.HARNESS_EXEC_FAILED,
-            "实例受管 settings.json 读不了",
-            "去设置里重新应用这个实例的受管配置",
+            localized(loc("实例受管 settings.json 读不了", "The instance's managed settings.json can't be read")),
+            localized(loc("去设置里重新应用这个实例的受管配置", "Re-apply this instance's managed configuration in Settings")),
           );
         }
       }
@@ -723,8 +725,8 @@ export class CcHahaAdapter implements HarnessAdapter {
       // 不带原始异常全文，避免泄漏路径之外的任何信息。
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        "无法写入 cc-haha 临时设置文件",
-        "检查数据目录是否可写",
+        localized(loc("无法写入 cc-haha 临时设置文件", "The temporary cc-haha settings file couldn't be written")),
+        localized(loc("检查数据目录是否可写", "Check that the data directory is writable")),
       );
     }
     state.settingsFile = file;

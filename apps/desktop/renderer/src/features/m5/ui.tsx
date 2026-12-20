@@ -1,4 +1,5 @@
 import type { M5ToastKind } from "./strings.js";
+import { inline } from "../../i18n/inline.js";
 
 /** 面板内联提示条（成功/错误/警告/信息）。 */
 export interface UiNotice {
@@ -19,7 +20,7 @@ export function Notice({
     <div className={`m5-notice m5-notice-${notice.kind}`} role={role}>
       <span className="m5-notice-text">{notice.message}</span>
       {onDismiss !== undefined && (
-        <button type="button" className="m5-notice-close" onClick={onDismiss} aria-label="关闭提示">
+        <button type="button" className="m5-notice-close" onClick={onDismiss} aria-label={inline.misc.dismissNotice}>
           ×
         </button>
       )}

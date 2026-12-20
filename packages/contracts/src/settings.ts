@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { loc, resolveLocalized, type LocalizedText, type SupportedLocale } from "./i18n.js";
 import { modelCatalogEntrySchema } from "./contract-v2.js";
 
 /**
@@ -30,7 +31,7 @@ export interface HarnessModelSupport {
    */
   accepts_model: boolean;
   /** 模型经哪条路进子进程（人话，设置页直接显示）。 */
-  model_channel: string;
+  model_channel: LocalizedText;
   /**
    * 目录能从哪来，按优先顺序。provider_models = 供应商 /models（用户显式
    * 触发才发请求）；bundled = 适配器包内清单；official_api = 官方工具自己
@@ -38,9 +39,9 @@ export interface HarnessModelSupport {
    */
   catalog_sources: ("provider_models" | "bundled" | "official_api" | "user_entered")[];
   /** 目录现在拿不到或不完整时的人话原因；没问题为 null。 */
-  catalog_note: string | null;
+  catalog_note: LocalizedText | null;
   /** effort 合法值的证据。值本身在描述符 capabilities.efforts，一处维护。 */
-  effort_note: string;
+  effort_note: LocalizedText;
   evidence: "probed" | "official_docs" | "pending_real_call";
 }
 
@@ -48,68 +49,68 @@ export const HARNESS_MODEL_SUPPORT: Readonly<Record<string, HarnessModelSupport>
   "claude-code": {
     harness: "claude-code",
     accepts_model: true,
-    model_channel: "--model 参数（API Key 实例还会同时设 ANTHROPIC_MODEL）",
+    model_channel: loc("--model 参数（API Key 实例还会同时设 ANTHROPIC_MODEL）", "The --model flag (API key instances also set ANTHROPIC_MODEL)"),
     catalog_sources: ["provider_models", "user_entered"],
     catalog_note:
-      "官方订阅没有可拉的目录接口（登录后工具自己认模型别名）；API Key 供应商可以拉 /models。两种情况都能手填模型 ID，手填的标未验证。",
-    effort_note: "A2 探针：low/medium/high/xhigh/max。auto 非法且被静默忽略成默认值，所以界面不给、服务端也拒。",
+      loc("官方订阅没有可拉的目录接口（登录后工具自己认模型别名）；API Key 供应商可以拉 /models。两种情况都能手填模型 ID，手填的标未验证。", "The official subscription has no catalog endpoint to pull (the tool knows its own model aliases once you're signed in); API key providers can pull /models. Either way you can hand-enter a model ID, marked unverified."),
+    effort_note: loc("A2 探针：low/medium/high/xhigh/max。auto 非法且被静默忽略成默认值，所以界面不给、服务端也拒。", "A2 probe: low/medium/high/xhigh/max. auto is illegal and gets silently ignored into the default, so the interface doesn't offer it and the server refuses it."),
     evidence: "probed",
   },
   "cc-haha": {
     harness: "cc-haha",
     accepts_model: true,
-    model_channel: "临时 settings 的 model 字段加 ANTHROPIC_MODEL",
+    model_channel: loc("临时 settings 的 model 字段加 ANTHROPIC_MODEL", "The model field in temporary settings, plus ANTHROPIC_MODEL"),
     catalog_sources: ["provider_models", "bundled", "user_entered"],
-    catalog_note: "包内清单只有一个 grok-4.7（Grok 官方）。挂自定义供应商时请拉供应商目录或手填，别拿 grok-4.7 去打中转。",
-    effort_note: "A2 黑盒探针：low/medium/high/xhigh/max/ultracode（也收整数，界面只给名字档）。auto 是硬错误。",
+    catalog_note: loc("包内清单只有一个 grok-4.7（Grok 官方）。挂自定义供应商时请拉供应商目录或手填，别拿 grok-4.7 去打中转。", "The bundled list has only grok-4.7 (Grok's own). With a custom provider, pull the provider catalog or hand-enter — don't point grok-4.7 at a relay."),
+    effort_note: loc("A2 黑盒探针：low/medium/high/xhigh/max/ultracode（也收整数，界面只给名字档）。auto 是硬错误。", "A2 black-box probe: low/medium/high/xhigh/max/ultracode (integers work too; the interface offers the named tiers only). auto is a hard error."),
     evidence: "probed",
   },
   codex: {
     harness: "codex",
     accepts_model: true,
-    model_channel: "app-server turn/start 的 model 参数",
+    model_channel: loc("app-server turn/start 的 model 参数", "The model parameter on app-server turn/start"),
     catalog_sources: ["official_api", "user_entered"],
     catalog_note:
-      "官方目录要登录后才拿得到，真账号登录还没跑，所以现在目录是空的——手填模型 ID 能用（历史真测用过 gpt-6-luna），标未验证。",
-    effort_note: "补了 max（2026-12-18 历史真测用的就是 max，旧界面里却没有）。xhigh 没在探针里确认过，先不广告。",
+      loc("官方目录要登录后才拿得到，真账号登录还没跑，所以现在目录是空的——手填模型 ID 能用（历史真测用过 gpt-6-luna），标未验证。", "The official catalog only opens after sign-in, and a real account sign-in hasn't run yet, so the catalog is empty for now. Hand-entered model IDs work (a past real run used gpt-6-luna), marked unverified."),
+    effort_note: loc("补了 max（2026-12-18 历史真测用的就是 max，旧界面里却没有）。xhigh 没在探针里确认过，先不广告。", "max is in now (the real run on 2026-12-18 used max, and the old interface didn't have it). xhigh wasn't confirmed by the probe, so it isn't advertised yet."),
     evidence: "pending_real_call",
   },
   dsh: {
     harness: "dsh",
     accepts_model: false,
-    model_channel: "没有 --model：模型由槽位 profile 的组合树决定，配置 patch 写法待真实调用验证",
+    model_channel: loc("没有 --model：模型由槽位 profile 的组合树决定，配置 patch 写法待真实调用验证", "No --model: the slot profile's composition tree decides the model, and the configuration patch syntax still needs a real call to verify"),
     catalog_sources: [],
     catalog_note:
-      "这家现在选不了模型，不是界面没做：CLI 没有 --model/--effort，模型在槽位 profile 里。patch 写法验通之前，给手填框就是收一个不生效的设置。",
-    effort_note: "同样没有 --effort，effort 也在 profile 里。",
+      loc("这家现在选不了模型，不是界面没做：CLI 没有 --model/--effort，模型在槽位 profile 里。patch 写法验通之前，给手填框就是收一个不生效的设置。", "You can't pick a model for this one right now, and it isn't a missing interface: the CLI has no --model/--effort, and the model lives in the slot profile. Until the patch syntax is verified, a hand-entry box would just accept a setting that does nothing."),
+    effort_note: loc("同样没有 --effort，effort 也在 profile 里。", "There's no --effort either; effort lives in the profile too."),
     evidence: "probed",
   },
   mcode: {
     harness: "mcode",
     accepts_model: true,
-    model_channel: "exec --model <供应商slug/模型>（实例层自动补 slug）",
+    model_channel: loc("exec --model <供应商slug/模型>（实例层自动补 slug）", "exec --model <provider-slug/model> (the instance layer fills in the slug)"),
     catalog_sources: ["provider_models", "bundled", "user_entered"],
     catalog_note:
-      "适配器包内那个 minimax/MiniMax-M3.1-Flash 只是 2026-12-17 一台机器的配置快照，不是目录。挂 MiniMax 供应商时拉 /models 是真的（2026-12-20 拉回 11 个）。",
-    effort_note: "S1 实测模型 effortOptions 为 default/low/medium/high/xhigh/max（default 就是不传）。不支持思考强度的模型传了 effort 会在任务开始前报错。",
+      loc("适配器包内那个 minimax/MiniMax-M3.1-Flash 只是 2026-12-17 一台机器的配置快照，不是目录。挂 MiniMax 供应商时拉 /models 是真的（2026-12-20 拉回 11 个）。", "That minimax/MiniMax-M3.1-Flash bundled with the adapter is a configuration snapshot from one machine on 2026-12-17, not a catalog. Pulling /models from a MiniMax provider is real (11 came back on 2026-12-20)."),
+    effort_note: loc("S1 实测模型 effortOptions 为 default/low/medium/high/xhigh/max（default 就是不传）。不支持思考强度的模型传了 effort 会在任务开始前报错。", "S1 measured effortOptions as default/low/medium/high/xhigh/max (default means not passing it). Models without thinking intensity error before the task starts if effort goes through."),
     evidence: "official_docs",
   },
   antigravity: {
     harness: "antigravity",
     accepts_model: true,
-    model_channel: "--model 参数（要在 -p 前面，适配器已处理）",
+    model_channel: loc("--model 参数（要在 -p 前面，适配器已处理）", "The --model flag (it has to come before -p; the adapter handles that)"),
     catalog_sources: ["official_api", "user_entered"],
-    catalog_note: "目录要登录后跑 agy models，真账号登录还没跑，所以现在只能手填，标未验证。",
-    effort_note: "A2 探针：none/low/medium/high/xhigh/max。",
+    catalog_note: loc("目录要登录后跑 agy models，真账号登录还没跑，所以现在只能手填，标未验证。", "The catalog needs agy models after sign-in, and a real account sign-in hasn't run yet, so hand-entry is the only option for now, marked unverified."),
+    effort_note: loc("A2 探针：none/low/medium/high/xhigh/max。", "A2 probe: none/low/medium/high/xhigh/max."),
     evidence: "probed",
   },
   hermes: {
     harness: "hermes",
     accepts_model: true,
-    model_channel: "chat --model（gateway 路径走 reasoning_effort 同名字段）",
+    model_channel: loc("chat --model（gateway 路径走 reasoning_effort 同名字段）", "chat --model (the gateway path uses the reasoning_effort field of the same name)"),
     catalog_sources: ["provider_models", "user_entered"],
-    catalog_note: "Hermes 自己已配置的供应商目录 NexusCore 还读不到；手填模型 ID 能传进去，标未验证。",
-    effort_note: "A2 探针的 chat 帮助文本：--reasoning 收 none/minimal/low/medium/high/xhigh/max/ultra。旧适配器一个都没广告，这次补齐。",
+    catalog_note: loc("Hermes 自己已配置的供应商目录 NexusCore 还读不到；手填模型 ID 能传进去，标未验证。", "NexusCore can't read the provider catalog Hermes already configured yet. Hand-entered model IDs do get through, marked unverified."),
+    effort_note: loc("A2 探针的 chat 帮助文本：--reasoning 收 none/minimal/low/medium/high/xhigh/max/ultra。旧适配器一个都没广告，这次补齐。", "The A2 probe's chat help text: --reasoning takes none/minimal/low/medium/high/xhigh/max/ultra. The old adapter advertised none of them; they're all here now."),
     evidence: "probed",
   },
 };
@@ -121,7 +122,7 @@ export type NativeAssetKind = (typeof NATIVE_ASSET_KINDS)[number];
 
 export interface HarnessNativeAssetSpec {
   kind: NativeAssetKind;
-  label: string;
+  label: LocalizedText;
   /** 相对实例 home 的路径。目录类数条目，文件类只报存在和大小。 */
   relative_paths: string[];
   form: "directory" | "file";
@@ -130,17 +131,17 @@ export interface HarnessNativeAssetSpec {
    * 生成的）；规则/skills/命令这类用户积累可以逐项预览后搬。
    */
   importable: boolean;
-  note: string | null;
+  note: LocalizedText | null;
 }
 
 export interface HarnessNativeSupport {
   harness: string;
   /** home 是不是真隔离的受管目录。隔离不了的家盘点要明说看的是哪。 */
-  isolation_note: string;
+  isolation_note: LocalizedText;
   assets: HarnessNativeAssetSpec[];
   /** 规则文件：工具会自己找的那些名字。存在不等于真加载了，证据等级在 note 里。 */
   rule_files: string[];
-  rules_note: string;
+  rules_note: LocalizedText;
 }
 
 /**
@@ -150,81 +151,117 @@ export interface HarnessNativeSupport {
 export const HARNESS_NATIVE_SUPPORT: Readonly<Record<string, HarnessNativeSupport>> = {
   "claude-code": {
     harness: "claude-code",
-    isolation_note: "受管 CLAUDE_CONFIG_DIR，默认是空的——你原来 ~/.claude 里的积累不在里面，除非你导入或显式引用原目录。",
+    isolation_note: loc("受管 CLAUDE_CONFIG_DIR，默认是空的——你原来 ~/.claude 里的积累不在里面，除非你导入或显式引用原目录。", "A managed CLAUDE_CONFIG_DIR, empty by default. What you built up in ~/.claude isn't in there unless you import it or explicitly point at the original folder."),
     assets: [
-      { kind: "skills", label: "Skills", relative_paths: ["skills"], form: "directory", importable: true, note: null },
-      { kind: "commands", label: "斜杠命令", relative_paths: ["commands"], form: "directory", importable: true, note: null },
-      { kind: "plugins", label: "插件", relative_paths: ["plugins"], form: "directory", importable: true, note: "插件可能带可执行代码，导入前逐项看清。" },
-      { kind: "memory", label: "原生记忆", relative_paths: ["memory"], form: "directory", importable: false, note: "原生记忆不走这里搬：NexusCore 有自己的记忆系统，混搬会串作用域。" },
-      { kind: "mcp", label: "MCP 服务器", relative_paths: [".claude.json", "settings.json"], form: "file", importable: false, note: "MCP 配置住在配置文件里，里面常有令牌。这里只数个数（不读值），要配请在原生终端或等 MCP 配置面。" },
-      { kind: "config", label: "配置文件", relative_paths: ["settings.json"], form: "file", importable: false, note: "受管配置由 NexusCore 生成，见上面的受管配置区。" },
+      { kind: "skills", label: loc("Skills", "Skills"), relative_paths: ["skills"], form: "directory", importable: true, note: null },
+      { kind: "commands", label: loc("斜杠命令", "Slash commands"), relative_paths: ["commands"], form: "directory", importable: true, note: null },
+      { kind: "plugins", label: loc("插件", "Plugins"), relative_paths: ["plugins"], form: "directory", importable: true, note: loc("插件可能带可执行代码，导入前逐项看清。", "Plugins can carry executable code; look through them item by item before importing.") },
+      { kind: "memory", label: loc("原生记忆", "Native memory"), relative_paths: ["memory"], form: "directory", importable: false, note: loc("原生记忆不走这里搬：NexusCore 有自己的记忆系统，混搬会串作用域。", "Native memory doesn't move through here: NexusCore has its own memory system, and mixing them would cross scopes.") },
+      { kind: "mcp", label: loc("MCP 服务器", "MCP servers"), relative_paths: [".claude.json", "settings.json"], form: "file", importable: false, note: loc("MCP 配置住在配置文件里，里面常有令牌。这里只数个数（不读值），要配请在原生终端或等 MCP 配置面。", "MCP configuration lives in the configuration file, tokens and all. This only counts them (values aren't read); configure them in the native terminal, or wait for the MCP configuration surface.") },
+      { kind: "config", label: loc("配置文件", "Configuration files"), relative_paths: ["settings.json"], form: "file", importable: false, note: loc("受管配置由 NexusCore 生成，见上面的受管配置区。", "NexusCore generates the managed configuration; see the managed configuration section above.") },
     ],
     rule_files: ["CLAUDE.md"],
-    rules_note: "Claude Code 会自己找 home 和工作区里的 CLAUDE.md。这里列的是文件存在性；某次运行真加载了哪几份，工具没回报，NexusCore 不假装知道。",
+    rules_note: loc("Claude Code 会自己找 home 和工作区里的 CLAUDE.md。这里列的是文件存在性；某次运行真加载了哪几份，工具没回报，NexusCore 不假装知道。", "Claude Code finds CLAUDE.md in its home and the workspace by itself. This lists which files exist; the tool doesn't report which ones a given run actually loaded, and NexusCore won't pretend to know."),
   },
   "cc-haha": {
     harness: "cc-haha",
-    isolation_note: "受管配置目录，默认是空的。cc-haha 的原生目录在 ~/.claude/cc-haha 下。",
+    isolation_note: loc("受管配置目录，默认是空的。cc-haha 的原生目录在 ~/.claude/cc-haha 下。", "A managed configuration directory, empty by default. cc-haha's native directory sits under ~/.claude/cc-haha."),
     assets: [
-      { kind: "skills", label: "Skills", relative_paths: ["skills"], form: "directory", importable: true, note: null },
-      { kind: "commands", label: "斜杠命令", relative_paths: ["commands"], form: "directory", importable: true, note: null },
-      { kind: "config", label: "配置文件", relative_paths: ["settings.json", "providers.json"], form: "file", importable: false, note: "providers.json 里可能有 Key，不搬、不读。" },
+      { kind: "skills", label: loc("Skills", "Skills"), relative_paths: ["skills"], form: "directory", importable: true, note: null },
+      { kind: "commands", label: loc("斜杠命令", "Slash commands"), relative_paths: ["commands"], form: "directory", importable: true, note: null },
+      { kind: "config", label: loc("配置文件", "Configuration files"), relative_paths: ["settings.json", "providers.json"], form: "file", importable: false, note: loc("providers.json 里可能有 Key，不搬、不读。", "providers.json may hold keys, so it isn't moved or read.") },
     ],
     rule_files: ["CLAUDE.md"],
-    rules_note: "同 Claude Code 家族的 CLAUDE.md 约定（黑盒未逐条验加载行为）。这里只列存在性。",
+    rules_note: loc("同 Claude Code 家族的 CLAUDE.md 约定（黑盒未逐条验加载行为）。这里只列存在性。", "The Claude Code family's CLAUDE.md convention (loading behavior wasn't verified item by item in the black box). This lists existence only."),
   },
   codex: {
     harness: "codex",
-    isolation_note: "受管 CODEX_HOME，默认是空的。你原来 ~/.codex 里的 prompts/skills 不在里面，除非导入。",
+    isolation_note: loc("受管 CODEX_HOME，默认是空的。你原来 ~/.codex 里的 prompts/skills 不在里面，除非导入。", "A managed CODEX_HOME, empty by default. The prompts and skills in your ~/.codex aren't in there unless you import them."),
     assets: [
-      { kind: "skills", label: "Skills", relative_paths: ["skills"], form: "directory", importable: true, note: null },
-      { kind: "commands", label: "Prompts", relative_paths: ["prompts"], form: "directory", importable: true, note: null },
-      { kind: "mcp", label: "MCP 服务器", relative_paths: ["config.toml"], form: "file", importable: false, note: "MCP 在 config.toml 的 [mcp_servers] 里。这里只数段数，不读里面的令牌。" },
-      { kind: "config", label: "配置文件", relative_paths: ["config.toml"], form: "file", importable: false, note: "config.toml 的受管写入还没做（TOML 保注释要真解析器）。" },
+      { kind: "skills", label: loc("Skills", "Skills"), relative_paths: ["skills"], form: "directory", importable: true, note: null },
+      { kind: "commands", label: loc("Prompts", "Prompts"), relative_paths: ["prompts"], form: "directory", importable: true, note: null },
+      { kind: "mcp", label: loc("MCP 服务器", "MCP servers"), relative_paths: ["config.toml"], form: "file", importable: false, note: loc("MCP 在 config.toml 的 [mcp_servers] 里。这里只数段数，不读里面的令牌。", "MCP lives in config.toml's [mcp_servers]. This counts sections only and doesn't read the tokens inside.") },
+      { kind: "config", label: loc("配置文件", "Configuration files"), relative_paths: ["config.toml"], form: "file", importable: false, note: loc("config.toml 的受管写入还没做（TOML 保注释要真解析器）。", "Managed writes to config.toml aren't built yet (keeping TOML comments needs a real parser).") },
     ],
     rule_files: ["AGENTS.md"],
-    rules_note: "Codex 会自己找 home 和工作区里的 AGENTS.md。这里只列存在性，加载与否工具没回报。",
+    rules_note: loc("Codex 会自己找 home 和工作区里的 AGENTS.md。这里只列存在性，加载与否工具没回报。", "Codex finds AGENTS.md in its home and the workspace by itself. This lists existence only; the tool doesn't report what loaded."),
   },
   mcode: {
     harness: "mcode",
-    isolation_note: "受管 MINIMAX_DATA_DIR，默认是空的。S1 实测你原来的 mcode 家目录有 159 个 skills，全被隔离挡在外面——导入就是为这个准备的。",
+    isolation_note: loc("受管 MINIMAX_DATA_DIR，默认是空的。S1 实测你原来的 mcode 家目录有 159 个 skills，全被隔离挡在外面——导入就是为这个准备的。", "A managed MINIMAX_DATA_DIR, empty by default. S1 measured 159 skills in your original mcode home, all kept out by isolation — importing exists for exactly this."),
     assets: [
-      { kind: "skills", label: "Skills", relative_paths: ["skills"], form: "directory", importable: true, note: null },
-      { kind: "memory", label: "原生记忆", relative_paths: ["memory"], form: "directory", importable: false, note: "原生记忆不走这里搬，理由同 Claude Code。" },
-      { kind: "config", label: "配置文件", relative_paths: ["config.yaml"], form: "file", importable: false, note: "config.yaml 里有 apiKey 的位置，绝不整体搬。受管配置由 NexusCore 生成。" },
+      { kind: "skills", label: loc("Skills", "Skills"), relative_paths: ["skills"], form: "directory", importable: true, note: null },
+      { kind: "memory", label: loc("原生记忆", "Native memory"), relative_paths: ["memory"], form: "directory", importable: false, note: loc("原生记忆不走这里搬，理由同 Claude Code。", "Native memory doesn't move through here, for the same reason as Claude Code.") },
+      { kind: "config", label: loc("配置文件", "Configuration files"), relative_paths: ["config.yaml"], form: "file", importable: false, note: loc("config.yaml 里有 apiKey 的位置，绝不整体搬。受管配置由 NexusCore 生成。", "config.yaml has a place for apiKey, so it's never moved whole. NexusCore generates the managed configuration.") },
     ],
     rule_files: ["AGENTS.md"],
-    rules_note: "mcode 的规则文件约定没在探针里验过，这里按 AGENTS.md 列存在性，标未验证。",
+    rules_note: loc("mcode 的规则文件约定没在探针里验过，这里按 AGENTS.md 列存在性，标未验证。", "mcode's rules-file convention wasn't verified by the probe; this lists AGENTS.md existence, marked unverified."),
   },
   dsh: {
     harness: "dsh",
-    isolation_note: "dsh 的积累住在槽位 profile 里（插件是 profile 的依赖），不在实例 home。这家先明说不支持从这里导入。",
+    isolation_note: loc("dsh 的积累住在槽位 profile 里（插件是 profile 的依赖），不在实例 home。这家先明说不支持从这里导入。", "What dsh builds up lives in the slot profile (plugins are profile dependencies), not the instance home. This one plainly doesn't support importing from here yet."),
     assets: [
-      { kind: "plugins", label: "Profile 插件", relative_paths: ["profiles"], form: "directory", importable: false, note: "插件装卸走槽位/profile 管理，不在这里搬文件。" },
+      { kind: "plugins", label: loc("Profile 插件", "Profile plugins"), relative_paths: ["profiles"], form: "directory", importable: false, note: loc("插件装卸走槽位/profile 管理，不在这里搬文件。", "Installing and removing plugins goes through slot/profile management; files don't move here.") },
     ],
     rule_files: ["AGENTS.md"],
-    rules_note: "dsh 规则加载行为未验证，只列存在性。",
+    rules_note: loc("dsh 规则加载行为未验证，只列存在性。", "dsh rules loading is unverified; this lists existence only."),
   },
   antigravity: {
     harness: "antigravity",
-    isolation_note: "这家隔离形态还没验通（A2），NexusCore 不给它编一个受管 home。盘点因此可能为空，这不是你没积累。",
+    isolation_note: loc("这家隔离形态还没验通（A2），NexusCore 不给它编一个受管 home。盘点因此可能为空，这不是你没积累。", "This one's isolation shape isn't verified yet (A2), and NexusCore won't invent a managed home for it. The inventory may come up empty because of that, which doesn't mean you have nothing built up."),
     assets: [
-      { kind: "config", label: "配置文件", relative_paths: ["settings.json"], form: "file", importable: false, note: null },
+      { kind: "config", label: loc("配置文件", "Configuration files"), relative_paths: ["settings.json"], form: "file", importable: false, note: null },
     ],
     rule_files: ["GEMINI.md", "AGENTS.md"],
-    rules_note: "Gemini 家族的 GEMINI.md 约定；agy 真加载哪几份未验证（要真账号）。",
+    rules_note: loc("Gemini 家族的 GEMINI.md 约定；agy 真加载哪几份未验证（要真账号）。", "The Gemini family's GEMINI.md convention; which files agy really loads is unverified (it needs a real account)."),
   },
   hermes: {
     harness: "hermes",
-    isolation_note: "Hermes 的依赖绑在安装 home 里（A2 实测 install_per_home），实例 home 隔离不了。盘点看的是安装 home，别当成实例独有的。",
+    isolation_note: loc("Hermes 的依赖绑在安装 home 里（A2 实测 install_per_home），实例 home 隔离不了。盘点看的是安装 home，别当成实例独有的。", "Hermes ties its dependencies to the install home (A2 measured install_per_home), so an instance home can't isolate it. The inventory looks at the install home; don't read it as belonging to one instance."),
     assets: [
-      { kind: "skills", label: "Skills", relative_paths: ["skills"], form: "directory", importable: false, note: "安装 home 是共享的，从这里往里搬会影响所有 Hermes 实例，先不放行。" },
-      { kind: "config", label: "配置文件", relative_paths: ["config.yaml"], form: "file", importable: false, note: "config.yaml/.env 里有凭据，不搬、不读值。" },
+      { kind: "skills", label: loc("Skills", "Skills"), relative_paths: ["skills"], form: "directory", importable: false, note: loc("安装 home 是共享的，从这里往里搬会影响所有 Hermes 实例，先不放行。", "The install home is shared, and moving things in from here would affect every Hermes instance, so it isn't allowed yet.") },
+      { kind: "config", label: loc("配置文件", "Configuration files"), relative_paths: ["config.yaml"], form: "file", importable: false, note: loc("config.yaml/.env 里有凭据，不搬、不读值。", "config.yaml and .env hold credentials; they aren't moved, and values aren't read.") },
     ],
     rule_files: ["AGENTS.md", "SOUL.md"],
-    rules_note: "A2 帮助文本实测：--ignore-rules 关的是 AGENTS.md、SOUL.md、.cursorrules、记忆和预加载 skills 的自动注入，所以这几份它确实会自己找。",
+    rules_note: loc("A2 帮助文本实测：--ignore-rules 关的是 AGENTS.md、SOUL.md、.cursorrules、记忆和预加载 skills 的自动注入，所以这几份它确实会自己找。", "A2 help text, measured: --ignore-rules switches off the automatic injection of AGENTS.md, SOUL.md, .cursorrules, memory and preloaded skills, so it really does go looking for those itself."),
   },
 };
+
+/* -------------------------------------------------- 线上形状（文案已解析） */
+
+export type HarnessModelSupportView = Omit<HarnessModelSupport, "model_channel" | "catalog_note" | "effort_note"> & {
+  model_channel: string;
+  catalog_note: string | null;
+  effort_note: string;
+};
+
+export type HarnessNativeSupportView = Omit<HarnessNativeSupport, "isolation_note" | "assets" | "rules_note"> & {
+  isolation_note: string;
+  assets: (Omit<HarnessNativeAssetSpec, "label" | "note"> & { label: string; note: string | null })[];
+  rules_note: string;
+};
+
+export function modelSupportView(support: HarnessModelSupport, locale: SupportedLocale): HarnessModelSupportView {
+  return {
+    ...support,
+    model_channel: resolveLocalized(support.model_channel, locale),
+    catalog_note: resolveLocalized(support.catalog_note, locale),
+    effort_note: resolveLocalized(support.effort_note, locale),
+  };
+}
+
+export function nativeSupportView(support: HarnessNativeSupport, locale: SupportedLocale): HarnessNativeSupportView {
+  return {
+    ...support,
+    isolation_note: resolveLocalized(support.isolation_note, locale),
+    rules_note: resolveLocalized(support.rules_note, locale),
+    assets: support.assets.map((asset) => ({
+      ...asset,
+      label: resolveLocalized(asset.label, locale),
+      note: resolveLocalized(asset.note, locale),
+    })),
+  };
+}
 
 /* ------------------------------------------------------------ 模型目录 */
 
