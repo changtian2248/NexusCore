@@ -218,6 +218,7 @@ export type {
   AdapterEventType,
   AdapterEvent,
   AdapterRunInput,
+  InstanceRunContext,
   AdapterRun,
   HarnessAdapter,
 } from "./adapter.js";
@@ -341,3 +342,9 @@ export * from "./ct5.js";
 // CT6 追加：Agent 派生与显式继承 / 自我改进提案 / 使命洞察契约。
 export * from "./ct6.js";
 
+
+// A4 追加：供应商/实例/凭据/订阅账号/额度池/受管配置。contract-v2 仍是草案，
+// 这里是真在跑的形状。
+export * from "./providers.js";
+// A6 追加：认证方式声明、登录状态机、已有原生配置导入。
+export * from "./harness-auth.js";
