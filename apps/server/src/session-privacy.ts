@@ -1,0 +1,165 @@
+/**
+ * C9 会话级隐私操作：删除预览/执行、会话内记住与忘记。
+ *
+ * 删除跨两个库（主库的会话/回合/事件/凭据，记忆库的来源引用/job payload/授权），
+ * 所以单拎一个服务把顺序和口径定死：先预览扫一遍，执行时用同一套扫描，
+ * 免得预览说删 3 条、真删 5 条。
+ */
+import {
+  ERROR_CODES,
+  sessionMemoryAccess,
+  type DeleteSessionBody,
+  type MemoryForgetResult,
+  type SessionDeletionPreview,
+  type SessionDeletionResult,
+  type SessionForgetBody,
+  type SessionRememberBody,
+  type UpsertEntryResult,
+} from "@nexuscore/contracts";
+import type { Store } from "./db.js";
+import { HttpError } from "./errors.js";
+import type { MemoryService } from "./memory/service.js";
+import type { SessionRuntime } from "./runtime.js";
+
+export class SessionPrivacyService {
+  constructor(
+    private readonly store: Store,
+    private readonly memory: MemoryService,
+    private readonly runtime: SessionRuntime,
+  ) {}
+
+  private requireSession(id: string) {
+    const row = this.store.getSession(id);
+    if (row === undefined) {
+      throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在", "检查会话 id");
+    }
+    return row;
+  }
+
+  /** 删除前预览：会连带清什么、为什么现在不能删、删完还留什么，全说清。 */
+  deletionPreview(sessionId: string): SessionDeletionPreview {
+    const session = this.requireSession(sessionId);
+    const settings = this.memory.getSessionMemorySettings(sessionId);
+    const main = this.store.sessionDeletionCounts(sessionId);
+    const plan = this.memory.planSessionMemoryDeletion(
+      sessionId,
+      this.store.sessionTurnIds(sessionId),
+    );
+    const blockers = this.store.sessionDeletionBlockers(sessionId);
+    if (this.runtime.isSessionBusy(sessionId) && !blockers.some((b) => b.includes("在跑"))) {
+      blockers.push("会话还有回合在跑，先停掉再删");
+    }
+    return {
+      session_id: sessionId,
+      title: session.title,
+      private: settings.private,
+      mode: settings.mode,
+      counts: {
+        turns: main.turns,
+        events: main.events,
+        memory_source_refs: plan.entryIds.length,
+        memory_jobs: plan.jobIds.length,
+        credentials: main.credentials,
+        scope_grants: plan.grantCount,
+      },
+      blockers,
+      retained: [
+        "记忆访问审计只剩会话 id 和动作记录，不含任何对话内容",
+        "已经导出的备份文件不会被追溯修改，旧备份里可能还有这个会话",
+        "Harness 自己目录里的原生历史不在 NexusCore 管辖内，这里删不掉",
+        ...(plan.entryIds.length > 0
+          ? ["默认只摘掉记忆条目的来源引用，条目本身留下；要连条目一起删就勾选「连派生记忆一起删」"]
+          : []),
+      ],
+    };
+  }
+
+  /**
+   * 真删。顺序有讲究：先清记忆半边（它还要读回合 id 找来源引用），
+   * 再删主库本体。任一步抛错都不会出现「会话没了但 payload 还留着原文」。
+   */
+  deleteSession(sessionId: string, body: DeleteSessionBody): SessionDeletionResult {
+    const preview = this.deletionPreview(sessionId);
+    if (preview.blockers.length > 0) {
+      throw new HttpError(
+        ERROR_CODES.SESSION_BUSY,
+        "这个会话现在不能删",
+        preview.blockers.join("；"),
+        { blockers: preview.blockers },
+      );
+    }
+    const memoryResult = this.memory.deleteSessionMemoryData(
+      sessionId,
+      this.store.sessionTurnIds(sessionId),
+      { deleteDerived: body.delete_derived_memories },
+    );
+    this.store.deleteSessionData(sessionId);
+    return {
+      session_id: sessionId,
+      deleted: true,
+      counts: {
+        ...preview.counts,
+        memory_source_refs: memoryResult.sourceRefs,
+        memory_jobs: memoryResult.jobs,
+        scope_grants: memoryResult.grants,
+      },
+      derived_memories_deleted: memoryResult.derivedDeleted,
+    };
+  }
+
+  /**
+   * 会话内「记住」。作用域/类型不给就按绑定推断：使命会话进使命作用域，
+   * 其余进用户作用域。关了写入的模式直接拒——用户在记忆条里选了不生成，
+   * 转头又能从同一条工具条写进去，那个开关就又是假的了。
+   */
+  remember(sessionId: string, body: SessionRememberBody): UpsertEntryResult {
+    const session = this.requireSession(sessionId);
+    const settings = this.memory.getSessionMemorySettings(sessionId);
+    if (!sessionMemoryAccess(settings.mode).write) {
+      throw new HttpError(
+        ERROR_CODES.MEMORY_ACCESS_DENIED,
+        `本会话记忆模式（${settings.mode}）不允许写入记忆`,
+        "先在会话记忆条里恢复默认或「本次不读取」，再记住这条",
+        { session_memory_mode: settings.mode },
+      );
+    }
+    const missionId = session.mission_id ?? null;
+    const missionScope = missionId === null ? null : `scope_mission_${missionId}`;
+    const scopeId =
+      body.scope_id ??
+      (missionScope !== null && this.memory.store.getMemoryScope(missionScope) !== undefined
+        ? missionScope
+        : "scope_user_default");
+    const type = body.type ?? (scopeId === "scope_user_default" ? "user" : "project");
+    return this.memory.upsertEntry(
+      { kind: "owner" },
+      {
+        scope_id: scopeId,
+        type,
+        title: body.title,
+        summary: body.content.replace(/\s+/g, " ").trim().slice(0, 200),
+        body_md: body.content,
+        tags: body.tags ?? ["session-remember"],
+        // 来源由服务端写，客户端说了不算——删除会话时靠它找派生条目。
+        source_refs: [`session:${sessionId}`],
+        ...(body.idempotency_key !== undefined
+          ? { idempotency_key: body.idempotency_key }
+          : {}),
+        change_reason: "会话内显式记住",
+      },
+    );
+  }
+
+  /**
+   * 会话内「忘记」。这是用户本人在桌面端的操作，任何模式下都放行——
+   * 关了记忆的会话里用户想删掉一条旧记忆，没道理被自己的开关挡住。
+   * 模型那条通道（invokeTool）该拒还是拒，两件事。
+   */
+  forget(sessionId: string, body: SessionForgetBody): MemoryForgetResult {
+    this.requireSession(sessionId);
+    return this.memory.forget({ kind: "owner" }, body.scope_id, body.entry_id, {
+      reason: body.reason,
+      mode: body.mode,
+    });
+  }
+}

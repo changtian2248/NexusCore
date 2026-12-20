@@ -363,8 +363,8 @@ export class MemoryAutomationService {
     if (!this.shouldExtract(input.userText, input.assistantText)) return null;
     const session = this.store.getSession(input.sessionId);
     if (session === undefined) return null;
-    // CT5：会话记忆设置「本次不生成」时跳过自动提取入队（无设置行默认 true）。
-    if (this.memory.getSessionMemorySettings(input.sessionId).extract_enabled === false) return null;
+    // C9：mode 和 extract_enabled 都看——「完全无记忆」没单独关提取也绝不入队。
+    if (!this.memory.sessionExtractionAllowed(input.sessionId)) return null;
     if (this.store.findReviewRunByReviewerSession(input.sessionId) !== undefined) return null;
     if (session.title.startsWith("NexusMemory ")) return null;
     if (session.title.startsWith("使命主控 ")) return null;
@@ -752,6 +752,25 @@ export class MemoryAutomationService {
     // 取消检查：claim 之后可能被 cancelDream 置为 cancelled。
     const afterClaim = this.memoryStore.getMemoryJob(job.id);
     if (afterClaim === undefined || afterClaim.status === "cancelled") return;
+    // C9：入队后用户才关记忆也得停。执行前复查会话设置，不许就把任务标 skipped，
+    // payload 里的原文一并抹掉——留着它等于关了记忆还存着一份对话。
+    if (job.kind === "extract") {
+      const sourceSessionId =
+        typeof payload["session_id"] === "string" ? payload["session_id"] : null;
+      if (sourceSessionId !== null && !this.memory.sessionExtractionAllowed(sourceSessionId)) {
+        const ts = this.now();
+        this.memoryStore.updateMemoryJob(job.id, {
+          status: "skipped",
+          error_json: "session_memory_disabled",
+          payload_json: JSON.stringify({ session_id: sourceSessionId, redacted: true }),
+          lease_owner: null,
+          lease_expires_at: null,
+          ended_at: ts,
+          updated_at: ts,
+        });
+        return;
+      }
+    }
     if (job.kind === "dream") {
       const preRun = this.activeRunForJob(job);
       if (preRun !== undefined && preRun.status === "cancelled") {

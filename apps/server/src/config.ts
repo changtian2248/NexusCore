@@ -46,10 +46,14 @@ export function resolveConfig(
     throw new Error(`NEXUSCORE_HOST 非法：${rawHost}`);
   }
 
-  // 启动安全闸：绑定非回环地址且未显式提供 token 时拒绝启动，防止随机 token 不可知或裸奔。
-  if (!isLoopbackHost(host) && tokenGenerated) {
+  // C1：远程入口先关掉。单个静态 token 等于全部 API 全权，没有设备配对、
+  // 每设备凭据和权限分级之前，非回环绑定一律拒绝——给了 token 也不行。
+  // 远程要不要做等青柠拍板，做了就按设备信任重新开，不复活这条路。
+  if (!isLoopbackHost(host)) {
     throw new Error(
-      `绑定非回环地址（NEXUSCORE_HOST=${host}）时必须显式设置 NEXUSCORE_AUTH_TOKEN`,
+      `远程模式已禁用：NEXUSCORE_HOST=${host} 不是回环地址。` +
+        "单个静态令牌暴露全部 API 的做法不再支持；请绑定 127.0.0.1，" +
+        "远程访问等设备配对与权限分级做好再开。",
     );
   }
 

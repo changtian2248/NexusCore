@@ -139,6 +139,8 @@ export interface SessionMemorySettingsRow {
   session_id: string;
   mode: string;
   extract_enabled: number;
+  /** C9 私有会话标记（v4）；旧代码路径不给时按 0 处理。 */
+  private?: number;
   updated_at: string;
 }
 
@@ -292,6 +294,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         extract_enabled INTEGER NOT NULL DEFAULT 1,
         updated_at TEXT NOT NULL
       );
+    `,
+  },
+  {
+    // C9：私有会话标记。mode 是 TEXT 无 CHECK，新增 no_read 不用改表。
+    version: 4,
+    sql: `
+      ALTER TABLE session_memory_settings ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
     `,
   },
 ];
@@ -983,13 +992,83 @@ export class MemoryStore {
   upsertSessionMemorySettings(row: SessionMemorySettingsRow): void {
     this.db
       .prepare(
-        `INSERT INTO session_memory_settings (session_id, mode, extract_enabled, updated_at)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO session_memory_settings (session_id, mode, extract_enabled, private, updated_at)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
            mode = excluded.mode,
            extract_enabled = excluded.extract_enabled,
+           private = excluded.private,
            updated_at = excluded.updated_at`,
       )
-      .run(row.session_id, row.mode, row.extract_enabled, row.updated_at);
+      .run(row.session_id, row.mode, row.extract_enabled, row.private ?? 0, row.updated_at);
+  }
+
+  /** 全部会话记忆设置行（备份过滤私有/关记忆会话时用；没行的会话就是 default+非私有）。 */
+  listSessionMemorySettings(): SessionMemorySettingsRow[] {
+    return this.db
+      .prepare("SELECT * FROM session_memory_settings ORDER BY session_id ASC")
+      .all() as unknown as SessionMemorySettingsRow[];
+  }
+
+  deleteSessionMemorySettings(sessionId: string): void {
+    this.db.prepare("DELETE FROM session_memory_settings WHERE session_id = ?").run(sessionId);
+  }
+
+  // ---------- C9 会话删除连带清理（扫描在 service，落库在这里） ----------
+
+  listAllMemoryEntries(): MemoryEntryRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_entries ORDER BY scope_id ASC, id ASC")
+      .all() as unknown as MemoryEntryRow[];
+  }
+
+  listAllMemoryJobs(): MemoryJobRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_jobs ORDER BY created_at ASC, id ASC")
+      .all() as unknown as MemoryJobRow[];
+  }
+
+  listAllDreamRuns(): MemoryDreamRunRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_dream_runs ORDER BY created_at ASC, id ASC")
+      .all() as unknown as MemoryDreamRunRow[];
+  }
+
+  /** 整条删后台任务，连它名下的 dream run 一起——payload/snapshot 里可能有会话原文。 */
+  deleteMemoryJob(id: string): void {
+    this.db.prepare("DELETE FROM memory_dream_runs WHERE job_id = ?").run(id);
+    this.db.prepare("DELETE FROM memory_jobs WHERE id = ?").run(id);
+  }
+
+  updateDreamRunText(id: string, reportJson: string | null, snapshotJson: string | null): void {
+    this.db
+      .prepare("UPDATE memory_dream_runs SET report_json = ?, snapshot_json = ? WHERE id = ?")
+      .run(reportJson, snapshotJson, id);
+  }
+
+  listGrantsForPrincipal(principalKind: string, principalId: string): MemoryScopeGrantRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_scope_grants WHERE principal_kind = ? AND principal_id = ? ORDER BY scope_id ASC",
+      )
+      .all(principalKind, principalId) as unknown as MemoryScopeGrantRow[];
+  }
+
+  deleteGrantsForPrincipal(principalKind: string, principalId: string): void {
+    this.db
+      .prepare("DELETE FROM memory_scope_grants WHERE principal_kind = ? AND principal_id = ?")
+      .run(principalKind, principalId);
+  }
+
+  transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 }

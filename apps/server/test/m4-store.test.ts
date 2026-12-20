@@ -141,7 +141,7 @@ describe("M4 store：迁移 v4", () => {
     const count = (reopened.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as {
       c: number;
     }).c;
-    assert.equal(count, 6);
+    assert.equal(count, 7);
     assert.ok(reopened.getCapabilityProfile("cap-rollback") === undefined);
   });
 });

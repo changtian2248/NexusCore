@@ -53,6 +53,11 @@ import {
   reviewFindingSchema,
   reviewRunSchema,
   sessionMemorySettingsResponseSchema,
+  deleteSessionBodySchema,
+  sessionDeletionPreviewSchema,
+  sessionDeletionResultSchema,
+  sessionForgetBodySchema,
+  sessionRememberBodySchema,
   updateMemoryEntryBodySchema,
   upsertEntryResultSchema,
   wakeMissionBodySchema,
@@ -101,6 +106,10 @@ import type {
   ReviewFinding,
   ReviewRun,
   SessionMemorySettings,
+  SessionDeletionPreview,
+  SessionDeletionResult,
+  SessionForgetBody,
+  SessionRememberBody,
   UpdateMemoryEntryBody,
   UpsertEntryResult,
   WakeMissionBody,
@@ -124,7 +133,7 @@ export interface Ct5Response<T = unknown> {
 }
 
 export interface Ct5RequestOptions {
-  readonly method?: "GET" | "POST" | "PATCH";
+  readonly method?: "GET" | "POST" | "PATCH" | "DELETE";
   readonly body?: unknown;
   readonly timeoutMs?: number;
 }
@@ -390,6 +399,11 @@ export interface Ct5Api {
     sessionId: string,
     patch: PatchSessionMemorySettingsBody,
   ): Promise<SessionMemorySettings>;
+  // C9 会话隐私：记住/忘记、删除预览与执行
+  rememberInSession(sessionId: string, body: SessionRememberBody): Promise<UpsertEntryResult>;
+  forgetInSession(sessionId: string, body: SessionForgetBody): Promise<MemoryForgetResult>;
+  sessionDeletionPreview(sessionId: string): Promise<SessionDeletionPreview>;
+  deleteSession(sessionId: string, deleteDerivedMemories: boolean): Promise<SessionDeletionResult>;
 }
 
 export interface CreateCt5ApiOptions {
@@ -795,6 +809,39 @@ export function createCt5Api(
       });
       const parsed = parseWith(sessionMemorySettingsResponseSchema, res.body, "会话记忆设置", res.status);
       return parsed.settings;
+    },
+
+    async rememberInSession(sessionId: string, body: SessionRememberBody): Promise<UpsertEntryResult> {
+      const res = await request(`/api/v1/sessions/${seg(sessionId)}/memory/remember`, {
+        method: "POST",
+        body: validateRequest(sessionRememberBodySchema, body, "会话内记住"),
+      });
+      return parseWith(upsertEntryResultSchema, res.body, "会话内记住", res.status);
+    },
+
+    async forgetInSession(sessionId: string, body: SessionForgetBody): Promise<MemoryForgetResult> {
+      const res = await request(`/api/v1/sessions/${seg(sessionId)}/memory/forget`, {
+        method: "POST",
+        body: validateRequest(sessionForgetBodySchema, body, "会话内忘记"),
+      });
+      return parseWith(memoryForgetResultSchema, res.body, "会话内忘记", res.status);
+    },
+
+    async sessionDeletionPreview(sessionId: string): Promise<SessionDeletionPreview> {
+      const res = await request(`/api/v1/sessions/${seg(sessionId)}/deletion-preview`);
+      return parseWith(sessionDeletionPreviewSchema, res.body, "删除会话预览", res.status);
+    },
+
+    async deleteSession(sessionId: string, deleteDerivedMemories: boolean): Promise<SessionDeletionResult> {
+      const res = await request(`/api/v1/sessions/${seg(sessionId)}`, {
+        method: "DELETE",
+        body: validateRequest(
+          deleteSessionBodySchema,
+          { delete_derived_memories: deleteDerivedMemories },
+          "删除会话",
+        ),
+      });
+      return parseWith(sessionDeletionResultSchema, res.body, "删除会话", res.status);
     },
   };
 }

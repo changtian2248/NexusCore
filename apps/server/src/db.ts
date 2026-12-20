@@ -38,6 +38,19 @@ export interface TurnRow {
   adapter_protocol_version: number;
 }
 
+/** C1 服务端签发的凭据行。只存哈希，明文只在签发那一次响应里出现。 */
+export interface IdentityCredentialRow {
+  id: string;
+  principal_kind: string;
+  principal_id: string;
+  token_hash: string;
+  scopes_json: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+}
+
 export interface InstallJobRow {
   id: string;
   harness_id: string;
@@ -1314,6 +1327,25 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX improvement_proposals_mission_idx ON improvement_proposals(mission_id);
     `,
   },
+  {
+    // C1：身份凭据。principal_kind 现在只签 session，表形已经给 reviewer/ui-pack/remote-device 留好位。
+    version: 7,
+    sql: `
+      CREATE TABLE identity_credentials (
+        id TEXT PRIMARY KEY,
+        principal_kind TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        scopes_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked_at TEXT,
+        last_used_at TEXT
+      );
+      CREATE INDEX identity_credentials_principal_idx
+        ON identity_credentials(principal_kind, principal_id);
+    `,
+  },
 ];
 
 export class Store {
@@ -1684,6 +1716,132 @@ export class Store {
   /** 仅用于删除刚创建、尚无 turn/event 的会话行（团队创建失败时的清理）。 */
   deleteSession(id: string): void {
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+  }
+
+  // ── C1 身份凭据 ──
+
+  insertIdentityCredential(row: IdentityCredentialRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO identity_credentials
+           (id, principal_kind, principal_id, token_hash, scopes_json, created_at, expires_at, revoked_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.principal_kind,
+        row.principal_id,
+        row.token_hash,
+        row.scopes_json,
+        row.created_at,
+        row.expires_at,
+        row.revoked_at,
+        row.last_used_at,
+      );
+  }
+
+  findIdentityCredentialByHash(tokenHash: string): IdentityCredentialRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM identity_credentials WHERE token_hash = ?")
+      .get(tokenHash) as IdentityCredentialRow | undefined;
+  }
+
+  listIdentityCredentials(principalKind: string, principalId: string): IdentityCredentialRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM identity_credentials WHERE principal_kind = ? AND principal_id = ? ORDER BY created_at ASC",
+      )
+      .all(principalKind, principalId) as unknown as IdentityCredentialRow[];
+  }
+
+  touchIdentityCredential(id: string, usedAt: string): void {
+    this.db.prepare("UPDATE identity_credentials SET last_used_at = ? WHERE id = ?").run(usedAt, id);
+  }
+
+  revokeIdentityCredentials(principalKind: string, principalId: string, revokedAt: string): number {
+    const result = this.db
+      .prepare(
+        "UPDATE identity_credentials SET revoked_at = ? WHERE principal_kind = ? AND principal_id = ? AND revoked_at IS NULL",
+      )
+      .run(revokedAt, principalKind, principalId);
+    return Number(result.changes);
+  }
+
+  deleteIdentityCredentials(principalKind: string, principalId: string): void {
+    this.db
+      .prepare("DELETE FROM identity_credentials WHERE principal_kind = ? AND principal_id = ?")
+      .run(principalKind, principalId);
+  }
+
+  // ── C9 会话删除（主库半边） ──
+
+  sessionTurnIds(sessionId: string): string[] {
+    return (
+      this.db
+        .prepare("SELECT id FROM turns WHERE session_id = ? ORDER BY ordinal ASC")
+        .all(sessionId) as unknown as { id: string }[]
+    ).map((row) => row.id);
+  }
+
+  sessionDeletionCounts(sessionId: string): { turns: number; events: number; credentials: number } {
+    const count = (sql: string, ...params: string[]): number =>
+      Number((this.db.prepare(sql).get(...params) as { n: number }).n);
+    return {
+      turns: count("SELECT COUNT(*) AS n FROM turns WHERE session_id = ?", sessionId),
+      events: count("SELECT COUNT(*) AS n FROM events WHERE session_id = ?", sessionId),
+      credentials: count(
+        "SELECT COUNT(*) AS n FROM identity_credentials WHERE principal_kind = 'session' AND principal_id = ?",
+        sessionId,
+      ),
+    };
+  }
+
+  /**
+   * 现在不能删的理由。团队/使命的历史行把 session_id 写死 NOT NULL，
+   * 硬删只会留一堆指向空气的记录——宁可说清为什么不让删。
+   */
+  sessionDeletionBlockers(sessionId: string): string[] {
+    const session = this.getSession(sessionId);
+    const blockers: string[] = [];
+    const count = (sql: string): number =>
+      Number((this.db.prepare(sql).get(sessionId) as { n: number }).n);
+    if (session?.mission_id) blockers.push("这是使命内部会话，删掉会弄断使命历史；请在使命里归档");
+    if (count("SELECT COUNT(*) AS n FROM teams WHERE parent_session_id = ?") > 0) {
+      blockers.push("这个会话是某个团队的父会话");
+    }
+    if (count("SELECT COUNT(*) AS n FROM team_members WHERE session_id = ?") > 0) {
+      blockers.push("这个会话绑着团队成员");
+    }
+    if (count("SELECT COUNT(*) AS n FROM team_attempts WHERE session_id = ?") > 0) {
+      blockers.push("团队任务的执行记录引用了这个会话");
+    }
+    if (
+      count(
+        "SELECT COUNT(*) AS n FROM agent_bindings WHERE session_id = ? AND status = 'active'",
+      ) > 0
+    ) {
+      blockers.push("有 Agent 正活跃绑定在这个会话上");
+    }
+    if (count("SELECT COUNT(*) AS n FROM review_runs WHERE reviewer_session_id = ?") > 0) {
+      blockers.push("这是独立审查的审查员会话，报告还指着它");
+    }
+    if (count("SELECT COUNT(*) AS n FROM turns WHERE session_id = ? AND status = 'running'") > 0) {
+      blockers.push("会话还有回合在跑，先停掉再删");
+    }
+    return blockers;
+  }
+
+  /** 删主库里的会话本体：事件、回合、凭据、退役绑定解绑，最后删会话行。 */
+  deleteSessionData(sessionId: string): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM events WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM turns WHERE session_id = ?").run(sessionId);
+      this.deleteIdentityCredentials("session", sessionId);
+      this.db
+        .prepare("UPDATE agent_bindings SET session_id = NULL WHERE session_id = ?")
+        .run(sessionId);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    });
   }
 
   /** 恢复备份：整行覆盖回合。 */

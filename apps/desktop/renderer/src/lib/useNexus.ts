@@ -53,6 +53,8 @@ export interface NexusHook {
   readonly selectedSessionId: string | null;
   readonly toasts: readonly ToastItem[];
   readonly selectSession: (id: string | null) => void;
+  /** C9：服务端删完会话后把本地状态也清掉，别让已删会话还挂在侧栏。 */
+  readonly forgetSessionLocally: (id: string) => void;
   readonly pushToast: (input: ToastInput) => void;
   readonly dismissToast: (id: number) => void;
   readonly retryConnect: () => void;
@@ -98,6 +100,14 @@ export function useNexus(): NexusHook {
     selectedIdRef.current = id;
     setSelectedSessionId(id);
   }, []);
+
+  const forgetSessionLocally = useCallback(
+    (id: string) => {
+      dispatch({ type: "session.remove", sessionId: id });
+      if (selectedIdRef.current === id) selectSession(null);
+    },
+    [selectSession],
+  );
 
   const dismissToast = useCallback((id: number) => {
     setToasts((previous) => previous.filter((toast) => toast.id !== id));
@@ -363,6 +373,7 @@ export function useNexus(): NexusHook {
     selectedSessionId,
     toasts,
     selectSession,
+    forgetSessionLocally,
     pushToast,
     dismissToast,
     retryConnect,

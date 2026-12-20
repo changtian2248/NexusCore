@@ -23,6 +23,8 @@ export interface CollectInput {
   scope: { mode: "all" | "harnesses"; harnesses: string[] };
   preset: ResolvedPreset;
   include_sessions: boolean;
+  /** C9：默认排除的会话（私有/关了记忆）。include_private_sessions=true 时调用方传空集。 */
+  excluded_session_ids?: ReadonlySet<string>;
   now?: () => string;
 }
 
@@ -171,7 +173,7 @@ export async function collectBackup(input: CollectInput): Promise<CollectResult>
       }
     }
     if (input.include_sessions) {
-      collectSessions(input.store, harnessId, files, skipped, sessionSummary);
+      collectSessions(input.store, harnessId, files, skipped, sessionSummary, input.excluded_session_ids);
     }
   }
 
@@ -580,10 +582,21 @@ function collectSessions(
   files: CollectedFile[],
   skipped: Skip[],
   summary: { harness_id: string; sessions: number; turns: number; events: number; bytes: number }[],
+  excluded?: ReadonlySet<string>,
 ): void {
-  const sessions = store.backupSessions(harnessId);
+  const all = store.backupSessions(harnessId);
+  // C9：私有/关了记忆的会话默认不进备份。跳过理由只报数量，标题都不写进清单。
+  const sessions = excluded === undefined ? all : all.filter((session) => !excluded.has(session.id));
+  const dropped = all.length - sessions.length;
+  if (dropped > 0) {
+    skipped.push({
+      harness_id: harnessId,
+      category: "sessions",
+      reason: `${dropped} 个私有或关了记忆的会话未包含（需要时在备份时显式勾选）`,
+    });
+  }
   if (sessions.length === 0) {
-    skipped.push({ harness_id: harnessId, category: "sessions", reason: "没有会话" });
+    if (dropped === 0) skipped.push({ harness_id: harnessId, category: "sessions", reason: "没有会话" });
     return;
   }
   const ids = sessions.map((session) => session.id);

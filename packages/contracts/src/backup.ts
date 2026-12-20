@@ -145,6 +145,8 @@ export const createBackupBodySchema = z
     custom_categories: z.array(z.enum(BACKUP_CATEGORIES)).optional(),
     user_preset_id: z.string().optional(),
     include_sessions: z.boolean().optional(),
+    /** C9：私有/关了记忆的会话默认不进备份；只有用户显式勾选才进。 */
+    include_private_sessions: z.boolean().optional(),
     password: z.string().optional(),
   })
   .strict();

@@ -38,6 +38,7 @@ import {
   nxmExperienceSchema,
   nxmRevisionSchema,
   patchSessionMemorySettingsBodySchema,
+  sessionMemoryAccess,
   respondMemoryRuleProposalBodySchema,
   sessionMemorySettingsSchema,
   updateMemoryEntryBodySchema,
@@ -65,6 +66,7 @@ import {
   type NxmRevision,
   type PatchSessionMemorySettingsBody,
   type RespondMemoryRuleProposalBody,
+  type SessionMemoryMode,
   type SessionMemorySettings,
   type UpdateMemoryEntryBody,
   type UpsertEntryResult,
@@ -109,6 +111,16 @@ const INDEX_MAX_CHARS = 25000;
 const INDEX_MAX_LINES = 200;
 /** 审计 detail 最大长度（不写正文）。 */
 const DETAIL_MAX = 200;
+
+/** C9：每个记忆工具要哪种许可。forget 单列，因为 no_read 能写但不能盲删。 */
+const TOOL_MEMORY_NEED: Record<string, { need: "read" | "write" | "forget"; action: MemoryAccessAction }> = {
+  "nexus_memory.index": { need: "read", action: "index" },
+  "nexus_memory.search": { need: "read", action: "search" },
+  "nexus_memory.read": { need: "read", action: "read" },
+  "nexus_memory.upsert": { need: "write", action: "upsert" },
+  "nexus_memory.forget": { need: "forget", action: "forget" },
+  "nexus_memory.propose_rule": { need: "write", action: "propose_rule" },
+};
 
 /** 索引分组顺序（优先级）。 */
 const INDEX_TYPE_ORDER = ["user", "project", "feedback", "reference"] as const;
@@ -368,6 +380,8 @@ export class MemoryService {
       );
     }
     if (actor.kind === "owner") return scope;
+    // C9 服务端强制：会话设置每次现查，注入时没给工具不算数——拿到通道也读不了/写不进。
+    if (actor.kind === "session") this.assertSessionMemoryAllowed(actor.id, need, action, scopeId);
     if (scope.access_policy === "owner_only") {
       this.recordAccess(actor, action, scopeId, null, "denied", "owner_only");
       throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "无该记忆作用域的访问授权", "仅所有者可访问该作用域");
@@ -380,6 +394,53 @@ export class MemoryService {
       throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "无该记忆作用域的访问授权");
     }
     return scope;
+  }
+
+  /**
+   * C9：按会话当前记忆设置判定一次访问。每次都现查设置表——用户刚关掉记忆，
+   * 已经在跑的会话下一回调用就被拒，不等重启、不靠注入文案自觉。
+   */
+  assertSessionMemoryAllowed(
+    sessionId: string,
+    need: "read" | "write" | "forget",
+    action: MemoryAccessAction,
+    scopeId: string | null = null,
+  ): SessionMemoryMode {
+    const settings = this.getSessionMemorySettings(sessionId);
+    const access = sessionMemoryAccess(settings.mode);
+    if (access[need]) return settings.mode;
+    this.recordAccess(
+      { kind: "session", id: sessionId },
+      action,
+      scopeId,
+      null,
+      "denied",
+      `session_memory_${settings.mode}`,
+    );
+    const what = need === "read" ? "读取" : need === "write" ? "写入" : "遗忘";
+    throw new HttpError(
+      ERROR_CODES.MEMORY_ACCESS_DENIED,
+      `本会话记忆模式（${settings.mode}）不允许${what}记忆`,
+      settings.mode === "no_read" && need === "forget"
+        ? "不读取的会话看不见条目，不能盲删；先恢复默认模式再遗忘"
+        : "这是用户在会话记忆条里选的模式，模型改不了；需要时请用户自己切换",
+      { session_memory_mode: settings.mode, need },
+    );
+  }
+
+  /** C9：自动提取是否允许——mode 和 extract_enabled 两个都看，关任何一个都不提取。 */
+  sessionExtractionAllowed(sessionId: string): boolean {
+    const settings = this.getSessionMemorySettings(sessionId);
+    return sessionMemoryAccess(settings.mode).write && settings.extract_enabled;
+  }
+
+  /** C9：默认不进备份的会话（私有，或记忆模式不是 default）。 */
+  backupExcludedSessionIds(): Set<string> {
+    const out = new Set<string>();
+    for (const row of this.store.listSessionMemorySettings()) {
+      if (Number(row.private ?? 0) === 1 || row.mode !== "default") out.add(row.session_id);
+    }
+    return out;
   }
 
   // ---------- 作用域与授权管理 ----------
@@ -922,6 +983,7 @@ export class MemoryService {
         session_id: sessionId,
         mode: "default",
         extract_enabled: true,
+        private: false,
         updated_at: "1970-01-01T00:00:00.000Z",
       });
     }
@@ -929,6 +991,7 @@ export class MemoryService {
       session_id: row.session_id,
       mode: row.mode,
       extract_enabled: Number(row.extract_enabled) === 1,
+      private: Number(row.private ?? 0) === 1,
       updated_at: row.updated_at,
     });
   }
@@ -944,12 +1007,14 @@ export class MemoryService {
       session_id: sessionId,
       mode: patch.mode ?? current.mode,
       extract_enabled: patch.extract_enabled ?? current.extract_enabled,
+      private: patch.private ?? current.private,
       updated_at: this.now(),
     });
     this.store.upsertSessionMemorySettings({
       session_id: next.session_id,
       mode: next.mode,
       extract_enabled: next.extract_enabled ? 1 : 0,
+      private: next.private ? 1 : 0,
       updated_at: next.updated_at,
     });
     return next;
@@ -1044,6 +1109,111 @@ export class MemoryService {
     return this.store.listScopeGrants(scopeId).map((row) => this.grantView(row));
   }
 
+  // ---------- C9：会话删除的记忆半边（预览扫描与执行共用一份计划） ----------
+
+  /**
+   * 扫出删这个会话会连带碰到的记忆数据：来源引用指向本会话/其回合的条目、
+   * payload 里带着本会话原文的后台任务、会话的作用域授权。
+   * 只读扫描，不改库——预览和真正删除都从这里拿数。
+   */
+  planSessionMemoryDeletion(sessionId: string, turnIds: readonly string[]): {
+    entryIds: string[];
+    jobIds: string[];
+    grantCount: number;
+  } {
+    const refs = new Set([`session:${sessionId}`, ...turnIds.map((id) => `turn:${id}`)]);
+    const entryIds = this.store
+      .listAllMemoryEntries()
+      .filter((row) => parseJsonArray(row.source_refs_json).some((ref) => refs.has(ref)))
+      .map((row) => row.id);
+    const jobIds: string[] = [];
+    for (const job of this.store.listAllMemoryJobs()) {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(job.payload_json) as unknown;
+      } catch {
+        continue;
+      }
+      if (
+        payload !== null &&
+        typeof payload === "object" &&
+        (payload as Record<string, unknown>)["session_id"] === sessionId
+      ) {
+        jobIds.push(job.id);
+      }
+    }
+    return {
+      entryIds,
+      jobIds,
+      grantCount: this.store.listGrantsForPrincipal("session", sessionId).length,
+    };
+  }
+
+  /**
+   * 执行记忆半边的删除。默认只把来源引用摘干净、条目留下；
+   * deleteDerived=true 时派生条目走正式遗忘（墓碑+真删），旧版本复活不了。
+   * dream 快照/报告里残留的 session:/turn: 引用一并抹掉，视图最后重建。
+   */
+  deleteSessionMemoryData(
+    sessionId: string,
+    turnIds: readonly string[],
+    options: { deleteDerived: boolean },
+  ): { sourceRefs: number; jobs: number; grants: number; derivedDeleted: number } {
+    const plan = this.planSessionMemoryDeletion(sessionId, turnIds);
+    const refs = new Set([`session:${sessionId}`, ...turnIds.map((id) => `turn:${id}`)]);
+    const touchedScopes = new Set<string>();
+    let derivedDeleted = 0;
+
+    for (const entryId of plan.entryIds) {
+      const entry = this.store.getMemoryEntry(entryId);
+      if (entry === undefined) continue;
+      touchedScopes.add(entry.scope_id);
+      if (options.deleteDerived) {
+        this.forget({ kind: "owner" }, entry.scope_id, entryId, {
+          reason: "删除会话时连带删除派生记忆",
+          mode: "delete",
+        });
+        derivedDeleted += 1;
+      } else {
+        const kept = parseJsonArray(entry.source_refs_json).filter((ref) => !refs.has(ref));
+        this.store.updateMemoryEntry(entryId, {
+          source_refs_json: JSON.stringify(kept),
+          updated_at: this.now(),
+        });
+      }
+    }
+
+    this.store.transaction(() => {
+      for (const jobId of plan.jobIds) this.store.deleteMemoryJob(jobId);
+      // 留下的 dream 快照可能在删除前抄过条目来源；把引用串本身抹掉，不留可关联的 id。
+      for (const run of this.store.listAllDreamRuns()) {
+        const scrub = (text: string | null): string | null => {
+          if (text === null) return null;
+          let out = text;
+          for (const ref of refs) out = out.split(ref).join("deleted-session");
+          return out;
+        };
+        const report = scrub(run.report_json);
+        const snapshot = scrub(run.snapshot_json);
+        if (report !== run.report_json || snapshot !== run.snapshot_json) {
+          this.store.updateDreamRunText(run.id, report, snapshot);
+        }
+      }
+      this.store.deleteGrantsForPrincipal("session", sessionId);
+      this.store.deleteSessionMemorySettings(sessionId);
+    });
+
+    for (const scopeId of touchedScopes) {
+      if (this.store.getMemoryScope(scopeId) !== undefined) this.rebuildViews(scopeId);
+    }
+    return {
+      sourceRefs: plan.entryIds.length,
+      jobs: plan.jobIds.length,
+      grants: plan.grantCount,
+      derivedDeleted,
+    };
+  }
+
   private parseToolInput<T>(schema: { parse: (value: unknown) => T }, raw: unknown): T {
     try {
       return schema.parse(raw);
@@ -1064,8 +1234,12 @@ export class MemoryService {
     }
   }
 
-  /** 统一记忆工具分发。 */
+  /** 统一记忆工具分发。C9：会话身份先过模式闸，再解析参数——拒绝理由要说清是模式不许，不是参数错。 */
   invokeTool(actor: MemoryActor, tool: string, rawInput: unknown): unknown {
+    if (actor.kind === "session") {
+      const need = TOOL_MEMORY_NEED[tool];
+      if (need !== undefined) this.assertSessionMemoryAllowed(actor.id, need.need, need.action);
+    }
     switch (tool) {
       case "nexus_memory.index": {
         const input = this.parseToolInput(memoryToolIndexInputSchema, rawInput);

@@ -585,6 +585,7 @@ describe("buildBackupBody", () => {
       scope: { mode: "all" },
       preset: "settings",
       include_sessions: false,
+      include_private_sessions: false,
     });
     expect("password" in result.body).toBe(false);
     expect("custom_categories" in result.body).toBe(false);
@@ -608,6 +609,12 @@ describe("buildBackupBody", () => {
     expect(result.body.scope).toEqual({ mode: "harnesses", harnesses: ["dsh", "codex"] });
     expect(result.body.include_sessions).toBe(true);
     expect(result.body.preset).toBe("standard");
+    // C9：勾了会话也不默认带私有会话，非得显式再勾一格。
+    expect(result.body.include_private_sessions).toBe(false);
+    const explicit = buildBackupBody({ scopeMode: "all", preset: "standard", includeSessions: true, includePrivateSessions: true });
+    if (explicit.ok) expect(explicit.body.include_private_sessions).toBe(true);
+    const leaked = buildBackupBody({ scopeMode: "all", preset: "standard", includePrivateSessions: true });
+    if (leaked.ok) expect(leaked.body.include_private_sessions).toBe(false);
   });
 
   it("custom：必须非空且来自 BACKUP_CATEGORIES；含 secrets 必须密码且 ≥8 位并两次一致", () => {

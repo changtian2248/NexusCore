@@ -8,6 +8,7 @@ import {
   IMPROVEMENT_PROPOSAL_STATUSES,
   NOTIFICATION_STATUSES,
   SESSION_MEMORY_MODES,
+  sessionMemoryAccess,
   agentActivateResponseSchema,
   agentDeriveResponseSchema,
   agentInheritanceSchema,
@@ -286,7 +287,11 @@ describe("CT5 通知契约", () => {
 
 describe("CT5 会话记忆设置契约", () => {
   it("4. sessionMemorySettings 合法样本通过，非法 mode 与未知字段拒绝", () => {
-    assert.deepEqual([...SESSION_MEMORY_MODES], ["default", "read_only", "disabled"]);
+    assert.deepEqual([...SESSION_MEMORY_MODES], ["default", "no_read", "read_only", "disabled"]);
+    // C9：「不读取」和「不生成」是两回事，别再让一个模式顶两个名字。
+    assert.deepEqual(sessionMemoryAccess("no_read"), { read: false, write: true, forget: false });
+    assert.deepEqual(sessionMemoryAccess("read_only"), { read: true, write: false, forget: false });
+    assert.deepEqual(sessionMemoryAccess("disabled"), { read: false, write: false, forget: false });
     const settings = { session_id: "se1", mode: "read_only", extract_enabled: false, updated_at: NOW };
     assert.equal(ok(sessionMemorySettingsSchema, settings), true);
     for (const mode of SESSION_MEMORY_MODES) {
@@ -307,6 +312,7 @@ describe("CT5 会话记忆设置契约", () => {
   it("5. patchSessionMemorySettings 仅 mode / 仅 extract_enabled 通过，空对象与非法 mode 拒绝", () => {
     assert.equal(ok(patchSessionMemorySettingsBodySchema, { mode: "disabled" }), true);
     assert.equal(ok(patchSessionMemorySettingsBodySchema, { extract_enabled: false }), true);
+    assert.equal(ok(patchSessionMemorySettingsBodySchema, { private: true }), true);
     assert.equal(ok(patchSessionMemorySettingsBodySchema, { mode: "default", extract_enabled: true }), true);
     assert.equal(ok(patchSessionMemorySettingsBodySchema, {}), false);
     assert.equal(ok(patchSessionMemorySettingsBodySchema, { mode: "readonly" }), false);

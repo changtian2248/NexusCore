@@ -1,4 +1,4 @@
-// NexusCore 本地同源网关测试（node --test，>= 12 条：本地模式 8 条 + 远程模式 5 条）。
+// NexusCore 本地同源网关测试：本地代理/静态/子进程 + C1 鉴权负例 + 远程已禁用。
 // 所有临时目录都放在 <repo>/.dispatch/tmp/ 下，测试内用 fs.rmSync 清理自身临时目录；
 // 假上游 / 假 runtime 均只监听 127.0.0.1 的随机端口，不写 ~/.nexuscore。
 
@@ -37,6 +37,37 @@ function cleanRemoteEnv(extra = {}) {
     NEXUSCORE_REMOTE_INSECURE: "",
     ...extra,
   };
+}
+
+/**
+ * C1：网关现在要求桌面凭据。测试和桌面壳走同一条路——读 gateway.json 的一次性
+ * 引导令牌换 cookie，之后 fetch/rawRequest/ws 自动带上；负例显式传 auth:false。
+ */
+const cookiesByPort = new Map();
+const realFetch = globalThis.fetch;
+
+async function bootstrap(gw) {
+  const res = await realFetch(`${gw.url}/__desktop/bootstrap?token=${gw.bootstrapToken}`, {
+    redirect: "manual",
+  });
+  assert.equal(res.status, 302, "一次性引导应换到 cookie");
+  const cookie = (res.headers.get("set-cookie") ?? "").split(";")[0];
+  assert.ok(cookie.startsWith("nexus_desktop="));
+  cookiesByPort.set(gw.port, cookie);
+  gw.cookie = cookie;
+  return gw;
+}
+
+async function startTestGateway(options) {
+  return bootstrap(await startGateway(options));
+}
+
+function fetch(url, init = {}) {
+  const port = Number(new URL(url).port);
+  const cookie = cookiesByPort.get(port);
+  const headers = { ...(init.headers ?? {}) };
+  if (cookie && headers.cookie === undefined && headers.Cookie === undefined) headers.cookie = cookie;
+  return realFetch(url, { ...init, headers });
 }
 
 /** 构造假 renderer 目录 + renderer 外部的 secret.txt + dataDir。 */
@@ -119,7 +150,10 @@ async function startFakeUpstream(t) {
 }
 
 /** 原始 HTTP 请求：路径原样发出（不经 URL 规范化），用于路径穿越用例。 */
-function rawRequest({ port, method = "GET", path: reqPath, headers = {}, body = null }) {
+function rawRequest({ port, method = "GET", path: reqPath, headers = {}, body = null, auth = true }) {
+  if (auth && cookiesByPort.has(port) && headers.cookie === undefined) {
+    headers = { cookie: cookiesByPort.get(port), ...headers };
+  }
   return new Promise((resolve, reject) => {
     const req = http.request(
       { host: "127.0.0.1", port, method, path: reqPath, headers, agent: false },
@@ -142,7 +176,10 @@ function rawRequest({ port, method = "GET", path: reqPath, headers = {}, body = 
 }
 
 /** 原始 WebSocket 升级请求：返回是否升级成功、状态行、收到的字节。 */
-function wsUpgradeRequest({ port, path: reqPath, headers = {}, timeoutMs = 4000 }) {
+function wsUpgradeRequest({ port, path: reqPath, headers = {}, timeoutMs = 4000, auth = true }) {
+  if (auth && cookiesByPort.has(port) && headers.cookie === undefined) {
+    headers = { cookie: cookiesByPort.get(port), ...headers };
+  }
   return new Promise((resolve) => {
     let settled = false;
     let upgraded = false;
@@ -290,7 +327,7 @@ process.on("SIGTERM", () => {
 test("1. 启动写出 runtime/gateway.json，静态路由 / 跳转 / 资源缓存头正确", async (t) => {
   const { rendererDir, dataDir } = makeRenderer(t);
   const logs = [];
-  const gw = await startGateway({ dataDir, rendererDir, log: (line) => logs.push(line) });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: (line) => logs.push(line) });
   t.after(() => gw.close());
 
   assert.ok(Number.isInteger(gw.port) && gw.port > 0);
@@ -355,7 +392,7 @@ test("2. 路径穿越 / 越界符号链接不返回 renderer 外文件", async (
   } catch {
     // 没有创建符号链接的权限时跳过该项（其余穿越向量仍强制校验）。
   }
-  const gw = await startGateway({ dataDir, rendererDir, log: () => {} });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
   t.after(() => gw.close());
 
   const attempts = [
@@ -384,7 +421,7 @@ test("3. /api/* 代理：注入 Bearer、覆盖 Host、保留 query、透传响�
   const { rendererDir, dataDir } = makeRenderer(t);
   const upstream = await startFakeUpstream(t);
   writeServerJson(dataDir, { host: "127.0.0.1", port: upstream.port, token: "test-token-123" });
-  const gw = await startGateway({ dataDir, rendererDir, log: () => {} });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
   t.after(() => gw.close());
 
   const res = await fetch(`${gw.url}/api/echo?alpha=1&beta=two`, {
@@ -432,7 +469,7 @@ test("3. /api/* 代理：注入 Bearer、覆盖 Host、保留 query、透传响�
 
 test("4. server.json 缺失/损坏/非法/上游不可达 → 502 错误信封，WS 升级被销毁", async (t) => {
   const { rendererDir, dataDir } = makeRenderer(t);
-  const gw = await startGateway({ dataDir, rendererDir, log: () => {} });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
   t.after(() => gw.close());
 
   const check502 = async (label) => {
@@ -486,7 +523,7 @@ test("5. /ws 代理：保留 after_seq、删除客户端 token、仅注入一份
   const { rendererDir, dataDir } = makeRenderer(t);
   const upstream = await startFakeUpstream(t);
   writeServerJson(dataDir, { host: "127.0.0.1", port: upstream.port, token: "test-token-123" });
-  const gw = await startGateway({ dataDir, rendererDir, log: () => {} });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
   t.after(() => gw.close());
 
   const result = await wsUpgradeRequest({ port: gw.port, path: "/ws?after_seq=5&token=client" });
@@ -540,7 +577,7 @@ test("6. 子进程托管：不向 runtime 传 NEXUSCORE_AUTH_TOKEN，close() 终
   const runtimeEntry = path.join(runtimeDir, "fake-runtime.cjs");
   fs.writeFileSync(runtimeEntry, FAKE_RUNTIME_SOURCE, "utf8");
 
-  const gw = await startGateway({
+  const gw = await startTestGateway({
     dataDir,
     rendererDir,
     runtimeDir,
@@ -606,7 +643,7 @@ test("6. 子进程托管：不向 runtime 传 NEXUSCORE_AUTH_TOKEN，close() 终
 
 test("7. 静态 HEAD 无 body、非 GET/HEAD 返回 405、未知路径与目录 404", async (t) => {
   const { rendererDir, dataDir } = makeRenderer(t);
-  const gw = await startGateway({ dataDir, rendererDir, log: () => {} });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
   t.after(() => gw.close());
 
   const headRes = await rawRequest({ port: gw.port, method: "HEAD", path: "/host.html" });
@@ -653,7 +690,7 @@ test("8. 真实 renderer/dist：/ 跳转 host.html、哈希资源 immut 缓存�
     "apps/desktop/renderer/dist/host.html 不存在：gateway pretest 应先构建 @nexuscore/renderer",
   );
   const dataDir = path.join(makeTempDir(t), "data");
-  const gw = await startGateway({ dataDir, rendererDir: REAL_RENDERER_DIST, log: () => {} });
+  const gw = await startTestGateway({ dataDir, rendererDir: REAL_RENDERER_DIST, log: () => {} });
   t.after(() => gw.close());
 
   const root = await fetch(`${gw.url}/`, { redirect: "manual" });
@@ -684,378 +721,146 @@ test("8. 真实 renderer/dist：/ 跳转 host.html、哈希资源 immut 缓存�
   assert.equal((await rawRequest({ port: gw.port, path: "/assets/missing-xyz.js" })).status, 404);
 });
 
-test("9. 远程模式 HTTP：注入远程 Bearer、覆盖 Host、保留 query，gateway.json 不含 token 且不 spawn runtime", async (t) => {
-  const { root, rendererDir, dataDir } = makeRenderer(t);
+test("9. C1 鉴权：无凭据的 API/静态/WS 全拒，网关不再替来访者补令牌", async (t) => {
+  const { rendererDir, dataDir } = makeRenderer(t);
   const upstream = await startFakeUpstream(t);
-  // 放一个会写标记文件的假 runtime：验证远程模式即使给了 runtimeDir/spawnRuntime 也不会启动它。
-  const runtimeDir = path.join(root, "fake-runtime");
-  fs.mkdirSync(runtimeDir, { recursive: true });
-  const runtimeEntry = path.join(runtimeDir, "fake-runtime.cjs");
+  writeServerJson(dataDir, { host: "127.0.0.1", port: upstream.port, token: "test-token-123" });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
+  t.after(() => gw.close());
+
+  // 本地任意进程读到 gateway.json 拿端口，走到这一步就该停了。
+  for (const reqPath of ["/api/echo", "/api/v1/sessions", "/host.html", "/assets/app.js"]) {
+    const res = await rawRequest({ port: gw.port, path: reqPath, auth: false });
+    assert.equal(res.status, 401, `${reqPath} 无凭据应 401，实际 ${res.status}`);
+    assert.ok(!res.body.includes("test-token-123"));
+  }
+  const apiBody = JSON.parse(
+    (await rawRequest({ port: gw.port, path: "/api/echo", auth: false })).body,
+  );
+  assert.equal(apiBody.error.code, "NXC-AUTH-UNAUTHORIZED");
+
+  // 自己编的 cookie 不算数。
+  const forged = await rawRequest({
+    port: gw.port,
+    path: "/api/echo",
+    auth: false,
+    headers: { cookie: "nexus_desktop=deadbeef" },
+  });
+  assert.equal(forged.status, 401);
+
+  const ws = await wsUpgradeRequest({ port: gw.port, path: "/ws?after_seq=1", auth: false });
+  assert.equal(ws.upgraded, false);
+  assert.equal(upstream.state.apiRequests.length, 0, "未鉴权的请求不该到达上游");
+  assert.equal(upstream.state.wsRequests.length, 0);
+
+  // 有凭据的照常通，而且桌面 cookie 不往上游传。
+  assert.equal((await fetch(`${gw.url}/api/echo`)).status, 200);
+  assert.equal(upstream.state.apiRequests.at(-1).headers.cookie, undefined);
+  assert.equal((await wsUpgradeRequest({ port: gw.port, path: "/ws?after_seq=1" })).upgraded, true);
+  assert.equal(upstream.state.wsRequests.at(-1).headers.cookie, undefined);
+});
+
+test("10. C1：伪造 Host（DNS 重绑定）和跨站 Origin 即使带凭据也拒", async (t) => {
+  const { rendererDir, dataDir } = makeRenderer(t);
+  const upstream = await startFakeUpstream(t);
+  writeServerJson(dataDir, { host: "127.0.0.1", port: upstream.port, token: "test-token-123" });
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
+  t.after(() => gw.close());
+
+  for (const host of ["evil.example.com", `evil.example.com:${gw.port}`, "localhost:" + gw.port, "127.0.0.1:1"]) {
+    const res = await rawRequest({ port: gw.port, path: "/api/echo", headers: { host } });
+    assert.equal(res.status, 403, `Host ${host} 应被拒`);
+  }
+  const crossOrigin = await rawRequest({
+    port: gw.port,
+    path: "/api/echo",
+    headers: { origin: "https://evil.example.com" },
+  });
+  assert.equal(crossOrigin.status, 403);
+  const crossSite = await rawRequest({
+    port: gw.port,
+    path: "/api/echo",
+    headers: { "sec-fetch-site": "cross-site" },
+  });
+  assert.equal(crossSite.status, 403);
+
+  const ws = await wsUpgradeRequest({
+    port: gw.port,
+    path: "/ws?after_seq=1",
+    headers: { host: "evil.example.com", origin: "https://evil.example.com" },
+  });
+  assert.equal(ws.upgraded, false);
+  assert.equal(upstream.state.apiRequests.length, 0);
+
+  // 自己的 Origin 放行（WebView 里 fetch/WS 都会带）。
+  const own = await rawRequest({
+    port: gw.port,
+    path: "/api/echo",
+    headers: { origin: gw.url, "sec-fetch-site": "same-origin" },
+  });
+  assert.equal(own.status, 200);
+});
+
+test("11. C1：一次性引导令牌用完作废，gateway.json 里的那份也擦掉", async (t) => {
+  const { rendererDir, dataDir } = makeRenderer(t);
+  const gw = await startGateway({ dataDir, rendererDir, log: () => {} });
+  t.after(() => gw.close());
+  const gatewayFile = path.join(dataDir, "runtime", "gateway.json");
+  const token = JSON.parse(fs.readFileSync(gatewayFile, "utf8")).bootstrap_token;
+  assert.equal(token, gw.bootstrapToken);
+
+  const wrong = await rawRequest({
+    port: gw.port,
+    path: "/__desktop/bootstrap?token=wrong",
+    auth: false,
+  });
+  assert.equal(wrong.status, 401);
+  // 错一次不该把真令牌也烧掉，桌面壳还得能进来。
+  await bootstrap(gw);
+  assert.equal(JSON.parse(fs.readFileSync(gatewayFile, "utf8")).bootstrap_token, undefined);
+  const replay = await rawRequest({
+    port: gw.port,
+    path: `/__desktop/bootstrap?token=${token}`,
+    auth: false,
+  });
+  assert.equal(replay.status, 401, "旧引导链接不该能重放");
+  // 引导端点本身也验 Host。
+  const rebound = await rawRequest({
+    port: gw.port,
+    path: `/__desktop/bootstrap?token=${token}`,
+    auth: false,
+    headers: { host: "evil.example.com" },
+  });
+  assert.equal(rebound.status, 403);
+});
+
+test("12. C1：远程已禁用——remote.json、环境变量、options 任一信号都拒绝启动", async (t) => {
+  const { rendererDir, dataDir } = makeRenderer(t);
+  fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(
-    runtimeEntry,
-    `require("node:fs").writeFileSync(${JSON.stringify(path.join(root, "runtime-spawned.txt"))}, "spawned");\n`,
+    path.join(dataDir, "remote.json"),
+    JSON.stringify({ url: "https://example.com", token: "static" }),
     "utf8",
   );
-  const logs = [];
-  const gw = await startGateway({
-    dataDir,
-    rendererDir,
-    remoteUrl: `http://127.0.0.1:${upstream.port}/`,
-    remoteToken: "remote-token-xyz",
-    // 即便设置了 runtimeDir/spawnRuntime，远程模式也必须忽略并保持不 spawn。
-    runtimeDir,
-    runtimeEntry,
-    spawnRuntime: true,
-    env: cleanRemoteEnv({ NEXUSCORE_RUNTIME_DIR: runtimeDir }),
-    log: (line) => logs.push(line),
-  });
-  t.after(() => gw.close());
-  assert.equal(gw.mode, "remote");
+  assert.throws(() => createGateway({ dataDir, rendererDir, log: () => {} }), /远程模式已禁用/);
+  fs.rmSync(path.join(dataDir, "remote.json"));
 
-  const res = await fetch(`${gw.url}/api/echo?alpha=1&beta=two`, {
-    headers: { Authorization: "Bearer client-forged", "X-Custom": "keep-me" },
-  });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
-  const body = await res.json();
-  assert.equal(body.auth, "Bearer remote-token-xyz");
-  assert.equal(body.host, `127.0.0.1:${upstream.port}`);
-  assert.equal(body.url, "/api/echo?alpha=1&beta=two");
-
-  const recorded = upstream.state.apiRequests.at(-1);
-  assert.equal(recorded.headers["authorization"], "Bearer remote-token-xyz");
-  assert.equal(recorded.headers["host"], `127.0.0.1:${upstream.port}`);
-  assert.equal(recorded.headers["x-custom"], "keep-me");
-  assert.ok(
-    !JSON.stringify(recorded.headers).includes("client-forged"),
-    "客户端伪造的 Authorization 不应到达上游",
-  );
-
-  // PUT 请求体流式管道同样经远程代理转发。
-  const putPayload = JSON.stringify({ message: "远程管道完整", data: "y".repeat(128 * 1024) });
-  const putRes = await fetch(`${gw.url}/api/echo?mode=put`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer client-forged" },
-    body: putPayload,
-  });
-  assert.equal(putRes.status, 200);
-  const putBody = await putRes.json();
-  assert.equal(putBody.method, "PUT");
-  assert.equal(putBody.auth, "Bearer remote-token-xyz");
-  assert.equal(putBody.url, "/api/echo?mode=put");
-  assert.equal(putBody.body, putPayload);
-
-  // gateway.json：写 mode/remote_url，不写 token，runtime_pid 为 null。
-  const gatewayRaw = fs.readFileSync(path.join(dataDir, "runtime", "gateway.json"), "utf8");
-  const info = JSON.parse(gatewayRaw);
-  assert.equal(info.mode, "remote");
-  assert.equal(info.remote_url, `http://127.0.0.1:${upstream.port}`);
-  assert.equal(info.pid, process.pid);
-  assert.equal(info.runtime_pid, null);
-  assert.ok(!gatewayRaw.includes("remote-token-xyz"), "gateway.json 不得包含 token");
-  assert.ok(!fs.existsSync(path.join(dataDir, "runtime", "server.json")));
-
-  // 日志提示 remote mode 且不泄露 token；未 spawn runtime（无子进程、无标记文件）。
-  assert.ok(logs.some((line) => line.includes("remote mode")));
-  assert.ok(!logs.join("\n").includes("remote-token-xyz"), "日志不得泄露 token");
-  await delay(250);
-  assert.ok(
-    !fs.existsSync(path.join(root, "runtime-spawned.txt")),
-    "远程模式不得 spawn runtime 子进程",
-  );
-});
-
-test("10. 远程不可达：/api/* 返回 502 兼容错误信封（details.upstream=remote），WS 升级被销毁", async (t) => {
-  const { rendererDir, dataDir } = makeRenderer(t);
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const deadPort = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-
-  const gw = await startGateway({
-    dataDir,
-    rendererDir,
-    remoteUrl: `http://127.0.0.1:${deadPort}`,
-    remoteToken: "remote-token-xyz",
-    env: cleanRemoteEnv(),
-    log: () => {},
-  });
-  t.after(() => gw.close());
-
-  const res = await fetch(`${gw.url}/api/echo`);
-  assert.equal(res.status, 502);
-  assert.equal(res.headers.get("content-type"), "application/json; charset=utf-8");
-  assert.equal(res.headers.get("cache-control"), "no-store");
-  const body = await res.json();
-  assert.equal(body.error.code, "NXC-CLIENT-LOCAL_SERVICE_UNAVAILABLE");
-  assert.equal(body.error.message, "未连接到本地服务");
-  assert.match(body.error.hint, /远程/);
-  assert.deepEqual(body.error.details, { upstream: "remote" });
-
-  // POST /api/* 同样走远程代理并返回 502 信封。
-  const post = await rawRequest({ port: gw.port, method: "POST", path: "/api/anything", body: "{}" });
-  assert.equal(post.status, 502);
-  assert.equal(post.headers["content-type"], "application/json; charset=utf-8");
-  assert.equal(JSON.parse(post.body).error.code, "NXC-CLIENT-LOCAL_SERVICE_UNAVAILABLE");
-
-  const ws = await wsUpgradeRequest({ port: gw.port, path: "/ws?after_seq=1" });
-  assert.equal(ws.upgraded, false, "远程不可达时 WS 升级应被销毁");
-
-  // 远程模式下静态界面仍由本地网关提供。
-  const host = await fetch(`${gw.url}/host.html`);
-  assert.equal(host.status, 200);
-  assert.match(await host.text(), /<div id="host-root">/);
-});
-
-test("11. 远程模式 /ws 代理：注入远程 token、保留 after_seq、清除伪造 token、客户端收到上游回写", async (t) => {
-  const { rendererDir, dataDir } = makeRenderer(t);
-  const upstream = await startFakeUpstream(t);
-  const gw = await startGateway({
-    dataDir,
-    rendererDir,
-    remoteUrl: `http://127.0.0.1:${upstream.port}`,
-    remoteToken: "remote-token-xyz",
-    env: cleanRemoteEnv(),
-    log: () => {},
-  });
-  t.after(() => gw.close());
-
-  const result = await wsUpgradeRequest({ port: gw.port, path: "/ws?after_seq=42&token=forged" });
-  assert.equal(result.upgraded, true);
-  assert.equal(result.status, 101);
-  assert.match(result.data, /^echo:\/ws\?/);
-  assert.ok(result.data.includes("after_seq=42"));
-  assert.ok(result.data.includes("token=remote-token-xyz"));
-  assert.ok(!result.data.includes("forged"));
-
-  const first = upstream.state.wsRequests.at(-1);
-  const params = new URL(first.url, "http://127.0.0.1").searchParams;
-  assert.equal(params.get("after_seq"), "42");
-  assert.equal(params.get("token"), "remote-token-xyz");
-  assert.equal(params.getAll("token").length, 1);
-  assert.equal(first.headers["host"], `127.0.0.1:${upstream.port}`);
-  assert.ok(!JSON.stringify(first.headers).includes("forged"));
-
-  // 客户端未带 token 时也补齐远程 token，并保留 after_seq。
-  const plain = await wsUpgradeRequest({ port: gw.port, path: "/ws?after_seq=9" });
-  assert.equal(plain.upgraded, true);
-  const plainParams = new URL(
-    upstream.state.wsRequests.at(-1).url,
-    "http://127.0.0.1",
-  ).searchParams;
-  assert.equal(plainParams.get("after_seq"), "9");
-  assert.equal(plainParams.get("token"), "remote-token-xyz");
-  assert.equal(plainParams.getAll("token").length, 1);
-});
-
-test("12. remote.json 读取：无 env/options 进入远程模式；env 优先；损坏/缺 token/非法字段抛错；forceLocal 忽略", async (t) => {
-  const { rendererDir, dataDir } = makeRenderer(t);
-  const upstream = await startFakeUpstream(t);
-  fs.mkdirSync(dataDir, { recursive: true });
-  const remoteFile = path.join(dataDir, "remote.json");
-  fs.writeFileSync(
-    remoteFile,
-    JSON.stringify({ url: `http://127.0.0.1:${upstream.port}/`, token: "remote-token-xyz" }),
-    { encoding: "utf8", mode: 0o600 },
-  );
-  const env = cleanRemoteEnv({ NEXUSCORE_DATA_DIR: dataDir });
-
-  // 1) 不传 remoteUrl/remoteToken，仅靠 remote.json 进入远程模式。
-  const gw = await startGateway({ env, rendererDir, log: () => {} });
-  t.after(() => gw.close());
-  assert.equal(gw.mode, "remote");
-  const res = await fetch(`${gw.url}/api/echo?from=file`);
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.auth, "Bearer remote-token-xyz");
-  assert.equal(body.url, "/api/echo?from=file");
-  const gatewayRaw = fs.readFileSync(path.join(dataDir, "runtime", "gateway.json"), "utf8");
-  const info = JSON.parse(gatewayRaw);
-  assert.equal(info.mode, "remote");
-  assert.equal(info.remote_url, `http://127.0.0.1:${upstream.port}`);
-  assert.ok(!gatewayRaw.includes("remote-token-xyz"), "gateway.json 不得包含 token");
-  await gw.close();
-
-  // 2) 环境变量优先于 remote.json（仅覆盖 token）。
-  const gw2 = await startGateway({
-    env: { ...env, NEXUSCORE_REMOTE_TOKEN: "env-token-overrides" },
-    rendererDir,
-    log: () => {},
-  });
-  t.after(() => gw2.close());
-  const body2 = await (await fetch(`${gw2.url}/api/echo`)).json();
-  assert.equal(body2.auth, "Bearer env-token-overrides");
-  await gw2.close();
-
-  // 3) remote.json 损坏 / 缺 token / 缺 url / insecure 非布尔 / 协议非法 → 启动抛错，不静默回退本地。
-  const badCases = [
-    ["损坏 JSON", "{ not valid json", /remote\.json/],
-    ["缺 token", JSON.stringify({ url: "http://127.0.0.1:43110" }), /token/],
-    ["token 为空", JSON.stringify({ url: "http://127.0.0.1:43110", token: "   " }), /token/],
-    ["缺 url", JSON.stringify({ token: "t" }), /url/],
-    [
-      "insecure 非布尔",
-      JSON.stringify({ url: "http://127.0.0.1:43110", token: "t", insecure: "yes" }),
-      /insecure/,
-    ],
-    ["协议非法", JSON.stringify({ url: "ftp://127.0.0.1:43110", token: "t" }), /http/],
-    ["顶层非对象", JSON.stringify(["http://127.0.0.1:43110"]), /JSON 对象/],
-  ];
-  for (const [label, content, pattern] of badCases) {
-    const dir = makeTempDir(t, "CT6-BE-04-");
-    fs.writeFileSync(path.join(dir, "remote.json"), content, "utf8");
-    assert.throws(
-      () =>
-        createGateway({
-          env: cleanRemoteEnv({ NEXUSCORE_DATA_DIR: dir }),
-          rendererDir,
-          log: () => {},
-        }),
-      (err) => {
-        assert.ok(err instanceof Error, `${label}: 应抛出 Error`);
-        assert.match(err.message, pattern, `${label}: ${err.message}`);
-        return true;
-      },
-      `${label} 应启动失败`,
-    );
-  }
-  // createGateway 抛错经 startGateway 也应 reject。
-  const rejectDir = makeTempDir(t, "CT6-BE-04-");
-  fs.writeFileSync(path.join(rejectDir, "remote.json"), "{ broken", "utf8");
-  await assert.rejects(() =>
-    startGateway({
-      env: cleanRemoteEnv({ NEXUSCORE_DATA_DIR: rejectDir }),
-      rendererDir,
-      log: () => {},
-    }),
-  );
-
-  // 4) forceLocal 忽略 remote.json（即使内容损坏也回到本地模式）。
-  const brokenDir = makeTempDir(t, "CT6-BE-04-");
-  fs.writeFileSync(path.join(brokenDir, "remote.json"), "{ broken", "utf8");
-  const forced = createGateway({
-    env: cleanRemoteEnv({ NEXUSCORE_DATA_DIR: brokenDir }),
-    rendererDir,
-    forceLocal: true,
-    log: () => {},
-  });
-  assert.equal(forced.mode, "local");
-  await forced.close();
-});
-
-test("13. 远程选项解析：非法协议/缺 token 抛错且不泄露 token；https insecure 各来源被接受并告警", async (t) => {
-  const { rendererDir, dataDir } = makeRenderer(t);
-  const env = cleanRemoteEnv();
-  const secret = "secret-token-should-not-leak";
-
-  // 非法协议 / 无法解析 / 带凭据 / 带查询串（options 或 env）→ 抛错且不回显 token。
-  const badOptions = [
-    { env, remoteUrl: "ftp://nexus.example.com", remoteToken: secret },
-    {
-      env: { ...env, NEXUSCORE_REMOTE_URL: "ftp://nexus.example.com", NEXUSCORE_REMOTE_TOKEN: secret },
-    },
-    { env, remoteUrl: "not-a-url", remoteToken: secret },
-    { env, remoteUrl: "https://user:pass@nexus.example.com", remoteToken: secret },
-    { env, remoteUrl: "https://nexus.example.com/?x=1", remoteToken: secret },
-  ];
-  for (const options of badOptions) {
-    assert.throws(
-      () => createGateway({ dataDir, rendererDir, log: () => {}, ...options }),
-      (err) => {
-        assert.ok(err instanceof Error);
-        assert.ok(
-          !err.message.includes(secret) && !err.message.includes("pass"),
-          `错误信息不得泄露凭据：${err.message}`,
-        );
-        return true;
-      },
-    );
-  }
-  // 远程 URL 已设置但 token 为空 → 报错；仅 token 无 URL → 报错。
   assert.throws(
     () =>
       createGateway({
         dataDir,
         rendererDir,
-        remoteUrl: "https://nexus.example.com",
-        remoteToken: "",
-        env,
         log: () => {},
+        env: cleanRemoteEnv({ NEXUSCORE_REMOTE_URL: "https://example.com" }),
       }),
-    /token/,
+    /远程模式已禁用/,
   );
   assert.throws(
-    () =>
-      createGateway({
-        dataDir,
-        rendererDir,
-        env: { ...env, NEXUSCORE_REMOTE_URL: "https://nexus.example.com" },
-        log: () => {},
-      }),
-    /token/,
+    () => createGateway({ dataDir, rendererDir, log: () => {}, remoteUrl: "https://example.com" }),
+    /远程模式已禁用/,
   );
-  assert.throws(
-    () => createGateway({ dataDir, rendererDir, remoteToken: "only-token", env, log: () => {} }),
-    /远程地址/,
-  );
-
-  // https 自签场景不要求真实握手：只断言 insecure 各来源被解析接受且日志告警（默认严格不告警）。
-  const cases = [
-    {
-      label: "options.remoteInsecure=true",
-      options: {
-        remoteUrl: "https://nexus.example.com/",
-        remoteToken: "insecure-opt-token-1",
-        remoteInsecure: true,
-      },
-      env,
-      expectWarn: true,
-    },
-    {
-      label: "env NEXUSCORE_REMOTE_INSECURE=1",
-      options: { remoteUrl: "https://nexus.example.com/", remoteToken: "insecure-opt-token-2" },
-      env: { ...env, NEXUSCORE_REMOTE_INSECURE: "1" },
-      expectWarn: true,
-    },
-    {
-      label: "env NEXUSCORE_REMOTE_INSECURE=true",
-      options: { remoteUrl: "https://nexus.example.com/", remoteToken: "insecure-opt-token-3" },
-      env: { ...env, NEXUSCORE_REMOTE_INSECURE: "true" },
-      expectWarn: true,
-    },
-    {
-      label: "默认严格校验",
-      options: { remoteUrl: "https://nexus.example.com/", remoteToken: "insecure-opt-token-4" },
-      env,
-      expectWarn: false,
-    },
-  ];
-  for (const item of cases) {
-    const logs = [];
-    const gw = createGateway({
-      dataDir,
-      rendererDir,
-      env: item.env,
-      log: (line) => logs.push(line),
-      ...item.options,
-    });
-    try {
-      assert.equal(gw.mode, "remote", item.label);
-      const joined = logs.join("\n");
-      assert.ok(joined.includes("remote mode"), `${item.label}: 应打印 remote mode`);
-      assert.ok(
-        joined.includes("https://nexus.example.com"),
-        `${item.label}: 日志应包含规范化后的 origin（已去掉末尾 /）`,
-      );
-      assert.ok(!joined.includes("https://nexus.example.com/"), `${item.label}: URL 末尾 / 应被去掉`);
-      assert.equal(
-        joined.includes("NEXUSCORE_REMOTE_INSECURE"),
-        item.expectWarn,
-        `${item.label}: insecure 告警`,
-      );
-      assert.ok(!joined.includes(item.options.remoteToken), `${item.label}: 日志不得泄露 token`);
-    } finally {
-      await gw.close();
-    }
-  }
+  // 清干净之后本地照常起。
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
+  t.after(() => gw.close());
+  assert.equal(gw.mode, "local");
 });

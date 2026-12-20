@@ -45,6 +45,8 @@ export interface BackupDeps {
   dataDir: string;
   homeDir?: string;
   now?: () => string;
+  /** C9：每次备份时现查哪些会话是私有/关了记忆（设置会变，不能构造时抄一份）。 */
+  privateSessionIds?: () => ReadonlySet<string>;
 }
 
 interface BackupMeta {
@@ -272,7 +274,7 @@ export class BackupCenter {
       error: null,
     });
     queueMicrotask(() => {
-      void this.runBackupJob(job.id, backupId, scope, resolved, body.include_sessions === true, password);
+      void this.runBackupJob(job.id, backupId, scope, resolved, body.include_sessions === true, password, undefined, body.include_private_sessions === true);
     });
     return { ...job };
   }
@@ -420,6 +422,7 @@ export class BackupCenter {
     includeSessions: boolean,
     password: string | undefined,
     auto?: "pre_restore",
+    includePrivateSessions = false,
   ): Promise<void> {
     const partial = join(this.backupsDir(), `${backupId}.partial`);
     try {
@@ -431,6 +434,9 @@ export class BackupCenter {
         scope,
         preset,
         include_sessions: includeSessions,
+        excluded_session_ids: includePrivateSessions
+          ? new Set<string>()
+          : (this.deps.privateSessionIds?.() ?? new Set<string>()),
         now: this.now,
       });
       this.patch(jobId, { phase: "writing", progress_message: "正在写入归档" });

@@ -11,6 +11,8 @@ import { Store } from "./db.js";
 import { DispatchService, type DispatchWiringOptions } from "./dispatch/service.js";
 import { startServer, type RunningServer } from "./http.js";
 import { InstallCenter, type InstallDeps } from "./install/engine.js";
+import { IdentityService } from "./identity.js";
+import { acquireInstanceLock, type InstanceLock } from "./instance-lock.js";
 import { IsolationService, type IsolationWiringOptions } from "./isolation/service.js";
 import { MissionService, type MissionWiringOptions } from "./missions/service.js";
 import { DecisionService, type DecisionWiringOptions } from "./missions/decisions.js";
@@ -88,10 +90,11 @@ export interface AppHandle {
   /** CT6：使命洞察。 */
   insights: InsightsService;
   config: ServerConfig;
+  identity: IdentityService;
   close(): Promise<void>;
 }
 
-export async function createApp(
+async function createAppInner(
   env: NodeJS.ProcessEnv = process.env,
   adapters?: HarnessAdapter[],
   options?: {
@@ -156,9 +159,11 @@ export async function createApp(
       insights?: { now?: () => string };
     };
   },
+  instanceLock?: InstanceLock,
 ): Promise<AppHandle> {
   const config = resolveConfig(env);
   const store = new Store(config.dataDir);
+  const identity = new IdentityService(store, config.token);
   const registry = new AdapterRegistry();
   for (const adapter of adapters ?? defaultAdapters(config.dataDir)) {
     registry.register(adapter);
@@ -189,23 +194,28 @@ export async function createApp(
           generated_at: new Date().toISOString(),
         });
       }
-      // CT5：会话记忆设置（D-046）联动注入：disabled 不读取；read_only 只读；default 原行为。
+      // C9：模式直接进注入构建——no_read 根本不生成索引，read_only 不给写工具，disabled 全空。
       const sm = memoryRef.getSessionMemorySettings(session.id);
-      if (sm.mode === "disabled") {
-        return buildInjection(memoryRef, { kind: "session", id: session.id }, { sessionId: session.id, memoryEnabled: false });
-      }
-      if (sm.mode === "read_only") {
-        return buildInjection(memoryRef, { kind: "session", id: session.id }, { sessionId: session.id, readOnly: true });
-      }
-      return buildInjection(memoryRef, { kind: "session", id: session.id }, { sessionId: session.id });
+      return buildInjection(
+        memoryRef,
+        { kind: "session", id: session.id },
+        { sessionId: session.id, mode: sm.mode },
+      );
     },
   });
   const install = new InstallCenter(store, registry, {
     dataDir: config.dataDir,
     ...(options?.install ?? {}),
   });
+  // CT3：NexusMemory 独立 SQLite（<dataDir>/memory/memory.sqlite3），启动即 seed 默认用户作用域。
+  const memory = new MemoryService({
+    dataDir: config.dataDir,
+    ...(options?.nxm?.memory ?? {}),
+  });
   const backup = new BackupCenter(store, {
     dataDir: config.dataDir,
+    // C9：备份每次现查私有/关记忆会话；测试注入的同名 dep 可以覆盖。
+    privateSessionIds: () => memory.backupExcludedSessionIds(),
     ...(options?.backup ?? {}),
   });
   const teams = new TeamService({
@@ -260,11 +270,6 @@ export async function createApp(
       missionBudget.onDecisionResolved(decision, response, row),
   });
   decisionsRef = decisions;
-  // CT3：NexusMemory 独立 SQLite（<dataDir>/memory/memory.sqlite3），启动即 seed 默认用户作用域。
-  const memory = new MemoryService({
-    dataDir: config.dataDir,
-    ...(options?.nxm?.memory ?? {}),
-  });
   // D-045：可替换 UI 包服务（索引 <dataDir>/ui-packs/index.json，包文件在 packs/ 下）。
   const uiPacks = new UiPackService({
     dataDir: config.dataDir,
@@ -518,6 +523,8 @@ export async function createApp(
       mission_lead: lead.harness ?? null,
       memory_automation: memoryHarness,
     },
+    identity,
+    store,
   });
   return {
     server,
@@ -548,6 +555,7 @@ export async function createApp(
     improvementProposals,
     insights,
     config,
+    identity,
     close: async () => {
       stopMissionWorker?.();
       stopWorker?.();
@@ -559,7 +567,25 @@ export async function createApp(
       } finally {
         store.close();
         memory.close();
+        instanceLock?.release();
       }
     },
   };
+}
+
+/**
+ * C1 单实例：先拿数据目录的锁再开库。同目录第二个 runtime 直接拒绝，
+ * 启动中途失败要把锁还回去，不然修好配置也起不来。
+ */
+export async function createApp(
+  ...args: Parameters<typeof createAppInner>
+): Promise<AppHandle> {
+  const [env = process.env, adapters, options] = args;
+  const lock = acquireInstanceLock(resolveConfig(env).dataDir);
+  try {
+    return await createAppInner(env, adapters, options, lock);
+  } catch (error) {
+    lock.release();
+    throw error;
+  }
 }

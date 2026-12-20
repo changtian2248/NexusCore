@@ -109,7 +109,8 @@ export interface EventStoreState {
 export type EventStoreAction =
   | { readonly type: "events"; readonly events: readonly NexusEvent[] }
   | { readonly type: "sessions.snapshot"; readonly sessions: readonly SessionView[] }
-  | { readonly type: "session.upsert"; readonly session: SessionView };
+  | { readonly type: "session.upsert"; readonly session: SessionView }
+  | { readonly type: "session.remove"; readonly sessionId: string };
 
 type SessionDict = Readonly<Record<string, SessionEventState>>;
 
@@ -598,6 +599,12 @@ export function eventStoreReducer(
       return applySnapshotViews(state, action.sessions);
     case "session.upsert":
       return applySnapshotViews(state, [action.session]);
+    case "session.remove": {
+      if (state.sessions[action.sessionId] === undefined) return state;
+      const sessions = { ...state.sessions };
+      delete sessions[action.sessionId];
+      return { ...state, sessions, order: state.order.filter((id) => id !== action.sessionId) };
+    }
     default:
       return state;
   }

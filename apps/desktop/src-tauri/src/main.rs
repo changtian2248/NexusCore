@@ -1,8 +1,8 @@
 // NexusCore 桌面壳（Tauri 2）：只做三件事——
 //  1. 解析安装/开发布局，找到网关入口 app/gateway/server.mjs 与 node；
-//  2. 拉起本地同源网关（gateway）并等待 <dataDir>/runtime/gateway.json 就绪，然后打开主窗口加载 <url>/host.html；
-//     若存在 <dataDir>/remote.json，则以远程模式启动网关（不传 runtime 环境变量，由网关直连远程 Runtime）；
-//     远程配置解析失败时直接报错退出，绝不静默回退本地模式；
+//  2. 拉起本地同源网关（gateway）并等待 <dataDir>/runtime/gateway.json 就绪，然后打开主窗口
+//     加载一次性引导地址换桌面凭据 cookie（C1：直接访问网关端口不再放行）；
+//     远程模式已删——见到 <dataDir>/remote.json 直接报错退出，绝不静默改成本地数据；
 //  3. 退出时只终止自己启动的网关子进程（本地模式下网关负责再终止自己拉起的 runtime 子进程）。
 // 没有自定义 Tauri command / IPC；WebView 里只有同源静态界面 + 同源 /api、/ws。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -172,126 +172,29 @@ fn resolve_layout(context: &tauri::Context<tauri::Wry>) -> Result<Layout, String
     })
 }
 
-/// 远程模式配置（来自 <dataDir>/remote.json，字段与网关远程模式口径一致）。
-struct RemoteConfig {
-    url: String,
-    token: String,
-    insecure: bool,
-}
-
-/// 读取并校验 <dataDir>/remote.json。
-/// - 文件不存在（NotFound）→ Ok(None)，现有本地模式逻辑完全不变；
-/// - 文件存在但读取失败 / JSON 损坏 / 字段非法 → Err(清晰错误)，绝不静默回退本地模式。
-fn load_remote_config(data_dir: &Path) -> Result<Option<RemoteConfig>, String> {
+/// C1：远程模式已删。旧 remote.json 不能静默忽略——用户以为连的是远程、
+/// 实际在改本地数据，比报错糟糕得多。
+fn reject_remote_config(data_dir: &Path) -> Result<(), String> {
     let remote_file = data_dir.join("remote.json");
-    let raw = match fs::read_to_string(&remote_file) {
-        Ok(raw) => raw,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => {
-            return Err(format!(
-                "读取远程配置失败（{}）：{err}；请修正或移除该文件（不会静默回退本地模式）",
-                remote_file.display()
-            ));
-        }
-    };
-    let value: serde_json::Value = serde_json::from_str(&raw).map_err(|err| {
-        format!(
-            "远程配置不是合法 JSON（{}）：{err}；请修正或移除该文件（不会静默回退本地模式）",
-            remote_file.display()
-        )
-    })?;
-    let object = value
-        .as_object()
-        .ok_or_else(|| format!("远程配置顶层必须是 JSON 对象（{}）", remote_file.display()))?;
-
-    let url = match object.get("url").and_then(|v| v.as_str()) {
-        Some(text) if !text.trim().is_empty() => text.trim().to_string(),
-        _ => {
-            return Err(format!(
-                "远程配置缺少合法的 url 字段（{}）：url 必须是非空字符串",
-                remote_file.display()
-            ));
-        }
-    };
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if remote_file.exists() {
         return Err(format!(
-            "远程配置的 url 非法（{}）：必须以 http:// 或 https:// 开头",
+            "远程模式已禁用（{}）：单个静态令牌暴露全部 API 的做法不再支持。请删掉该文件后本地运行；远程访问等设备配对、每设备凭据和权限分级做好再开。",
             remote_file.display()
         ));
     }
-    // 仅前缀合法不够（例如 "https://"）：校验主机部分非空、不含凭据与空白；错误信息不回显 url。
-    let after_scheme = url.split_once("://").map(|(_, rest)| rest).unwrap_or("");
-    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty()
-        || authority.starts_with(':')
-        || authority.contains('@')
-        || authority.chars().any(|c| c.is_whitespace())
-    {
-        return Err(format!(
-            "远程配置的 url 非法（{}）：缺少主机名或包含不允许的凭据/空白",
-            remote_file.display()
-        ));
-    }
-
-    let token = match object.get("token").and_then(|v| v.as_str()) {
-        Some(text) if !text.trim().is_empty() => text.trim().to_string(),
-        _ => {
-            return Err(format!(
-                "远程配置缺少合法的 token 字段（{}）：token 必须是非空字符串",
-                remote_file.display()
-            ));
-        }
-    };
-
-    let insecure = match object.get("insecure") {
-        None => false,
-        Some(serde_json::Value::Bool(flag)) => *flag,
-        Some(_) => {
-            return Err(format!(
-                "远程配置的 insecure 字段必须是布尔值（{}）",
-                remote_file.display()
-            ));
-        }
-    };
-
-    Ok(Some(RemoteConfig {
-        url,
-        token,
-        insecure,
-    }))
+    Ok(())
 }
 
 /// 启动网关子进程：`<node> <resourcesRoot>/app/gateway/server.mjs`，cwd 为 `<resourcesRoot>/app`。
-/// 本地模式：照旧传入 runtime 相关环境变量；
-/// 远程模式（存在 remote.json）：不传 runtime 相关变量（并移除父进程可能继承的同名变量），
-/// 改传 NEXUSCORE_REMOTE_URL / NEXUSCORE_REMOTE_TOKEN，insecure=true 时再传 NEXUSCORE_REMOTE_INSECURE=1。
-fn spawn_gateway(layout: &Layout, remote: Option<&RemoteConfig>) -> Result<Child, String> {
+fn spawn_gateway(layout: &Layout) -> Result<Child, String> {
     let mut command = Command::new(&layout.node_exe);
     command.arg(&layout.gateway_entry);
     command.env("NEXUSCORE_DATA_DIR", &layout.data_dir);
     command.env("NEXUSCORE_RENDERER_DIR", &layout.renderer_dir);
     command.env("NEXUSCORE_GATEWAY_PORT", "0");
-    match remote {
-        Some(remote_config) => {
-            // 远程模式不 spawn runtime：三个 runtime 相关变量一律不传给网关。
-            command.env_remove("NEXUSCORE_RUNTIME_DIR");
-            command.env_remove("NEXUSCORE_RUNTIME_ENTRY");
-            command.env_remove("NEXUSCORE_NODE_EXE");
-            command.env("NEXUSCORE_REMOTE_URL", &remote_config.url);
-            command.env("NEXUSCORE_REMOTE_TOKEN", &remote_config.token);
-            if remote_config.insecure {
-                command.env("NEXUSCORE_REMOTE_INSECURE", "1");
-            } else {
-                // 避免父进程继承的 NEXUSCORE_REMOTE_INSECURE 意外放宽 TLS 证书校验。
-                command.env_remove("NEXUSCORE_REMOTE_INSECURE");
-            }
-        }
-        None => {
-            command.env("NEXUSCORE_RUNTIME_DIR", &layout.runtime_dir);
-            command.env("NEXUSCORE_RUNTIME_ENTRY", &layout.runtime_entry);
-            command.env("NEXUSCORE_NODE_EXE", &layout.node_exe);
-        }
-    }
+    command.env("NEXUSCORE_RUNTIME_DIR", &layout.runtime_dir);
+    command.env("NEXUSCORE_RUNTIME_ENTRY", &layout.runtime_entry);
+    command.env("NEXUSCORE_NODE_EXE", &layout.node_exe);
     // NEXUSCORE_PORT 仅在外部未显式设置时给 "0"（系统分配），避免端口冲突。
     if env_non_empty("NEXUSCORE_PORT").is_none() {
         command.env("NEXUSCORE_PORT", "0");
@@ -321,7 +224,7 @@ fn spawn_gateway(layout: &Layout, remote: Option<&RemoteConfig>) -> Result<Child
 
 /// 轮询 <dataDir>/runtime/gateway.json 直到 pid 与当前网关子进程一致且 url 合法；
 /// 子进程提前退出则立即失败。
-fn wait_for_gateway(data_dir: &Path, child_pid: u32, child: &mut Child) -> Result<String, String> {
+fn wait_for_gateway(data_dir: &Path, child_pid: u32, child: &mut Child) -> Result<(String, String), String> {
     let gateway_file = data_dir.join("runtime").join("gateway.json");
     let deadline = Instant::now() + GATEWAY_READY_TIMEOUT;
     let mut last_reason = String::from("gateway.json 尚未出现");
@@ -348,9 +251,22 @@ fn wait_for_gateway(data_dir: &Path, child_pid: u32, child: &mut Child) -> Resul
                             "gateway.json 的 pid 与当前网关子进程不一致（可能是上次运行的陈旧文件）",
                         );
                     } else {
-                        match value.get("url").and_then(|v| v.as_str()) {
-                            Some(url) if url.starts_with("http://127.0.0.1:") => {
-                                return Ok(url.to_string());
+                        // C1：url 和一次性引导令牌都得有。没令牌的网关是旧版本，
+                        // 直接开 host.html 只会吃 401，不如在这里说清。
+                        let url = value.get("url").and_then(|v| v.as_str());
+                        let token = value.get("bootstrap_token").and_then(|v| v.as_str());
+                        match (url, token) {
+                            (Some(url), Some(token))
+                                if url.starts_with("http://127.0.0.1:")
+                                    && token.len() == 64
+                                    && token.chars().all(|c| c.is_ascii_hexdigit()) =>
+                            {
+                                return Ok((url.to_string(), token.to_string()));
+                            }
+                            (Some(_), _) => {
+                                last_reason = String::from(
+                                    "gateway.json 缺少一次性引导令牌（网关版本太旧，或令牌已被用掉）",
+                                )
                             }
                             _ => last_reason = String::from("gateway.json 缺少合法 url"),
                         }
@@ -405,24 +321,23 @@ fn shutdown_gateway(state: &GatewayState) {
 fn run() -> Result<(), String> {
     let context = tauri::generate_context!();
     let layout = resolve_layout(&context)?;
-    // 远程模式：<dataDir>/remote.json 存在时按远程配置启动网关（不传 runtime 环境变量）；
-    // 读取/解析/字段非法直接返回错误并由 main() 打印后非零退出，不静默回退本地模式。
-    let remote = load_remote_config(&layout.data_dir)?;
-    let mut child = spawn_gateway(&layout, remote.as_ref())?;
+    reject_remote_config(&layout.data_dir)?;
+    let mut child = spawn_gateway(&layout)?;
     let child_pid = child.id();
 
-    let gateway_url = match wait_for_gateway(&layout.data_dir, child_pid, &mut child) {
-        Ok(url) => url,
+    let (gateway_url, bootstrap_token) = match wait_for_gateway(&layout.data_dir, child_pid, &mut child) {
+        Ok(pair) => pair,
         Err(err) => {
             // 就绪失败时不能留下孤儿网关进程。
             terminate_child(&mut child);
             return Err(err);
         }
     };
-    let final_url_text = format!("{gateway_url}/host.html");
+    // 一次性引导：网关验完令牌就作废它、擦掉 gateway.json 里的那份，再 302 到 host.html。
+    let final_url_text = format!("{gateway_url}/__desktop/bootstrap?token={bootstrap_token}");
     let final_url: tauri::Url = final_url_text
         .parse()
-        .map_err(|err| format!("网关地址非法（{final_url_text}）：{err}"))?;
+        .map_err(|err| format!("网关地址非法（{gateway_url}）：{err}"))?;
 
     let state = Arc::new(GatewayState {
         stopped: AtomicBool::new(false),

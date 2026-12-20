@@ -164,6 +164,11 @@ export class SessionRuntime {
       .map((row) => toView(row, this.store.lastSeqForSession(row.id)));
   }
 
+  /** C9 删除前检查：有活回合或正在启动回合就不能删。 */
+  isSessionBusy(id: string): boolean {
+    return this.live.has(id) || this.posting.has(id);
+  }
+
   getSession(id: string): SessionView {
     return this.viewOf(this.requireSession(id));
   }

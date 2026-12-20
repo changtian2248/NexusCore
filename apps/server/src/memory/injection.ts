@@ -6,11 +6,14 @@
  */
 import {
   memoryInjectionSchema,
+  sessionMemoryAccess,
   type MemoryInjection,
   type MemoryScope,
+  type SessionMemoryMode,
 } from "@nexuscore/contracts";
 import {
   NEXUS_MEMORY_INSTRUCTION_TEMPLATE,
+  NEXUS_MEMORY_NO_READ_TEMPLATE,
   NEXUS_MEMORY_REVIEWER_TEMPLATE,
 } from "./template.js";
 import type { MemoryActor, MemoryService } from "./service.js";
@@ -18,6 +21,9 @@ import type { MemoryActor, MemoryService } from "./service.js";
 /** 注入选项。 */
 export interface InjectionOptions {
   maxTokens?: number;
+  /** C9 首选口径：直接给会话模式，读写许可从 sessionMemoryAccess 取。 */
+  mode?: SessionMemoryMode;
+  /** 旧调用方（审查/内部会话/测试）仍可用；mode 给了就以 mode 为准。 */
   readOnly?: boolean;
   memoryEnabled?: boolean;
   sessionId?: string | null;
@@ -40,6 +46,7 @@ const SCOPE_ORDER: Record<string, number> = {
 };
 
 const READ_ONLY_TOOLS = "nexus_memory.index / nexus_memory.search / nexus_memory.read（仅读取）";
+const WRITE_ONLY_TOOLS = "nexus_memory.upsert / nexus_memory.propose_rule（仅写入）";
 const FULL_TOOLS =
   "nexus_memory.index / nexus_memory.search / nexus_memory.read / nexus_memory.upsert / nexus_memory.forget / nexus_memory.propose_rule";
 
@@ -62,10 +69,13 @@ export function buildInjection(
 ): MemoryInjection {
   const ts = (options?.now ?? (() => new Date().toISOString()))();
   const sessionId = options?.sessionId ?? null;
-  const readOnly = options?.readOnly ?? false;
+  const mode = options?.mode;
+  const readOnly = mode !== undefined ? mode === "read_only" : (options?.readOnly ?? false);
+  const memoryEnabled =
+    mode !== undefined ? mode !== "disabled" : options?.memoryEnabled !== false;
 
-  // 关闭统一记忆：空模板、空索引、无 scope。
-  if (options?.memoryEnabled === false) {
+  // 完全无记忆：空模板、空索引、无 scope。
+  if (!memoryEnabled) {
     return memoryInjectionSchema.parse({
       session_id: sessionId,
       scopes: [],
@@ -92,6 +102,32 @@ export function buildInjection(
       memory_enabled: false,
       read_only: true,
       degradation_labels: ["reviewer_no_memory"],
+      generated_at: ts,
+    });
+  }
+
+  // C9 本次不读取：不碰索引、不列作用域名字，只给固定模板+可写作用域 id。
+  // 关键是这条路径根本不调用 memory.index()，不是生成了再藏起来。
+  if (mode !== undefined && !sessionMemoryAccess(mode).read) {
+    const scopeIds = memory
+      .listScopes(actor)
+      .map((scope) => scope.id)
+      .sort()
+      .join(", ");
+    const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replaceAll(
+      "{{SCOPES}}",
+      scopeIds === "" ? "（无授权记忆作用域）" : scopeIds,
+    ).replaceAll("{{TOOLS}}", WRITE_ONLY_TOOLS);
+    return memoryInjectionSchema.parse({
+      session_id: sessionId,
+      scopes: [],
+      instruction_template: instruction,
+      index_text: "",
+      token_estimate: Math.ceil(instruction.length / 4),
+      truncated: false,
+      memory_enabled: true,
+      read_only: false,
+      degradation_labels: ["no_read"],
       generated_at: ts,
     });
   }
@@ -132,7 +168,8 @@ export function buildInjection(
     readOnly ? READ_ONLY_TOOLS : FULL_TOOLS,
   );
   if (readOnly) {
-    instruction += "\n[只读模式] 本次会话只允许读取与检索记忆，不得写入或遗忘。";
+    instruction +=
+      "\n[本次不生成 · 只读模式] 本次会话只允许读取与检索记忆：不给写入工具，回合后也不自动提取，服务端会拒绝写入和遗忘。";
   }
 
   const degradationLabels: string[] = [];
