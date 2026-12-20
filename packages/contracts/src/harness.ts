@@ -164,6 +164,38 @@ export type HarnessModel = z.infer<typeof harnessModelSchema>;
  * 只许加字段）。服务端注册表保证每条出站描述都带齐；消费方遇到缺失必须按最
  * 保守口径处理（未验证、不推荐），`honestStateOf` 就是这个入口。
  */
+/**
+ * A10：入口是怎么找到的。以前探测只回一个布尔，Linux 上全报未安装时
+ * 用户和我们都无从下手；现在来源、路径、版本从哪读的、为什么选它都带上。
+ * `version_source` 为 null 就表示版本真没读到，界面显示「版本未知」，
+ * 不许拿槽位登记值或猜测充数（槽位登记值会标明是登记值）。
+ */
+export const DETECTION_SOURCES = [
+  "slot",
+  "config",
+  "path",
+  "global_npm",
+  "default_location",
+  "builtin",
+  "none",
+] as const;
+export type DetectionSource = (typeof DETECTION_SOURCES)[number];
+
+export const harnessDetectionSchema = z.object({
+  source: z.enum(DETECTION_SOURCES),
+  /** 选中的入口路径。没找到为 null。 */
+  path: z.string().nullable(),
+  /** 版本的静态来源（package.json 路径、pyproject、槽位登记等）。读不到为 null。 */
+  version_source: z.string().nullable(),
+  /** 为什么选它 / 为什么没找到，给人看的一句话。 */
+  reason: z.string(),
+  /** 入口是否带可执行位（Windows 按扩展名判）。JS 入口由 Node 启动时为 null。 */
+  executable: z.boolean().nullable(),
+  /** 数据目录指向托管目录之外的真实目录时为 true，界面必须持续标注。 */
+  external_home: z.boolean().optional(),
+});
+export type HarnessDetection = z.infer<typeof harnessDetectionSchema>;
+
 export const harnessDescriptorSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -184,6 +216,8 @@ export const harnessDescriptorSchema = z.object({
   run_warning: z.string().nullable().optional(),
   /** 只许给真实端到端通过的真实执行器；模拟执行器永远 false。 */
   recommended: z.boolean().optional(),
+  /** A10 探测详情。旧适配器没给时缺省，消费方按未知处理。 */
+  detection: harnessDetectionSchema.nullable().optional(),
 });
 
 export type HarnessDescriptor = z.infer<typeof harnessDescriptorSchema>;

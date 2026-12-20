@@ -126,7 +126,7 @@ describe("codex describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.match(descriptor.unavailable_reason ?? "", /config\.json/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Codex/);
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.resume, true);
@@ -158,14 +158,14 @@ describe("codex describe", () => {
   it("reads the version from a fake npm package without spawning", async () => {
     const dir = scratch();
     const pkg = join(dir.root, "npm", "node_modules", "@openai", "codex");
-    touch(join(pkg, "package.json"), JSON.stringify({ version: "9.9.9" }));
+    touch(join(pkg, "package.json"), JSON.stringify({ name: "@openai/codex", version: "9.9.9" }));
     touch(join(pkg, "bin", "codex.js"), "js");
     const adapter = new CodexAdapter({
       homeDir: dir.home,
       dataDir: dir.data,
       envPath: "",
       env: { APPDATA: join(dir.root) },
-      platform: "linux",
+      platform: "win32", // A10：APPDATA 是 Windows 布局，POSIX 走 lib/node_modules
     });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);

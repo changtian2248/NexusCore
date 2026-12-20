@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,6 +75,7 @@ async function boot(dir: string, script: string): Promise<Booted> {
   const ccHome = join(home, ".local", "share", "cc-haha-cli");
   mkdirSync(ccHome, { recursive: true });
   writeFileSync(join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), "exe");
+  chmodSync(join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), 0o755); // A10：Linux 探测认可执行位
   // K1 没权限旗、K2 有——BUG-A5-2 的原样场景。
   const k1 = plantDshSlot(dir, "0.1.7-rc.2", false);
   const k2 = plantDshSlot(dir, "0.3.0-rc.3", true);

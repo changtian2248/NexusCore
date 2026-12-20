@@ -39,6 +39,10 @@ export interface SlotRecord {
   version: string;
   source?: SlotSource;
   installedAt?: string;
+  /** A11 版本锁定：不参与更新提醒，不能直接删。 */
+  locked?: boolean;
+  /** 用户显式同意 home 指回真实目录（S1A-6）。 */
+  allowExternalHome?: boolean;
 }
 
 const SIZE_ENTRY_LIMIT = 20_000;
@@ -131,6 +135,8 @@ export function readSlots(dataDir: string, harness: string): SlotRecord[] {
     const source = readSource(item["source"]);
     if (source) record.source = source;
     if (typeof item["installed_at"] === "string") record.installedAt = item["installed_at"];
+    if (item["locked"] === true) record.locked = true;
+    if (item["allow_external_home"] === true) record.allowExternalHome = true;
     records.push(record);
   }
   return records;
@@ -143,6 +149,8 @@ function slotJsonFor(harness: string, record: SlotRecord): Record<string, unknow
   json["version"] = record.version;
   if (record.source !== undefined) json["source"] = record.source;
   if (record.installedAt !== undefined) json["installed_at"] = record.installedAt;
+  if (record.locked) json["locked"] = true;
+  if (record.allowExternalHome) json["allow_external_home"] = true;
   return json;
 }
 
@@ -427,6 +435,7 @@ export function inspectSlotFor(dataDir: string, harness: string, record: SlotRec
     size_bytes: managed ? dirSize(record.root) : null,
     installed_at: record.installedAt ?? null,
     source: record.source ?? null,
+    locked: record.locked === true,
   };
 }
 

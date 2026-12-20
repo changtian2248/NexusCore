@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -86,6 +86,7 @@ async function bootCc(dir: string, script: string): Promise<Booted> {
   const ccHome = join(home, ".local", "share", "cc-haha-cli");
   mkdirSync(ccHome, { recursive: true });
   writeFileSync(join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), "exe");
+  chmodSync(join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), 0o755); // A10：Linux 探测认可执行位
   const adapter = new CcHahaAdapter({
     homeDir: home,
     ccHome,

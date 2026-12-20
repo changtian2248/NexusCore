@@ -1,7 +1,7 @@
 import type { SpawnOptions } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -38,9 +38,17 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
+import { detectionEnv, findNamedExecutable, findOnPath, isExecutableFile } from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
 
-const SIDECAR_NAME = "claude-sidecar-x86_64-pc-windows-msvc.exe";
-const SHIM_NAME = "cc-haha.cmd";
+/**
+ * A10：sidecar 按文件名前缀找，不写死三元组。Windows 是
+ * claude-sidecar-x86_64-pc-windows-msvc.exe，Linux .deb 里是
+ * claude-sidecar-x86_64-unknown-linux-gnu（A2 黑盒确认的布局，只按
+ * 文件名定位，没读过它的任何文件内容）。arm64/macOS 的名字没实测过，
+ * 前缀扫描能覆盖就覆盖，覆盖不到用户还能手选。
+ */
+const SIDECAR_PREFIX = "claude-sidecar";
 const RESULT_MESSAGE_LIMIT = 500;
 
 export interface SpawnedProcess {
@@ -75,6 +83,10 @@ export interface CcHahaOptions {
    * session/历史/视图/缓存/设置都落在该目录，不写用户默认 `~/.claude`。未传 = 旧行为。
    */
   isolatedConfigDir?: string;
+  envPath?: string;
+  env?: NodeJS.ProcessEnv;
+  /** 额外扫描 sidecar 的目录（测试注入，替代系统级默认位置）。 */
+  systemDirs?: string[];
 }
 
 interface RunState {
@@ -145,6 +157,8 @@ export class CcHahaAdapter implements HarnessAdapter {
   private readonly dataDirOf: () => string;
   private readonly grokProxyUrl: string;
   private readonly isolatedConfigDir: string | undefined;
+  private readonly detectEnv: NodeJS.ProcessEnv;
+  private readonly systemDirs: string[] | undefined;
 
   constructor(options: CcHahaOptions = {}) {
     this.homeDir = options.homeDir ?? homedir();
@@ -152,6 +166,8 @@ export class CcHahaAdapter implements HarnessAdapter {
     this.platform = options.platform ?? osPlatform();
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.isolatedConfigDir = options.isolatedConfigDir;
+    this.detectEnv = detectionEnv(options.env, options.envPath);
+    this.systemDirs = options.systemDirs;
     const injected = options.dataDir;
     this.dataDirOf = injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
     // 7899 是已验证形态（D-009 / scripts/dispatch_grok47.py）里的本地代理默认值，可用 options 或环境变量覆盖。
@@ -164,17 +180,16 @@ export class CcHahaAdapter implements HarnessAdapter {
   }
 
   async describe(): Promise<HarnessDescriptor> {
-    const sidecar = join(this.ccHome, SIDECAR_NAME);
-    const shim = join(this.homeDir, ".local", "bin", SHIM_NAME);
-    const installed = fileStat(sidecar)?.isFile() === true || fileStat(shim)?.isFile() === true;
+    const found = this.command();
+    const installed = found !== null;
     const oauth = join(this.homeDir, ".claude", "cc-haha", "grok-oauth.json");
     const providers = join(this.homeDir, ".claude", "cc-haha", "providers.json");
     const configured = fileStat(oauth)?.isFile() === true || fileStat(providers)?.isFile() === true;
 
     let sizeNote = "";
-    if (fileStat(sidecar)?.isFile() === true) {
+    if (found) {
       try {
-        sizeNote = ` sidecar ${statSync(sidecar).size} 字节。`;
+        sizeNote = ` 入口 ${statSync(found.command).size} 字节。`;
       } catch {
         sizeNote = "";
       }
@@ -185,7 +200,7 @@ export class CcHahaAdapter implements HarnessAdapter {
     let reason: string | null = null;
     if (!installed) {
       availability = "not_installed";
-      reason = "未找到 cc-haha sidecar 或 cc-haha.cmd";
+      reason = this.notFoundReason();
     } else if (!configured) {
       availability = "not_configured";
       reason = "未发现 cc-haha 的登录/供应商配置";
@@ -203,6 +218,13 @@ export class CcHahaAdapter implements HarnessAdapter {
       unavailable_reason: reason,
       capabilities: CAPABILITIES,
       models: [{ id: "grok-4.7", label: "Grok 4.7（Grok 官方）", is_default: true }],
+      detection: found?.detection ?? {
+        source: "none",
+        path: null,
+        version_source: null,
+        reason: this.notFoundReason(),
+        executable: null,
+      },
     };
   }
 
@@ -235,14 +257,77 @@ export class CcHahaAdapter implements HarnessAdapter {
     };
   }
 
-  private command(): { command: string; prefix: string[] } | null {
-    const sidecar = join(this.ccHome, SIDECAR_NAME);
-    if (fileStat(sidecar)?.isFile() === true) {
-      return { command: sidecar, prefix: ["cli", "--app-root", this.ccHome] };
+  private notFoundReason(): string {
+    return "没找到 cc-haha（受管目录、PATH 和官方默认位置都没有 sidecar 或 cc-haha 入口）。按安装中心的引导从官方 Releases 装，装完点复扫；已经装在别处就手选 sidecar 文件";
+  }
+
+  /** 目录里按前缀找 sidecar。Windows 认 .exe，其它平台要可执行位。 */
+  private sidecarIn(dir: string): string | null {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return null;
     }
-    const shim = join(this.homeDir, ".local", "bin", SHIM_NAME);
-    if (fileStat(shim)?.isFile() === true) return { command: shim, prefix: [] };
+    for (const entry of entries.filter((name) => name.startsWith(SIDECAR_PREFIX)).sort()) {
+      const full = join(dir, entry);
+      if (this.platform === "win32" ? /\.exe$/i.test(entry) && fileStat(full)?.isFile() === true : isExecutableFile(full, this.platform)) {
+        return full;
+      }
+    }
     return null;
+  }
+
+  /**
+   * A10：手选路径 → 受管目录的 sidecar → PATH 上的 cc-haha → 官方默认
+   * 位置（~/.local/bin；Linux .deb 装到 /opt/Claude Code Haha/.../binaries，
+   * A2 黑盒确认）。sidecar 要带 `cli --app-root <它所在的目录>`，普通
+   * 入口直接跑。版本读不到——我们不读它的文件内容，也不执行 --version。
+   */
+  private command(): { command: string; prefix: string[]; detection: HarnessDetection } | null {
+    const wrap = (exe: string, source: HarnessDetection["source"], reason: string) => ({
+      command: exe,
+      prefix: basename(exe).startsWith(SIDECAR_PREFIX) ? ["cli", "--app-root", dirname(exe)] : [],
+      detection: {
+        source,
+        path: exe,
+        version_source: null,
+        reason: `${reason}；版本未知（不读它的文件，也不执行 --version）`,
+        executable: isExecutableFile(exe, this.platform),
+      },
+    });
+    const configured = this.readConfigExe();
+    if (configured !== null) {
+      return fileStat(configured)?.isFile() === true ? wrap(configured, "config", "用你在安装中心选的路径") : null;
+    }
+    const managed = this.sidecarIn(this.ccHome);
+    if (managed) return wrap(managed, "default_location", `在 cc-haha 目录 ${this.ccHome} 找到 sidecar`);
+    const onPath = findOnPath(["cc-haha"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) return wrap(onPath, "path", "在 PATH 上找到 cc-haha");
+    const localBin = findNamedExecutable(join(this.homeDir, ".local", "bin"), "cc-haha", this.platform);
+    if (localBin) return wrap(localBin, "default_location", "在 ~/.local/bin 找到 cc-haha 入口");
+    const systemDirs =
+      this.systemDirs ??
+      (this.platform === "linux"
+        ? ["/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries"]
+        : []);
+    for (const dir of systemDirs) {
+      const sidecar = this.sidecarIn(dir);
+      if (sidecar) return wrap(sidecar, "default_location", `在官方安装位置 ${dir} 找到 sidecar`);
+    }
+    return null;
+  }
+
+  private readConfigExe(): string | null {
+    try {
+      const parsed: unknown = JSON.parse(
+        readFileSync(join(this.dataDirOf(), "harness", "cc-haha", "config.json"), "utf8"),
+      );
+      const exe = asRecord(parsed)?.["exe"];
+      return typeof exe === "string" && exe.trim() !== "" ? exe : null;
+    } catch {
+      return null;
+    }
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -252,8 +337,8 @@ export class CcHahaAdapter implements HarnessAdapter {
     if (!launched) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 cc-haha sidecar 或 cc-haha.cmd",
-        "安装 cc-haha 后再试",
+        this.notFoundReason(),
+        "按安装中心引导装官方版后复扫，或手选 sidecar",
       );
     }
 

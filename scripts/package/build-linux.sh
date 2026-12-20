@@ -94,6 +94,20 @@ chmod 0755 "$RES/node/node"
 # 说明：随包 node 与目标机 glibc 版本相关；启动脚本优先使用它（NEXUSCORE_NODE_EXE）。
 log "bundled node from $NODE_BIN"
 
+# A11：npm 必须随包。安装引擎全靠 npm，目标用户就是没装 Node 的机器，
+# 只复制 node 本身等于一键安装在干净机器上必死。按官方 Linux 布局放
+# lib/node_modules/npm，服务端 findBundledNpm 按同一布局找。
+NPM_SRC=""
+for cand in "$(dirname "$NODE_BIN")/../lib/node_modules/npm" "$(dirname "$NODE_BIN")/node_modules/npm" "$(dirname "$NODE_BIN")/lib/node_modules/npm"; do
+  if [ -f "$cand/bin/npm-cli.js" ]; then NPM_SRC="$cand"; break; fi
+done
+[ -n "$NPM_SRC" ] || die "npm not found next to node ($NODE_BIN); install official Node.js (it bundles npm), a node-only runtime cannot ship"
+mkdir -p "$RES/node/lib/node_modules"
+cp -R "$NPM_SRC" "$RES/node/lib/node_modules/npm"
+log "bundled npm from $NPM_SRC"
+# 构建断言：node+npm 都在，且随包 Node 满足已知执行器的 engines 交集。
+node scripts/package/check-bundled-runtime.mjs "$RES/node" node
+
 # ---- 4. 文档 ----
 cp "docs/使用手册_zh-CN.md" "$RES/docs/使用手册.md"
 cp "docs/LICENSES.md" "$RES/docs/LICENSES.md"

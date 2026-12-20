@@ -257,7 +257,7 @@ describe("CATALOG", () => {
     assert.equal(catalogEntry("cc-haha")?.source?.kind, "manual");
     assert.match(catalogEntry("cc-haha")?.manualHint ?? "", /不自动下载/);
     assert.match(catalogEntry("antigravity")?.manualHint ?? "", /antigravity\.google\.com\/appeal/);
-    assert.match(catalogEntry("hermes")?.manualHint ?? "", /harness\/hermes\/config\.json/);
+    assert.match(catalogEntry("hermes")?.manualHint ?? "", /复扫/);
     assert.equal(catalogEntry("mcode")?.hasConfig, true);
     assert.equal(catalogEntry("nope"), undefined);
   });

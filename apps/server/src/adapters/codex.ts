@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import type { SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -58,6 +58,16 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { CumulativeUsage, mapUsage } from "./common/usage.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
+import {
+  detectionEnv,
+  executableNames,
+  findNpmGlobalPackage,
+  findOnPath,
+  isExecutableFile,
+  packageVersion,
+  versionNearExecutable,
+} from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
 
 const MESSAGE_LIMIT = 300;
 const RPC_TIMEOUT_MS = 30_000;
@@ -146,6 +156,9 @@ interface ResolvedEntry {
   version: string | null;
   /** 读版本用的包目录。没有则为 null。 */
   packageDir: string | null;
+  /** 受管槽位自己的 home；非槽位来源为 null。 */
+  home: string | null;
+  detection: HarnessDetection;
 }
 
 interface RunState {
@@ -194,22 +207,6 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-/** 目录里找严格文件名。codex-haha.cmd 不是它。 */
-function findNamed(dir: string, names: readonly string[]): string | null {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return null;
-  }
-  const wanted = new Set(names.map((name) => name.toLowerCase()));
-  for (const entry of entries) {
-    if (!wanted.has(entry.toLowerCase())) continue;
-    const full = join(dir, entry);
-    if (fileStat(full)?.isFile() === true) return full;
-  }
-  return null;
-}
 
 
 
@@ -225,6 +222,7 @@ export class CodexAdapter implements HarnessAdapter {
   private readonly envPath: string | undefined;
   private readonly injectedHome: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly detectEnv: NodeJS.ProcessEnv;
   private readonly dataDirOf: () => string;
   private readonly rpcTimeoutMs: number;
   private readonly killProcess: ((pid: number, signal: NodeJS.Signals | number) => void) | undefined;
@@ -245,6 +243,7 @@ export class CodexAdapter implements HarnessAdapter {
     this.injectedHome = options.codexHome;
     this.isolatedHome = options.isolatedHome;
     this.env = options.env ?? process.env;
+    this.detectEnv = detectionEnv(options.env, options.envPath);
     const injected = options.dataDir;
     this.dataDirOf =
       injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
@@ -268,7 +267,7 @@ export class CodexAdapter implements HarnessAdapter {
         : null;
     if (!installed) {
       availability = "not_installed";
-      reason = `未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`;
+      reason = this.notFoundReason();
     } else if (!configured) {
       availability = "not_configured";
       reason = "未发现 codex auth.json（只检查文件是否存在且非空，不读取内容）";
@@ -287,7 +286,19 @@ export class CodexAdapter implements HarnessAdapter {
       unavailable_reason: reason,
       capabilities: CAPABILITIES,
       models: [],
+      detection: entry?.detection ?? {
+        source: "none",
+        path: null,
+        version_source: null,
+        reason: this.notFoundReason(),
+        executable: null,
+      },
     };
+  }
+
+  private notFoundReason(): string {
+    const names = executableNames("codex", this.platform).join(" / ");
+    return `没找到 Codex（PATH 上没有可执行的 ${names}，npm 全局里也没有 @openai/codex）。在安装中心一键装一个槽位，或者手选已有的可执行文件`;
   }
 
   run(input: AdapterRunInput): AdapterRun {
@@ -320,30 +331,50 @@ export class CodexAdapter implements HarnessAdapter {
     return { events: this.produce(input, state), cancel };
   }
 
-  /** config.exe → 全局 npm 包（原生 exe，否则 node + codex.js）→ PATH。只 stat，不执行。 */
+  private foundExe(exe: string, source: HarnessDetection["source"], reason: string): ResolvedEntry {
+    const near = versionNearExecutable(exe, "@openai/codex");
+    return {
+      command: exe,
+      prefix: [],
+      version: near?.version ?? null,
+      packageDir: null,
+      home: null,
+      detection: {
+        source,
+        path: exe,
+        version_source: near?.source ?? null,
+        reason: near ? reason : `${reason}；附近没有 package.json，版本未知（探测不执行程序）`,
+        executable: isExecutableFile(exe, this.platform),
+      },
+    };
+  }
+
+  /**
+   * A10：显式配置 → 受管槽位 → PATH → npm 全局包（原生入口优先，否则
+   * node + codex.js）。只 stat，不执行。以前 PATH 只认 .exe/.cmd，npm
+   * 前缀还拼的是 Windows 布局（POSIX 缺 lib/），Ubuntu 上两条路全灭。
+   */
   private resolveEntry(): ResolvedEntry | null {
     if (this.exePath !== undefined) {
       return fileStat(this.exePath)?.isFile() === true
-        ? { command: this.exePath, prefix: [], version: null, packageDir: null }
+        ? this.foundExe(this.exePath, "config", "用显式指定的入口")
         : null;
     }
     const configured = this.readConfigExe();
     if (configured !== null) {
       return fileStat(configured)?.isFile() === true
-        ? { command: configured, prefix: [], version: this.versionNear(configured), packageDir: null }
+        ? this.foundExe(configured, "config", "用你在安装中心选的路径")
         : null;
     }
     for (const record of readSlots(this.dataDirOf(), "codex")) {
       const entry = this.slotEntry(record);
       if (entry) return entry;
     }
-    const pkg = this.findNpmPackage();
-    if (pkg) return this.entryFromPackage(pkg);
-    const pathValue = this.envPath ?? this.env["PATH"] ?? "";
-    for (const dir of pathValue.split(delimiter)) {
-      if (dir.trim() === "") continue;
-      const found = findNamed(dir, ["codex.exe", "codex.cmd"]);
-      if (found) return { command: found, prefix: [], version: null, packageDir: null };
+    const onPath = findOnPath(["codex"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) return this.foundExe(onPath, "path", "在 PATH 上找到可执行的 codex");
+    const pkg = findNpmGlobalPackage("@openai/codex", this.detectEnv, this.platform);
+    if (pkg) {
+      return this.entryFromPackage(pkg, null, "global_npm", "在 npm 全局安装里找到 @openai/codex（PATH 上没有 codex，多半是全局 bin 没进 PATH）");
     }
     return null;
   }
@@ -352,7 +383,12 @@ export class CodexAdapter implements HarnessAdapter {
   private slotEntry(record: SlotRecord): ResolvedEntry | null {
     const pkg = checkNpmPackage(record.root, "@openai/codex");
     if (!pkg) return null;
-    return this.entryFromPackage(join(record.root, "node_modules", "@openai", "codex"));
+    return this.entryFromPackage(
+      join(record.root, "node_modules", "@openai", "codex"),
+      record.home,
+      "slot",
+      `用受管槽位 ${record.id}（${pkg.version}）`,
+    );
   }
 
   /** 会话指定 harness_slot 时只用该槽位；否则沿用默认解析顺序。 */
@@ -404,53 +440,81 @@ export class CodexAdapter implements HarnessAdapter {
     return this.isolatedHome ?? this.injectedHome ?? this.readConfig().codexHome ?? join(this.homeDir, ".codex");
   }
 
-  private findNpmPackage(): string | null {
-    const candidates: string[] = [];
-    const prefix = this.env["NPM_CONFIG_PREFIX"];
-    if (typeof prefix === "string" && prefix.trim() !== "") {
-      candidates.push(join(prefix, "node_modules", "@openai", "codex"));
+  /**
+   * 包里的入口：先找平台原生二进制，找不到才用 node 跑 codex.js。
+   * A2 实测布局：原生包是兄弟目录 `@openai/codex-linux-x64/vendor/<triple>/bin/codex`
+   * （npm 把可选依赖提升了），旧代码只找包内 node_modules，永远落空。
+   * 这里按目录名扫，不写死架构，arm64 也不用猜三元组。
+   */
+  private vendorExe(pkg: string): string | null {
+    const known = VENDOR_EXE[this.platform];
+    const scopes = [join(pkg, ".."), join(pkg, "node_modules", "@openai")];
+    if (known) {
+      for (const scope of scopes) {
+        const exe = join(scope, known.dir.replace(/^@openai\//, ""), known.exe);
+        if (fileStat(exe)?.isFile() === true) return exe;
+      }
     }
-    const appData = this.env["APPDATA"];
-    if (typeof appData === "string" && appData.trim() !== "") {
-      candidates.push(join(appData, "npm", "node_modules", "@openai", "codex"));
-    }
-    for (const dir of candidates) {
-      if (fileStat(join(dir, "package.json"))?.isFile() === true) return dir;
+    const prefix = this.platform === "win32" ? "codex-win32-" : this.platform === "darwin" ? "codex-darwin-" : "codex-linux-";
+    const exeName = this.platform === "win32" ? "codex.exe" : "codex";
+    for (const scope of scopes) {
+      let entries: string[] = [];
+      try {
+        entries = readdirSync(scope);
+      } catch {
+        continue;
+      }
+      for (const entry of entries.filter((name) => name.startsWith(prefix))) {
+        const vendor = join(scope, entry, "vendor");
+        let triples: string[] = [];
+        try {
+          triples = readdirSync(vendor);
+        } catch {
+          continue;
+        }
+        for (const triple of triples) {
+          const exe = join(vendor, triple, "bin", exeName);
+          if (fileStat(exe)?.isFile() === true) return exe;
+        }
+      }
     }
     return null;
   }
 
-  private entryFromPackage(pkg: string): ResolvedEntry {
-    const version = this.readVersion(join(pkg, "package.json"));
-    const vendor = VENDOR_EXE[this.platform];
-    if (vendor) {
-      const exe = join(pkg, "node_modules", vendor.dir, vendor.exe);
-      if (fileStat(exe)?.isFile() === true) {
-        return { command: exe, prefix: [], version, packageDir: pkg };
-      }
+  private entryFromPackage(
+    pkg: string,
+    home: string | null,
+    source: HarnessDetection["source"],
+    reason: string,
+  ): ResolvedEntry {
+    const version = packageVersion(pkg, "@openai/codex");
+    const detection = (path: string, executable: boolean | null, note: string): HarnessDetection => ({
+      source,
+      path,
+      version_source: version?.source ?? null,
+      reason: `${reason}；${note}`,
+      executable,
+    });
+    const native = this.vendorExe(pkg);
+    if (native) {
+      return {
+        command: native,
+        prefix: [],
+        version: version?.version ?? null,
+        packageDir: pkg,
+        home,
+        detection: detection(native, isExecutableFile(native, this.platform), "用平台原生二进制"),
+      };
     }
     const script = join(pkg, "bin", "codex.js");
-    if (fileStat(script)?.isFile() === true) {
-      return { command: this.nodePath, prefix: [script], version, packageDir: pkg };
-    }
-    return { command: join(pkg, "bin", "codex.js"), prefix: [], version, packageDir: pkg };
-  }
-
-  private readVersion(packageJson: string): string | null {
-    if (fileStat(packageJson)?.isFile() !== true) return null;
-    try {
-      const parsed = asRecord(JSON.parse(readFileSync(packageJson, "utf8")));
-      const version = parsed?.["version"];
-      return typeof version === "string" && version.trim() !== "" ? version : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** config.exe 指到包内文件时，顺带读同包的版本。 */
-  private versionNear(exe: string): string | null {
-    const direct = this.readVersion(join(exe, "..", "..", "package.json"));
-    return direct;
+    return {
+      command: this.nodePath,
+      prefix: [script],
+      version: version?.version ?? null,
+      packageDir: pkg,
+      home,
+      detection: detection(script, null, "没找到平台原生包，用 Node 跑 codex.js（它自己会再找原生入口，缺了会在运行时报错）"),
+    };
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -460,8 +524,8 @@ export class CodexAdapter implements HarnessAdapter {
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`,
-        "安装 @openai/codex、在配置里填写 exe 路径，或一键安装 codex 槽位",
+        this.notFoundReason(),
+        "在安装中心一键安装 codex 槽位，或手选已有的可执行文件",
       );
     }
     // A7（BUG-A7-1）：沙箱和审批策略只认 runtime 解析好的预设。
@@ -968,13 +1032,16 @@ export class CodexAdapter implements HarnessAdapter {
     // A4：白名单组装。实例 home 优先，其次 D-042 的受管 home，最后旧配置。
     // CODEX_HOME 必须预先存在（A2 实测），mkdir 是必需不是保险。
     const instanceHome = input?.instance_run?.home_path ?? null;
+    // A11：指名槽位又没实例 home 时用槽位自己的 home，换版本不串数据。
+    const slotHome = input?.harness_slot ? entry.home : null;
     const home =
       instanceHome ??
-      this.isolatedHome ??
       this.injectedHome ??
+      slotHome ??
+      this.isolatedHome ??
       this.readConfig().codexHome ??
       undefined;
-    if (instanceHome !== null || this.isolatedHome !== undefined) {
+    if (instanceHome !== null || slotHome !== null || this.isolatedHome !== undefined) {
       mkdirSync(home!, { recursive: true });
     }
     const env = assembleChildEnv({

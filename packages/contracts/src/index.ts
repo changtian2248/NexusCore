@@ -68,6 +68,8 @@ export {
   AUTH_STATES,
   AVAILABILITIES,
   CAPABILITY_KEYS,
+  DETECTION_SOURCES,
+  harnessDetectionSchema,
   CAPABILITY_LEVELS,
   HARNESS_KINDS,
   INSTALL_STATES,
@@ -97,6 +99,8 @@ export type {
   HarnessDescriptor,
   HarnessVerification,
   HonestState,
+  DetectionSource,
+  HarnessDetection,
   InstallState,
   VerificationLevel,
 } from "./harness.js";
@@ -146,6 +150,15 @@ export {
   installVersionsSchema,
   createInstallJobBodySchema,
   deleteSlotBodySchema,
+  DIAGNOSTIC_STATUSES,
+  diagnosticCheckSchema,
+  slotCompatibilitySchema,
+  environmentDiagnosticsSchema,
+  manualGuideSchema,
+  manualPathBodySchema,
+  slotLockBodySchema,
+  installUpdateSchema,
+  installVersionInfoSchema,
 } from "./install.js";
 export type {
   InstallableKind,
@@ -164,6 +177,14 @@ export type {
   InstallVersions,
   CreateInstallJobBody,
   DeleteSlotBody,
+  DiagnosticStatus,
+  DiagnosticCheck,
+  SlotCompatibility,
+  EnvironmentDiagnostics,
+  ManualGuide,
+  ManualPathBody,
+  InstallUpdate,
+  InstallVersionInfo,
 } from "./install.js";
 
 export {
@@ -435,3 +456,6 @@ export * from "./harness-auth.js";
 export { HARNESS_ERROR_CLASSES, type HarnessErrorClass } from "./contract-v2.js";
 // A5 追加：逐家模型/原生资产声明、模型目录、有效配置、连接测试三档、全局默认。
 export * from "./settings.js";
+
+// A10/A11 追加：Node engines 判断（打包门槛、安装预检、环境诊断共用一份）。
+export * from "./engines.js";

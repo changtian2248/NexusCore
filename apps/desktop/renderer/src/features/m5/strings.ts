@@ -135,6 +135,7 @@ export const DETECTED_VIA_LABELS: Record<DetectedVia, string> = {
   slot: "托管槽位",
   global_npm: "全局 npm",
   path: "PATH",
+  default_location: "官方默认位置",
   none: "未检测到",
 };
 

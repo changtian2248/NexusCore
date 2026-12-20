@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import type { SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -39,6 +39,15 @@ import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { ensureHermesMemoryOff, HERMES_MANAGED_TOOLSETS } from "./hermes-memory.js";
+import {
+  classifyHomePath,
+  findNamedExecutable,
+  findOnPath,
+  isExecutableFile,
+  pyprojectVersion,
+  type StaticVersion,
+} from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
 
 const MESSAGE_LIMIT = 300;
 const READY_TIMEOUT_MS = 30_000;
@@ -105,6 +114,9 @@ interface HermesConfig {
   root: string | null;
   home: string | null;
   python: string | null;
+  /** 手选的 hermes 可执行入口（官方安装脚本形态）。 */
+  exe: string | null;
+  allowExternalHome: boolean;
   channel: "gateway" | "chat";
   /** config.json 存在但解析失败，或 channel 不是已知值。 */
   invalid: string | null;
@@ -114,10 +126,14 @@ interface Probe {
   installed: boolean;
   reason: string | null;
   python: string | null;
+  /** 官方入口形态时的 hermes 可执行文件；entry.py runtime 形态为 null。 */
+  exe: string | null;
   root: string | null;
   home: string | null;
   channel: "gateway" | "chat";
   configured: boolean;
+  version: string | null;
+  detection: HarnessDetection;
 }
 
 interface RunState {
@@ -183,6 +199,7 @@ export class HermesAdapter implements HarnessAdapter {
   private readonly spawnImpl: HermesSpawnImpl;
   private readonly pythonPath: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly homeDir: string;
   private readonly dataDirOf: () => string;
   private readonly rpcTimeoutMs: number;
   private readonly runTimeoutMs: number;
@@ -196,6 +213,8 @@ export class HermesAdapter implements HarnessAdapter {
       ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as HermesSpawned);
     this.pythonPath = options.pythonPath;
     this.env = options.env ?? process.env;
+    // 注入了环境就是要隔离（测试）：没同时给 homeDir 时不扫真实 ~/.local/bin。
+    this.homeDir = options.homeDir ?? (options.env ? "" : homedir());
     const injected = options.dataDir;
     this.dataDirOf =
       injected !== undefined
@@ -215,8 +234,9 @@ export class HermesAdapter implements HarnessAdapter {
       name: "hermes",
       description: this.descriptionOf(probe),
       installed: probe.installed,
-      // 绝不执行 --version。
-      version: null,
+      // 版本只从 pyproject.toml 静态读，绝不执行 --version；读不到就是 null。
+      version: probe.version,
+      detection: probe.detection,
       auth_state: probe.installed && probe.configured ? "configured" : "missing",
       install_state: !probe.installed ? "not_installed" : !probe.configured ? "installed_unconfigured" : "configured",
       availability,
@@ -258,52 +278,152 @@ export class HermesAdapter implements HarnessAdapter {
 
   private descriptionOf(probe: Probe): string {
     const channel = probe.channel === "chat" ? "chat（stream-json，工具卡片待真实调用）" : "gateway（stdio JSON-RPC）";
-    const where = probe.root && probe.home ? `root=${probe.root}，home=${probe.home}` : "未配置 root/home";
+    const where = probe.exe ? `入口=${probe.exe}，home=${probe.home}` : probe.root && probe.home ? `root=${probe.root}，home=${probe.home}` : "还没找到安装";
     return `Hermes ${channel} 驱动；${where}。协议按旧 runtime 源码只读核实，真实进程未拉起【待真测】。`;
   }
 
-  /** 只 stat 文件，绝不执行进程、绝不读 config.yaml 内容。 */
+  private notFoundReason(): string {
+    return "没找到 Hermes（PATH 和 ~/.local/bin 都没有 hermes 入口，也没配置 runtime 目录）。按安装中心的引导装官方版，装完点复扫；已经装在别处就手选 hermes 可执行文件";
+  }
+
+  /** 入口附近的 pyproject 版本：跟一层 shell shim 的 exec，再逐层往上找。 */
+  private versionNear(exe: string): StaticVersion | null {
+    let target = exe;
+    try {
+      const stat = fileStat(exe);
+      if (stat && stat.size < 4096) {
+        const text = readFileSync(exe, "utf8");
+        const exec = /exec\s+"?([^\s"]+)"?/.exec(text)?.[1];
+        if (exec && exec.startsWith("/")) target = exec;
+      }
+    } catch {
+      // 二进制入口读不出 shim，按原路径找。
+    }
+    let dir = dirname(target);
+    for (let depth = 0; depth < 6; depth += 1) {
+      const found = pyprojectVersion(dir, "hermes-agent");
+      if (found) return found;
+      const parent = dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return null;
+  }
+
+  /**
+   * A10 两种真实形态都认：
+   *
+   * 1. 官方安装脚本（A2 实测）：`~/.local/bin/hermes` 入口，chat 通道直接
+   *    跑它。以前适配器只认手写 JSON 里的 entry.py runtime，官方装好的
+   *    Ubuntu 上它报未配置，还把 JSON 结构甩给用户看。
+   * 2. 手写/旧 runtime：config 的 root（entry.py）+ home，gateway 或 chat。
+   *
+   * 数据目录默认用托管的，配置指回 ~/.hermes 这类真实目录时拒绝，
+   * 除非用户显式同意共用（S1A-6）。只 stat 和读 pyproject，不执行进程、
+   * 不读 config.yaml 内容。
+   */
   private probe(): Probe {
     const config = this.readConfig();
-    const channel = config.channel;
-    const configPath = this.configPath();
-    const missing = (reason: string): Probe => ({
+    const managedHome = join(this.dataDirOf(), "harness", "hermes", "home");
+    const missing = (reason: string, channel = config.channel): Probe => ({
       installed: false,
       reason,
       python: null,
+      exe: null,
       root: config.root,
       home: config.home,
       channel,
       configured: false,
+      version: null,
+      detection: { source: "none", path: null, version_source: null, reason, executable: null },
     });
-
     if (config.invalid) return missing(config.invalid);
-    if (!config.root || !config.home) {
-      return missing(
-        `未配置 hermes；在 ${configPath} 写入 {"root":"<含 entry.py 与 _internal 的 runtime 目录>","home":"<隔离的 HERMES_HOME>","python":"<可选 python.exe>","channel":"gateway"|"chat"}`,
-      );
+
+    const home = config.home ?? managedHome;
+    if (config.home !== null && !config.allowExternalHome) {
+      const verdict = classifyHomePath(config.home, this.dataDirOf(), this.homeDir || homedir());
+      if (verdict.kind === "protected") {
+        return {
+          ...missing(
+            `配置的 Hermes 数据目录${verdict.detail}，NexusCore 默认不碰真实目录。换托管目录，或者在安装中心明确同意共用`,
+          ),
+          installed: true,
+          home: config.home,
+        };
+      }
     }
-    if (fileStat(join(config.root, "entry.py"))?.isFile() !== true) {
-      return missing(`hermes root 缺少 entry.py（${join(config.root, "entry.py")}）；检查 ${configPath} 的 root`);
-    }
-    const python = this.resolvePython(config);
-    if (!python) {
-      return missing(
-        `未找到 python.exe；在 ${configPath} 填写 python，或放到 ${join(config.root, "python", "python.exe")}，或确保 PATH 上有 python.exe`,
-      );
-    }
-    const yaml = join(config.home, "config.yaml");
+    const external = config.home !== null && classifyHomePath(home, this.dataDirOf(), this.homeDir || homedir()).kind !== "managed";
+    const yaml = join(home, "config.yaml");
     const yamlStat = fileStat(yaml);
     const configured = yamlStat?.isFile() === true && yamlStat.size > 0;
-    return {
-      installed: true,
-      reason: configured ? null : `未配置 HERMES_HOME（${yaml} 不存在）`,
-      python,
-      root: config.root,
-      home: config.home,
-      channel,
-      configured,
+    const unconfigured = `Hermes 还没配好（${yaml} 不存在）。在设置里给它配供应商，NexusCore 会把配置写进托管目录，不动你自己的 ~/.hermes`;
+
+    const fromExe = (exe: string, source: HarnessDetection["source"], reason: string): Probe => {
+      const version = this.versionNear(exe);
+      return {
+        installed: true,
+        reason: configured ? null : unconfigured,
+        python: null,
+        exe,
+        root: null,
+        home,
+        // 官方入口只有 chat 这条已验形态；gateway 要 entry.py runtime。
+        channel: "chat",
+        configured,
+        version: version?.version ?? null,
+        detection: {
+          source,
+          path: exe,
+          version_source: version?.source ?? null,
+          reason: version ? reason : `${reason}；附近没有 pyproject.toml，版本未知`,
+          executable: isExecutableFile(exe, this.platform),
+          external_home: external,
+        },
+      };
     };
+
+    if (config.exe !== null) {
+      return fileStat(config.exe)?.isFile() === true
+        ? fromExe(config.exe, "config", "用你在安装中心选的 hermes 入口")
+        : missing(`你选的 hermes 入口不在了（${config.exe}）。重新手选，或者装好官方版后复扫`);
+    }
+    if (config.root !== null) {
+      if (fileStat(join(config.root, "entry.py"))?.isFile() !== true) {
+        return missing(`配置的 Hermes 目录里没有 entry.py（${join(config.root, "entry.py")}）。在安装中心重新手选，或者改选官方的 hermes 可执行文件`);
+      }
+      const python = this.resolvePython(config);
+      if (!python) {
+        const names = this.platform === "win32" ? "python.exe" : "python3";
+        return missing(`Hermes 的 runtime 在，但找不到 ${names}。装 Python 3 并确保它在 PATH 上，环境诊断页能看当前状态`);
+      }
+      const version = pyprojectVersion(config.root, "hermes-agent") ?? pyprojectVersion(dirname(config.root), "hermes-agent");
+      return {
+        installed: true,
+        reason: configured ? null : unconfigured,
+        python,
+        exe: null,
+        root: config.root,
+        home,
+        channel: config.channel,
+        configured,
+        version: version?.version ?? null,
+        detection: {
+          source: "config",
+          path: join(config.root, "entry.py"),
+          version_source: version?.source ?? null,
+          reason: `用配置的 runtime 目录，Python 是 ${python}${version ? "" : "；没有 pyproject.toml，版本未知"}`,
+          executable: null,
+          external_home: external,
+        },
+      };
+    }
+    const onPath = findOnPath(["hermes"], this.env["PATH"] ?? "", this.platform);
+    if (onPath) return fromExe(onPath, "path", "在 PATH 上找到可执行的 hermes");
+    if (this.homeDir !== "" && this.platform !== "win32") {
+      const local = findNamedExecutable(join(this.homeDir, ".local", "bin"), "hermes", this.platform);
+      if (local) return fromExe(local, "default_location", "在官方默认位置 ~/.local/bin 找到 hermes");
+    }
+    return missing(this.notFoundReason());
   }
 
   private configPath(): string {
@@ -311,7 +431,7 @@ export class HermesAdapter implements HarnessAdapter {
   }
 
   private readConfig(): HermesConfig {
-    const empty: HermesConfig = { root: null, home: null, python: null, channel: "gateway", invalid: null };
+    const empty: HermesConfig = { root: null, home: null, python: null, exe: null, allowExternalHome: false, channel: "gateway", invalid: null };
     const file = this.configPath();
     if (!existsSync(file)) return empty;
     let parsed: unknown;
@@ -334,12 +454,17 @@ export class HermesAdapter implements HarnessAdapter {
       root: text("root"),
       home: text("home"),
       python: text("python"),
+      exe: text("exe"),
+      allowExternalHome: record["allow_external_home"] === true,
       channel: channelRaw === "chat" ? "chat" : "gateway",
       invalid: null,
     };
   }
 
-  /** config.python → <root>/python/python.exe → PATH 上的 python.exe。只 stat。 */
+  /**
+   * A10：显式 python → runtime 自带的（python/ 或 venv）→ PATH。
+   * POSIX 找 python3 再找 python 并查可执行位，以前只认 python.exe。
+   */
   private resolvePython(config: HermesConfig): string | null {
     if (this.pythonPath !== undefined) {
       return fileStat(this.pythonPath)?.isFile() === true ? this.pythonPath : null;
@@ -348,16 +473,26 @@ export class HermesAdapter implements HarnessAdapter {
       return fileStat(config.python)?.isFile() === true ? config.python : null;
     }
     if (config.root) {
-      const bundled = join(config.root, "python", "python.exe");
-      if (fileStat(bundled)?.isFile() === true) return bundled;
+      const bundled =
+        this.platform === "win32"
+          ? [join(config.root, "python", "python.exe"), join(config.root, "venv", "Scripts", "python.exe")]
+          : [
+              join(config.root, "python", "bin", "python3"),
+              join(config.root, "python", "bin", "python"),
+              join(config.root, "venv", "bin", "python3"),
+              join(config.root, "venv", "bin", "python"),
+              // 旧测试/旧 runtime 在 Linux 上也放过 python/python.exe 这个名字。
+              join(config.root, "python", "python.exe"),
+            ];
+      for (const candidate of bundled) {
+        if (fileStat(candidate)?.isFile() === true) return candidate;
+      }
     }
-    const pathValue = this.env["PATH"] ?? "";
-    for (const dir of pathValue.split(delimiter)) {
-      if (dir.trim() === "") continue;
-      const candidate = join(dir, "python.exe");
-      if (fileStat(candidate)?.isFile() === true) return candidate;
-    }
-    return null;
+    return findOnPath(
+      this.platform === "win32" ? ["python", "py"] : ["python3", "python"],
+      this.env["PATH"] ?? "",
+      this.platform,
+    );
   }
 
   private resolveCwd(input: AdapterRunInput): string {
@@ -368,16 +503,16 @@ export class HermesAdapter implements HarnessAdapter {
     }, fileStat);
   }
 
-  private childEnv(home: string, root: string, input?: AdapterRunInput): NodeJS.ProcessEnv {
+  private childEnv(home: string, root: string | null, input?: AdapterRunInput): NodeJS.ProcessEnv {
     // A4：白名单组装，服务端的 PYTHONPATH 也不再继承——那是注入开关，
     // Hermes 需要的路径只有它自己安装根下的这两条。
-    const pythonPath = [join(root, "_internal"), root].join(delimiter);
+    const pythonPath = root ? [join(root, "_internal"), root].join(delimiter) : undefined;
     return assembleChildEnv({
       base: this.env,
       injected: {
         ...(input?.instance_run?.env ?? {}),
         HERMES_HOME: home,
-        PYTHONPATH: pythonPath,
+        ...(pythonPath ? { PYTHONPATH: pythonPath } : {}),
         HERMES_NO_UPDATE_CHECK: "1",
         PYTHONUTF8: "1",
         PYTHONIOENCODING: "utf-8",
@@ -393,7 +528,7 @@ export class HermesAdapter implements HarnessAdapter {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
         probe.reason ?? "hermes 未安装",
-        `在 ${this.configPath()} 配置 root 与 home`,
+        "按安装中心引导装官方版后复扫，或手选 hermes 入口",
       );
     }
     if (!probe.configured) {
@@ -497,7 +632,7 @@ export class HermesAdapter implements HarnessAdapter {
       ["-m", "tui_gateway.entry"],
       {
         cwd,
-        env: this.childEnv(probe.home!, probe.root!, input),
+        env: this.childEnv(probe.home!, probe.root, input),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       },
@@ -829,7 +964,7 @@ export class HermesAdapter implements HarnessAdapter {
     // 空输出也算成功。现在 prompt 走受限临时文件，事件走公共运行时。
     const promptFile = writeRestrictedTemp(this.dataDirOf(), "hermes-query.txt", input.text);
     const args = [
-      join(probe.root!, "entry.py"),
+      ...(probe.exe ? [] : [join(probe.root!, "entry.py")]),
       "chat",
       "--oneshot",
       "--query-file",
@@ -846,9 +981,9 @@ export class HermesAdapter implements HarnessAdapter {
     ];
     let child: HermesSpawned;
     try {
-      child = this.launch(probe.python!, args, {
+      child = this.launch(probe.exe ?? probe.python!, args, {
         cwd,
-        env: this.childEnv(probe.home!, probe.root!, input),
+        env: this.childEnv(probe.home!, probe.root, input),
         stdio: ["ignore", "pipe", "pipe"],
       }, state);
     } catch (error) {

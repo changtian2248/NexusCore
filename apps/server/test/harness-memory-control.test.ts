@@ -1,7 +1,7 @@
 // CT3-BE-06：NM2 真实 harness 受管注入 + 关闭原生记忆 + 注入 manifest + D-042 运行时隔离。
 // 只用假进程 / 假 app-server / 临时目录，绝不调用真实 cc-haha、codex、模型或网络。
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -69,6 +69,7 @@ function scratch(): { root: string; home: string; data: string; bin: string; wor
 function touch(path: string, body = "x"): void {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, body);
+  chmodSync(path, 0o755); // A10：Linux 探测认可执行位
 }
 
 function input(over: Partial<AdapterRunInput> = {}): AdapterRunInput {
