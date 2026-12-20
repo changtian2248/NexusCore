@@ -74,6 +74,11 @@ export interface ModelCallContext {
   /** 会话还没建时（记忆自动化预留）先报执行器，认领时再绑会话。 */
   harness?: string | null;
   model?: string | null;
+  /**
+   * C10：记忆 canary 自己的回合。严格闸对它放行——不然没证明的家
+   * 永远没机会证明。HTTP 路由不传 context，这个旗只有服务端内部能设。
+   */
+  takeoverCanary?: boolean;
 }
 
 export interface SoftLimitNotice {

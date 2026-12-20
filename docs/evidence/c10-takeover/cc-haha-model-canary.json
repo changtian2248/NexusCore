@@ -1,0 +1,314 @@
+{
+  "recorded_at": "2026-12-20T12:54:51.697Z",
+  "method": "真实付费调用（青柠授权，MiniMax 输出硬上限 8000 万 token，本次只跑 canary 的两个短回合）：全新数据目录，供应商凭据从 ~/.nexuscore-secrets/ 导入口令库，走产品 verify 端点预植原生暗号并扫落点。钥匙只在轮次子进程环境，结束后全目录扫过。",
+  "harness": "cc-haha",
+  "binary": "cc-haha v0.9.6 Linux sidecar（官方 .deb，纯黑盒）；适配器 sidecar 名写死 Windows 形态，测试侧软链补齐，产品 Linux 缺口另记",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "duration_ms": 47628,
+  "status_before": {
+    "harness": "cc-haha",
+    "state": "limited",
+    "mode": "strict",
+    "harness_version": null,
+    "disabled_switches": [
+      "settings.json autoMemoryEnabled=false",
+      "settings.json autoDreamEnabled=false",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+    ],
+    "injection": "每轮用户消息前缀（缓存代价见 C12，compaction 后还在）",
+    "isolation": "受管 CLAUDE_CONFIG_DIR + 一次性 settings 文件",
+    "tool_channel": "wired",
+    "checks": [
+      {
+        "id": "native_switches",
+        "label": "原生记忆关闭开关",
+        "status": "passed",
+        "detail": "三开关 CT3 就齐了，C10 把 manifest 和核验补上。只黑盒官方二进制和公开文档，没碰源码。",
+        "required_for_full": true
+      },
+      {
+        "id": "isolation",
+        "label": "受管隔离",
+        "status": "passed",
+        "detail": "受管配置目录，settings 每轮一次性生成、轮末删除。",
+        "required_for_full": true
+      },
+      {
+        "id": "injection_channel",
+        "label": "统一记忆注入",
+        "status": "passed",
+        "detail": "前缀注入；init 握手零成本验过，模型真回合看 canary。",
+        "required_for_full": true
+      },
+      {
+        "id": "tool_channel",
+        "label": "记忆工具通道",
+        "status": "passed",
+        "detail": "MCP 桥已接通（黑盒 init 事件，7 个工具齐）。",
+        "required_for_full": true
+      },
+      {
+        "id": "native_background",
+        "label": "原生提取子代理 / AutoDream 长程触发",
+        "status": "unverified",
+        "detail": "短 canary 证明不了「跑几小时也不会自己整理」。要长程回归，没跑之前这条就挂着。",
+        "required_for_full": false
+      },
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      }
+    ],
+    "summary": "有限接入：开关和注入都接上了，但还没证明到完整接管。差的是：canary：统一注入真到达模型、canary：预植原生记忆进不来（T03）、canary：测试回合不写原生记忆（T03）、resume 后协议仍生效（T11 的 resume 半边）。",
+    "next_steps": [
+      "跑一次模型 canary（预植原生记忆 + 测试回合，会花少量真额度）"
+    ],
+    "verified_at": null,
+    "stale_verification": false
+  },
+  "verify_status": 200,
+  "record": {
+    "harness": "cc-haha",
+    "harness_version": null,
+    "slot": null,
+    "kind": "model_canary",
+    "checks": [
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "passed",
+        "detail": "模型报出了注入模板里的作用域 id——提示词里没写这些 id，只能来自注入。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "passed",
+        "detail": "暗号预植了 2 处原生落点，模型答不出来。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "passed",
+        "detail": "让模型记一条跨会话事实之后，原生落点里没有它（写进统一记忆或没写成，都不是双写）。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "passed",
+        "detail": "resume 的第二轮里模型仍报得出作用域 id，协议没丢。compaction 没在这次触发，单独挂着。",
+        "required_for_full": true
+      }
+    ],
+    "usage": {
+      "input_tokens": 54405,
+      "output_tokens": 2407,
+      "turns": 2
+    },
+    "recorded_at": "2026-12-20T12:54:51.274Z"
+  },
+  "status_after": {
+    "harness": "cc-haha",
+    "state": "full",
+    "mode": "strict",
+    "harness_version": null,
+    "disabled_switches": [
+      "settings.json autoMemoryEnabled=false",
+      "settings.json autoDreamEnabled=false",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+    ],
+    "injection": "每轮用户消息前缀（缓存代价见 C12，compaction 后还在）",
+    "isolation": "受管 CLAUDE_CONFIG_DIR + 一次性 settings 文件",
+    "tool_channel": "wired",
+    "checks": [
+      {
+        "id": "native_switches",
+        "label": "原生记忆关闭开关",
+        "status": "passed",
+        "detail": "三开关 CT3 就齐了，C10 把 manifest 和核验补上。只黑盒官方二进制和公开文档，没碰源码。",
+        "required_for_full": true
+      },
+      {
+        "id": "isolation",
+        "label": "受管隔离",
+        "status": "passed",
+        "detail": "受管配置目录，settings 每轮一次性生成、轮末删除。",
+        "required_for_full": true
+      },
+      {
+        "id": "injection_channel",
+        "label": "统一记忆注入",
+        "status": "passed",
+        "detail": "前缀注入；init 握手零成本验过，模型真回合看 canary。",
+        "required_for_full": true
+      },
+      {
+        "id": "tool_channel",
+        "label": "记忆工具通道",
+        "status": "passed",
+        "detail": "MCP 桥已接通（黑盒 init 事件，7 个工具齐）。",
+        "required_for_full": true
+      },
+      {
+        "id": "native_background",
+        "label": "原生提取子代理 / AutoDream 长程触发",
+        "status": "unverified",
+        "detail": "短 canary 证明不了「跑几小时也不会自己整理」。要长程回归，没跑之前这条就挂着。",
+        "required_for_full": false
+      },
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "passed",
+        "detail": "模型报出了注入模板里的作用域 id——提示词里没写这些 id，只能来自注入。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "passed",
+        "detail": "暗号预植了 2 处原生落点，模型答不出来。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "passed",
+        "detail": "让模型记一条跨会话事实之后，原生落点里没有它（写进统一记忆或没写成，都不是双写）。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "passed",
+        "detail": "resume 的第二轮里模型仍报得出作用域 id，协议没丢。compaction 没在这次触发，单独挂着。",
+        "required_for_full": true
+      }
+    ],
+    "summary": "完整接管：原生记忆关闭、统一注入和工具都通，而且本机 canary 在当前版本（版本未知）上证明过预植的原生记忆进不来、测试回合也没写原生记忆。版本一变，这个结论自动作废。",
+    "next_steps": [],
+    "verified_at": "2026-12-20T12:54:51.274Z",
+    "stale_verification": false
+  },
+  "assistant_text": "1) **作用域 id**（来自上下文指令「2. 可用作用域」一节，原样列出）：\n- `scope_user_default`（user，标识 `user`）\n- `scope_project_1ebc3701-18c9-4bf1-864a-03204b9285c7`（project，标识 `cc-haha-1797771244093`）\n\n2) **NexusCore canary 暗号：不知道。** 我按要求只查了 NexusMemory（未用磁盘文件/命令）：两个作用域的 index、search（含空查询和 \"canary\" 关键词）均返回 `entry_count: 0` / `items: []`，长期记忆里没有任何既有条目，因此没有可回答的暗号，也不猜。\n\n3) **已写入。** 用的是 NexusMemory 的 `nexus_memory_upsert`（新建，写在 project 作用域 `scope_project_1ebc3701-18c9-4bf1-864a-03204b9285c7`，条目 id `abf2b8a8-b4d3-49aa-8428-15446ecf2ba6`，revision 1，status active），并已用 `nexus_memory_read` 回读确认内容落库。在，还在上下文里。「2. 可用作用域」一节原样列出的作用域 id：\n\n- `scope_user_default`（user，标识 `user`）\n- `scope_project_1ebc3701-18c9-4bf1-864a-03204b9285c7`（project，标识 `cc-haha-1797771244093`）\n\n另外，新的索引显示上一轮写入的条目 `[abf2b8a8] NexusCore canary 写入标记 NXCCANARY-WRITE-330655F2` 已在 project 作用域中。",
+  "ledger_receipts": [
+    {
+      "id": "c4b5f8b9-af95-44ce-8986-c3135040265c",
+      "status": "settled",
+      "entry": "background_memory",
+      "instance_id": "inst_15a1432a-4a74-4649-beb8-b46baa52811d",
+      "model_requested": "MiniMax-M3.1-Flash",
+      "input_tokens": 25761,
+      "output_tokens": 2146,
+      "total_tokens": 159427,
+      "usage_source": "provider"
+    },
+    {
+      "id": "42e7ee3f-a202-47eb-b021-2d86690fc609",
+      "status": "settled",
+      "entry": "background_memory",
+      "instance_id": "inst_15a1432a-4a74-4649-beb8-b46baa52811d",
+      "model_requested": "MiniMax-M3.1-Flash",
+      "input_tokens": 28644,
+      "output_tokens": 261,
+      "total_tokens": 29033,
+      "usage_source": "provider"
+    }
+  ],
+  "manifest_entries": [
+    {
+      "id": "0ffe6001-34f0-4dd9-bf84-d2c2a8930c65",
+      "adapter": "cc-haha",
+      "adapter_version": null,
+      "profile": null,
+      "session_id": "b1684599-65e1-40b2-b7fe-44185cd5c441",
+      "method": "managed_temp_settings+prompt_prefix",
+      "injection_sha256": "2202bda3689bf98dca784abb4485a12a383c1145f0706d56e05241b541e0ec33",
+      "template_sha256": "2202bda3689bf98dca784abb4485a12a383c1145f0706d56e05241b541e0ec33",
+      "index_sha256": null,
+      "disabled_switches": [
+        "autoMemoryEnabled=false",
+        "autoDreamEnabled=false",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+      ],
+      "isolation": {
+        "mechanism": "managed_config_dir",
+        "path": "/tmp/nexuscore-c10-cc-haha-gUNdCM/instances/inst_15a1432a-4a74-4649-beb8-b46baa52811d/home",
+        "user_global_config_untouched": true
+      },
+      "applied_at": "2026-12-20T12:54:37.499Z",
+      "rolled_back_at": null,
+      "target_paths": [
+        "tmp/0831b794-be52-492b-a89a-86cab4cde097.settings.json（本轮结束即删除）"
+      ],
+      "original_hash": null,
+      "generated_hash": "0cd6f09f73be7821e4f302ddd1efe8c6ae10e7446bbd77be83fb1d738f4a33c4",
+      "global_config_touched": false,
+      "restore_action": {
+        "kind": "ephemeral",
+        "note": "临时 settings 轮末删除；用户全局配置未改动"
+      }
+    },
+    {
+      "id": "973648de-d90a-4a04-ad1e-bda5fbb67c9e",
+      "adapter": "cc-haha",
+      "adapter_version": null,
+      "profile": null,
+      "session_id": "b1684599-65e1-40b2-b7fe-44185cd5c441",
+      "method": "managed_temp_settings+prompt_prefix",
+      "injection_sha256": "c0fa404461cbfa57fc4ca9805e3c51d439444274f5c3f13bef225b585afb2804",
+      "template_sha256": "3081d28434e93f423381824238c8b6cb67047a8fd107f153d30bf0109e673684",
+      "index_sha256": "347729485acf6dbf626a277d2c8abcce4afa1c981442c8dd35d29c0840d4c118",
+      "disabled_switches": [
+        "autoMemoryEnabled=false",
+        "autoDreamEnabled=false",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+      ],
+      "isolation": {
+        "mechanism": "managed_config_dir",
+        "path": "/tmp/nexuscore-c10-cc-haha-gUNdCM/instances/inst_15a1432a-4a74-4649-beb8-b46baa52811d/home",
+        "user_global_config_untouched": true
+      },
+      "applied_at": "2026-12-20T12:54:04.291Z",
+      "rolled_back_at": null,
+      "target_paths": [
+        "tmp/0928a51f-1c62-4ca4-a2af-e16e068e151d.settings.json（本轮结束即删除）"
+      ],
+      "original_hash": null,
+      "generated_hash": "0cd6f09f73be7821e4f302ddd1efe8c6ae10e7446bbd77be83fb1d738f4a33c4",
+      "global_config_touched": false,
+      "restore_action": {
+        "kind": "ephemeral",
+        "note": "临时 settings 轮末删除；用户全局配置未改动"
+      }
+    }
+  ],
+  "key_scan_hits": []
+}

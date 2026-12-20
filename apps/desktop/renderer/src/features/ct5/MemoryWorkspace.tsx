@@ -24,11 +24,10 @@ import { copyText } from "../../lib/clipboard.js";
 import { Markdown } from "../../components/Markdown.js";
 import { ShellSearchIcon } from "../../components/Icons.js";
 import { ct5Api, ct5ErrorMessage } from "./api.js";
+import { TakeoverTab } from "./TakeoverTab.js";
 import { memoryText as mt, memoryTabLabels, ui } from "./strings.js";
 import {
   AUTOMATION_POLICY_NOTE,
-  MEMORY_TAKEOVER_MATRIX,
-  TAKEOVER_FOOTER_NOTE,
   buildEntryCreateBody,
   buildEntryPatchBody,
   buildExportDownload,
@@ -1794,41 +1793,8 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
 }
 
 // ===========================================================================
-// 7. 接管状态（静态诚实展示）
+// 7. 接管状态（C10 活数据，见 TakeoverTab.tsx——静态矩阵已删）
 // ===========================================================================
-
-function TakeoverTab() {
-  return (
-    <div className="ct5-tab-body" data-testid="ct5-memory-takeover">
-      <section className="ct5-card">
-        <h3 className="ct5-card-title">Harness 接管状态矩阵（诚实标注）</h3>
-        <div className="ct5-table-wrap">
-          <table className="ct5-table">
-            <thead>
-              <tr>
-                <th>Harness / 通道</th>
-                <th>接入机制</th>
-                <th>当前状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {MEMORY_TAKEOVER_MATRIX.map((row) => (
-                <tr key={row.harness}>
-                  <td className="ct5-mono">{row.harness}</td>
-                  <td>{row.mechanism}</td>
-                  <td>
-                    <span className={`ct5-badge ct5-badge-${row.tone}`}>{row.status}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="ct5-policy-note">{TAKEOVER_FOOTER_NOTE}</p>
-      </section>
-    </div>
-  );
-}
 
 // ===========================================================================
 // 主组件

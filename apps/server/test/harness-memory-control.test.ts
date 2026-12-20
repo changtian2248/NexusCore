@@ -18,7 +18,7 @@ import {
 } from "@nexuscore/contracts";
 import { createApp, type AppHandle } from "../src/app.js";
 import { CcHahaAdapter, fakeProcess, type SpawnImpl } from "../src/adapters/cc-haha.js";
-import { CodexAdapter, fakeAppServer, type CodexSpawnImpl } from "../src/adapters/codex.js";
+import { CodexAdapter, CODEX_MEMORY_OFF_FLAGS, fakeAppServer, type CodexSpawnImpl } from "../src/adapters/codex.js";
 import { defaultAdapters } from "../src/adapters/index.js";
 import { Store, type ReviewRunRow } from "../src/db.js";
 import {
@@ -139,12 +139,14 @@ describe("harness-control 纯函数", () => {
 
   it("2. manifest 读写：不存在回退空、两次追加保留字段、损坏回退空", () => {
     const dir = scratch();
-    assert.deepEqual(readInjectionManifest(dir.data), { version: 1, entries: [] });
+    assert.deepEqual(readInjectionManifest(dir.data), { version: 2, entries: [] });
 
     const entry: InjectionManifestEntry = {
+      id: "",
       adapter: "cc-haha",
       adapter_version: null,
       profile: null,
+      session_id: "sess-1",
       method: "managed_temp_settings",
       target_paths: [],
       original_hash: null,
@@ -155,22 +157,23 @@ describe("harness-control 纯函数", () => {
       disabled_switches: [],
       isolation: { mechanism: "none", path: null, user_global_config_untouched: true },
       global_config_touched: false,
-      restore_action: "ephemeral",
+      restore_action: { kind: "ephemeral", note: "测试" },
       applied_at: "2026-01-07T12:00:00.000Z",
     };
     const file = appendInjectionManifest(dir.data, { ...entry, adapter: "codex" });
     appendInjectionManifest(dir.data, entry);
-    assert.equal(file, join(dir.data, "memory", "injection-manifest.json"));
+    assert.equal(file, join(dir.data, "memory", "injection-manifest.jsonl"));
     assert.ok(existsSync(file));
     const read = readInjectionManifest(dir.data);
-    assert.equal(read.version, 1);
+    assert.equal(read.version, 2);
     assert.equal(read.entries.length, 2);
     assert.equal(read.entries[0]!.adapter, "codex");
     assert.equal(read.entries[1]!.adapter, "cc-haha");
     assert.equal(read.entries[1]!.generated_hash, entry.generated_hash);
 
-    writeFileSync(file, "{ not json", "utf8");
-    assert.deepEqual(readInjectionManifest(dir.data), { version: 1, entries: [] });
+    // C10：JSONL 坏一行只跳那一行，不让整个回滚能力消失。
+    writeFileSync(file, "{ not json\n", "utf8");
+    assert.deepEqual(readInjectionManifest(dir.data), { version: 2, entries: [] });
   });
 });
 
@@ -284,7 +287,7 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(call.env?.["NEXUSCORE_AUTH_TOKEN"], undefined);
     assert.equal(call.env?.["PATH"], process.env["PATH"]);
     assert.equal(call.proc.stdinText, "你好");
-    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.json")), false);
+    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.jsonl")), false);
   });
 
   it("13. isolatedConfigDir（无注入）：spawn env 隔离 + manifest 记录隔离", async () => {
@@ -365,13 +368,8 @@ describe("codex 受管注入与隔离", () => {
     const inj = injection();
     await collect(adapter.run(input({ workspace_path: dir.work, memory_injection: inj })).events);
 
-    assert.deepEqual(calls[0]!.args, [
-      "app-server",
-      "--disable",
-      "memories",
-      "-c",
-      "features.memories=false",
-    ]);
+    // C10：完整旗表（共享常量，少一面旗这里就红）。
+    assert.deepEqual(calls[0]!.args, ["app-server", ...CODEX_MEMORY_OFF_FLAGS]);
     const requests = sentRequests(proc);
     const start = requests.find((item) => item.method === "thread/start")!;
     const developer = start.params["developerInstructions"];
@@ -385,7 +383,7 @@ describe("codex 受管注入与隔离", () => {
 
     const entry = readInjectionManifest(dir.data).entries[0]!;
     assert.equal(entry.adapter, "codex");
-    assert.equal(entry.disabled_switches.length, 2);
+    assert.equal(entry.disabled_switches.length, 5);
     assert.equal(entry.global_config_touched, false);
     assert.match(entry.generated_hash, HEX64);
     assert.equal(entry.isolation.mechanism, "none");
@@ -413,7 +411,7 @@ describe("codex 受管注入与隔离", () => {
     assert.deepEqual(calls[0]!.args, ["app-server"]);
     const start = sentRequests(proc).find((item) => item.method === "thread/start")!;
     assert.equal(start.params["developerInstructions"], undefined);
-    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.json")), false);
+    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.jsonl")), false);
   });
 
   it("14. isolatedHome（无注入）：忽略用户 ~/.codex 登录态 + CODEX_HOME 隔离 + manifest", async () => {
@@ -453,11 +451,11 @@ describe("codex 受管注入与隔离", () => {
 
     assert.equal(calls[0]!.env?.["CODEX_HOME"], isolated);
     const args = [...calls[0]!.args];
-    assert.deepEqual(args.slice(-4), ["--disable", "memories", "-c", "features.memories=false"]);
+    assert.deepEqual(args.slice(-CODEX_MEMORY_OFF_FLAGS.length), [...CODEX_MEMORY_OFF_FLAGS]);
 
     const entry = readInjectionManifest(dir.data).entries[0]!;
     assert.equal(entry.method, "managed_launch_flags+developer_instructions");
-    assert.equal(entry.disabled_switches.length, 2);
+    assert.equal(entry.disabled_switches.length, 5);
     assert.equal(entry.isolation.path, isolated);
     assert.equal(entry.injection_sha256, sha256Hex(composeMemoryInjectionText(inj)));
 
@@ -632,7 +630,8 @@ describe("运行时注入接线", () => {
       const captured = capture.inputs[0]!.memory_injection;
       assert.ok(captured);
       assert.equal(captured!.memory_enabled, false);
-      assert.equal(captured!.instruction_template, "");
+      // C10：降级说人话，模板明说长期记忆暂不可用、不许建后备记忆。
+      assert.ok(captured!.instruction_template.includes("长期记忆暂不可用"));
       assert.ok(captured!.degradation_labels.includes("memory_unavailable"));
     } finally {
       store.close();

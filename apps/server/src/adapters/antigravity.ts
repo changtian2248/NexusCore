@@ -13,6 +13,13 @@ import {
   type HarnessAdapter,
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+  sha256Hex,
+} from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
 import {
   RunDiagnostics,
@@ -277,6 +284,12 @@ export class AntigravityAdapter implements HarnessAdapter {
         "改用 none / low / medium / high / xhigh / max，或清空 effort",
       );
     }
+    // C10+A9：统一记忆走前缀，整条进 stdin 的 stream-json。argv 时代的
+    // 16000 上限随 stdin 一起消失，所以注入再长也不截断、不拒绝——
+    // C10 原来的「装不下就报错」防的是悄悄截记忆，stdin 下没有截断可防。
+    const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
+    const memoryText = memoryControl ? composeMemoryInjectionText(input.memory_injection!) : "";
+    const promptText = memoryText === "" ? input.text : `${memoryText}\n\n---\n\n${input.text}`;
 
     const cwd = this.resolveCwd(input);
     // A9：prompt 走 stdin 的 stream-json（官方 headless 文档：一行一个
@@ -297,6 +310,9 @@ export class AntigravityAdapter implements HarnessAdapter {
       PRINT_TIMEOUT,
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.harness_session_id ? ["--conversation", input.harness_session_id] : []),
+      // C10：print 模式下 /learn 这类知识固化命令不展开（1.6.1 旗表）。
+      // 这只堵显式固化，自动回忆和隔离都没有开关，状态如实封顶。
+      ...(memoryControl ? ["--disable-slash-commands"] : []),
     ];
 
     let child: SpawnedProcess;
@@ -311,7 +327,28 @@ export class AntigravityAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    writeStdin(child, `${JSON.stringify({ event: "user", message: { content: input.text } })}\n`);
+    writeStdin(child, `${JSON.stringify({ event: "user", message: { content: promptText } })}\n`);
+    if (memoryControl) {
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "antigravity",
+          profile: input.harness_profile ?? null,
+          sessionId: input.session_id,
+          method: "prompt_prefix+disable_slash_commands",
+          injection: input.memory_injection ?? null,
+          injectionText: memoryText,
+          disabledSwitches: ["--disable-slash-commands"],
+          // 没隔离就是没隔离：agy 用自己的全局目录，我们管不着。
+          isolation: { mechanism: "none", path: null, user_global_config_untouched: true },
+        }),
+        target_paths: ["argv:agy --disable-slash-commands；注入+正文走 stdin stream-json"],
+        original_hash: null,
+        generated_hash: sha256Hex(memoryText),
+        global_config_touched: false,
+        restore_action: { kind: "ephemeral", note: "仅启动参数；agy 全局目录我们没动，也隔离不了" },
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+    }
 
     let sawSession: string | null = input.harness_session_id;
     let textN = 0;

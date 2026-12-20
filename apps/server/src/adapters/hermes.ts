@@ -15,6 +15,12 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+} from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
 import {
   RunDiagnostics,
@@ -32,6 +38,7 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
+import { ensureHermesMemoryOff, HERMES_MANAGED_TOOLSETS } from "./hermes-memory.js";
 
 const MESSAGE_LIMIT = 300;
 const READY_TIMEOUT_MS = 30_000;
@@ -404,11 +411,53 @@ export class HermesAdapter implements HarnessAdapter {
     }
 
     const cwd = this.resolveCwd(input);
+    // C10：受管回合先把原生记忆关掉再注入。以前这家完全没人管——
+    // MEMORY.md/USER.md 在 HERMES_HOME 里照常双写，注入也根本没进去。
+    let effective = input;
+    if (input.memory_injection !== null && input.memory_injection !== undefined) {
+      const overlay = ensureHermesMemoryOff(this.dataDirOf(), probe.home!);
+      const memoryText = composeMemoryInjectionText(input.memory_injection);
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "hermes",
+          profile: input.harness_profile ?? null,
+          sessionId: input.session_id,
+          method: `managed_config_overlay+prompt_prefix(${probe.channel})`,
+          injection: input.memory_injection,
+          injectionText: memoryText,
+          disabledSwitches: [
+            "config.yaml memory.memory_enabled=false",
+            "config.yaml memory.user_profile_enabled=false",
+            "config.yaml memory.nudge_interval=0",
+            ...(probe.channel === "chat" ? ["--toolsets 不含 memory/session_search"] : []),
+          ],
+          isolation: { mechanism: "managed_home", path: probe.home!, user_global_config_untouched: true },
+        }),
+        target_paths: [overlay.path],
+        original_hash: overlay.originalHash,
+        generated_hash: overlay.generatedHash,
+        global_config_touched: false,
+        restore_action: overlay.restoreAction,
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+      if (probe.channel === "gateway") {
+        // 说实话：gateway 没有每轮工具裁剪入口，session_search 还在。
+        yield {
+          type: "adapter.warning",
+          data: {
+            code: "MEMORY_SESSION_SEARCH_OPEN",
+            message:
+              "Hermes 原生记忆已关，但 gateway 通道裁不掉 session_search 工具，模型理论上还能搜旧会话。这家因此只是有限接入。",
+          },
+        };
+      }
+      if (memoryText !== "") effective = { ...input, text: `${memoryText}\n\n---\n\n${input.text}` };
+    }
     if (probe.channel === "chat") {
-      yield* this.produceChat(input, state, probe, cwd);
+      yield* this.produceChat(effective, state, probe, cwd);
       return;
     }
-    yield* this.produceGateway(input, state, probe, cwd);
+    yield* this.produceGateway(effective, state, probe, cwd);
   }
 
   private launch(
@@ -784,6 +833,10 @@ export class HermesAdapter implements HarnessAdapter {
       ...(input.harness_session_id ? ["--resume", input.harness_session_id] : []),
       ...(input.model ? ["--model", input.model] : []),
       ...(input.effort ? ["--reasoning", input.effort] : []),
+      // C10：受管 chat 的工具集不含 memory/session_search（绕授权入口）。
+      ...(input.memory_injection !== null && input.memory_injection !== undefined
+        ? ["--toolsets", HERMES_MANAGED_TOOLSETS.join(",")]
+        : []),
     ];
     let child: HermesSpawned;
     try {

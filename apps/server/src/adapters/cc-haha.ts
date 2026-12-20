@@ -15,8 +15,10 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import {
-  appendInjectionManifest,
   composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
   sha256Hex,
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
@@ -332,13 +334,13 @@ export class CcHahaAdapter implements HarnessAdapter {
     state.child = child;
     writeStdin(child, promptText);
 
-    // manifest 只在 spawn 成功之后写；写失败不拖垮本轮。
+    // manifest 只在 spawn 成功之后写；写失败发可见警告，不静默吞（C10）。
     if (settings.control || isolated !== undefined) {
-      try {
-        appendInjectionManifest(this.dataDirOf(), this.manifestEntry(input, memoryText, settings, isolated));
-      } catch {
-        // 审计清单写失败不影响轮次。
-      }
+      const { warning } = recordInjection(
+        this.dataDirOf(),
+        this.manifestEntry(input, memoryText, settings, isolated ?? undefined),
+      );
+      if (warning !== null) yield manifestWarningEvent(warning);
     }
 
     let sawSession: string | null = input.harness_session_id;
@@ -599,36 +601,34 @@ export class CcHahaAdapter implements HarnessAdapter {
     settings: { path: string; payloadHash: string; control: boolean },
     isolated: string | undefined,
   ): InjectionManifestEntry {
-    const injection = input.memory_injection ?? null;
     const control = settings.control;
     return {
-      adapter: "cc-haha",
-      adapter_version: null,
-      profile: input.harness_profile ?? null,
-      method: control
-        ? memoryText === ""
-          ? "managed_temp_settings"
-          : "managed_temp_settings+prompt_prefix"
-        : "managed_config_dir",
+      ...manifestBase({
+        adapter: "cc-haha",
+        // describe 按规范不跑 --version，版本就是不知道；canary 记录会
+        // 另带 sidecar 指纹，这里不编一个版本号出来。
+        adapterVersion: null,
+        profile: input.harness_profile ?? null,
+        sessionId: input.session_id,
+        method: control
+          ? memoryText === ""
+            ? "managed_temp_settings"
+            : "managed_temp_settings+prompt_prefix"
+          : "managed_config_dir",
+        injection: input.memory_injection ?? null,
+        injectionText: memoryText,
+        disabledSwitches: control
+          ? ["autoMemoryEnabled=false", "autoDreamEnabled=false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"]
+          : [],
+        isolation: isolated
+          ? { mechanism: "managed_config_dir", path: isolated, user_global_config_untouched: true }
+          : { mechanism: "none", path: null, user_global_config_untouched: true },
+      }),
       target_paths: control ? [`tmp/${basename(settings.path)}（本轮结束即删除）`] : [],
       original_hash: null,
       generated_hash: settings.payloadHash === "" ? sha256Hex(isolated ?? "") : settings.payloadHash,
-      injection_sha256: memoryText === "" ? null : sha256Hex(memoryText),
-      template_sha256:
-        injection === null || injection.instruction_template === ""
-          ? null
-          : sha256Hex(injection.instruction_template),
-      index_sha256: injection === null || injection.index_text === "" ? null : sha256Hex(injection.index_text),
-      disabled_switches: control
-        ? ["autoMemoryEnabled=false", "autoDreamEnabled=false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"]
-        : [],
-      isolation:
-        isolated !== undefined
-          ? { mechanism: "managed_config_dir", path: isolated, user_global_config_untouched: true }
-          : { mechanism: "none", path: null, user_global_config_untouched: true },
       global_config_touched: false,
-      restore_action: "ephemeral: 临时 settings 在轮次结束时删除；用户全局配置未改动",
-      applied_at: new Date().toISOString(),
+      restore_action: { kind: "ephemeral", note: "临时 settings 轮末删除；用户全局配置未改动" },
     };
   }
 

@@ -103,6 +103,8 @@ async function boot(): Promise<Booted> {
     missions: { startWorker: false },
     nxmAutomation: { startWorker: false },
   });
+  // C10：假适配器借真执行器 id，像用户放宽那样切兼容（闸在 c10 测试里真测）。
+  app.memoryTakeover.patchSettings({ default_mode: "compat" });
   const address = app.server.app.server.address();
   if (address === null || typeof address === "string") throw new Error("没绑上端口");
   booted.push(app);

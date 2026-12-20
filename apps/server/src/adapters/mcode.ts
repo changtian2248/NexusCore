@@ -4,6 +4,13 @@ import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { yamlHasProviderApiKey } from "../providers/yaml-lite.js";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+  sha256Hex,
+} from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
 import {
   RunDiagnostics,
@@ -19,6 +26,7 @@ import {
 } from "./common/process.js";
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
+import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -82,6 +90,8 @@ interface Config {
 
 interface RunState {
   child: SpawnedProcess | null;
+  /** C10：--append-system-prompt-file 的临时文件，轮末删。 */
+  systemPromptFile: string | null;
   aborted: boolean;
   settled: boolean;
   finishAbort: (() => void) | null;
@@ -187,6 +197,7 @@ export class McodeAdapter implements HarnessAdapter {
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
+      systemPromptFile: null,
       aborted: input.signal.aborted,
       settled: false,
       finishAbort: null,
@@ -363,6 +374,16 @@ export class McodeAdapter implements HarnessAdapter {
     }
 
     const cwd = this.resolveCwd(input);
+    // C10：统一记忆走 exec 的正式旗 --append-system-prompt-file（0.8.9
+    // --help 核过，三个入口里只有 exec 是适配器在用的）。原生记忆没有
+    // 已验的关闭开关，--mode lightweight 是砍工具的轻量模式，不拿它
+    // 假装关了记忆——这家的状态因此封顶「原生记忆冲突」，模板里的
+    // 「不要写原生记忆」只是君子协定。
+    const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
+    const memoryText = memoryControl ? composeMemoryInjectionText(input.memory_injection!) : "";
+    if (memoryText !== "") {
+      state.systemPromptFile = writeRestrictedTemp(this.dataDirOf(), "mcode-memory.txt", memoryText);
+    }
     // A2 证实 --model 是 exec 的正式选项；omit_model_flag 逃生门留着兼容旧配置。
     const args = [
       entry.cli,
@@ -378,6 +399,7 @@ export class McodeAdapter implements HarnessAdapter {
       ...(input.harness_session_id ? ["--session", input.harness_session_id] : []),
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.model && !config.omitModelFlag ? ["--model", input.model] : []),
+      ...(state.systemPromptFile !== null ? ["--append-system-prompt-file", state.systemPromptFile] : []),
       "--cwd",
       cwd,
     ];
@@ -397,6 +419,30 @@ export class McodeAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
+    if (memoryControl) {
+      const effective = input.instance_run?.home_path ?? this.effectiveDataDir(config);
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "mcode",
+          adapterVersion: entry.version,
+          profile: input.harness_profile ?? null,
+          sessionId: input.session_id,
+          method: memoryText === "" ? "managed_data_dir" : "append_system_prompt_file",
+          injection: input.memory_injection ?? null,
+          injectionText: memoryText,
+          disabledSwitches: [],
+          isolation: effective
+            ? { mechanism: "managed_home", path: effective, user_global_config_untouched: true }
+            : { mechanism: "none", path: null, user_global_config_untouched: true },
+        }),
+        target_paths: ["argv:mcode exec --append-system-prompt-file <本轮临时文件>"],
+        original_hash: null,
+        generated_hash: sha256Hex(memoryText),
+        global_config_touched: false,
+        restore_action: { kind: "ephemeral", note: "临时系统提示文件轮末删除；原生记忆无已验关闭开关（S3 pending）" },
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+    }
     writeStdin(child, `${JSON.stringify({ prompt: input.text })}\n`);
 
     let sawSession: string | null = input.harness_session_id;
@@ -666,6 +712,8 @@ export class McodeAdapter implements HarnessAdapter {
     } finally {
       state.settled = true;
       state.finishAbort = null;
+      if (state.systemPromptFile) removeTempFile(this.dataDirOf(), state.systemPromptFile, "mcode memory prompt");
+      state.systemPromptFile = null;
     }
   }
 
