@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (216 of them). Commands that exist without that
+test suite** (225 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -51,10 +51,12 @@ Resolution order: `--lang`, `NEXUSCORE_LANG`, `LC_ALL`, `LC_MESSAGES`,
 `LANG`, `LANGUAGE`, then the system locale. `zh*` gets Chinese and
 everything else gets English; a third language is not guessed at.
 
-One honest caveat: the CLI's own help, prompts and errors are bilingual, but
-the `message` and `hint` inside server errors are currently Chinese only. The
-CLI passes them through untouched and keeps the stable `error.code` — scripts
-should match on the code, never on the prose.
+The server follows the same language: the CLI stamps Accept-Language on
+every request, so error `message` / `hint`, the capability matrix and
+diagnostics come back in it. Prompts meant for models, handoff packages and
+history already in the database do not follow the interface language, and
+the CLI passes them through untouched. Scripts should still match on the
+stable `error.code`, never on the prose.
 
 ## Scripting
 
@@ -108,7 +110,7 @@ nexuscore version
 
 Check Node, the data directory, the server, and the harnesses.
 
-Read-only. It will not start the server just to inspect it; it says so plainly, and your next real command will start one.
+Read-only. It will not start the server just to inspect it; it says so plainly, and your next real command will start one. For why an executor was not found or whether a slot fits, use install diagnostics — that one is measured by the server.
 
 ```sh
 nexuscore doctor
@@ -1751,10 +1753,12 @@ nexuscore team create [options]
 | `--lead-slot <string>` |  | Install slot |
 | `--lead-profile <string>` |  | Profile |
 | `--lead-writable-scope <csv>` |  | Writable paths, comma-separated |
+| `--lead-workspace <string>` |  | The member's own project directory; omit to inherit the team's |
 | `--member <json>` |  | One member as JSON (name, harness_id…); repeatable |
 | `--max-messages <number>` |  | Message cap |
 | `--max-members <number>` |  | Member cap |
 | `--discussion-turn-budget <number>` |  | Turns allowed per discussion stretch |
+| `--workspace <string>` |  | Project directory; omit to inherit the parent session's. A team without one can only discuss |
 
 ```sh
 nexuscore team create --name squad --parent-session <session-id> --lead-name lead --lead-harness mock
@@ -1916,6 +1920,7 @@ nexuscore team policy-set <team-id> [options]
 | `--default-auto-dispatch <boolean>` |  | Auto-dispatch new tasks by default |
 | `--isolation-mode <string>` | auto \| worktree \| copy \| write-lock \| shared | Isolation mode |
 | `--auto-merge <boolean>` |  | Merge isolations automatically |
+| `--no-isolation-ack` |  | Required with shared: you know every member writes straight into the main workspace |
 
 ```sh
 nexuscore team policy-set <team-id> --strategy quality
@@ -2012,6 +2017,7 @@ nexuscore team member add <team-id> [options]
 | `--slot <string>` |  | Install slot |
 | `--profile <string>` |  | Profile |
 | `--writable-scope <csv>` |  | Writable paths, comma-separated |
+| `--workspace <string>` |  | The member's own project directory; omit to inherit the team's |
 
 ```sh
 nexuscore team member add <team-id> --name scout --harness mock
@@ -2037,6 +2043,7 @@ nexuscore team member update <team-id> <member-id> [options]
 | `--slot <string>` |  | Install slot |
 | `--profile <string>` |  | Profile |
 | `--writable-scope <csv>` |  | Writable paths, comma-separated |
+| `--workspace <string>` |  | The member's own project directory; omit to inherit the team's |
 
 ```sh
 nexuscore team member update <team-id> <member-id> --model gpt-x
@@ -2116,6 +2123,7 @@ nexuscore team member replace <team-id> <member-id> [options]
 | `--member-slot <string>` |  | Install slot |
 | `--member-profile <string>` |  | Profile |
 | `--member-writable-scope <csv>` |  | Writable paths, comma-separated |
+| `--member-workspace <string>` |  | The member's own project directory; omit to inherit the team's |
 | `--transfer-tasks <boolean>` |  | Transfer tasks to the replacement |
 
 ```sh
@@ -2134,7 +2142,7 @@ nexuscore team member inbox <team-id> <member-id> [options]
 | --- | --- | --- |
 | <team-id> | required | Team id |
 | <member-id> | required | Member id |
-| `--status <string>` |  | pending / claimed / delivered / quarantined |
+| `--status <string>` |  | pending / claimed / delivered / quarantined / failed |
 
 ```sh
 nexuscore team member inbox <team-id> <member-id>
@@ -2209,6 +2217,9 @@ nexuscore team task create <team-id> [options]
 | `--writable-scope <csv>` |  | Writable paths |
 | `--max-attempts <number>` |  | Maximum attempts |
 | `--auto-dispatch <boolean>` |  | Dispatch automatically |
+| `--task-kind <string>` | work \| exploration | work / exploration (exploration takes the light gate, which is still a gate) |
+| `--acceptance-checks <json>` |  | Program acceptance as a JSON array: [{kind:'command',command:'pnpm test'}] / file_exists / artifact |
+| `--include-dirty-workspace` |  | Bring uncommitted changes into the isolation (off by default) |
 
 ```sh
 nexuscore team task create <team-id> --title fix --description 'fix the parser' --auto-dispatch false
@@ -2251,6 +2262,9 @@ nexuscore team task update <team-id> <task-id> [options]
 | `--writable-scope <csv>` |  | Writable paths |
 | `--max-attempts <number>` |  | Maximum attempts |
 | `--auto-dispatch <boolean>` |  | Auto-dispatch |
+| `--task-kind <string>` | work \| exploration | work / exploration (exploration takes the light gate, which is still a gate) |
+| `--acceptance-checks <json>` |  | Program acceptance as a JSON array: [{kind:'command',command:'pnpm test'}] / file_exists / artifact |
+| `--include-dirty-workspace` |  | Bring uncommitted changes into the isolation (off by default) |
 
 ```sh
 nexuscore team task update <team-id> <task-id> --priority 10
@@ -2325,6 +2339,74 @@ nexuscore team task isolations <team-id> <task-id>
 
 ```sh
 nexuscore team task isolations <team-id> <task-id>
+```
+
+#### `nexuscore team task diff`
+
+What the member changed: the real diff, plus both versions of any conflict.
+
+```sh
+nexuscore team task diff <team-id> <task-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+| `--isolation <string>` |  | Isolation id |
+
+```sh
+nexuscore team task diff <team-id> <task-id>
+```
+
+#### `nexuscore team task acceptance`
+
+The program acceptance ledger: real exit codes and output for every check.
+
+```sh
+nexuscore team task acceptance <team-id> <task-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+
+```sh
+nexuscore team task acceptance <team-id> <task-id>
+```
+
+#### `nexuscore team task handoffs`
+
+Handoff packages for this task.
+
+```sh
+nexuscore team task handoffs <team-id> <task-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+
+```sh
+nexuscore team task handoffs <team-id> <task-id>
+```
+
+#### `nexuscore team acceptance-commands`
+
+Acceptance commands this project remembers (only ones you approved).
+
+```sh
+nexuscore team acceptance-commands <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team acceptance-commands <team-id>
 ```
 
 #### `nexuscore team message`
@@ -3305,7 +3387,7 @@ nexuscore backup create [options]
 | --- | --- | --- |
 | `--preset <string>` | required settings \| standard \| full \| custom | settings / standard / full / custom |
 | `--harnesses <csv>` |  | Only these harnesses; omit for everything |
-| `--custom-categories <csv>` |  | Categories for custom: settings/prompts/skills/memory/plugins/secrets/app_settings/sessions |
+| `--custom-categories <csv>` |  | Categories for custom: settings/prompts/skills/memory/plugins/secrets/app_settings/sessions/database |
 | `--user-preset <string>` |  | Your preset id |
 | `--include-sessions <boolean>` |  | Include sessions |
 | `--include-private-sessions` |  | Include private sessions too |
@@ -3368,13 +3450,17 @@ nexuscore backup import --path ./backup.zip
 
 What a restore would overwrite — look first.
 
+A package whose signature does not verify only gets an isolated preview. For an unknown signer, compare the source machine's fingerprint first, then pass --trust-signer-fingerprint.
+
 ```sh
-nexuscore backup restore-preview <backup-id>
+nexuscore backup restore-preview <backup-id> [options]
 ```
 
 | Option | Value | Meaning |
 | --- | --- | --- |
 | <backup-id> | required | Backup id |
+| `--trust-signer-fingerprint <string>` |  | Signer fingerprint you compared yourself (new-machine restore) |
+| `--acknowledge-unverified` |  | I understand the risk: look at an unverified package's structure only |
 
 ```sh
 nexuscore backup restore-preview <backup-id>
@@ -3392,6 +3478,9 @@ nexuscore backup restore <backup-id> [options]
 | --- | --- | --- |
 | <backup-id> | required | Backup id |
 | `--wait` |  | Wait for the job |
+| `--strategy <string>` | replace \| merge | Database strategy: replace / merge (omit to let the package decide) |
+| `--trust-signer-fingerprint <string>` |  | Signer fingerprint you compared yourself (new-machine restore) |
+| `--acknowledge-unverified` |  | I understand the risk (old .nxcbackup only; executable pointers all get stripped) |
 
 Deletes or rewrites state; non-interactive use needs `--yes`.
 
@@ -3440,7 +3529,7 @@ nexuscore backup preset-save [options]
 | Option | Value | Meaning |
 | --- | --- | --- |
 | `--name <string>` | required | Name |
-| `--categories <csv>` | required | Categories: settings/prompts/skills/memory/plugins/secrets/app_settings/sessions |
+| `--categories <csv>` | required | Categories: settings/prompts/skills/memory/plugins/secrets/app_settings/sessions/database |
 | `--id <string>` |  | Existing preset id, to edit it |
 
 ```sh
@@ -3532,6 +3621,80 @@ nexuscore install slots [options]
 
 ```sh
 nexuscore install slots --harness claude-code
+```
+
+#### `nexuscore install diagnostics`
+
+Environment diagnostics: bundled Node, whether each slot fits it, and how executors were found.
+
+```sh
+nexuscore install diagnostics
+```
+
+```sh
+nexuscore install diagnostics
+```
+
+#### `nexuscore install rescan`
+
+Detect executors again (after installing an official version).
+
+```sh
+nexuscore install rescan
+```
+
+```sh
+nexuscore install rescan
+```
+
+#### `nexuscore install manual-path`
+
+Register an executor path by hand, no hand-written JSON.
+
+```sh
+nexuscore install manual-path [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` | required | Harness id |
+| `--path <string>` | required | Executable or install directory, whichever this harness needs |
+| `--allow-external-home` |  | Explicitly allow the data directory to point back at the real user directory (refused by default) |
+
+```sh
+nexuscore install manual-path --harness hermes --path ~/.local/bin/hermes
+```
+
+
+### preference
+
+#### `nexuscore preference list`
+
+Interface preferences (theme, appearance, pins; the server owns them, so they back up).
+
+```sh
+nexuscore preference list
+```
+
+```sh
+nexuscore preference list
+```
+
+#### `nexuscore preference set`
+
+Write one interface preference; the value is JSON.
+
+```sh
+nexuscore preference set <name> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <name> | required | Preference name (theme / appearance / pinned_sessions) |
+| `--value <json>` | required | JSON value |
+
+```sh
+nexuscore preference set theme --value '"dark"'
 ```
 
 

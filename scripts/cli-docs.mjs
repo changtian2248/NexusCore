@@ -131,6 +131,9 @@ const BLOCKED = {
   "instance canary": "同上",
   "provider connection-test": "real_call 要真调用；零费用那档在测试里跑过",
   "import-plan confirm-auth": "会真搬登录态文件，测试不碰账号材料",
+  "install updates": "要联网查 registry；离线时它诚实报未知，但测试不该依赖网络在不在",
+  "install slot-lock": "没真装过就没有槽位可锁；测到不存在槽位的明确 404",
+  "team task handoff-update": "要真跑完的任务才有交接包；测到不存在交接包的明确 404",
   "memory takeover-verify": "零费用那档跑过；真调用验证要花钱",
 };
 const blockedNote = (name) =>
@@ -191,9 +194,10 @@ ${uncovered.length ? uncovered.map((r) => `- \`${r.method} ${r.path}\``).join("\
 
 ## 只属于界面的东西
 
-UI 的 \`localStorage\` 里只有主题、外观、侧栏置顶和 UI 包自己的存储。这些是
-纯界面偏好，终端里没有对应物，所以不给它们编命令。语言是例外：CLI 跟随
-系统语言，\`--lang\` 能盖。
+主题、外观和置顶会话以前只在 UI 的 \`localStorage\` 里，备份带不走；现在
+服务端为准（\`preference list/set\`），终端里也读写同一份。留在界面里的只有
+语言选择本身和 UI 包自己的存储：CLI 跟随系统语言，\`--lang\` 能盖，每个
+请求还盖上 Accept-Language，服务端文案跟同一门语言（docs/I18N.md）。
 
 ## 全部命令
 
@@ -263,9 +267,10 @@ CLI 用随包的 Node 跑，你机器上有没有 Node 都无所谓。
 顺序是 \`--lang\`、\`NEXUSCORE_LANG\`、\`LC_ALL\`、\`LC_MESSAGES\`、\`LANG\`、
 \`LANGUAGE\`、系统 locale。\`zh*\` 用中文，其余用英文，不猜第三种。
 
-有个实话得说：CLI 自己的帮助、提示和报错是双语的，服务端错误里的
-\`message\` 和 \`hint\` 目前只有中文。CLI 原样透传它们，同时保留稳定的
-\`error.code\`，脚本请认 code，别认文案。
+服务端也跟这门语言走：CLI 每个请求都盖 Accept-Language，错误
+\`message\` / \`hint\`、能力矩阵和诊断按它出中英。给模型看的提示词、交接包
+和写进库的历史不跟界面语言走，CLI 原样透传。脚本还是请认稳定的
+\`error.code\`，别认文案。
 
 ## 脚本里怎么用
 
@@ -341,10 +346,12 @@ Resolution order: \`--lang\`, \`NEXUSCORE_LANG\`, \`LC_ALL\`, \`LC_MESSAGES\`,
 \`LANG\`, \`LANGUAGE\`, then the system locale. \`zh*\` gets Chinese and
 everything else gets English; a third language is not guessed at.
 
-One honest caveat: the CLI's own help, prompts and errors are bilingual, but
-the \`message\` and \`hint\` inside server errors are currently Chinese only. The
-CLI passes them through untouched and keeps the stable \`error.code\` — scripts
-should match on the code, never on the prose.
+The server follows the same language: the CLI stamps Accept-Language on
+every request, so error \`message\` / \`hint\`, the capability matrix and
+diagnostics come back in it. Prompts meant for models, handoff packages and
+history already in the database do not follow the interface language, and
+the CLI passes them through untouched. Scripts should still match on the
+stable \`error.code\`, never on the prose.
 
 ## Scripting
 

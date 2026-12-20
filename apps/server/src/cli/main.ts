@@ -511,7 +511,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
       if (runtime !== null) {
         try {
           const response = await fetch(`${baseUrlOf(runtime)}/api/v1/harnesses`, {
-            headers: { authorization: `Bearer ${runtime.token}` },
+            headers: { authorization: `Bearer ${runtime.token}`, "accept-language": context.locale },
             signal: AbortSignal.timeout(20_000),
           });
           const json = (await response.json()) as { harnesses?: { id: string; availability: string }[] };

@@ -5,7 +5,7 @@ const ENTRY = arg("entry-id", "条目 id", "Entry id");
 const MISSION = arg("mission-id", "使命 id", "Mission id");
 const BACKUP = arg("backup-id", "备份 id", "Backup id");
 const ENTRY_TYPES = ["user", "feedback", "project", "reference"] as const;
-const CATEGORIES = "settings/prompts/skills/memory/plugins/secrets/app_settings/sessions";
+const CATEGORIES = "settings/prompts/skills/memory/plugins/secrets/app_settings/sessions/database";
 
 export const REST_COMMANDS: CommandDef[] = [
   /* ── 记忆 ────────────────────────────────────────────────────── */
@@ -318,15 +318,25 @@ export const REST_COMMANDS: CommandDef[] = [
   {
     path: ["backup", "restore-preview"], method: "POST", route: "/api/v1/backups/{backup-id}/restore/preview", args: [BACKUP],
     summary: { zh: "恢复会覆盖什么，先看再说", en: "What a restore would overwrite — look first" },
+    detail: { zh: "签名验不过的包只能隔离预览，应用不了；陌生签名者先核对源机器指纹再 --trust-signer-fingerprint。", en: "A package whose signature does not verify only gets an isolated preview. For an unknown signer, compare the source machine's fingerprint first, then pass --trust-signer-fingerprint." },
     secretField: "password",
+    options: [
+      opt("trust-signer-fingerprint", "你核对过的签名者指纹（换机恢复）", "Signer fingerprint you compared yourself (new-machine restore)"),
+      opt("acknowledge-unverified", "我知道风险：未验签包只看结构", "I understand the risk: look at an unverified package's structure only", { type: "flag" }),
+    ],
     example: "nexuscore backup restore-preview <backup-id>",
   },
   {
     path: ["backup", "restore"], handler: "backup-restore", args: [BACKUP],
     summary: { zh: "恢复备份", en: "Restore a backup" },
     secretField: "password",
-    options: [opt("wait", "等任务结束", "Wait for the job", { type: "flag" })],
-    confirm: { zh: "恢复会覆盖现在的数据。先跑 backup restore-preview。", en: "Restoring overwrites current data. Run `backup restore-preview` first." },
+    options: [
+      opt("wait", "等任务结束", "Wait for the job", { type: "flag" }),
+      opt("strategy", "数据库策略：replace / merge（不给按包定）", "Database strategy: replace / merge (omit to let the package decide)", { choices: ["replace", "merge"] }),
+      opt("trust-signer-fingerprint", "你核对过的签名者指纹（换机恢复）", "Signer fingerprint you compared yourself (new-machine restore)"),
+      opt("acknowledge-unverified", "我知道风险（只有旧 .nxcbackup 用得上，可执行指向会全剥掉）", "I understand the risk (old .nxcbackup only; executable pointers all get stripped)", { type: "flag" }),
+    ],
+    confirm: { zh: "恢复前会自动快照，失败整体回滚；使命和唤醒恢复后一律暂停。先跑 backup restore-preview。", en: "NexusCore snapshots first and rolls everything back on failure; missions and wake-ups come back paused. Run `backup restore-preview` first." },
     example: "nexuscore backup restore <backup-id> --yes --wait",
   },
   {
@@ -386,6 +396,8 @@ export const REST_COMMANDS: CommandDef[] = [
       opt("harness", "执行器 id", "Harness id", { required: true }),
       opt("version", "版本", "Version", { required: true }),
       opt("slot", "槽位 id", "Slot id", { field: "slot_id" }),
+      opt("allow-incompatible", "随包 Node 不满足 engines 也强装（装后探针照样把关）", "Install even when the bundled Node does not satisfy engines (the probe still decides)", { type: "flag" }),
+      opt("allow-unusable", "已知跑不了会话的版本也强装（研究用）", "Install a version known not to run sessions (research only)", { type: "flag" }),
     ],
     example: "nexuscore install job-create --harness claude-code --version 1.0.0",
   },
@@ -414,6 +426,50 @@ export const REST_COMMANDS: CommandDef[] = [
     options: [opt("purge", "连文件一起清", "Remove the files too", { type: "flag" })],
     confirm: { zh: "用这个槽位的实例会跑不起来。", en: "Instances using this slot will stop working." },
     example: "nexuscore install slot-delete claude-code <slot-id> --yes",
+  },
+  {
+    path: ["install", "diagnostics"], method: "GET", route: "/api/v1/install/diagnostics",
+    summary: { zh: "环境诊断：随包 Node、每个槽位合不合得来、执行器怎么找到的", en: "Environment diagnostics: bundled Node, whether each slot fits it, and how executors were found" },
+    example: "nexuscore install diagnostics",
+  },
+  {
+    path: ["install", "rescan"], method: "POST", route: "/api/v1/install/rescan",
+    summary: { zh: "重新探测一遍执行器（装完官方版点它）", en: "Detect executors again (after installing an official version)" },
+    example: "nexuscore install rescan",
+  },
+  {
+    path: ["install", "manual-path"], method: "POST", route: "/api/v1/install/manual-path",
+    summary: { zh: "手选执行器路径，不用手写 JSON", en: "Register an executor path by hand, no hand-written JSON" },
+    options: [
+      opt("harness", "执行器 id", "Harness id", { required: true }),
+      opt("path", "可执行文件或安装目录（按这家的规矩）", "Executable or install directory, whichever this harness needs", { required: true }),
+      opt("allow-external-home", "明确同意数据目录指回真实用户目录（默认拒绝）", "Explicitly allow the data directory to point back at the real user directory (refused by default)", { type: "flag" }),
+    ],
+    example: "nexuscore install manual-path --harness hermes --path ~/.local/bin/hermes",
+  },
+  {
+    path: ["install", "updates"], method: "GET", route: "/api/v1/install/updates",
+    summary: { zh: "更新雷达：只报告新版本，升级永远是你的动作", en: "Update radar: it only reports new versions; upgrading is always your move" },
+    example: "nexuscore install updates",
+  },
+  {
+    path: ["install", "slot-lock"], method: "POST", route: "/api/v1/slots/{harness}/{slot-id}/lock",
+    args: [arg("harness", "执行器 id", "Harness id"), arg("slot-id", "槽位 id", "Slot id")],
+    summary: { zh: "锁定或解锁槽位版本（锁定的不提醒更新，也不能直接删）", en: "Lock or unlock a slot's version (locked slots get no update reminders and cannot be deleted directly)" },
+    options: [opt("locked", "true 锁定，false 解锁", "true locks, false unlocks", { type: "boolean", required: true })],
+    example: "nexuscore install slot-lock claude-code <slot-id> --locked true",
+  },
+  {
+    path: ["preference", "list"], method: "GET", route: "/api/v1/ui-preferences",
+    summary: { zh: "界面偏好（主题、外观、置顶；服务端为准，所以进备份）", en: "Interface preferences (theme, appearance, pins; the server owns them, so they back up)" },
+    example: "nexuscore preference list",
+  },
+  {
+    path: ["preference", "set"], method: "PUT", route: "/api/v1/ui-preferences/{name}",
+    args: [arg("name", "偏好名（theme / appearance / pinned_sessions）", "Preference name (theme / appearance / pinned_sessions)")],
+    summary: { zh: "写一条界面偏好，值是 JSON", en: "Write one interface preference; the value is JSON" },
+    options: [opt("value", "JSON 值", "JSON value", { type: "json", required: true })],
+    example: "nexuscore preference set theme --value '\"dark\"'",
   },
   {
     path: ["onboarding"], method: "GET", route: "/api/v1/onboarding",

@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -295,6 +295,13 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("team task update", ["team", "task", "update", tid, task.id, "--priority", "10"]);
     await J("team task attempts", ["team", "task", "attempts", tid, task.id]);
     await J("team task isolations", ["team", "task", "isolations", tid, task.id]);
+    // B6/B7 新端点：没项目目录的任务 diff/验收/交接都是诚实的空，不假装有隔离。
+    const emptyDiff = await J("team task diff", ["team", "task", "diff", tid, task.id]);
+    assert.deepEqual(emptyDiff.json.changed_files, []);
+    await J("team task acceptance", ["team", "task", "acceptance", tid, task.id]);
+    await J("team task handoffs", ["team", "task", "handoffs", tid, task.id]);
+    await J("team acceptance-commands", ["team", "acceptance-commands", tid]);
+    await J("team task handoff-update missing", ["team", "task", "handoff-update", tid, task.id, "no-such-handoff", "--archived", "true"], { expect: 4 });
     await J("dispatch recommend", ["dispatch", "recommend", "--team", tid, "--task", task.id]);
     await J("team task reassign", ["team", "task", "reassign", tid, task.id, "--member", scout.id]);
     const extra = (await J("team member add", ["team", "member", "add", tid, "--name", "extra", "--harness", "mock"])).json?.member;
@@ -355,6 +362,22 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("install overview", ["install", "overview"]);
     await J("install jobs", ["install", "jobs"]);
     await J("install slots", ["install", "slots", "--harness", "claude-code"]);
+    // A10/A11：诊断、复扫、手选路径。假 hermes 入口只验登记和探测接线，
+    // 不冒充真装了 Hermes（真安装证据在 A10/A11 那份 evidence 里）。
+    const diagnostics = await J("install diagnostics", ["install", "diagnostics"]);
+    assert.ok(Array.isArray(diagnostics.json.checks) && diagnostics.json.checks.length >= 5);
+    await J("install rescan", ["install", "rescan"]);
+    const fakeHermes = join(dir, "fake-hermes");
+    writeFileSync(fakeHermes, "#!/bin/sh\necho hermes\n");
+    chmodSync(fakeHermes, 0o755);
+    await J("install manual-path", ["install", "manual-path", "--harness", "hermes", "--path", fakeHermes]);
+    await J("install slot-lock missing", ["install", "slot-lock", "claude-code", "no-such-slot", "--locked", "true"], { expect: 4 });
+    await J("preference set", ["preference", "set", "theme", "--value", '"dark"']);
+    const prefs = await J("preference list", ["preference", "list"]);
+    assert.equal(prefs.json.preferences.theme, "dark");
+    // 服务端双语接缝：CLI 盖 Accept-Language，英文终端拿到的诊断也是英文的。
+    const english = await run("install diagnostics en", ["--lang", "en", "install", "diagnostics", "--json"]);
+    assert.doesNotMatch(JSON.stringify(english.json.checks), /[\u4e00-\u9fff]/, "英文诊断里不该有汉字");
     await J("onboarding", ["onboarding"]);
     await J("onboarding dismiss", ["onboarding", "dismiss"]);
     const profile = (await J("profile create", ["profile", "create", "--harness", "mock", "--label", "mock profile", "--subjective", JSON.stringify({ ratings: { quality: 3, speed: 5, cost: 5 }, strengths: ["fast"], weaknesses: [], best_for: ["tests"], notes: "", flagship: false })])).json?.profile;
@@ -386,6 +409,9 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     assert.ok(projScope); await J("memory project-link ok", ["memory", "project-link", "--workspace", ws2, "--scope", projScope]);
     await J("session memory forget", ["session", "memory", "forget", s.id, "--scope", remembered.json.entry.scope_id, "--entry", remembered.json.entry.id, "--reason", "test"]);
     await J("memory takeover-verify zero", ["memory", "takeover-verify", "claude-code", "--kind", "zero_cost"]);
+    // 把做梦的预算预留调到超过全局硬上限：worker 领到也只会把它回 pending
+    // 排队（B3），取消就不是在跟 5 秒 tick 赛跑。机器忙时旧写法真红过。
+    await J("memory automation settings-set reserve", ["memory", "automation", "settings-set", "--dream-reserve-tokens", "999999999"]);
     const dream = await J("memory dream request", ["memory", "dream", "request", scope2.id, "--reason", "cli test"]);
     const dreamId = dream.json?.dream_run?.id;
     assert.ok(dreamId); { await J("memory dream show", ["memory", "dream", "show", dreamId]); await J("memory dream cancel", ["memory", "dream", "cancel", dreamId]); await J("memory dream rollback", ["memory", "dream", "rollback", dreamId, "--yes"], { expect: 6 }); }

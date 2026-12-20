@@ -53,6 +53,23 @@ executors, and whether any of that has actually been verified.
   another one and hot-switch to it, and the built-in interface is just the
   default pack.
 
+## The desktop is a shell; the CLI is the product
+
+Everything above also works from a terminal, because the desktop only calls
+the same server the CLI calls — same data, same budget gate, same approvals.
+`nexuscore session create`, `team task diff`, `install diagnostics`,
+`backup restore-preview` and the rest are in the command manual, in
+[English](docs/CLI_MANUAL_en.md) and [Chinese](docs/CLI_命令手册_zh-CN.md). The
+manual only documents commands whose success path actually runs in the test
+suite; commands without that evidence live in
+[CLI_COVERAGE.md](docs/CLI_COVERAGE.md) with the blocker named.
+
+Installing the desktop puts the CLI on PATH: the Linux `.deb` makes
+`/usr/bin/nexuscore` the CLI (the desktop is `nexuscore-desktop`), and the
+Windows installer adds `<install dir>\bin` to your user PATH. Both the
+interface and the CLI follow your system language, Chinese or English, and
+the server answers in the same language.
+
 ## Honest status is a feature
 
 Most multi-agent tools show a green dot and hope. NexusCore tracks two

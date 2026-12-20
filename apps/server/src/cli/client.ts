@@ -289,7 +289,9 @@ export async function request(
   body?: unknown,
   extra: { raw?: Buffer; contentType?: string; timeoutMs?: number } = {},
 ): Promise<ApiResponse> {
-  const headers: Record<string, string> = { authorization: `Bearer ${connection.token}` };
+  // 服务端按 Accept-Language 出双版（docs/I18N.md）：CLI 显式盖上自己选的语言，
+  // 错误 message/hint、能力矩阵、诊断这些服务端文案才跟终端一门语言。
+  const headers: Record<string, string> = { authorization: `Bearer ${connection.token}`, "accept-language": options.locale };
   let payload: string | Buffer | undefined;
   if (extra.raw !== undefined) {
     payload = extra.raw;
@@ -346,7 +348,7 @@ export async function requestBytes(
   let response: Response;
   try {
     response = await fetch(`${connection.base}${path}`, {
-      headers: { authorization: `Bearer ${connection.token}` },
+      headers: { authorization: `Bearer ${connection.token}`, "accept-language": options.locale },
       signal: AbortSignal.timeout(options.timeoutMs),
     });
   } catch (error) {

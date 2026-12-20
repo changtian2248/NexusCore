@@ -647,6 +647,10 @@ export const en: DictionaryOf<typeof zhCN> = {
       autoReplyBadge: "Auto-reply",
       deliveryCount: "{count} deliveries",
       validationError: "Validation error",
+      wakeFailed: "Automatic retries have stopped ({count} failures). The message isn't lost; fix the cause, then repair the inbox to deliver it again.",
+      wakeBackoff: "The wake-up failed {count} times and is backing off{next}.",
+      wakeNext: "; next try after {at}",
+      wakeLastError: " Last: {message}",
       errors: {
         bodyRequired: "The message can't be empty",
         senderRequired: "Choose a sender",

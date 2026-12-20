@@ -16,6 +16,7 @@ const memberSpec = (prefix: string, required: boolean) => [
   opt(`${prefix}slot`, "安装槽位", "Install slot", { field: prefix === "" ? "harness_slot" : `${prefix.replace(/-$/, "")}.harness_slot` }),
   opt(`${prefix}profile`, "配置档", "Profile", { field: prefix === "" ? "harness_profile" : `${prefix.replace(/-$/, "")}.harness_profile` }),
   opt(`${prefix}writable-scope`, "可写范围，逗号分隔的路径", "Writable paths, comma-separated", { type: "csv", field: prefix === "" ? "writable_scope" : `${prefix.replace(/-$/, "")}.writable_scope` }),
+  opt(`${prefix}workspace`, "成员自己的项目目录，不写继承团队", "The member's own project directory; omit to inherit the team's", { field: prefix === "" ? "workspace_path" : `${prefix.replace(/-$/, "")}.workspace_path` }),
 ];
 
 export const WORK_COMMANDS: CommandDef[] = [
@@ -121,6 +122,7 @@ export const WORK_COMMANDS: CommandDef[] = [
       opt("max-messages", "消息上限", "Message cap", { type: "number" }),
       opt("max-members", "人数上限", "Member cap", { type: "number" }),
       opt("discussion-turn-budget", "一段讨论最多跑几轮", "Turns allowed per discussion stretch", { type: "number" }),
+      opt("workspace", "项目目录；不写继承父会话。没项目目录的团队只能纯讨论", "Project directory; omit to inherit the parent session's. A team without one can only discuss", { field: "workspace_path" }),
     ],
     example: "nexuscore team create --name squad --parent-session <session-id> --lead-name lead --lead-harness mock",
   },
@@ -186,6 +188,7 @@ export const WORK_COMMANDS: CommandDef[] = [
       opt("default-auto-dispatch", "新任务默认自动派", "Auto-dispatch new tasks by default", { type: "boolean" }),
       opt("isolation-mode", "隔离模式", "Isolation mode", { choices: ["auto", "worktree", "copy", "write-lock", "shared"] }),
       opt("auto-merge", "隔离区自动合并", "Merge isolations automatically", { type: "boolean" }),
+      opt("no-isolation-ack", "选 shared 时必填：你知道所有成员直接写主工作区", "Required with shared: you know every member writes straight into the main workspace", { type: "flag" }),
     ],
     example: "nexuscore team policy-set <team-id> --strategy quality",
   },
@@ -273,7 +276,7 @@ export const WORK_COMMANDS: CommandDef[] = [
   {
     path: ["team", "member", "inbox"], method: "GET", route: "/api/v1/teams/{team-id}/members/{member-id}/inbox", args: [TEAM, MEMBER],
     summary: { zh: "成员收件箱：投递到哪一步了", en: "A member's inbox: where each delivery stands" },
-    options: [opt("status", "pending / claimed / delivered / quarantined", "pending / claimed / delivered / quarantined", { query: true })],
+    options: [opt("status", "pending / claimed / delivered / quarantined / failed", "pending / claimed / delivered / quarantined / failed", { query: true })],
     example: "nexuscore team member inbox <team-id> <member-id>",
   },
   {
@@ -310,6 +313,9 @@ export const WORK_COMMANDS: CommandDef[] = [
       opt("writable-scope", "可写路径，逗号分隔", "Writable paths", { type: "csv" }),
       opt("max-attempts", "最多试几次", "Maximum attempts", { type: "number" }),
       opt("auto-dispatch", "自动派单", "Dispatch automatically", { type: "boolean" }),
+      opt("task-kind", "work / exploration（探索走轻门，但轻门也是门）", "work / exploration (exploration takes the light gate, which is still a gate)", { choices: ["work", "exploration"] }),
+      opt("acceptance-checks", "程序验收，JSON 数组：[{kind:'command',command:'pnpm test'}] / file_exists / artifact", "Program acceptance as a JSON array: [{kind:'command',command:'pnpm test'}] / file_exists / artifact", { type: "json" }),
+      opt("include-dirty-workspace", "把未提交修改带进隔离区（默认不带）", "Bring uncommitted changes into the isolation (off by default)", { type: "flag" }),
     ],
     example: "nexuscore team task create <team-id> --title fix --description 'fix the parser' --auto-dispatch false",
   },
@@ -332,6 +338,9 @@ export const WORK_COMMANDS: CommandDef[] = [
       opt("writable-scope", "可写路径", "Writable paths", { type: "csv" }),
       opt("max-attempts", "最多试几次", "Maximum attempts", { type: "number" }),
       opt("auto-dispatch", "自动派单", "Auto-dispatch", { type: "boolean" }),
+      opt("task-kind", "work / exploration（探索走轻门，但轻门也是门）", "work / exploration (exploration takes the light gate, which is still a gate)", { choices: ["work", "exploration"] }),
+      opt("acceptance-checks", "程序验收，JSON 数组：[{kind:'command',command:'pnpm test'}] / file_exists / artifact", "Program acceptance as a JSON array: [{kind:'command',command:'pnpm test'}] / file_exists / artifact", { type: "json" }),
+      opt("include-dirty-workspace", "把未提交修改带进隔离区（默认不带）", "Bring uncommitted changes into the isolation (off by default)", { type: "flag" }),
     ],
     example: "nexuscore team task update <team-id> <task-id> --priority 10",
   },
@@ -383,6 +392,40 @@ export const WORK_COMMANDS: CommandDef[] = [
     options: [opt("isolation", "隔离 id", "Isolation id", { field: "isolation_id" })],
     confirm: { zh: "隔离区里的改动会被丢掉。", en: "The isolation's changes will be discarded." },
     example: "nexuscore team task rollback <team-id> <task-id> --yes",
+  },
+  {
+    path: ["team", "task", "diff"], method: "GET", route: "/api/v1/teams/{team-id}/tasks/{task-id}/diff", args: [TEAM, TASK],
+    summary: { zh: "成员改了什么：真 diff 和冲突双方版本", en: "What the member changed: the real diff, plus both versions of any conflict" },
+    options: [opt("isolation", "隔离 id", "Isolation id", { field: "isolation_id", query: true })],
+    example: "nexuscore team task diff <team-id> <task-id>",
+  },
+  {
+    path: ["team", "task", "acceptance"], method: "GET", route: "/api/v1/teams/{team-id}/tasks/{task-id}/acceptance", args: [TEAM, TASK],
+    summary: { zh: "程序验收账本：每条检查的真退出码和输出", en: "The program acceptance ledger: real exit codes and output for every check" },
+    example: "nexuscore team task acceptance <team-id> <task-id>",
+  },
+  {
+    path: ["team", "task", "handoffs"], method: "GET", route: "/api/v1/teams/{team-id}/tasks/{task-id}/handoffs", args: [TEAM, TASK],
+    summary: { zh: "这个任务的交接包", en: "Handoff packages for this task" },
+    example: "nexuscore team task handoffs <team-id> <task-id>",
+  },
+  {
+    path: ["team", "task", "handoff-update"], method: "PATCH", route: "/api/v1/teams/{team-id}/tasks/{task-id}/handoffs/{handoff-id}",
+    args: [TEAM, TASK, arg("handoff-id", "交接包 id", "Handoff id")],
+    summary: { zh: "改交接包的判断部分，或存档它（程序核实的事实改不了）", en: "Edit a handoff's judgment part, or archive it (program-verified facts do not change)" },
+    options: [
+      opt("summary", "结论", "Summary"),
+      opt("open-questions", "未决问题，JSON 数组", "Open questions, as a JSON array", { type: "json" }),
+      opt("next-steps", "给下游的下一步，JSON 数组", "Next steps for downstream, as a JSON array", { type: "json" }),
+      opt("constraints", "下游要守的约束，JSON 数组", "Constraints downstream must keep, as a JSON array", { type: "json" }),
+      opt("archived", "存档", "Archived", { type: "boolean" }),
+    ],
+    example: "nexuscore team task handoff-update <team-id> <task-id> <handoff-id> --archived true",
+  },
+  {
+    path: ["team", "acceptance-commands"], method: "GET", route: "/api/v1/teams/{team-id}/acceptance-commands", args: [TEAM],
+    summary: { zh: "这个项目记住的常用验收命令（你批过的才记住）", en: "Acceptance commands this project remembers (only ones you approved)" },
+    example: "nexuscore team acceptance-commands <team-id>",
   },
   {
     path: ["team", "message"], method: "POST", route: "/api/v1/teams/{team-id}/messages", args: [TEAM],

@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（216 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（225 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -42,9 +42,10 @@ CLI 用随包的 Node 跑，你机器上有没有 Node 都无所谓。
 顺序是 `--lang`、`NEXUSCORE_LANG`、`LC_ALL`、`LC_MESSAGES`、`LANG`、
 `LANGUAGE`、系统 locale。`zh*` 用中文，其余用英文，不猜第三种。
 
-有个实话得说：CLI 自己的帮助、提示和报错是双语的，服务端错误里的
-`message` 和 `hint` 目前只有中文。CLI 原样透传它们，同时保留稳定的
-`error.code`，脚本请认 code，别认文案。
+服务端也跟这门语言走：CLI 每个请求都盖 Accept-Language，错误
+`message` / `hint`、能力矩阵和诊断按它出中英。给模型看的提示词、交接包
+和写进库的历史不跟界面语言走，CLI 原样透传。脚本还是请认稳定的
+`error.code`，别认文案。
 
 ## 脚本里怎么用
 
@@ -96,7 +97,7 @@ nexuscore version
 
 自检：Node、数据目录、服务端、执行器。
 
-只看不动，服务端没跑也不会为了自检把它拉起来——它会直说没跑，下一条真命令会自动拉。
+只看不动，服务端没跑也不会为了自检把它拉起来——它会直说没跑，下一条真命令会自动拉。执行器为什么没找到、槽位合不合得来，查 install diagnostics，那份是服务端实测的。
 
 ```sh
 nexuscore doctor
@@ -1739,10 +1740,12 @@ nexuscore team create [options]
 | `--lead-slot <string>` |  | 安装槽位 |
 | `--lead-profile <string>` |  | 配置档 |
 | `--lead-writable-scope <csv>` |  | 可写范围，逗号分隔的路径 |
+| `--lead-workspace <string>` |  | 成员自己的项目目录，不写继承团队 |
 | `--member <json>` |  | 一个成员，JSON 对象（name/harness_id/…），可重复 |
 | `--max-messages <number>` |  | 消息上限 |
 | `--max-members <number>` |  | 人数上限 |
 | `--discussion-turn-budget <number>` |  | 一段讨论最多跑几轮 |
+| `--workspace <string>` |  | 项目目录；不写继承父会话。没项目目录的团队只能纯讨论 |
 
 ```sh
 nexuscore team create --name squad --parent-session <session-id> --lead-name lead --lead-harness mock
@@ -1904,6 +1907,7 @@ nexuscore team policy-set <team-id> [options]
 | `--default-auto-dispatch <boolean>` |  | 新任务默认自动派 |
 | `--isolation-mode <string>` | auto \| worktree \| copy \| write-lock \| shared | 隔离模式 |
 | `--auto-merge <boolean>` |  | 隔离区自动合并 |
+| `--no-isolation-ack` |  | 选 shared 时必填：你知道所有成员直接写主工作区 |
 
 ```sh
 nexuscore team policy-set <team-id> --strategy quality
@@ -2000,6 +2004,7 @@ nexuscore team member add <team-id> [options]
 | `--slot <string>` |  | 安装槽位 |
 | `--profile <string>` |  | 配置档 |
 | `--writable-scope <csv>` |  | 可写范围，逗号分隔的路径 |
+| `--workspace <string>` |  | 成员自己的项目目录，不写继承团队 |
 
 ```sh
 nexuscore team member add <team-id> --name scout --harness mock
@@ -2025,6 +2030,7 @@ nexuscore team member update <team-id> <member-id> [options]
 | `--slot <string>` |  | 安装槽位 |
 | `--profile <string>` |  | 配置档 |
 | `--writable-scope <csv>` |  | 可写范围，逗号分隔的路径 |
+| `--workspace <string>` |  | 成员自己的项目目录，不写继承团队 |
 
 ```sh
 nexuscore team member update <team-id> <member-id> --model gpt-x
@@ -2104,6 +2110,7 @@ nexuscore team member replace <team-id> <member-id> [options]
 | `--member-slot <string>` |  | 安装槽位 |
 | `--member-profile <string>` |  | 配置档 |
 | `--member-writable-scope <csv>` |  | 可写范围，逗号分隔的路径 |
+| `--member-workspace <string>` |  | 成员自己的项目目录，不写继承团队 |
 | `--transfer-tasks <boolean>` |  | 任务转给新人 |
 
 ```sh
@@ -2122,7 +2129,7 @@ nexuscore team member inbox <team-id> <member-id> [options]
 | --- | --- | --- |
 | <team-id> | 必填 | 团队 id |
 | <member-id> | 必填 | 成员 id |
-| `--status <string>` |  | pending / claimed / delivered / quarantined |
+| `--status <string>` |  | pending / claimed / delivered / quarantined / failed |
 
 ```sh
 nexuscore team member inbox <team-id> <member-id>
@@ -2197,6 +2204,9 @@ nexuscore team task create <team-id> [options]
 | `--writable-scope <csv>` |  | 可写路径，逗号分隔 |
 | `--max-attempts <number>` |  | 最多试几次 |
 | `--auto-dispatch <boolean>` |  | 自动派单 |
+| `--task-kind <string>` | work \| exploration | work / exploration（探索走轻门，但轻门也是门） |
+| `--acceptance-checks <json>` |  | 程序验收，JSON 数组：[{kind:'command',command:'pnpm test'}] / file_exists / artifact |
+| `--include-dirty-workspace` |  | 把未提交修改带进隔离区（默认不带） |
 
 ```sh
 nexuscore team task create <team-id> --title fix --description 'fix the parser' --auto-dispatch false
@@ -2239,6 +2249,9 @@ nexuscore team task update <team-id> <task-id> [options]
 | `--writable-scope <csv>` |  | 可写路径 |
 | `--max-attempts <number>` |  | 最多试几次 |
 | `--auto-dispatch <boolean>` |  | 自动派单 |
+| `--task-kind <string>` | work \| exploration | work / exploration（探索走轻门，但轻门也是门） |
+| `--acceptance-checks <json>` |  | 程序验收，JSON 数组：[{kind:'command',command:'pnpm test'}] / file_exists / artifact |
+| `--include-dirty-workspace` |  | 把未提交修改带进隔离区（默认不带） |
 
 ```sh
 nexuscore team task update <team-id> <task-id> --priority 10
@@ -2313,6 +2326,74 @@ nexuscore team task isolations <team-id> <task-id>
 
 ```sh
 nexuscore team task isolations <team-id> <task-id>
+```
+
+#### `nexuscore team task diff`
+
+成员改了什么：真 diff 和冲突双方版本。
+
+```sh
+nexuscore team task diff <team-id> <task-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+| <task-id> | 必填 | 任务 id |
+| `--isolation <string>` |  | 隔离 id |
+
+```sh
+nexuscore team task diff <team-id> <task-id>
+```
+
+#### `nexuscore team task acceptance`
+
+程序验收账本：每条检查的真退出码和输出。
+
+```sh
+nexuscore team task acceptance <team-id> <task-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+| <task-id> | 必填 | 任务 id |
+
+```sh
+nexuscore team task acceptance <team-id> <task-id>
+```
+
+#### `nexuscore team task handoffs`
+
+这个任务的交接包。
+
+```sh
+nexuscore team task handoffs <team-id> <task-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+| <task-id> | 必填 | 任务 id |
+
+```sh
+nexuscore team task handoffs <team-id> <task-id>
+```
+
+#### `nexuscore team acceptance-commands`
+
+这个项目记住的常用验收命令（你批过的才记住）。
+
+```sh
+nexuscore team acceptance-commands <team-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+
+```sh
+nexuscore team acceptance-commands <team-id>
 ```
 
 #### `nexuscore team message`
@@ -3293,7 +3374,7 @@ nexuscore backup create [options]
 | --- | --- | --- |
 | `--preset <string>` | 必填 settings \| standard \| full \| custom | settings / standard / full / custom |
 | `--harnesses <csv>` |  | 只备这几家，逗号分隔；不给就是全部 |
-| `--custom-categories <csv>` |  | custom 时的类别：settings/prompts/skills/memory/plugins/secrets/app_settings/sessions |
+| `--custom-categories <csv>` |  | custom 时的类别：settings/prompts/skills/memory/plugins/secrets/app_settings/sessions/database |
 | `--user-preset <string>` |  | 我的预设 id |
 | `--include-sessions <boolean>` |  | 含会话 |
 | `--include-private-sessions` |  | 连私有会话一起 |
@@ -3356,13 +3437,17 @@ nexuscore backup import --path ./backup.zip
 
 恢复会覆盖什么，先看再说。
 
+签名验不过的包只能隔离预览，应用不了；陌生签名者先核对源机器指纹再 --trust-signer-fingerprint。
+
 ```sh
-nexuscore backup restore-preview <backup-id>
+nexuscore backup restore-preview <backup-id> [options]
 ```
 
 | 选项 | 取值 | 说明 |
 | --- | --- | --- |
 | <backup-id> | 必填 | 备份 id |
+| `--trust-signer-fingerprint <string>` |  | 你核对过的签名者指纹（换机恢复） |
+| `--acknowledge-unverified` |  | 我知道风险：未验签包只看结构 |
 
 ```sh
 nexuscore backup restore-preview <backup-id>
@@ -3380,6 +3465,9 @@ nexuscore backup restore <backup-id> [options]
 | --- | --- | --- |
 | <backup-id> | 必填 | 备份 id |
 | `--wait` |  | 等任务结束 |
+| `--strategy <string>` | replace \| merge | 数据库策略：replace / merge（不给按包定） |
+| `--trust-signer-fingerprint <string>` |  | 你核对过的签名者指纹（换机恢复） |
+| `--acknowledge-unverified` |  | 我知道风险（只有旧 .nxcbackup 用得上，可执行指向会全剥掉） |
 
 会删东西或改状态，非交互要 `--yes`。
 
@@ -3428,7 +3516,7 @@ nexuscore backup preset-save [options]
 | 选项 | 取值 | 说明 |
 | --- | --- | --- |
 | `--name <string>` | 必填 | 名字 |
-| `--categories <csv>` | 必填 | 类别，逗号分隔：settings/prompts/skills/memory/plugins/secrets/app_settings/sessions |
+| `--categories <csv>` | 必填 | 类别，逗号分隔：settings/prompts/skills/memory/plugins/secrets/app_settings/sessions/database |
 | `--id <string>` |  | 改已有预设时给它的 id |
 
 ```sh
@@ -3520,6 +3608,80 @@ nexuscore install slots [options]
 
 ```sh
 nexuscore install slots --harness claude-code
+```
+
+#### `nexuscore install diagnostics`
+
+环境诊断：随包 Node、每个槽位合不合得来、执行器怎么找到的。
+
+```sh
+nexuscore install diagnostics
+```
+
+```sh
+nexuscore install diagnostics
+```
+
+#### `nexuscore install rescan`
+
+重新探测一遍执行器（装完官方版点它）。
+
+```sh
+nexuscore install rescan
+```
+
+```sh
+nexuscore install rescan
+```
+
+#### `nexuscore install manual-path`
+
+手选执行器路径，不用手写 JSON。
+
+```sh
+nexuscore install manual-path [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--harness <string>` | 必填 | 执行器 id |
+| `--path <string>` | 必填 | 可执行文件或安装目录（按这家的规矩） |
+| `--allow-external-home` |  | 明确同意数据目录指回真实用户目录（默认拒绝） |
+
+```sh
+nexuscore install manual-path --harness hermes --path ~/.local/bin/hermes
+```
+
+
+### preference
+
+#### `nexuscore preference list`
+
+界面偏好（主题、外观、置顶；服务端为准，所以进备份）。
+
+```sh
+nexuscore preference list
+```
+
+```sh
+nexuscore preference list
+```
+
+#### `nexuscore preference set`
+
+写一条界面偏好，值是 JSON。
+
+```sh
+nexuscore preference set <name> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <name> | 必填 | 偏好名（theme / appearance / pinned_sessions） |
+| `--value <json>` | 必填 | JSON 值 |
+
+```sh
+nexuscore preference set theme --value '"dark"'
 ```
 
 

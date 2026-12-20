@@ -13,17 +13,17 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **237 条 `/api/v1` 路由注册**，命令表有
-**242 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **249 条 `/api/v1` 路由注册**，命令表有
+**254 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 216 | 成功路径在测试里真跑过，进了命令手册 |
-| B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
-| C | 15 | 命令在，证据不在 |
+| A | 225 | 成功路径在测试里真跑过，进了命令手册 |
+| B | 13 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
+| C | 16 | 命令在，证据不在 |
 
 B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服务，审批用的是
 脚本化适配器，所以 A 证明的是 CLI 到服务端的接线，不是任何一家真实执行器
@@ -40,9 +40,10 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 
 ## 只属于界面的东西
 
-UI 的 `localStorage` 里只有主题、外观、侧栏置顶和 UI 包自己的存储。这些是
-纯界面偏好，终端里没有对应物，所以不给它们编命令。语言是例外：CLI 跟随
-系统语言，`--lang` 能盖。
+主题、外观和置顶会话以前只在 UI 的 `localStorage` 里，备份带不走；现在
+服务端为准（`preference list/set`），终端里也读写同一份。留在界面里的只有
+语言选择本身和 UI 包自己的存储：CLI 跟随系统语言，`--lang` 能盖，每个
+请求还盖上 Accept-Language，服务端文案跟同一门语言（docs/I18N.md）。
 
 ## 全部命令
 
@@ -186,6 +187,11 @@ UI 的 `localStorage` 里只有主题、外观、侧栏置顶和 UI 包自己的
 | `nexuscore team task isolations` | 任务的隔离区（worktree / 副本 / 写锁） | `GET /api/v1/teams/{team-id}/tasks/{task-id}/isolations` | A |  |
 | `nexuscore team task merge` | 合并隔离区的改动 | `POST /api/v1/teams/{team-id}/tasks/{task-id}/merge` | B | 要真隔离工作区里的真改动 |
 | `nexuscore team task rollback` | 回滚隔离区的改动 | `POST /api/v1/teams/{team-id}/tasks/{task-id}/rollback` | C | 同上 |
+| `nexuscore team task diff` | 成员改了什么：真 diff 和冲突双方版本 | `GET /api/v1/teams/{team-id}/tasks/{task-id}/diff` | A |  |
+| `nexuscore team task acceptance` | 程序验收账本：每条检查的真退出码和输出 | `GET /api/v1/teams/{team-id}/tasks/{task-id}/acceptance` | A |  |
+| `nexuscore team task handoffs` | 这个任务的交接包 | `GET /api/v1/teams/{team-id}/tasks/{task-id}/handoffs` | A |  |
+| `nexuscore team task handoff-update` | 改交接包的判断部分，或存档它（程序核实的事实改不了） | `PATCH /api/v1/teams/{team-id}/tasks/{task-id}/handoffs/{handoff-id}` | B | 要真跑完的任务才有交接包；测到不存在交接包的明确 404 |
+| `nexuscore team acceptance-commands` | 这个项目记住的常用验收命令（你批过的才记住） | `GET /api/v1/teams/{team-id}/acceptance-commands` | A |  |
 | `nexuscore team message` | 以某个成员的身份发团队消息（私信或广播） | `POST /api/v1/teams/{team-id}/messages` | A |  |
 | `nexuscore dispatch recommend` | 问派单器这个活该给谁，以及为什么 | `POST /api/v1/dispatch/recommend` | A |  |
 | `nexuscore mission list` | 使命列表 | `GET /api/v1/missions` | A |  |
@@ -262,6 +268,13 @@ UI 的 `localStorage` 里只有主题、外观、侧栏置顶和 UI 包自己的
 | `nexuscore install job-cancel` | 取消安装任务 | `POST /api/v1/install/jobs/{job-id}/cancel` | C | 同上 |
 | `nexuscore install slots` | 这家装了哪些槽位 | `GET /api/v1/slots` | A |  |
 | `nexuscore install slot-delete` | 删槽位 | `DELETE /api/v1/slots/{harness}/{slot-id}` | C | 没真装过就没有槽位可删 |
+| `nexuscore install diagnostics` | 环境诊断：随包 Node、每个槽位合不合得来、执行器怎么找到的 | `GET /api/v1/install/diagnostics` | A |  |
+| `nexuscore install rescan` | 重新探测一遍执行器（装完官方版点它） | `POST /api/v1/install/rescan` | A |  |
+| `nexuscore install manual-path` | 手选执行器路径，不用手写 JSON | `POST /api/v1/install/manual-path` | A |  |
+| `nexuscore install updates` | 更新雷达：只报告新版本，升级永远是你的动作 | `GET /api/v1/install/updates` | C | 要联网查 registry；离线时它诚实报未知，但测试不该依赖网络在不在 |
+| `nexuscore install slot-lock` | 锁定或解锁槽位版本（锁定的不提醒更新，也不能直接删） | `POST /api/v1/slots/{harness}/{slot-id}/lock` | B | 没真装过就没有槽位可锁；测到不存在槽位的明确 404 |
+| `nexuscore preference list` | 界面偏好（主题、外观、置顶；服务端为准，所以进备份） | `GET /api/v1/ui-preferences` | A |  |
+| `nexuscore preference set` | 写一条界面偏好，值是 JSON | `PUT /api/v1/ui-preferences/{name}` | A |  |
 | `nexuscore onboarding` | 首次上手还差哪几步 | `GET /api/v1/onboarding` | A |  |
 | `nexuscore onboarding dismiss` | 关掉上手向导 | `POST /api/v1/onboarding/dismiss` | A |  |
 | `nexuscore profile list` | 能力画像：你打的分和实测到的，分开摆 | `GET /api/v1/profiles` | A |  |

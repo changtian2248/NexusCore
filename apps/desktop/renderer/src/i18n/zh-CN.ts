@@ -639,6 +639,10 @@ export const zhCN = {
       autoReplyBadge: "自动回复",
       deliveryCount: "投递 {count} 条",
       validationError: "校验错误",
+      wakeFailed: "自动重试已经停手（失败 {count} 次）。消息没丢，修好原因后修复收件箱就能重新投。",
+      wakeBackoff: "唤醒失败过 {count} 次，退避中{next}。",
+      wakeNext: "，{at} 后再试",
+      wakeLastError: " 上次：{message}",
       errors: {
         bodyRequired: "消息内容必填",
         senderRequired: "需要选择发送者",

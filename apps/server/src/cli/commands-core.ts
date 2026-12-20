@@ -28,7 +28,7 @@ export const CORE_COMMANDS: CommandDef[] = [
   {
     path: ["doctor"], local: true, handler: "doctor",
     summary: { zh: "自检：Node、数据目录、服务端、执行器", en: "Check Node, the data directory, the server, and the harnesses" },
-    detail: { zh: "只看不动，服务端没跑也不会为了自检把它拉起来——它会直说没跑，下一条真命令会自动拉。", en: "Read-only. It will not start the server just to inspect it; it says so plainly, and your next real command will start one." },
+    detail: { zh: "只看不动，服务端没跑也不会为了自检把它拉起来——它会直说没跑，下一条真命令会自动拉。执行器为什么没找到、槽位合不合得来，查 install diagnostics，那份是服务端实测的。", en: "Read-only. It will not start the server just to inspect it; it says so plainly, and your next real command will start one. For why an executor was not found or whether a slot fits, use install diagnostics — that one is measured by the server." },
     example: "nexuscore doctor",
   },
   {

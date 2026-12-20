@@ -3,9 +3,10 @@
  * （Windows 上 LANG 常常不存在，Intl 拿到的是系统显示语言）。
  * zh* 用中文，其余用英文——不猜第三种，也不因为认不出就默认中文糊弄英文用户。
  *
- * 范围如实说：CLI 自己的帮助、报错、提示双语；服务端返回的错误 message/hint
- * 目前只有中文，CLI 原样透传不机翻，靠稳定的 error.code 给脚本判定。
- * 服务端文案双语是 i18n 线的事，见 docs/CLI_COVERAGE.md。
+ * CLI 自己的帮助、报错、提示双语；每个请求还盖上 Accept-Language，
+ * 服务端返回的错误 message/hint、能力矩阵和诊断也跟同一门语言
+ * （docs/I18N.md）。给模型看的提示词、交接包和写进库的历史不跟界面
+ * 语言走，CLI 原样透传；脚本判定靠稳定的 error.code，不靠文案。
  */
 export type Locale = "zh-CN" | "en";
 

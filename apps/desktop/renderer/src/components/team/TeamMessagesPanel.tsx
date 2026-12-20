@@ -381,10 +381,13 @@ export function TeamMessagesPanel({
                 {(delivery.wake_attempts ?? 0) > 0 || delivery.next_attempt_at ? (
                   <p className="team-error-text">
                     {delivery.status === "failed"
-                      ? `自动重试已经停手（失败 ${delivery.wake_attempts ?? 0} 次）。消息没丢，修好原因后修复收件箱就能重新投。`
-                      : `唤醒失败过 ${delivery.wake_attempts ?? 0} 次，退避中${delivery.next_attempt_at ? `，${delivery.next_attempt_at} 后再试` : ""}。`}
+                      ? fmt(copy.team.messages.wakeFailed, { count: delivery.wake_attempts ?? 0 })
+                      : fmt(copy.team.messages.wakeBackoff, {
+                          count: delivery.wake_attempts ?? 0,
+                          next: delivery.next_attempt_at ? fmt(copy.team.messages.wakeNext, { at: delivery.next_attempt_at }) : "",
+                        })}
                     {typeof delivery.last_error?.["message"] === "string"
-                      ? ` 上次：${delivery.last_error["message"]}`
+                      ? fmt(copy.team.messages.wakeLastError, { message: delivery.last_error["message"] })
                       : ""}
                   </p>
                 ) : null}
