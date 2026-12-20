@@ -102,7 +102,8 @@ describe("session flow", () => {
       body: { text: "你好 [notool]" },
     });
     assert.equal(sent.status, 202);
-    assert.equal(sessionOf(sent.json).harness_locked, true);
+    // BUG-A3-4：发送那一刻不锁，首轮失败的会话还得能换执行器；
+    // 拿到原生 ID / 轮次成功才锁（下面 waitIdle 之后验）。
 
     const locked = await api(app, "PATCH", `/api/v1/sessions/${session.id}`, {
       body: { harness: "mock" },
