@@ -10,7 +10,7 @@
  * 现查对账。capability 里没有 scope 列表（塞了会过期：成员刚被移出
  * 团队，旧钥匙还开着门），这一点两边注释都写死了，别往回改。
  */
-import { ERROR_CODES, MEMORY_TOOL_DEFINITIONS, type ErrorCode } from "@nexuscore/contracts";
+import { ERROR_CODES, MEMORY_TOOL_DEFINITIONS, MEMORY_TOOL_NEEDS, type ErrorCode } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 import type { MemoryService } from "../memory/service.js";
 import type { ToolDefinition } from "./types.js";
@@ -30,6 +30,19 @@ export class ToolRegistry {
   register(definition: ToolDefinition): void {
     if (this.tools.has(definition.name)) {
       throw new Error(`工具 ${definition.name} 已注册`);
+    }
+    // C6：副作用工具的 schema 统一多一个 call_id，模型看得见才用得上。
+    // 在注册口注入，各工具不用各自记得加，也不会漏。
+    if (definition.side_effect === true) {
+      const schema = structuredClone(definition.input_schema) as Record<string, unknown>;
+      const properties = (schema["properties"] ?? {}) as Record<string, unknown>;
+      properties["call_id"] = {
+        type: "string",
+        description:
+          "可选但强烈建议：这次调用的唯一号（自己编，如 spawn-jia-1）。响应丢了或拿不准成没成时，拿同一个 call_id 和同样的参数重调，NexusCore 会回第一次的结果、不会执行两遍；换了参数就必须换号",
+      };
+      schema["properties"] = properties;
+      definition = { ...definition, input_schema: schema };
     }
     this.tools.set(definition.name, definition);
   }
@@ -99,6 +112,8 @@ export function builtinRegistry(deps: {
       // 契约里是 as const 的只读形状；桥下发 MCP 时要普通对象，复制一份。
       input_schema: structuredClone(definition.input_schema) as Record<string, unknown>,
       budget: "none",
+      // 读工具无副作用；upsert/forget/propose_rule 进幂等账。
+      side_effect: MEMORY_TOOL_NEEDS[definition.name] !== "read",
       // 审查员零记忆、内部会话不递归：这两个归属连清单都拿不到记忆工具。
       affiliations: ["normal", "team_member", "mission"],
       handler: (ctx, args) => {

@@ -365,6 +365,25 @@ export function useNexus(): NexusHook {
         dispatch({ type: "session.upsert", session: result.session });
         return true;
       } catch (error) {
+        // C5：秘密扫描拦下了。问你本人：只放这一次，还是记住误报。
+        const apiError = toApiError(error);
+        const findings = apiError.details["findings"];
+        if (apiError.code === "NXC-RUNTIME-SECRET_SCAN_BLOCKED" && Array.isArray(findings)) {
+          const kinds = [...new Set(findings.map((f) => String((f as Record<string, unknown>)["kind"])))].join(", ");
+          if (!window.confirm(copy.toasts.secretBlocked(kinds))) return false;
+          const remember = window.confirm(copy.toasts.secretRemember);
+          try {
+            const result = await api.postMessage(id, text, {
+              allow_fingerprints: findings.map((f) => String((f as Record<string, unknown>)["fingerprint"])),
+              remember,
+            });
+            dispatch({ type: "session.upsert", session: result.session });
+            return true;
+          } catch (retryError) {
+            reportError(retryError, copy.toasts.sendFailed);
+            return false;
+          }
+        }
         reportError(error, copy.toasts.sendFailed);
         return false;
       }

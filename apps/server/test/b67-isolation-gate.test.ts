@@ -275,6 +275,7 @@ describe("B6 隔离语义", () => {
     });
     await pump(app, () => app.store.getTeamTask(a.id)?.status === "review");
     assert.match(app.store.getTeamTask(a.id)!.status_reason ?? "", /越界/);
+    assert.match(app.store.getTeamTask(a.id)!.status_reason ?? "", /test\.mjs/, "C3：越界合并点名文件，不是笼统拒绝");
     assert.match(readFileSync(join(repo, "test.mjs"), "utf8"), /add\(2, 3\)/, "主工作区的测试没被动");
     assert.equal(existsSync(join(repo, "src", "ok.js")), false, "整单拦下，不挑合规的先合");
     // 接受不能绕过没合并的隔离区，手动合并也不能绕过验收门
@@ -288,6 +289,9 @@ describe("B6 隔离语义", () => {
     makeRepo(repo);
     writeFileSync(join(repo, "README.md"), "# 我还没提交的草稿\n");
     writeFileSync(join(repo, "notes.txt"), "私人的\n");
+    const { createHash } = await import("node:crypto");
+    const hashOf = (f: string) => createHash("sha256").update(readFileSync(join(repo, f))).digest("hex");
+    const dirtyHashes = { "README.md": hashOf("README.md"), "notes.txt": hashOf("notes.txt") };
     const { teamId, byName } = await makeTeam(app, repo);
     app.dispatch.patchPolicy(teamId, { auto_merge: true });
     adapter.script = async (input, call) => {
@@ -317,6 +321,7 @@ describe("B6 隔离语义", () => {
     assert.deepEqual(JSON.parse(iso.conflict_files_json), ["README.md"], "B6-3：冲突清单不为空");
     assert.match(iso.merge_error ?? "", /未提交/);
     assert.equal(readFileSync(join(repo, "README.md"), "utf8"), "# 我还没提交的草稿\n", "撞车也不碰用户的");
+    assert.deepEqual({ "README.md": hashOf("README.md"), "notes.txt": hashOf("notes.txt") }, dirtyHashes, "C3：整轮后用户脏文件哈希不变");
     // 用户收拾好之后再合并一次就真合
     git(["add", "README.md"], repo);
     git(["-c", "user.name=T", "-c", "user.email=t@local", "commit", "-qm", "草稿"], repo);
@@ -379,6 +384,7 @@ describe("B6 隔离语义", () => {
     assert.match(seen, /a - b/, "审查看到的是固定基线");
     assert.match(app.store.getTeamTask(a.id)!.status_reason ?? "", /只读/);
     assert.match(readFileSync(join(repo, "src", "calc.js"), "utf8"), /新版/, "主工作区没受影响");
+    assert.ok(!(readFileSync(join(repo, "src", "calc.js"), "utf8").includes("偷偷改")), "C3：只读任务的写进不了主工作区");
   });
 
   it("回滚：revert 合并提交，工作区干净，任务同步回 review", async () => {

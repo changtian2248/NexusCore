@@ -40,6 +40,7 @@ import type {
   MemoryStore,
 } from "./store.js";
 import { loc } from "@nexuscore/contracts";
+import { EmergencyStop } from "../security/emergency-stop.js";
 
 /** 自动化服务构造选项（CT4_SPEC §5.2）。 */
 export interface MemoryAutomationServiceOptions {
@@ -1624,6 +1625,8 @@ export class MemoryAutomationService {
   /** 调度 + 领取并执行任务（最多 8 个/次）；服务内防重入，不向外抛任务级异常。 */
   async tick(): Promise<void> {
     if (this.ticking) return;
+    // C6：紧急停止关着就不派单/不唤醒/不领后台任务，状态机原地等。
+    if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
       this.sweepRawPayloads();

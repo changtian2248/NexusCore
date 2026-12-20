@@ -929,7 +929,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
       ],
     });
     adapter.enqueue(async function* (input: AdapterRunInput): AsyncGenerator<AdapterEvent> {
-      b.app.missions.pause(id, { reason: "用户暂停" });
+      await b.app.missions.pause(id, { reason: "用户暂停" });
       yield { type: "harness.session", data: { harness_session_id: `scripted-${input.turn_id}` } };
       yield {
         type: "item.text.delta",

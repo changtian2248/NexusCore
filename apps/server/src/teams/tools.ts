@@ -21,6 +21,7 @@ import { HttpError } from "../errors.js";
 import type { ToolCallContext, ToolDefinition } from "../tool-bridge/types.js";
 import { memberView, taskView, type TeamService } from "./service.js";
 import { loc } from "@nexuscore/contracts";
+import { evaluateChildPermission } from "../security/parent-permission.js";
 
 export interface TeamToolsDeps {
   store: Store;
@@ -114,6 +115,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
   const defs: Array<Omit<ToolDefinition, "mcp_name" | "affiliations">> = [
     {
       name: "nexus_team.create_team",
+      side_effect: true,
       description:
         "为当前会话建一个持久团队，你（主会话主模型）就是 lead，不会另开一个陌生人当队长。用户给了值得分工的目标时用它：先跟用户对齐方案（谁干什么、预算），然后建队、用 spawn_member 加成员、用 create_task 派带依赖的任务。简单活别组队，团队有协调成本。一个会话同时只能有一个活动团队。",
       input_schema: {
@@ -168,6 +170,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.spawn_member",
+      side_effect: true,
       description:
         "lead 专用：加一个持久成员（独立原生会话，能和所有人互发消息，不是用完即弃的子代理）。不写执行器就继承你的实例和执行器，这通常就是对的；要换家/换模型才写 harness_id/instance_id/model。brief 是给它的第一条私信，写清它负责什么、关键背景只在它那儿的信息也放这里——它看不到你的对话历史。超过成员上限、或给成员完全放行（full_access 等）会进用户审批收件箱，你批不了自己。permission_mode 用统一预设（read_only/workspace/ask/full_access），表达不了的组合会被当场拒。",
       input_schema: {
@@ -202,7 +205,8 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           ...(inheritedInstance ? { instance_id: inheritedInstance } : {}),
           ...(str(args, "model") ? { model: str(args, "model") } : {}),
           ...(str(args, "effort") ? { effort: str(args, "effort") } : {}),
-          ...(str(args, "permission_mode") ? { permission_mode: str(args, "permission_mode") } : {}),
+          // C2：没指定就继承 lead 的权限，不落到默认 workspace。
+          ...((str(args, "permission_mode") ?? session?.permission_mode) ? { permission_mode: str(args, "permission_mode") ?? session!.permission_mode! } : {}),
           ...(Array.isArray(args["writable_scope"]) ? { writable_scope: strList(args, "writable_scope") ?? [] } : {}),
           ...(str(args, "workspace_path") ? { workspace_path: str(args, "workspace_path") } : {}),
         };
@@ -212,15 +216,31 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         // 超上限和完全放行都进统一审批收件箱，批准了才真建人。
         const overLimit = active.length >= (actor.team.max_members ?? 8);
         const fullAccess = isFullAccessChoice(spec.permission_mode ?? null);
-        if (overLimit || fullAccess) {
+        // C2 父子权限：以前只有完全放行进审批，只读 lead 给成员
+        // workspace 就直接建出来了，工作区路径也没人拦。现在等级
+        // 和路径一起判，凭据目录直接拒。
+        const child = evaluateChildPermission({
+          parentMode: session?.permission_mode,
+          childMode: spec.permission_mode,
+          childWorkspace: spec.workspace_path,
+          allowedRoots: [session?.workspace_path, actor.team.workspace_path],
+        });
+        if (child.action === "deny") {
+          throw forbidden(
+            loc(child.reasons.join("；"), "That member workspace points at a credential or data directory. There's no legitimate use for that path, so it's refused outright"),
+            loc("把成员工作区指到项目目录", "Point the member workspace at a project directory"),
+          );
+        }
+        if (overLimit || fullAccess || child.action === "approval") {
           const approval = service().requestApproval(
             actor.team.id,
             "spawn_member",
             actor.member.id,
             { spec: spec as unknown as Record<string, unknown>, brief: str(args, "brief") ?? null },
-            overLimit
-              ? `成员已达上限 ${actor.team.max_members ?? 8}，lead 想再加「${spec.name}」${fullAccess ? "，而且要给它完全放行" : ""}`
-              : `lead 想加成员「${spec.name}」并给它完全放行（${spec.permission_mode}）：它能写任何文件、跑任何命令，NexusCore 不会逐个问你`,
+            `lead 想加成员「${spec.name}」，超出了它自己的授权：${[
+              ...(overLimit ? [`成员已达上限 ${actor.team.max_members ?? 8}`] : []),
+              ...child.reasons,
+            ].join("；") || "要完全放行"}`,
           );
           return {
             status: "pending_approval",
@@ -242,6 +262,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.create_task",
+      side_effect: true,
       description:
         "建任务并指派。depends_on 写前置任务 id，下游会等前置验收通过并合并后才开工，并收到它的完整交接包。描述要自包含：成员看不到你的对话。写代码的任务尽量给 acceptance_checks——程序会在隔离区真跑命令判卷，成员口头说测试过了不算；你提的新命令要用户在审批收件箱批一次（项目记住的不用重复批），批之前任务不启动。writable_scope 是真强制的：范围外变更整单进 review。空数组=只读快照任务。关键信息只在某个成员那儿时，明说去问谁。",
       input_schema: {
@@ -316,6 +337,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.update_task",
+      side_effect: true,
       description:
         "改任务：指派/认领、优先级、描述、依赖。running 的任务负责人和依赖冻结。成员只能认领未指派的或改自己的，改不了别人的。",
       input_schema: {
@@ -422,6 +444,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.send_message",
+      side_effect: true,
       description:
         "给团队成员发消息，这条消息就是讨论本身——你的普通回复文本不会转发给任何人。to 写成员名字/id 就是私信，broadcast=true 是广播（贵，慎用）。缺信息就直接问知道的人，包括 lead；被问就用这个工具回答提问者。没新信息就别发，礼貌性回音会烧讨论预算。对方在忙时消息排队，它空下来会被唤醒。",
       input_schema: {
@@ -499,6 +522,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.submit_result",
+      side_effect: true,
       description:
         "结构化交任务：摘要、证据、未决问题、给下游的下一步和约束。提交不等于完成——这一轮结束后程序会在隔离区真跑验收命令、核对变更范围，过了才合并并解锁下游，没过带着真输出打回来。交之前自己先跑一遍测试。别只在回复文本里说做完了。",
       input_schema: {
@@ -551,6 +575,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.request_help",
+      side_effect: true,
       description: "卡住了就喊人：默认找 lead，也可以指定成员。写清卡在哪、试过什么、需要什么决定。",
       input_schema: {
         type: "object",
@@ -587,6 +612,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.adjudicate_task",
+      side_effect: true,
       description:
         "lead 专用：裁决 review/failed 任务——retry 重试、reassign 改派、abandon 放弃、accept 接受 review 结果。attempt 历史保留。",
       input_schema: {
@@ -617,6 +643,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
     },
     {
       name: "nexus_team.complete_team",
+      side_effect: true,
       description:
         "lead 专用：团队收尾。还有任务没到终态会把清单退回来；确认不要了才 force。收尾前先汇总给用户。",
       input_schema: {

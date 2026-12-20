@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, type UiPackActive } from "@nexuscore/contracts";
+import { UI_PACK_CREDENTIAL_HEADER, UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, uiPackCredentialResponseSchema, type UiPackActive } from "@nexuscore/contracts";
 import { HostBridge, describeError, isManagerHotkey, resolveIframeSrc, type HostBridgeStatus } from "./bridge.js";
 import { createHostEventSource, type HostEventSource } from "./events.js";
 import { UiPackCenter } from "../features/packs/UiPackCenter.js";
@@ -143,6 +143,21 @@ export function HostApp() {
     let cancelled = false;
     setBridgeStatus("idle"); setRecovery(false);
     const storagePrefix = `nexuscore.uipack.${active.id}.`;
+    let credentialRef: string | null = null;
+    let credentialInFlight: Promise<string | null> | null = null;
+    const packCredential = (): Promise<string | null> => {
+      if (credentialRef !== null) return Promise.resolve(credentialRef);
+      credentialInFlight ??= (async () => {
+        try {
+          const response = await fetchWithLocale(`/api/v1/ui-packs/${active.id}/credential`, { method: "POST" });
+          if (!response.ok) return null;
+          const parsed = uiPackCredentialResponseSchema.safeParse(await response.json() as unknown);
+          credentialRef = parsed.success ? parsed.data.credential : null;
+          return credentialRef;
+        } catch { return null; } finally { credentialInFlight = null; }
+      })();
+      return credentialInFlight;
+    };
     const bridge = new HostBridge({
       pack: { id: active.id, name: active.name, version: active.version, capabilities: active.capabilities, entry_url: active.entry_url, generation: active.generation, manifest: toBridgeManifest(active), builtin: false },
       host: { version: UI_PACK_HOST_VERSION, locale: getLocale(), theme: readTheme(), themeTokens: null },
@@ -155,14 +170,27 @@ export function HostApp() {
         },
         packWindow: () => iframe.contentWindow,
         requestApi: async ({ method, path, body, headers }) => {
-          const requestHeaders: Record<string, string> = {};
-          if (body !== undefined) requestHeaders["content-type"] = "application/json";
-          if (headers) for (const [key, value] of Object.entries(headers)) if (!["authorization", "cookie"].includes(key.toLowerCase())) requestHeaders[key] = value;
-          const init: RequestInit = { method, headers: requestHeaders };
-          if (body !== undefined) init.body = JSON.stringify(body);
-          const response = await fetchWithLocale(path, init); const text = await response.text();
-          let parsed: unknown = null; if (text) { try { parsed = JSON.parse(text) as unknown; } catch { parsed = text; } }
-          return { status: response.status, body: parsed };
+          // C4：凭据由宿主持有，包见不到。网关只重建 Authorization，
+          // 自定义头透传到服务端，服务端见到它就把身份降成这个包
+          // 再按能力表判——桥上那道被绕过也还有这道。
+          const attempt = async (credential: string | null) => {
+            const requestHeaders: Record<string, string> = {};
+            if (body !== undefined) requestHeaders["content-type"] = "application/json";
+            if (headers) for (const [key, value] of Object.entries(headers)) if (!["authorization", "cookie", UI_PACK_CREDENTIAL_HEADER].includes(key.toLowerCase())) requestHeaders[key] = value;
+            if (credential !== null) requestHeaders[UI_PACK_CREDENTIAL_HEADER] = credential;
+            const init: RequestInit = { method, headers: requestHeaders };
+            if (body !== undefined) init.body = JSON.stringify(body);
+            const response = await fetchWithLocale(path, init); const text = await response.text();
+            let parsed: unknown = null; if (text) { try { parsed = JSON.parse(text) as unknown; } catch { parsed = text; } }
+            return { status: response.status, body: parsed };
+          };
+          const first = await attempt(await packCredential());
+          // 403 可能是凭据过期/服务端重启后失效：重取一枚再试一次。
+          // 真超声明的调用第二次还是 403，不会因为重试就放行。
+          if (first.status !== 403) return first;
+          credentialRef = null;
+          const fresh = await packCredential();
+          return fresh === null ? first : attempt(fresh);
         },
         storage: {
           get: (key) => { const raw = localStorage.getItem(storagePrefix + key); if (raw === null) return undefined; try { return JSON.parse(raw) as unknown; } catch { return raw; } },

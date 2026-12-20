@@ -48,10 +48,11 @@ describe("persistence and recovery", () => {
     assert.equal((afterPage.json as { events: unknown[] }).events.length, beforeCount);
 
     const runtime = JSON.parse(readFileSync(join(dir, "runtime", "server.json"), "utf8")) as {
-      token: string;
+      token_file: string;
       api_version: string;
     };
-    assert.equal(runtime.token, "persist-token");
+    assert.equal(readFileSync(join(dir, "runtime", runtime.token_file), "utf8").trim(), "persist-token");
+    assert.ok(!readFileSync(join(dir, "runtime", "server.json"), "utf8").includes("persist-token"), "C5：令牌不进 server.json");
     assert.equal(runtime.api_version, "1.0.0");
   });
 

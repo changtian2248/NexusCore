@@ -171,6 +171,26 @@ export function buildCycleInput(
     sections.push(lines.join("\n"));
   }
 
+  // ── 团队/策略审批结果回流（C2）：批了什么、拒了什么、还在等什么。
+  // 以前 lead 只看得到决策标题，自己被拦下的任务/成员/记忆批没批
+  // 根本不知道，只能瞎猜或者原样再提一遍。
+  if (teamId) {
+    const approvals = store.db
+      .prepare(
+        "SELECT id, kind, status, reason, result_json, created_at, resolved_at FROM team_approvals WHERE team_id = ? ORDER BY created_at DESC LIMIT 20",
+      )
+      .all(teamId) as unknown as Array<Record<string, unknown>>;
+    sections.push("## 审批结果（你被策略拦下的动作；被拒绝的没有新证据不许原样再提）");
+    if (approvals.length === 0) sections.push("（无）");
+    for (const a of approvals.reverse()) {
+      const lines = [`- [${String(a["status"])}] ${String(a["kind"])}：${clip(String(a["reason"] ?? ""), 400)}`];
+      if (a["status"] === "approved" && a["result_json"]) lines.push(`  已真执行：${clip(String(a["result_json"]), 400)}`);
+      if (a["status"] === "rejected") lines.push("  用户拒绝了。换打法，别原样再提；确有新证据要在计划里明说新在哪。");
+      if (a["status"] === "pending") lines.push("  还在等用户；它拦住的活先放着，无关的继续。沉默不等于同意。");
+      sections.push(lines.join("\n"));
+    }
+  }
+
   // ── 用户反馈和手动投喂（MIS-17/22 最小版） ──
   const feedback = store.listFeedbackItems(mission.id, { status: "new" }).slice(0, 30);
   sections.push(`## 新反馈（${feedback.length} 条；处理了就在任务 feedback_ids 里标，没处理的在摘要里说为什么）`);

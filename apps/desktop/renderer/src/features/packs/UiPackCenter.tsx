@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BUILTIN_UI_PACK_ID,
+  UI_PACK_CAPABILITY_INFO,
+  uiPackConfirmCapabilitiesResponseSchema,
   uiPackActiveResponseSchema,
   uiPackActivateResponseSchema,
   uiPackDeleteResponseSchema,
@@ -13,7 +15,7 @@ import {
 import "./UiPackCenter.css";
 import { uiPackText } from "./UiPackCenter.strings.js";
 import { commonText } from "../../i18n/common.js";
-import { fetchWithLocale } from "../../i18n/locale.js";
+import { fetchWithLocale, getLocale } from "../../i18n/locale.js";
 
 type Notice = { kind: "ok" | "error"; text: string; activationError?: string };
 
@@ -97,7 +99,13 @@ export function UiPackCenter() {
     await request(`/api/v1/ui-packs/${encodeURIComponent(id)}/reload`, uiPackReloadResponseSchema, { method: "POST" });
     return uiPackText.reloaded(id);
   });
-  const activateImported = async (pack: UiPackView): Promise<Notice> => {
+  const activateImported = async (pack: UiPackView, dropped: string[] = []): Promise<Notice> => {
+    // C4：「装了不能激活」。能力没确认的包导入后停在列表里等用户看清，
+    // 不再自动激活——自动激活正是旧版把全 API 送出去的那一步。
+    if (!pack.capabilities_confirmed) {
+      const base = uiPackText.importedNeedsConfirm(pack.name);
+      return { kind: "ok", text: dropped.length > 0 ? `${base} ${uiPackText.droppedLegacy(dropped.join(", "))}` : base };
+    }
     const text = uiPackText.imported(pack.name);
     setNotice({ kind: "ok", text });
     try {
@@ -112,17 +120,29 @@ export function UiPackCenter() {
     const data = await zip.arrayBuffer();
     const result = await request("/api/v1/ui-packs/import", uiPackImportResponseSchema, { method: "POST", headers: { "content-type": "application/zip" }, body: data });
     setZip(null);
-    return activateImported(result.pack);
+    return activateImported(result.pack, result.dropped_capabilities);
   });
   const importDirectory = () => run(async () => {
     const result = await request("/api/v1/ui-packs/import", uiPackImportResponseSchema, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source_path: directory.trim() }) });
     setDirectory("");
-    return activateImported(result.pack);
+    return activateImported(result.pack, result.dropped_capabilities);
   });
   const remove = (pack: UiPackView) => {
     if (pack.builtin || !window.confirm(uiPackText.delete(pack.name, pack.id))) return;
     void run(async () => { await request(`/api/v1/ui-packs/${encodeURIComponent(pack.id)}`, uiPackDeleteResponseSchema, { method: "DELETE" }); return uiPackText.deleted(pack.name); });
   };
+  const confirmCaps = (pack: UiPackView) => run(async () => {
+    await request(`/api/v1/ui-packs/${encodeURIComponent(pack.id)}/confirm-capabilities`, uiPackConfirmCapabilitiesResponseSchema, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ capabilities: pack.capabilities }) });
+    return uiPackText.confirmed(pack.name);
+  });
+  const riskLabel = (risk: string) => risk === "high" ? uiPackText.riskHigh : risk === "medium" ? uiPackText.riskMedium : uiPackText.riskLow;
+  const capabilityBlock = (pack: UiPackView) => pack.builtin ? null : <div className="upc-capability-detail">
+    <strong>{uiPackText.capabilitiesTitle}</strong>
+    {pack.capabilities.length === 0 ? <p>{uiPackText.zeroCapabilities}</p> : <ul>{pack.capabilities.map((cap) => { const info = UI_PACK_CAPABILITY_INFO[cap]; return <li key={cap}><span className={`upc-risk ${info.risk}`}>{riskLabel(info.risk)}</span><b>{info.title[getLocale()]}</b><code>{cap}</code><span>{info.meaning[getLocale()]}</span></li>; })}</ul>}
+    <p className="upc-never">{uiPackText.neverAvailable}</p>
+    {!pack.capabilities_confirmed && <div className="upc-notice error" role="alert">{uiPackText.needsConfirmation}<button type="button" className="upc-primary" disabled={busy} onClick={() => void confirmCaps(pack)}>{uiPackText.confirmCapabilities}</button></div>}
+    {pack.capabilities_confirmed && pack.capabilities_confirmed_at && <p>{uiPackText.confirmedAt(new Date(pack.capabilities_confirmed_at).toLocaleString())}</p>}
+  </div>;
   const restore = () => action(BUILTIN_UI_PACK_ID, "activate");
   const openHostManager = () => openManager();
   const manifestFor = (pack: UiPackView) => active?.id === pack.id && active.manifest !== null
@@ -136,7 +156,7 @@ export function UiPackCenter() {
     {notice?.activationError && <div className="upc-notice error" role="alert">{notice.activationError}</div>}
     {listError && <div className="upc-notice error" role="alert">{listError}</div>}
     <section className="upc-import"><div><span className="upc-label">{uiPackText.quickImport}</span><h2>{uiPackText.bringInANewInterface}</h2><p>{uiPackText.zipSuitsDistributionDirectoryImports}</p></div><div className="upc-import-grid"><label className="upc-drop"><strong>{uiPackText.importAZipPack}</strong><span>{uiPackText.pickAZipFileThat}</span><input type="file" accept=".zip,application/zip" disabled={busy} onChange={(event) => setZip(event.target.files?.[0] ?? null)} /></label><button className="upc-primary" type="button" disabled={busy || zip === null} onClick={() => void importZip()}>{zip ? uiPackText.import(zip.name) : uiPackText.pickAZipToImport}</button><label className="upc-path"><span>{uiPackText.importFromALocalDirectory}</span><input value={directory} disabled={busy} placeholder={uiPackText.enterTheAbsolutePathOf} onChange={(event) => setDirectory(event.target.value)} /></label><button className="upc-primary" type="button" disabled={busy || directory.trim() === ""} onClick={() => void importDirectory()}>{uiPackText.importDirectory}</button></div></section>
-    <section className="upc-list"><div className="upc-section-head"><div><span className="upc-label">{uiPackText.installed}</span><h2>{uiPackText.interfacePacks}</h2></div><span>{packs.length}{uiPackText.packs}</span></div>{packs.length === 0 && !listError && <p className="upc-empty">{uiPackText.noUiPacksYet}</p>}<div className="upc-cards">{packs.map((pack) => { const selected = active?.id === pack.id; return <article className={`upc-card${selected ? " selected" : ""}`} key={pack.id}><div className="upc-card-top"><div className="upc-card-title"><h3>{pack.name}</h3><span className="upc-badge">v{pack.version}</span>{selected && <span className="upc-badge current">{uiPackText.currentInterface}</span>}{pack.builtin && <span className="upc-badge">{uiPackText.builtIn}</span>}</div><code>{pack.id}</code></div><div className="upc-card-meta"><span>{uiPackText.source2}<b>{pack.source}</b></span><span>{uiPackText.size2}<b>{bytes(pack.size_bytes)}</b></span><span>Generation <b>{pack.generation}</b></span><span>{uiPackText.status}<b>{selected ? uiPackText.active : uiPackText.installed}</b></span><span>{uiPackText.updated2}<b>{new Date(pack.updated_at).toLocaleString()}</b></span></div>{pack.description && <p className="upc-description">{pack.description}</p>}<div className="upc-card-bottom"><div className="upc-actions"><button type="button" className="upc-primary" disabled={busy || selected} onClick={() => void action(pack.id, "activate")}>{uiPackText.activate}</button><button type="button" disabled={busy} onClick={() => void action(pack.id, "reload")}>{uiPackText.reload}</button>{!pack.builtin && <button type="button" className="upc-danger" disabled={busy} onClick={() => remove(pack)}>{uiPackText.delete2}</button>}</div><details><summary>{uiPackText.viewManifest}</summary><pre>{JSON.stringify(manifestFor(pack), null, 2)}</pre></details></div></article>; })}</div></section>
+    <section className="upc-list"><div className="upc-section-head"><div><span className="upc-label">{uiPackText.installed}</span><h2>{uiPackText.interfacePacks}</h2></div><span>{packs.length}{uiPackText.packs}</span></div>{packs.length === 0 && !listError && <p className="upc-empty">{uiPackText.noUiPacksYet}</p>}<div className="upc-cards">{packs.map((pack) => { const selected = active?.id === pack.id; return <article className={`upc-card${selected ? " selected" : ""}`} key={pack.id}><div className="upc-card-top"><div className="upc-card-title"><h3>{pack.name}</h3><span className="upc-badge">v{pack.version}</span>{selected && <span className="upc-badge current">{uiPackText.currentInterface}</span>}{pack.builtin && <span className="upc-badge">{uiPackText.builtIn}</span>}</div><code>{pack.id}</code></div><div className="upc-card-meta"><span>{uiPackText.source2}<b>{pack.source}</b></span><span>{uiPackText.size2}<b>{bytes(pack.size_bytes)}</b></span><span>Generation <b>{pack.generation}</b></span><span>{uiPackText.status}<b>{selected ? uiPackText.active : uiPackText.installed}</b></span><span>{uiPackText.updated2}<b>{new Date(pack.updated_at).toLocaleString()}</b></span></div>{pack.description && <p className="upc-description">{pack.description}</p>}{capabilityBlock(pack)}<div className="upc-card-bottom"><div className="upc-actions"><button type="button" className="upc-primary" disabled={busy || selected || !pack.capabilities_confirmed} onClick={() => void action(pack.id, "activate")}>{uiPackText.activate}</button><button type="button" disabled={busy} onClick={() => void action(pack.id, "reload")}>{uiPackText.reload}</button>{!pack.builtin && <button type="button" className="upc-danger" disabled={busy} onClick={() => remove(pack)}>{uiPackText.delete2}</button>}</div><details><summary>{uiPackText.viewManifest}</summary><pre>{JSON.stringify(manifestFor(pack), null, 2)}</pre></details></div></article>; })}</div></section>
     <footer className="upc-help"><strong>{uiPackText.theShortVersionOfThe}</strong><span>{uiPackText.aPackSRootNeeds}</span><button type="button" onClick={openHostManager}>{uiPackText.openTheHostManager}</button></footer>
     {busy && <div className="upc-busy" role="status">{uiPackText.workingOneMoment}</div>}
   </section>;

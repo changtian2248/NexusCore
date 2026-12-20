@@ -1042,7 +1042,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.ok(ledger.every((row) => row.kind === "reserve" && row.status === "settled"));
 
     // stop 归档后 advance + tick 不再新增周期或调用 adapter。
-    const stopped = b.app.missions.stop(id, { reason: "长期运行验收结束" });
+    const stopped = await b.app.missions.stop(id, { reason: "长期运行验收结束" });
     assert.equal(stopped.mission.status, "archived");
     assert.equal(activeWakeSchedules(b, id).length, 0);
     b.advance(60_000);

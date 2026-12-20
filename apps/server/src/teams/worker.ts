@@ -38,6 +38,7 @@ import { readDelivery } from "./mailbox.js";
 import { runAcceptanceGate } from "./acceptance.js";
 import { buildAndStoreHandoff, latestHandoff, renderHandoff } from "./handoff.js";
 import { describeScope } from "../isolation/scope.js";
+import { EmergencyStop } from "../security/emergency-stop.js";
 import {
   deliveryView,
   memberView,
@@ -500,6 +501,8 @@ export class TeamWorker {
   /** 处理全部 active 团队一轮；正在 tick 时再次调用直接返回。 */
   async tick(): Promise<void> {
     if (this.ticking) return;
+    // C6：紧急停止关着就不派单/不唤醒/不领后台任务，状态机原地等。
+    if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
       for (const team of this.store.listTeams()) {

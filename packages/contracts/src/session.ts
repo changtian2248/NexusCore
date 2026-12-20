@@ -84,6 +84,17 @@ export const postMessageBodySchema = z
     text: z.string().refine((text) => text.trim().length > 0, {
       message: "text 不能为空",
     }),
+    /**
+     * C5：发送前扫描拦下后，用户明确放行的指纹（409 的 details 里给）。
+     * remember=true 把指纹记进误报名单，之后同值不再拦；值本身永不落库。
+     */
+    secret_scan: z
+      .object({
+        allow_fingerprints: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(20).default([]),
+        remember: z.boolean().default(false),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

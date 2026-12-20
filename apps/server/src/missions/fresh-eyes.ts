@@ -6,7 +6,8 @@
  * - `recordReport`：报告先落盘 DB（findings + review_run completed），再由主 Agent 审核；CT3 不自动写入记忆。
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ERROR_CODES,
@@ -54,7 +55,7 @@ export interface FreshEyesWiring extends FreshEyesWiringOptions {
   runtime: SessionRuntime;
   missions: MissionService;
   memory: MemoryService;
-  /** C11：审查员空工作区建在数据目录的 review-sandboxes 下（和使命材料分开）。 */
+  /** 数据目录（保留接线兼容；C11 后空工作区不再建在它下面）。 */
   dataDir?: string;
   instances?: TeamInstancePort;
   /** C11 核验：本会话工具桥上真注册了什么（记忆工具必须一条都没有）。 */
@@ -70,7 +71,7 @@ export class FreshEyesService {
   private readonly memory: MemoryService;
   private readonly now: () => string;
   private readonly newId: () => string;
-  private readonly dataDir: string | null;
+  private readonly dataDir: string | null; // 接线兼容保留，C11 后空工作区走系统临时目录
   private readonly instances: TeamInstancePort | null;
   private readonly grantedToolNames: ((sessionId: string) => string[]) | null;
   private readonly turnTimeoutMs: number;
@@ -145,7 +146,7 @@ export class FreshEyesService {
       status: input.explicitWorkspace ? "failed" : "passed",
       detail: input.explicitWorkspace
         ? "调用方明写了工作区，项目指令（CLAUDE.md/AGENTS.md 等）会加载——这不是盲审"
-        : "全新空工作区，没有项目指令可加载；受管 home 顶替全局目录，全局规则也不进",
+        : "系统临时目录里的全新空工作区，没有项目指令可加载，cwd 也不泄漏数据目录路径",
     });
     const permission = permissionDeclaration(input.harness);
     const readOnly = permission?.presets.read_only;
@@ -159,7 +160,12 @@ export class FreshEyesService {
       status: "unverified",
       detail: "同用户进程没有操作系统沙箱：工作区是空的、提示词不给路径、只读禁了写和 shell（这家支持时），但模型按绝对路径主动读数据目录，我们保证不了读不到。口径待青柠确认，不假装这条验过。",
     });
-    const critical = checks.filter((c) => c.id !== "file_view");
+    checks.push({
+      id: "clean_profile",
+      status: "unverified",
+      detail: "审查员没有自己的一次性干净 profile：它用所选实例的受管 home（没选实例就用这家的受管目录），和别的会话共用。原生记忆开关是关的（native_memory 那条），但受管 home 里的全局规则文件（CLAUDE.md/AGENTS.md 一类）如果用户放过，这次审查也会加载。一次性 profile 要每家单独做登录态转移，还没做——这条如实挂 unverified，不算进关键项是因为记忆通道本身验过了，但 independent 的含义不含「全局规则也没进」。",
+    });
+    const critical = checks.filter((c) => c.id !== "file_view" && c.id !== "clean_profile");
     const independent = critical.every((c) => c.status === "passed");
     return {
       fresh_session: input.harnessSessionId === null,
@@ -170,7 +176,7 @@ export class FreshEyesService {
       project_instructions: input.explicitWorkspace ? "present" : "isolated",
       degradation_labels: checks.filter((c) => c.status !== "passed").map((c) => `${c.id}:${c.status}`),
       notes: independent
-        ? "C11 核验通过：独立审查。文件视图那条 unverified 是同用户进程的先天边界，写在 checks 里。"
+        ? "C11 核验通过：独立审查。文件视图和干净 profile 两条 unverified 是如实挂着的边界，写在 checks 里。"
         : "隔离关键项没全过：这只能叫普通复核，不是独立审查。",
       independent,
       checks,
@@ -262,12 +268,14 @@ export class FreshEyesService {
       updated_at: ts,
     } satisfies AgentRow);
 
-    // 全新空工作区：项目指令、使命文件、数据目录都不在里面。
+    // 全新空工作区（C11）：建在系统临时目录，不在数据目录下。
+    // 以前 cwd 是 <dataDir>/review-sandboxes/<id>，光 cwd 就把数据
+    // 目录路径递给了审查员，「不给路径」自相矛盾。临时目录里的
+    // 随机名不泄漏任何使命信息。
     const reviewRunId = this.newId();
     let workspace = parsed.workspace_path ?? null;
-    if (workspace === null && this.dataDir !== null) {
-      workspace = join(this.dataDir, "review-sandboxes", reviewRunId);
-      mkdirSync(workspace, { recursive: true });
+    if (workspace === null) {
+      workspace = mkdtempSync(join(tmpdir(), "nexuscore-review-"));
     }
     const { session } = await createSessionFromSpec(
       this.runtime,
@@ -314,7 +322,7 @@ export class FreshEyesService {
     });
     this.store.updateReviewRun(reviewRunId, { isolation_json: JSON.stringify(isolation) });
     if (!isolation.independent && harness !== "mock" && parsed.allow_downgrade !== true) {
-      const bad = isolation.checks.filter((c) => c.id !== "file_view" && c.status !== "passed");
+      const bad = isolation.checks.filter((c) => c.id !== "file_view" && c.id !== "clean_profile" && c.status !== "passed");
       this.store.updateReviewRun(reviewRunId, {
         status: "failed",
         ended_at: this.now(),

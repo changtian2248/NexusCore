@@ -377,6 +377,8 @@ export const en: DictionaryOf<typeof zhCN> = {
     renameFailed: "Rename failed",
     patchFailed: "Couldn't change the session settings",
     sendFailed: "Couldn't send the message",
+    secretBlocked: (kinds: string) => `This message contains something that looks like a secret (${kinds}). Sending it hands it to the upstream model. Send it anyway? The event store only keeps the redacted version.`,
+    secretRemember: "Remember this value as a false alarm? OK = don't stop the same string again; Cancel = release it just this once.",
     cancelFailed: "Couldn't stop this turn",
     harnessRefreshFailed: "Couldn't refresh executor status",
     created: "Session created",

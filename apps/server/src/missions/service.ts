@@ -45,6 +45,7 @@ import type {
 } from "../db.js";
 import { HttpError } from "../errors.js";
 import { loc } from "@nexuscore/contracts";
+import { redactDeep } from "../tool-bridge/redact.js";
 
 /** 供 app 选项注入的可控时钟 / id 生成器（与 M4 服务同风格）。 */
 export interface MissionWiringOptions {
@@ -56,6 +57,14 @@ export interface MissionWiringOptions {
 export interface MissionWiring extends MissionWiringOptions {
   store: Store;
   dataDir: string;
+  /**
+   * C6：暂停/停止时真取消在跑轮次的口（runtime.cancelAll）。
+   * 没接线时（裸建服务的单测）只改库，app 永远接。
+   */
+  cancelTurns?: (sessionIds: readonly string[]) => Promise<{
+    cancelled: { session_id: string; turn_id: string }[];
+    failed: { session_id: string; error: string }[];
+  }>;
 }
 
 /** 追加事件的可选项。 */
@@ -214,12 +223,34 @@ export class MissionService {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly listeners = new Set<(event: MissionEvent) => void>();
+  private cancelTurns: MissionWiring["cancelTurns"];
 
   constructor(options: MissionWiring) {
     this.store = options.store;
     this.dataDir = options.dataDir;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newId = options.newId ?? (() => randomUUID());
+    this.cancelTurns = options.cancelTurns;
+  }
+
+  /** app 在 runtime 建好后接进来（构造顺序上 missions 在 runtime 之后，通常直接传）。 */
+  attachTurnCanceller(cancel: NonNullable<MissionWiring["cancelTurns"]>): void {
+    this.cancelTurns = cancel;
+  }
+
+  /**
+   * C6：使命暂停/停止要真停。以前只改数据库——lead 这一轮照跑完、
+   * 团队任务照干，和团队暂停真杀成员完全不一致，最坑人。现在先
+   * 收集这个使命的全部会话（lead 本人、成员、审查员都带 mission_id），
+   * 逐轮取消，结果进事件对账：已花费用照常入账，未完成如实标。
+   */
+  private async stopLiveTurns(missionId: string): Promise<{ cancelled: unknown[]; failed: unknown[] }> {
+    if (this.cancelTurns === undefined) return { cancelled: [], failed: [] };
+    const rows = this.store.db
+      .prepare("SELECT id FROM sessions WHERE mission_id = ?")
+      .all(missionId) as unknown as { id: string }[];
+    if (rows.length === 0) return { cancelled: [], failed: [] };
+    return this.cancelTurns(rows.map((row) => row.id));
   }
 
   /** 数据目录（worker 后续可能需要；本单只保存）。 */
@@ -277,7 +308,8 @@ export class MissionService {
       task_id: opts?.taskId ?? null,
       agent_id: opts?.agentId ?? null,
       type,
-      data_json: JSON.stringify(data),
+      // C5：使命事件先脱敏再落库。
+      data_json: JSON.stringify(redactDeep(data)),
       dedupe_key: opts?.dedupeKey ?? null,
       schema_version: 1,
       visibility: opts?.visibility ?? "mission",
@@ -565,16 +597,21 @@ export class MissionService {
     return { mission: missionView(row), trigger: triggerView(trigger) };
   }
 
-  pause(id: string, body?: MissionActionBody): MissionDetail {
+  async pause(id: string, body?: MissionActionBody): Promise<MissionDetail> {
     const row = this.requireMissionRow(id);
     this.requireState(row, PAUSABLE_STATES, "pause");
     const ts = this.now();
     const reason = body?.reason ?? "paused";
+    // 先落暂停状态再取消轮次：取消间隙里 worker 看到的使命已经是
+    // paused，不会再唤醒新周期把刚停下的活又派出去。
     this.cancelRunningCycles(id, reason, ts);
     this.store.updateMission(id, { status: "paused", updated_at: ts });
+    const stopped = await this.stopLiveTurns(id);
     this.appendEvent(id, "mission.paused", {
       mission: missionView(this.latestMissionRow(id)),
       reason: body?.reason ?? null,
+      cancelled_turns: stopped.cancelled,
+      cancel_failures: stopped.failed,
     });
     return this.getDetail(id);
   }
@@ -591,7 +628,7 @@ export class MissionService {
     return this.getDetail(id);
   }
 
-  stop(id: string, body?: MissionActionBody): MissionDetail {
+  async stop(id: string, body?: MissionActionBody): Promise<MissionDetail> {
     const row = this.requireMissionRow(id);
     if (row.status === "archived") {
       throw new HttpError(
@@ -620,7 +657,12 @@ export class MissionService {
       archived_at: ts,
       updated_at: ts,
     });
-    this.appendEvent(id, "mission.stopped", { mission: missionView(this.latestMissionRow(id)) });
+    const stopped = await this.stopLiveTurns(id);
+    this.appendEvent(id, "mission.stopped", {
+      mission: missionView(this.latestMissionRow(id)),
+      cancelled_turns: stopped.cancelled,
+      cancel_failures: stopped.failed,
+    });
     this.appendEvent(id, "mission.archived", { mission: missionView(this.latestMissionRow(id)) });
     return this.getDetail(id);
   }

@@ -78,3 +78,21 @@ export function summarizeArgs(args: unknown, explicitSecrets: readonly string[] 
   const redacted = redactText(json, explicitSecrets);
   return redacted.length > 1000 ? `${redacted.slice(0, 1000)}…` : redacted;
 }
+
+/**
+ * C5：整棵事件数据入库前脱敏。成员 cat 一次 .env，工具输出以前
+ * 同时进事件库、事件流和含会话备份——截断不是脱敏。字符串逐个过
+ * 上面的模式表（键名+值形态），结构原样保留，命中处换成
+ * <redacted:...>，看的人知道这里本来有东西被抹了。
+ */
+export function redactDeep(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return redactText(value);
+  if (depth > 8 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => redactDeep(item, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+      key,
+      redactDeep(item, depth + 1),
+    ]),
+  );
+}

@@ -20,7 +20,8 @@ import {
 import { BudgetExceededError, BudgetGate, type ModelCallContext } from "./budget/gate.js";
 import { CircuitBreakers, type BreakerKey } from "./adapters/common/breaker.js";
 import { retryActionOf, runRetriesOf } from "./adapters/common/errors.js";
-import { preRunSecretScan, secretScanWarning } from "./adapters/common/secret-scan.js";
+import { preRunSecretScan, scanPromptSecrets, secretScanWarning } from "./adapters/common/secret-scan.js";
+import { SecurityAudit } from "./security/audit.js";
 import { UsageAccumulator } from "./budget/usage.js";
 import type { SessionRow, Store, TurnRow } from "./db.js";
 import { HttpError, unavailableError } from "./errors.js";
@@ -35,6 +36,8 @@ import { buildNativeReplacementHandoff } from "./session-handoff.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "./locale.js";
 import { estimateTokens } from "./memory/content.js";
+import { EmergencyStop } from "./security/emergency-stop.js";
+import { redactDeep, redactText } from "./tool-bridge/redact.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -500,8 +503,68 @@ export class SessionRuntime {
     id: string,
     text: string,
     context: ModelCallContext = {},
-    opts: { turnId?: string } = {},
+    opts: { turnId?: string; secretScanAllow?: readonly string[]; secretScanRemember?: boolean } = {},
   ): Promise<{ turn_id: string; user_item_id: string; session: SessionView; budget_receipt_id: string }> {
+    // C6：所有模型调用都从这里过，紧急停止的闸就装在最前面——
+    // 交互、团队唤醒、使命 lead、记忆自动化、canary 一视同仁，
+    // 闸关着连轮次都不建，不占预算预留。
+    new EmergencyStop(this.store).assertClear("这一轮模型调用");
+    // C5 发送前扫描，在建轮次/占预算之前。用户自己发的命中就拦下
+    // 来问（409 带指纹，放行了再发）；内部提示词没人在旁边应答，
+    // 命中就脱敏后继续——秘密不借自动化转手，团队也不卡死。
+    {
+      const findings = scanPromptSecrets(text);
+      if (findings.length > 0) {
+        const remembered = new Set(
+          (this.store.db.prepare("SELECT fingerprint FROM secret_scan_allowlist").all() as unknown as { fingerprint: string }[])
+            .map((r) => r.fingerprint),
+        );
+        const allowed = new Set([...remembered, ...(opts.secretScanAllow ?? [])]);
+        const blocked = findings.filter((f) => !allowed.has(f.fingerprint));
+        const interactive = context.entry === undefined || context.entry === "interactive";
+        if (blocked.length > 0 && interactive) {
+          new SecurityAudit(this.store).record({
+            actor: "owner", action: "secret_scan.blocked", objectKind: "session", objectId: id,
+            result: "denied", authorization: "awaiting_user_confirmation",
+            detail: { kinds: blocked.map((f) => f.kind) },
+          });
+          throw new HttpError(
+            ERROR_CODES.RUNTIME_SECRET_SCAN_BLOCKED,
+            loc(
+              `这条消息里有疑似秘密（${[...new Set(blocked.map((f) => f.kind))].join("、")}），发出去就会到上游模型那里，先拦下来问你`,
+              `This message contains something that looks like a secret (${[...new Set(blocked.map((f) => f.kind))].join(", ")}). Sending it would hand it to the upstream model, so it's paused for your call`,
+            ),
+            loc(
+              "确实要发就确认放行（可以只放这一次，也可以记住这个值以后不再拦）；是误粘贴就改掉再发。事件库里存的始终是脱敏版",
+              "If you really mean to send it, confirm the release (just this once, or remember this value). If it was a stray paste, edit it out. The event store only ever keeps the redacted version",
+            ),
+            { findings: blocked },
+          );
+        }
+        if (blocked.length > 0 && !interactive) {
+          text = redactText(text);
+          new SecurityAudit(this.store).record({
+            actor: `system:${context.entry}`, action: "secret_scan.redacted_internal", objectKind: "session", objectId: id,
+            result: "executed", detail: { kinds: blocked.map((f) => f.kind) },
+          });
+        }
+        if (interactive && opts.secretScanRemember === true) {
+          for (const finding of findings) {
+            if (!(opts.secretScanAllow ?? []).includes(finding.fingerprint)) continue;
+            this.store.db
+              .prepare("INSERT OR IGNORE INTO secret_scan_allowlist (fingerprint, kind, note, created_at) VALUES (?, ?, NULL, ?)")
+              .run(finding.fingerprint, finding.kind, new Date().toISOString());
+          }
+        }
+        if (interactive && (opts.secretScanAllow ?? []).length > 0) {
+          new SecurityAudit(this.store).record({
+            actor: "owner", action: "secret_scan.released", objectKind: "session", objectId: id,
+            result: "approved", authorization: opts.secretScanRemember ? "user_release_remembered" : "user_release_once",
+            detail: { kinds: findings.map((f) => f.kind) },
+          });
+        }
+      }
+    }
     const row = this.requireSession(id);
     // B4：团队暂停/归档后成员会话不许照常跑。lead 例外——它就是父会话
     // 本人，团队暂停了用户照样要跟它聊天商量。worker 只处理 active
@@ -625,7 +688,9 @@ export class SessionRuntime {
           session_id: id,
           ordinal,
           user_item_id: userItemId,
-          user_text: text,
+          // C5：存的文本脱敏，这一轮发给模型的还是原文（用户放行过的）。
+          // 交接和记忆提取读的都是这份，秘密不会被它们再转手一遍。
+          user_text: redactText(text),
           status: "running",
           harness_session_id: fresh.harness_session_id,
           error_json: null,
@@ -767,9 +832,8 @@ export class SessionRuntime {
           degradation_labels: rawInjection.degradation_labels,
         });
       }
-      // A9 发送前秘密扫描的调用点：每条运行路径都过这一道（规则
-      // 完整版归 C5）。命中只提醒不硬拦——没有「拦下来问」的界面
-      // 之前，硬拦等于真想把 Key 交给 agent 时完全没路。
+      // C5：prompt 本身在入口已经拦/脱敏过了，这里剩工作区暴露面
+      // 提醒（有界深扫）。没有操作系统沙箱，提醒不假装是隔离。
       const scan = preRunSecretScan(text, fresh.workspace_path);
       const scanNote = secretScanWarning(scan);
       if (scanNote) {
@@ -844,6 +908,39 @@ export class SessionRuntime {
       }
       this.posting.delete(id);
     }
+  }
+
+  /**
+   * C6：取消全部在跑轮次（紧急停止和使命暂停共用）。逐轮尽力取消，
+   * 一轮失败不挡其余的；进程树清理在各适配器的 cancel 里（POSIX
+   * 进程组 / Windows taskkill，公共运行时已有）。审批等待中的轮次
+   * 也在 live 里，cancel 会先作废它的审批。
+   */
+  async cancelAll(sessionIds?: readonly string[]): Promise<{
+    cancelled: { session_id: string; turn_id: string }[];
+    failed: { session_id: string; error: string }[];
+  }> {
+    const targets = [...this.live.keys()].filter(
+      (id) => sessionIds === undefined || sessionIds.includes(id),
+    );
+    const cancelled: { session_id: string; turn_id: string }[] = [];
+    const failed: { session_id: string; error: string }[] = [];
+    for (const id of targets) {
+      try {
+        const result = await this.cancel(id);
+        cancelled.push({ session_id: id, turn_id: result.turn_id });
+      } catch (error) {
+        // 刚好自己跑完的不算失败。
+        if (error instanceof HttpError && error.code === ERROR_CODES.SESSION_NOT_RUNNING) continue;
+        failed.push({ session_id: id, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { cancelled, failed };
+  }
+
+  /** 在跑轮次的会话 id（紧急停止/暂停对账用）。 */
+  liveSessionIds(): string[] {
+    return [...this.live.keys()];
   }
 
   async cancel(id: string): Promise<{ turn_id: string }> {
@@ -1230,12 +1327,15 @@ export class SessionRuntime {
     data: EventDataMap[T],
     ts: string = new Date().toISOString(),
   ): NexusEvent {
+    // C5：先脱敏再截断，落库和广播用同一份。成员读 .env 的输出
+    // 到这里就只剩 <redacted:...>，事件库、事件流、备份都搜不到原文。
+    const safe = capEventData(redactDeep(data)) as Record<string, unknown>;
     const row = this.store.appendEvent({
       session_id: sessionId,
       turn_id: turnId,
       ts,
       type,
-      data_json: JSON.stringify(capEventData(data)),
+      data_json: JSON.stringify(safe),
     });
     const event: NexusEvent = {
       seq: row.seq,
@@ -1243,7 +1343,7 @@ export class SessionRuntime {
       turn_id: turnId,
       ts,
       type,
-      data: data as unknown as Record<string, unknown>,
+      data: safe,
     };
     for (const listener of this.listeners) listener(event);
     return event;

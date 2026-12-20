@@ -166,6 +166,8 @@ export const CORE_COMMANDS: CommandDef[] = [
     options: [
       opt("wait", "等这一轮结束", "Wait for the turn to finish", { type: "flag" }),
       opt("wait-timeout", "最多等多少秒", "Seconds to wait at most", { type: "number", default: 1800 }),
+      opt("allow-secret", "放行被秘密扫描拦下的指纹（逗号分隔；报错里会给你指纹）", "Allow fingerprints the secret scan stopped (comma-separated; the error gives them to you)", { type: "csv" }),
+      opt("remember-secret", "把这次放行记成误报，以后同一串不再拦", "Remember this as a false alarm so the same string isn't stopped again", { type: "flag" }),
     ],
     example: "nexuscore session send <session-id> --wait 'explain this repo'",
   },

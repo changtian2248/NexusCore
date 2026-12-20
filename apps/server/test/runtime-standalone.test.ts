@@ -83,7 +83,7 @@ async function waitForServerFile(
   dataDir: string,
   expectedPid?: number,
   timeoutMs = 20000,
-): Promise<{ host: string; port: number; token: string; pid: number; started_at: string; api_version: string; server_version: string }> {
+): Promise<{ host: string; port: number; token: string; token_file: string; pid: number; started_at: string; api_version: string; server_version: string }> {
   const file = join(dataDir, "runtime", "server.json");
   const deadline = Date.now() + timeoutMs;
   let lastError = "文件还没出现";
@@ -91,7 +91,10 @@ async function waitForServerFile(
     if (existsSync(file)) {
       try {
         const parsed = runtimeServerFileSchema.parse(JSON.parse(readFileSync(file, "utf8")));
-        if (expectedPid === undefined || parsed.pid === expectedPid) return parsed;
+        // C5：令牌单独放，server.json 只有指针。
+        assert.ok(!readFileSync(file, "utf8").includes('"token":'), "server.json 里不该有令牌本体");
+        const token = readFileSync(join(dataDir, "runtime", parsed.token_file), "utf8").trim();
+        if (expectedPid === undefined || parsed.pid === expectedPid) return { ...parsed, token };
         lastError = `pid 仍是 ${parsed.pid}，等 ${expectedPid}`;
       } catch (error) {
         lastError = `解析失败：${String(error)}`;
@@ -269,7 +272,7 @@ describe("runtime 独立运行", () => {
     }
   });
 
-  it("回环地址未显式提供 token 时仍可启动（随机 token 写入 server.json）", async () => {
+  it("回环地址未显式提供 token 时仍可启动（随机 token 写入独立的 owner-token）", async () => {
     const dataDir = makeDir("nxc-standalone-random-");
     const cwd = makeDir("nxc-standalone-random-cwd-");
     const child = startChild(dataDir, cwd, { NEXUSCORE_AUTH_TOKEN: undefined });

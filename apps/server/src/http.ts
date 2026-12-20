@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ADAPTER_PROTOCOL_VERSION, API_VERSION, loc, type WsServerMessage } from "@nexuscore/contracts";
 import { localeFromHeader, localized, runWithLocale } from "./locale.js";
@@ -42,6 +42,7 @@ import type { AuthService } from "./auth/service.js";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { registerSettingsRoutes } from "./settings/routes.js";
 import type { SettingsService } from "./settings/service.js";
+import type { SecurityServices } from "./security/routes.js";
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -88,6 +89,8 @@ export async function startServer(
     toolBridge?: ToolBridgeService;
     /** A5：模型目录/有效配置/连接测试/原生资产/全局默认。 */
     settings?: SettingsService;
+    /** C6/C5：紧急停止、统一审计、秘密扫描名单。 */
+    security?: SecurityServices;
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -152,7 +155,7 @@ export async function startServer(
     });
   });
 
-  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store, toolBridge: options.toolBridge });
+  await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store, toolBridge: options.toolBridge, audit: options.security?.audit, security: options.security });
   if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime); registerAuthRoutes(app, options.a4.auth); }
   if (options.settings) registerSettingsRoutes(app, options.settings);
 
@@ -306,6 +309,7 @@ export async function startServer(
       for (const live of sockets) live.ws.close(1001);
       wss.close();
       await app.close();
+      removeRuntimeFiles(config);
     },
   };
 }
@@ -324,9 +328,20 @@ function replay(live: LiveSocket, runtime: SessionRuntime): void {
   );
 }
 
+export const OWNER_TOKEN_FILE = "owner-token";
+
 function writeRuntimeFile(config: ServerConfig, actualPort: number, startedAt: string): void {
   const dir = join(config.dataDir, "runtime");
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try { chmodSync(dir, 0o700); } catch { /* Windows 上尽力 */ }
+  // C5：令牌单独一个 0600 文件，server.json 里只有指针。以前令牌
+  // 明文躺在 JSON 里，任何读到 server.json 的成员进程都能自批增额。
+  // 残余风险明说：同用户 shell 仍可能读到 owner-token（0600 挡的是
+  // 别的用户，不是同一用户的进程）。只存内存的硬方案要桌面/CLI
+  // 换一条下发通道，得青柠点头，见 docs/SECURITY_C2_C6.md。
+  const tokenFile = join(dir, OWNER_TOKEN_FILE);
+  writeFileSync(tokenFile, config.token, { encoding: "utf8", mode: 0o600 });
+  try { chmodSync(tokenFile, 0o600); } catch { /* 同上 */ }
   const file = join(dir, "server.json");
   writeFileSync(
     file,
@@ -334,7 +349,7 @@ function writeRuntimeFile(config: ServerConfig, actualPort: number, startedAt: s
       {
         host: config.host,
         port: actualPort,
-        token: config.token,
+        token_file: OWNER_TOKEN_FILE,
         pid: process.pid,
         started_at: startedAt,
         api_version: API_VERSION,
@@ -349,6 +364,14 @@ function writeRuntimeFile(config: ServerConfig, actualPort: number, startedAt: s
     chmodSync(file, 0o600);
   } catch {
     // Windows 上 chmod 只动只读位，尽力即可。
+  }
+}
+
+/** C5：正常关机删令牌和 server.json。被强杀时文件会留，但令牌随进程作废。 */
+function removeRuntimeFiles(config: ServerConfig): void {
+  const dir = join(config.dataDir, "runtime");
+  for (const name of [OWNER_TOKEN_FILE, "server.json"]) {
+    try { rmSync(join(dir, name), { force: true }); } catch { /* 关机清理失败不挡退出 */ }
   }
 }
 

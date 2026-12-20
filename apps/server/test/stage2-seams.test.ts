@@ -112,10 +112,10 @@ describe("迁移重排：三条旧库升级路径", () => {
     return dir;
   }
   for (const shape of ["v7", "b8", "c7-8"] as const) {
-    it(`${shape} 升到 16：账本、kind、作用域、诊断、审批、团队齐全，旧数据还在`, () => {
+    it(`${shape} 升到 17：账本、kind、作用域、诊断、审批、团队齐全，旧数据还在`, () => {
       const store = new Store(oldDb(shape));
       const versions = (store.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[]).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
       const tables = new Set((store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
       assert.ok(tables.has("usage_receipts") && tables.has("budget_increase_requests"));
       assert.ok(tables.has("approval_items") && tables.has("approval_session_grants"));
@@ -178,7 +178,16 @@ describe("接缝 1/2：真清单注入 + 契约工具定义", () => {
     for (const definition of MEMORY_TOOL_DEFINITIONS) {
       const registered = app.toolBridge.registry.get(definition.name)!;
       assert.equal(registered.description, definition.description);
-      assert.deepEqual(registered.input_schema, structuredClone(definition.input_schema));
+      // C6：副作用工具的 schema 在注册口统一多一个 call_id，其余逐字一致。
+      const expected = structuredClone(definition.input_schema) as { properties: Record<string, unknown> };
+      const actual = structuredClone(registered.input_schema) as { properties: Record<string, unknown> };
+      if (registered.side_effect) {
+        assert.ok(actual.properties["call_id"], `${definition.name} 该带 call_id`);
+        delete actual.properties["call_id"];
+      } else {
+        assert.equal(actual.properties["call_id"], undefined, "只读工具不进幂等账");
+      }
+      assert.deepEqual(actual, expected);
     }
     const ws = join(dir, "ws"); mkdirSync(ws);
     const session = await app.runtime.createSession({ harness: "capture", title: "接缝", workspace_path: ws });

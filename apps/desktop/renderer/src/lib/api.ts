@@ -480,7 +480,7 @@ export interface NexusApi {
   listSessions(): Promise<SessionView[]>;
   createSession(body: CreateSessionBody): Promise<SessionView>;
   patchSession(id: string, body: PatchSessionBody): Promise<SessionView>;
-  postMessage(id: string, text: string): Promise<PostMessageResult>;
+  postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }): Promise<PostMessageResult>;
   cancelSession(id: string): Promise<CancelResult>;
   listEvents(afterSeq: number, limit?: number): Promise<EventsPage>;
   // ---- A7 审批收件箱 ----
@@ -615,10 +615,10 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
       return readSession(raw);
     },
 
-    async postMessage(id: string, text: string): Promise<PostMessageResult> {
+    async postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }): Promise<PostMessageResult> {
       const raw = await request(
         `/api/v1/sessions/${encodeURIComponent(id)}/messages`,
-        { method: "POST", body: { text } },
+        { method: "POST", body: { text, ...(secretScan ? { secret_scan: secretScan } : {}) } },
       );
       if (
         !isRecord(raw) ||

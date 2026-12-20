@@ -93,6 +93,13 @@ import {
   uiPackImportBodySchema,
   uiPackImportResponseSchema,
   uiPackListResponseSchema,
+  uiPackConfirmCapabilitiesBodySchema,
+  uiPackConfirmCapabilitiesResponseSchema,
+  uiPackCredentialResponseSchema,
+  UI_PACK_CAPABILITY_INFO,
+  UI_PACK_CAPABILITIES,
+  UI_PACK_CREDENTIAL_HEADER,
+  uiPackCapabilityForRequest,
   uiPackReloadResponseSchema,
   // CT5 契约（D-046）：软件内通知 / 会话记忆设置 / 记忆导出导入与规则提案 / 审查列表
   freshEyesListResponseSchema,
@@ -186,6 +193,8 @@ import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { SessionPrivacyService } from "./session-privacy.js";
 import { permissionDeclaration } from "./approvals/permissions.js";
 import { localized } from "./locale.js";
+import type { SecurityAudit } from "./security/audit.js";
+import { registerSecurityRoutes } from "./security/routes.js";
 
 /** onRequest 鉴权后挂在请求上的真实身份。路由只许从这里取，别再读自报请求头。 */
 function actorOf(request: { nxcActor?: Actor }): Actor {
@@ -217,6 +226,9 @@ export async function registerRoutes(
     identity?: IdentityService | undefined;
     store?: Store | undefined;
     toolBridge?: ToolBridgeService | undefined;
+    audit?: SecurityAudit | undefined;
+    /** C6 紧急停止等安全面服务，由 app 装配后传进来。 */
+    security?: import("./security/routes.js").SecurityServices | undefined;
   },
 ): Promise<void> {
   // D-045：UI 包导入支持原始 ZIP 二进制（application/zip 或 application/octet-stream）。
@@ -248,6 +260,10 @@ export async function registerRoutes(
           ? ({ kind: "owner", id: "owner" } as const)
           : null;
     if (actor === null) {
+      c1?.audit?.record({
+        actor: "anonymous", action: "identity.authenticate", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "no_valid_credential", detail: { method: request.method },
+      });
       throw new HttpError(
         ERROR_CODES.AUTH_UNAUTHORIZED,
         loc("未授权", "Unauthorized"),
@@ -257,6 +273,10 @@ export async function registerRoutes(
     if (actor.kind === "session") {
       // A8：nxs_ 长效凭据不出服务端进程，HTTP 面一律不认。模型手边只有
       // 轮次 capability，工具端点也只认那一份（和主人本人的令牌）。
+      c1?.audit?.record({
+        actor: `session:${actor.id}`, action: "identity.session_credential_http", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "long_lived_credential_stays_in_service", detail: { method: request.method },
+      });
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
         loc("长效会话凭据不能直接调用 API", "A long-lived session credential can't call the API directly"),
@@ -264,7 +284,53 @@ export async function registerRoutes(
         { actor: `session:${actor.id}` },
       );
     }
+    // C4 服务端再验一道：桥带了 ui-pack 凭据头，身份就从 owner 降成
+    // 那个包，按契约能力表判。桥被改、桥被绕过都没用——凭据本身只
+    // 带着已确认的那组只读能力。头在但认不出来（过期/包已更新/伪造）
+    // 一律 403 并落审计，绝不退回 owner。
+    const uiPackCredential = request.headers[UI_PACK_CREDENTIAL_HEADER];
+    if (typeof uiPackCredential === "string" && uiPackCredential !== "") {
+      const record = uiPacks?.authenticateCredential(uiPackCredential) ?? null;
+      if (record === null) {
+        c1?.audit?.record({
+          actor: "ui-pack:unknown", action: "ui_pack.api_call", objectKind: "route", objectId: pathname,
+          result: "denied", authorization: "invalid_credential",
+          detail: { method: request.method },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("UI 包凭据无效（可能已过期，或包刚更新过）", "The UI pack credential isn't valid (it may have expired, or the pack just updated)"),
+          loc("宿主会重新取一枚；反复出现就去 UI 包管理看这个包的状态", "The host will fetch a fresh one. If this keeps happening, check the pack in UI pack management"),
+          { actor: "ui-pack:unknown" },
+        );
+      }
+      const needed = uiPackCapabilityForRequest(request.method, pathname);
+      if (needed === null || !record.capabilities.includes(needed)) {
+        c1?.audit?.record({
+          actor: `ui-pack:${record.packId}`, action: "ui_pack.api_call", objectKind: "route", objectId: pathname,
+          result: "denied",
+          authorization: needed === null ? "no_capability_unlocks_this" : `missing_capability:${needed}`,
+          detail: { method: request.method, capabilities: record.capabilities, generation: record.generation },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          needed === null
+            ? loc("UI 包调不了这个接口，任何能力都解锁不了它", "UI packs can't call this endpoint; no capability unlocks it")
+            : loc(`这个 UI 包没有「${needed}」能力`, `This UI pack doesn't have the "${needed}" capability`),
+          loc("建会话、备份、记忆正文、凭据、审批和安装对 UI 包一律关闭；读能力要在清单里声明并经你确认", "Creating sessions, backups, memory text, credentials, approvals, and installs are closed to UI packs. Read capabilities must be declared in the manifest and confirmed by you"),
+          { actor: `ui-pack:${record.packId}`, needed_capability: needed },
+        );
+      }
+      (request as { nxcActor?: Actor }).nxcActor = {
+        kind: "ui-pack", id: record.packId, capabilities: record.capabilities, generation: record.generation,
+      };
+      return;
+    }
     if (actor.kind === "tool" && !toolActorMayAccess(actor, pathname)) {
+      c1?.audit?.record({
+        actor: `tool:${actor.credential.session_id}:${actor.credential.turn_id}`, action: "identity.tool_credential_scope", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "turn_capability_tool_endpoints_only", detail: { method: request.method },
+      });
       throw new HttpError(
         ERROR_CODES.AUTH_FORBIDDEN,
         loc("轮次工具凭据只能调用工具端点", "A per-turn tool credential can only call tool endpoints"),
@@ -336,7 +402,9 @@ export async function registerRoutes(
 
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/messages", async (request, reply) => {
     const body = parseBody(postMessageBodySchema, request.body);
-    const result = await runtime.postMessage(request.params.id, body.text);
+    const result = await runtime.postMessage(request.params.id, body.text, {}, {
+      ...(body.secret_scan ? { secretScanAllow: body.secret_scan.allow_fingerprints, secretScanRemember: body.secret_scan.remember } : {}),
+    });
     // B4：直接介入成员会话进收件箱留痕，不绕过团队悄悄发生。
     teams?.recordIntervention(request.params.id, body.text, result.turn_id);
     return reply.status(202).send(result);
@@ -380,11 +448,25 @@ export async function registerRoutes(
     return { item };
   });
 
-  app.post("/api/v1/approvals/batch-decide", async (request) => ({
-    results: runtime.approvals.decideBatch(
+  app.post("/api/v1/approvals/batch-decide", async (request) => {
+    const results = runtime.approvals.decideBatch(
       parseBody(approvalBatchDecideBodySchema, request.body).items,
-    ),
-  }));
+    );
+    // C2：批量批准的团队条目（使命任务/记忆）也要真执行，逐条报
+    // 执行结果——批了却没建任务，攒批处理就成了假批准。
+    const executions: Record<string, unknown> = {};
+    for (const result of results) {
+      if (!result.ok || result.item?.kind !== "team_approval" || result.item.status !== "approved" || teams === undefined) continue;
+      const teamId = (result.item.detail as Record<string, unknown>)["team_id"];
+      if (typeof teamId !== "string") continue;
+      try {
+        executions[result.id] = await teams.resolveApproval(teamId, result.id, true);
+      } catch (error) {
+        executions[result.id] = { error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    return { results, executions };
+  });
 
   // A7：预设在这家实际意味着什么，界面照着显示，不自己编文案。
   app.get<{ Params: { id: string } }>("/api/v1/harnesses/:id/permission-presets", async (request) => {
@@ -437,6 +519,7 @@ export async function registerRoutes(
   }
   if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance, ct2?.entrance);
   if (uiPacks) registerUiPackRoutes(app, uiPacks);
+  if (c1?.store !== undefined && c1.security !== undefined) registerSecurityRoutes(app, c1.store, runtime, c1.security);
   if (ct5?.notifications) registerNotificationRoutes(app, ct5.notifications);
   // CT6：自我改进提案（四层，仅提案与人工审批）与使命洞察。
   if (ct6?.improvements) registerImprovementRoutes(app, ct6.improvements);
@@ -1828,6 +1911,33 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
         .status(result.replaced ? 200 : 201)
         .send(uiPackImportResponseSchema.parse(result));
     },
+  );
+
+  // C4：能力目录（确认界面照着显示，文案和执行用同一张表）。
+  app.get("/api/v1/ui-packs/capabilities", async () => ({
+    capabilities: UI_PACK_CAPABILITIES.map((capability) => ({
+      capability,
+      risk: UI_PACK_CAPABILITY_INFO[capability].risk,
+      title: localized(UI_PACK_CAPABILITY_INFO[capability].title),
+      meaning: localized(UI_PACK_CAPABILITY_INFO[capability].meaning),
+    })),
+    never_available: localized(loc(
+      "建会话/发消息、备份导出与恢复、记忆正文、凭据与供应商、审批、安装、设置写入：任何能力都解锁不了",
+      "Creating sessions or sending messages, backup export and restore, memory text, credentials and providers, approvals, installs, and settings writes: no capability unlocks these",
+    )),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/confirm-capabilities", async (request) => {
+    const body = parseBody(uiPackConfirmCapabilitiesBodySchema, request.body);
+    return uiPackConfirmCapabilitiesResponseSchema.parse({
+      pack: uiPacks.confirmCapabilities(request.params.id, body.capabilities),
+    });
+  });
+
+  // 主人面：宿主桥启动时来取短期凭据。带着 ui-pack 头的请求在鉴权
+  // 钩子那层就被能力表拦下了（这条路由不在表里），包自己签不了。
+  app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/credential", async (request) =>
+    uiPackCredentialResponseSchema.parse(uiPacks.issueCredential(request.params.id)),
   );
 
   app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/activate", async (request) =>

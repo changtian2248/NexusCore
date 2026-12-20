@@ -25,7 +25,7 @@ import type { SessionRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { MemoryService } from "../memory/service.js";
 import { handleMcpMessage } from "./mcp.js";
-import { redactText, summarizeArgs } from "./redact.js";
+import { redactDeep, redactText, summarizeArgs } from "./redact.js";
 import { builtinRegistry, MCP_SERVER_NAME, type ToolRegistry } from "./registry.js";
 import { ToolBridgeStore } from "./store.js";
 import {
@@ -67,6 +67,13 @@ export const SESSION_LEVEL_INJECTION_HARNESSES = new Set(["claude-code", "cc-hah
 
 function hashCredential(credential: string): string {
   return createHash("sha256").update(credential, "utf8").digest("hex");
+}
+
+/** 键序无关的 JSON：同参不同键序必须算同一个调用。 */
+function stableJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
 }
 
 function sha256(text: string): string {
@@ -349,8 +356,70 @@ export class ToolBridgeService {
       );
     }
 
+    // C6 幂等账：副作用工具 + call_id。响应丢了重调回第一次的结果；
+    // 还在跑/崩在中途（结果未知）不自动重做，明确告诉调用方先核对；
+    // 同号不同参是调用方编错了号，当场拒。call_id 本身不进 handler。
+    const rawCallId = args["call_id"];
+    const callId = typeof rawCallId === "string" && rawCallId.length > 0 && rawCallId.length <= 200 ? rawCallId : null;
+    const handlerArgs = { ...args };
+    delete handlerArgs["call_id"];
+    const idempotent = tool.side_effect === true && callId !== null && permissionPrompt === undefined;
+    let argsHash = "";
+    if (idempotent) {
+      argsHash = sha256(stableJson(handlerArgs));
+      const existing = this.db.db
+        .prepare("SELECT * FROM tool_call_log WHERE session_id = ? AND tool = ? AND call_id = ?")
+        .get(credential.session_id, tool.name, callId) as Record<string, unknown> | undefined;
+      if (existing !== undefined) {
+        if (existing["args_hash"] !== argsHash) {
+          audit("denied", ERROR_CODES.VALIDATION_INVALID_REQUEST);
+          throw new HttpError(
+            ERROR_CODES.VALIDATION_INVALID_REQUEST,
+            loc(`call_id「${callId}」已经用在另一组参数上了`, `call_id "${callId}" was already used with different arguments`),
+            loc("换了参数就换一个 call_id；想确认上次结果就用原参数重调", "Use a new call_id for new arguments. To check the earlier result, call again with the original arguments"),
+            { tool: tool.name, call_id: callId },
+          );
+        }
+        if (existing["status"] === "succeeded") {
+          audit("ok", null);
+          return JSON.parse(String(existing["result_json"] ?? "null")) as unknown;
+        }
+        if (existing["status"] === "failed") {
+          audit("error", String(existing["error_code"] ?? ERROR_CODES.INTERNAL_ERROR));
+          throw new HttpError(
+            (existing["error_code"] as never) ?? ERROR_CODES.INTERNAL_ERROR,
+            loc(`这次调用（call_id「${callId}」）上次已经失败了：${String(existing["error_message"] ?? "")}`, `This call (call_id "${callId}") already failed last time: ${String(existing["error_message"] ?? "")}`),
+            loc("先核对实际状态（可能已经部分生效），确认要再做就换一个新的 call_id", "Check the actual state first (it may have partly taken effect). If it really needs doing again, use a new call_id"),
+            { tool: tool.name, call_id: callId },
+          );
+        }
+        // running：还在执行，或者崩在中途结果未知。不确定就不自动重做。
+        audit("denied", ERROR_CODES.SESSION_BUSY);
+        throw new HttpError(
+          ERROR_CODES.SESSION_BUSY,
+          loc(`这次调用（call_id「${callId}」）还在执行，或上次中断在中途、结果未知`, `This call (call_id "${callId}") is still running, or it was interrupted partway and the outcome is unknown`),
+          loc("先核对实际状态再决定，不要直接重做带副作用的动作", "Check the actual state before deciding. Don't blindly redo an action with side effects"),
+          { tool: tool.name, call_id: callId },
+        );
+      }
+      this.db.db
+        .prepare(
+          "INSERT INTO tool_call_log (session_id, tool, call_id, args_hash, status, created_at) VALUES (?, ?, ?, ?, 'running', ?)",
+        )
+        .run(credential.session_id, tool.name, callId, argsHash, this.now());
+      // 账本别无限长：顺手清掉一周前的终态记录。
+      this.db.db
+        .prepare("DELETE FROM tool_call_log WHERE status != 'running' AND created_at < ?")
+        .run(new Date(Date.parse(this.now()) - 7 * 24 * 60 * 60 * 1000).toISOString());
+    }
+
     try {
-      const value = await tool.handler({ credential, transport }, args);
+      const value = await tool.handler({ credential, transport }, handlerArgs);
+      if (idempotent) {
+        this.db.db
+          .prepare("UPDATE tool_call_log SET status = 'succeeded', result_json = ?, finished_at = ? WHERE session_id = ? AND tool = ? AND call_id = ?")
+          .run(JSON.stringify(redactDeep(value ?? null)), this.now(), credential.session_id, tool.name, callId);
+      }
       audit("ok", null);
       await this.budgetGate.settle?.({
         credential,
@@ -362,6 +431,13 @@ export class ToolBridgeService {
       return value;
     } catch (error) {
       const code = error instanceof HttpError ? error.code : ERROR_CODES.INTERNAL_ERROR;
+      if (idempotent) {
+        try {
+          this.db.db
+            .prepare("UPDATE tool_call_log SET status = 'failed', error_code = ?, error_message = ?, finished_at = ? WHERE session_id = ? AND tool = ? AND call_id = ?")
+            .run(code, redactText(error instanceof Error ? error.message : String(error)).slice(0, 500), this.now(), credential.session_id, tool.name, callId);
+        } catch { /* 账本写失败不盖住原始错误 */ }
+      }
       // 业务层的授权拒绝（隐私模式、作用域）记 denied，和清单拒绝一个口径。
       const denied =
         code === ERROR_CODES.AUTH_FORBIDDEN || code === ERROR_CODES.MEMORY_ACCESS_DENIED;

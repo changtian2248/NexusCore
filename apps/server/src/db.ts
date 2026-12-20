@@ -1766,6 +1766,54 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // 第六阶段线三（安全与执行边界 C2-C6）：统一安全审计、工具桥
+    // 副作用调用的幂等账、发送前秘密扫描的误报放行名单。
+    // 合并时注意：多线并行可能撞 17，重排时改号并复跑迁移测试。
+    // 紧急停止闸不住这里，它在 app_kv（重启还在，直到手动解除）。
+    // 审计表不留明文敏感正文：detail_json 只放脱敏摘要和路径/类型。
+    version: 17,
+    sql: `
+      CREATE TABLE security_audit (
+        id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        object_kind TEXT,
+        object_id TEXT,
+        result TEXT NOT NULL,
+        authorization TEXT,
+        detail_json TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX security_audit_at_idx ON security_audit(at DESC);
+      CREATE INDEX security_audit_actor_idx ON security_audit(actor, at DESC);
+      CREATE INDEX security_audit_object_idx ON security_audit(object_kind, object_id, at DESC);
+      -- 工具桥幂等账：带副作用的工具调用带 call_id，响应丢了重调
+      -- 直接回第一次的结果，不执行两遍。绑会话+工具，别的会话
+      -- 拿同一个 call_id 也碰不到这条。args_hash 防「同号不同参」。
+      CREATE TABLE tool_call_log (
+        session_id TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        args_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        result_json TEXT,
+        error_code TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT,
+        PRIMARY KEY (session_id, tool, call_id)
+      );
+      -- 发送前扫描的误报放行：只存命中值的 sha256 指纹和类型，
+      -- 值本身永远不落库。用户明确放行过一次，之后同值不再拦。
+      CREATE TABLE secret_scan_allowlist (
+        fingerprint TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        note TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export class Store {

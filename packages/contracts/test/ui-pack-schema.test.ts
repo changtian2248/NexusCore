@@ -57,7 +57,7 @@ const fullManifest = {
   icon: "icon.svg",
   ui_protocol: 1,
   min_host_version: "0.1.0",
-  capabilities: ["api", "events", "storage", "notifications", "external-links"],
+  capabilities: ["read-sessions", "events", "storage", "notifications", "external-links"],
   boot: { timeout_ms: 15000, background: "#0b0f14" },
   start_path: "#/home",
   theme: { tokens: { "--nx-accent": "#6b9bff" } },
@@ -73,7 +73,7 @@ const viewSample = {
   builtin: false,
   entry: "index.html",
   ui_protocol: 1,
-  capabilities: ["api", "events"],
+  capabilities: ["read-sessions", "events"],
   boot: { timeout_ms: 15000, background: "#0b0f14" },
   start_path: "#/home",
   icon: "icon.svg",
@@ -83,6 +83,8 @@ const viewSample = {
   installed_at: "2026-01-01T00:00:00.000Z",
   updated_at: "2026-01-01T00:00:00.000Z",
   source_path: null,
+  capabilities_confirmed: true,
+  capabilities_confirmed_at: "2026-01-01T00:00:00.000Z",
 };
 
 const activeSample = {
@@ -94,13 +96,15 @@ const activeSample = {
   entry_url: "/api/v1/ui-packs/com.example.hello/files/index.html?gen=1",
   generation: 1,
   ui_protocol: 1,
-  capabilities: ["api", "events"],
+  capabilities: ["read-sessions", "events"],
   boot: { timeout_ms: 15000, background: "#0b0f14" },
   start_path: "#/home",
   source: "zip",
   size_bytes: 1024,
   updated_at: "2026-01-01T00:00:00.000Z",
   manifest: fullManifest,
+  capabilities_confirmed: true,
+  capabilities_confirmed_at: "2026-01-01T00:00:00.000Z",
 };
 
 const hostContextSample = {
@@ -109,7 +113,7 @@ const hostContextSample = {
     id: "com.example.hello",
     name: "Hello Pack",
     version: "1.0.0",
-    capabilities: ["api", "events"],
+    capabilities: ["read-sessions", "events"],
   },
   host: {
     version: "0.1.0",
@@ -131,13 +135,12 @@ describe("UI 包常量与枚举", () => {
     assert.equal(BUILTIN_UI_PACK_VERSION, "0.1.0");
     assert.equal(BUILTIN_UI_PACK_ENTRY_URL, "/index.html");
     assert.equal(UI_PACK_HOST_VERSION, "0.1.0");
+    // C4：笼统的 api 废了，十项逐项能力，REST 白名单全是只读。
     assert.deepEqual([...UI_PACK_CAPABILITIES], [
-      "api",
-      "events",
-      "storage",
-      "notifications",
-      "external-links",
+      "read-sessions", "read-teams", "read-missions", "read-usage", "read-harnesses",
+      "read-notifications", "events", "storage", "notifications", "external-links",
     ]);
+    assert.equal(uiPackCapabilitySchema.safeParse("api").success, false, "视图层不认旧 api");
     assert.deepEqual([...UI_PACK_SOURCES], ["builtin", "zip", "directory"]);
     assert.deepEqual([...UI_PACK_BRIDGE_CHANNELS], ["session", "team", "mission"]);
     assert.deepEqual([...UI_PACK_RPC_METHODS], ["GET", "POST", "PATCH", "PUT", "DELETE"]);
@@ -280,7 +283,7 @@ describe("uiPackManifestSchema", () => {
     assert.equal(
       uiPackManifestSchema.safeParse({
         ...minimalManifest,
-        capabilities: ["api", "api", "events", "storage", "notifications", "external-links"],
+        capabilities: ["events", "events", "storage", "notifications", "external-links", "read-sessions"],
       }).success,
       false,
     );
@@ -384,7 +387,7 @@ describe("UI 包视图与响应 schema", () => {
     );
     assert.equal(uiPackActiveResponseSchema.safeParse({ active: activeSample }).success, true);
     assert.equal(
-      uiPackImportResponseSchema.safeParse({ pack: viewSample, replaced: false }).success,
+      uiPackImportResponseSchema.safeParse({ pack: viewSample, replaced: false, dropped_capabilities: [] }).success,
       true,
     );
     assert.equal(uiPackActivateResponseSchema.safeParse({ active: activeSample }).success, true);

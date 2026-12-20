@@ -9,6 +9,8 @@ import { type LocalizedText,
   BUILTIN_UI_PACK_VERSION,
   ERROR_CODES,
   UI_PACK_CAPABILITIES,
+  UI_PACK_LEGACY_CAPABILITIES,
+  type UiPackCapability,
   UI_PACK_MANIFEST_FILE,
   UI_PACK_PROTOCOL_VERSION,
   UI_PACK_SCHEMA_VERSION,
@@ -43,6 +45,8 @@ import { HttpError } from "../errors.js";
 import { NEXUS_UI_SDK_SOURCE } from "./sdk-source.js";
 import { ZipError, extractZip, type ZipEntry } from "./zip.js";
 import { loc } from "@nexuscore/contracts";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { SecurityAudit } from "../security/audit.js";
 
 export interface UiPackLimits {
   maxEntries?: number;
@@ -55,6 +59,30 @@ export interface UiPackServiceOptions {
   now?: () => string;
   sdkSource?: string;
   limits?: UiPackLimits;
+  /** C4/C6：导入、确认、激活、签发凭据、超声明调用都进安全审计。 */
+  audit?: SecurityAudit;
+}
+
+/** 服务端签发的短期 ui-pack 凭据（内存表，库里只留哈希也不必——重启就全失效，宿主重取）。 */
+export interface UiPackCredentialRecord {
+  packId: string;
+  generation: number;
+  capabilities: UiPackCapability[];
+  expiresAt: string;
+}
+
+const UI_PACK_CREDENTIAL_TTL_MS = 12 * 60 * 60 * 1000;
+export const UI_PACK_CREDENTIAL_PREFIX = "nxu_";
+
+function hashCredential(value: string): string {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+/** 能力集比对：顺序无关。确认和更新判定都用它，别各写一份。 */
+export function sameCapabilitySet(a: readonly string[], b: readonly string[]): boolean {
+  const left = [...new Set(a)].sort();
+  const right = [...new Set(b)].sort();
+  return left.length === right.length && left.every((item, index) => item === right[index]);
 }
 
 /** 索引中的已安装包记录：视图 + 相对 root 的目录 + 原始清单对象。 */
@@ -181,7 +209,10 @@ export class UiPackService {
   private readonly now: () => string;
   private readonly sdk: string;
   private readonly limits: UiPackLimits;
+  private readonly audit: SecurityAudit | null;
   private index: UiPackIndex;
+  /** 哈希 → 凭据记录。明文只在签发响应里出现一次。 */
+  private readonly credentials = new Map<string, UiPackCredentialRecord>();
 
   constructor(options: UiPackServiceOptions) {
     this.root = join(options.dataDir, "ui-packs");
@@ -190,6 +221,7 @@ export class UiPackService {
     this.now = options.now ?? (() => new Date().toISOString());
     this.sdk = options.sdkSource ?? NEXUS_UI_SDK_SOURCE;
     this.limits = { ...(options.limits ?? {}) };
+    this.audit = options.audit ?? null;
     mkdirSync(this.packsRoot, { recursive: true });
     this.index = this.loadIndex();
   }
@@ -221,6 +253,19 @@ export class UiPackService {
     for (const item of obj["packs"]) {
       if (item === null || typeof item !== "object" || Array.isArray(item)) return fresh();
       const { dir, manifest, ...viewRaw } = item as Record<string, unknown>;
+      // C4 旧索引迁移：老记录没有确认字段，能力里可能有已作废的 "api"。
+      // 认事实不重置整个索引——丢掉 "api"、其余能力保留但标未确认，
+      // 用户重新确认之前这个包激活不了（下面还会把未确认的活动包退回内置）。
+      if (Array.isArray(viewRaw["capabilities"])) {
+        viewRaw["capabilities"] = (viewRaw["capabilities"] as unknown[]).filter(
+          (cap) => typeof cap === "string" && (UI_PACK_CAPABILITIES as readonly string[]).includes(cap),
+        );
+      }
+      if (typeof viewRaw["capabilities_confirmed"] !== "boolean") {
+        const caps = Array.isArray(viewRaw["capabilities"]) ? viewRaw["capabilities"] : [];
+        viewRaw["capabilities_confirmed"] = caps.length === 0;
+        viewRaw["capabilities_confirmed_at"] = null;
+      }
       const viewParsed = uiPackViewSchema.safeParse(viewRaw);
       const manifestParsed = uiPackManifestSchema.safeParse(manifest);
       if (!viewParsed.success || !manifestParsed.success) return fresh();
@@ -235,9 +280,16 @@ export class UiPackService {
       packs.push({ ...view, dir, manifest: manifestParsed.data });
     }
     const updatedAt = typeof obj["updated_at"] === "string" ? obj["updated_at"] : this.now();
+    // 未确认的包不许是活动包：旧索引里正跑着的第三方包能力从没被
+    // 确认过，升级后先退回内置界面，用户确认了再激活。不悄悄续跑。
+    const activeRecord = packs.find((pack) => pack.id === obj["active_id"]);
+    const activeId =
+      obj["active_id"] === BUILTIN_UI_PACK_ID || (activeRecord !== undefined && activeRecord.capabilities_confirmed)
+        ? obj["active_id"]
+        : BUILTIN_UI_PACK_ID;
     return {
       schema_version: UI_PACK_SCHEMA_VERSION,
-      active_id: obj["active_id"],
+      active_id: activeId,
       packs,
       updated_at: updatedAt,
     };
@@ -264,7 +316,10 @@ export class UiPackService {
       builtin: true,
       entry: "index.html",
       ui_protocol: UI_PACK_PROTOCOL_VERSION,
-      capabilities: [...UI_PACK_CAPABILITIES],
+      // 内置界面不走桥、没有包能力这回事；列全套是撒谎。
+      capabilities: [],
+      capabilities_confirmed: true,
+      capabilities_confirmed_at: null,
       boot: { timeout_ms: DEFAULT_BOOT_TIMEOUT_MS, background: DEFAULT_BOOT_BACKGROUND },
       start_path: null,
       icon: null,
@@ -287,7 +342,9 @@ export class UiPackService {
       entry_url: BUILTIN_UI_PACK_ENTRY_URL,
       generation: 1,
       ui_protocol: UI_PACK_PROTOCOL_VERSION,
-      capabilities: [...UI_PACK_CAPABILITIES],
+      capabilities: [],
+      capabilities_confirmed: true,
+      capabilities_confirmed_at: null,
       boot: { timeout_ms: DEFAULT_BOOT_TIMEOUT_MS, background: DEFAULT_BOOT_BACKGROUND },
       start_path: null,
       source: "builtin",
@@ -308,6 +365,8 @@ export class UiPackService {
       generation: record.generation,
       ui_protocol: record.ui_protocol,
       capabilities: record.capabilities,
+      capabilities_confirmed: record.capabilities_confirmed,
+      capabilities_confirmed_at: record.capabilities_confirmed_at,
       boot: record.boot,
       start_path: record.start_path,
       source: record.source,
@@ -328,6 +387,8 @@ export class UiPackService {
       entry: record.entry,
       ui_protocol: record.ui_protocol,
       capabilities: record.capabilities,
+      capabilities_confirmed: record.capabilities_confirmed,
+      capabilities_confirmed_at: record.capabilities_confirmed_at,
       boot: record.boot,
       start_path: record.start_path,
       icon: record.icon,
@@ -376,7 +437,7 @@ export class UiPackService {
 
   // ── 导入 ─────────────────────────────────────────────────────────────
 
-  importZip(buffer: Buffer): { pack: UiPackView; replaced: boolean } {
+  importZip(buffer: Buffer): { pack: UiPackView; replaced: boolean; dropped_capabilities: string[] } {
     const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
       throw invalidPack(loc("ZIP 内容为空或不合法", "The ZIP is empty or invalid"));
@@ -404,7 +465,7 @@ export class UiPackService {
     );
   }
 
-  importDirectory(sourcePath: string): { pack: UiPackView; replaced: boolean } {
+  importDirectory(sourcePath: string): { pack: UiPackView; replaced: boolean; dropped_capabilities: string[] } {
     const resolved = resolve(sourcePath);
     let st;
     try {
@@ -481,7 +542,7 @@ export class UiPackService {
   importFromEntries(
     entries: { name: string; data: Buffer }[],
     meta: { source: "zip" | "directory"; sourcePath: string | null },
-  ): { pack: UiPackView; replaced: boolean } {
+  ): { pack: UiPackView; replaced: boolean; dropped_capabilities: string[] } {
     const maxEntries = this.limits.maxEntries ?? DEFAULT_MAX_ENTRIES;
     const maxFileBytes = this.limits.maxFileBytes ?? DEFAULT_MAX_FILE_BYTES;
     const maxTotalBytes = this.limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES;
@@ -611,6 +672,23 @@ export class UiPackService {
 
     const existing = this.index.packs.find((item) => item.id === manifest.id);
     const replaced = existing !== undefined;
+    // C4：清单没写 capabilities = 零能力（纯展示），不再默认全套。
+    // 旧 "api" 不对应任何权限，丢掉并在响应里点名，不替用户翻译授权。
+    const declared = manifest.capabilities ?? [];
+    const droppedCapabilities = declared.filter((cap) =>
+      (UI_PACK_LEGACY_CAPABILITIES as readonly string[]).includes(cap),
+    );
+    const capabilities = [...new Set(declared)].filter(
+      (cap): cap is UiPackCapability => (UI_PACK_CAPABILITIES as readonly string[]).includes(cap),
+    );
+    // 确认状态：零能力没什么可确认的，导入即确认；更新时能力集没变
+    // 才延续旧确认，变了（哪怕只是少一项）就重新确认——用户确认的是
+    // 它当时看到的那组，不是这个包以后想要的任何一组。
+    const confirmationCarries =
+      existing !== undefined &&
+      existing.capabilities_confirmed &&
+      sameCapabilitySet(existing.capabilities, capabilities);
+    const capabilitiesConfirmed = capabilities.length === 0 || confirmationCarries;
     const generation = existing === undefined ? 1 : existing.generation + 1;
     const now = this.now();
     const staging = join(this.packsRoot, `_staging-${manifest.id}`);
@@ -627,7 +705,9 @@ export class UiPackService {
       builtin: false,
       entry: manifest.entry,
       ui_protocol: UI_PACK_PROTOCOL_VERSION,
-      capabilities: manifest.capabilities ? [...manifest.capabilities] : [...UI_PACK_CAPABILITIES],
+      capabilities,
+      capabilities_confirmed: capabilitiesConfirmed,
+      capabilities_confirmed_at: confirmationCarries ? existing.capabilities_confirmed_at : null,
       boot: {
         timeout_ms: manifest.boot?.timeout_ms ?? DEFAULT_BOOT_TIMEOUT_MS,
         background: manifest.boot?.background ?? null,
@@ -667,11 +747,27 @@ export class UiPackService {
       const nextPacks = existing === undefined
         ? [...this.index.packs, record]
         : this.index.packs.map((item) => (item.id === manifest.id ? record : item));
+      // 正跑着的包更新后能力没确认：先退回内置界面，不能让新代码
+      // 借旧确认继续跑。它的旧凭据也一并作废（generation 变了本来就对不上）。
+      const nextActiveId =
+        this.index.active_id === manifest.id && !capabilitiesConfirmed
+          ? BUILTIN_UI_PACK_ID
+          : this.index.active_id;
       this.writeIndex({
         schema_version: UI_PACK_SCHEMA_VERSION,
-        active_id: this.index.active_id,
+        active_id: nextActiveId,
         packs: nextPacks,
         updated_at: now,
+      });
+      this.revokeCredentials(manifest.id);
+      this.audit?.record({
+        actor: "owner",
+        action: replaced ? "ui_pack.updated" : "ui_pack.imported",
+        objectKind: "ui_pack",
+        objectId: manifest.id,
+        result: "executed",
+        authorization: capabilitiesConfirmed ? "capabilities_confirmed" : "awaiting_capability_confirmation",
+        detail: { version: manifest.version, capabilities, dropped_capabilities: droppedCapabilities, source: meta.source },
       });
     } catch (error) {
       try {
@@ -700,15 +796,134 @@ export class UiPackService {
       }
     }
 
-    return { pack: view, replaced };
+    return { pack: view, replaced, dropped_capabilities: droppedCapabilities };
   }
 
   // ── 激活 / 重载 / 删除 ───────────────────────────────────────────────
+
+  /**
+   * C4：用户确认这个包声明的能力。确认的必须正是当前这组——界面
+   * 显示之后包被更新过，确认就对不上，409 让用户重看，不能拿旧
+   * 确认盖新能力。
+   */
+  confirmCapabilities(id: string, capabilities: readonly string[]): UiPackView {
+    if (id === BUILTIN_UI_PACK_ID) {
+      throw invalidPack(loc("内置界面没有包能力，不需要确认", "The built-in interface has no pack capabilities, so there's nothing to confirm"));
+    }
+    const record = this.index.packs.find((item) => item.id === id);
+    if (record === undefined) throw notFoundPack(id);
+    if (!sameCapabilitySet(record.capabilities, capabilities)) {
+      throw new HttpError(
+        ERROR_CODES.UI_PACK_CONFLICT,
+        loc("你确认的能力和包现在声明的对不上（包可能刚更新过）", "The capabilities you confirmed don't match what the pack declares now (it may have just updated)"),
+        loc("重新打开能力清单看一遍再确认", "Open the capability list again, review it, and confirm"),
+        { declared: record.capabilities, confirmed: [...capabilities] },
+      );
+    }
+    const now = this.now();
+    const updated: UiPackRecord = { ...record, capabilities_confirmed: true, capabilities_confirmed_at: now, updated_at: now };
+    this.writeIndex({
+      schema_version: UI_PACK_SCHEMA_VERSION,
+      active_id: this.index.active_id,
+      packs: this.index.packs.map((item) => (item.id === id ? updated : item)),
+      updated_at: now,
+    });
+    this.audit?.record({
+      actor: "owner", action: "ui_pack.capabilities_confirmed", objectKind: "ui_pack", objectId: id,
+      result: "approved", authorization: "user_confirmation",
+      detail: { capabilities: record.capabilities, version: record.version, generation: record.generation },
+    });
+    return this.viewOf(updated);
+  }
+
+  /**
+   * 给宿主桥签一枚短期 ui-pack 凭据（主人面端点调用）。凭据绑包 id +
+   * generation + 已确认能力快照；包一更新 generation 就变，旧凭据
+   * 自动对不上。未确认的包签不出来——桥那边就算被改了也没凭据可用。
+   */
+  issueCredential(id: string): { credential: string; pack_id: string; generation: number; capabilities: UiPackCapability[]; expires_at: string } {
+    const record = this.index.packs.find((item) => item.id === id);
+    if (record === undefined) throw notFoundPack(id);
+    if (!record.capabilities_confirmed) {
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("这个 UI 包的能力还没经你确认，不能给它签凭据", "You haven't confirmed this UI pack's capabilities yet, so it can't get a credential"),
+        loc("先在 UI 包管理里看清它声明了什么并确认", "Review what it declares in UI pack management and confirm first"),
+        { pack_id: id, capabilities: record.capabilities },
+      );
+    }
+    const credential = `${UI_PACK_CREDENTIAL_PREFIX}${randomBytes(32).toString("hex")}`;
+    const expiresAt = new Date(Date.parse(this.now()) + UI_PACK_CREDENTIAL_TTL_MS).toISOString();
+    this.credentials.set(hashCredential(credential), {
+      packId: record.id, generation: record.generation,
+      capabilities: [...record.capabilities], expiresAt,
+    });
+    this.audit?.record({
+      actor: "owner", action: "ui_pack.credential_issued", objectKind: "ui_pack", objectId: id,
+      result: "executed", authorization: "capabilities_confirmed",
+      detail: { generation: record.generation, capabilities: record.capabilities, expires_at: expiresAt },
+    });
+    return { credential, pack_id: record.id, generation: record.generation, capabilities: [...record.capabilities], expires_at: expiresAt };
+  }
+
+  /**
+   * 服务端再验一道：凭据头认不出来、过期、包已更新/删除/能力被
+   * 取消确认，一律 null（调用方给 403 并落审计）。回来的能力以
+   * 当前索引为准，不信签发时的快照——确认被收回时凭据当场缩水。
+   */
+  authenticateCredential(credential: string): UiPackCredentialRecord | null {
+    if (!credential.startsWith(UI_PACK_CREDENTIAL_PREFIX)) return null;
+    const hash = hashCredential(credential);
+    let found: UiPackCredentialRecord | null = null;
+    for (const [key, record] of this.credentials) {
+      const a = Buffer.from(key, "utf8");
+      const b = Buffer.from(hash, "utf8");
+      if (a.length === b.length && timingSafeEqual(a, b)) found = record;
+    }
+    if (found === null) return null;
+    if (Date.parse(found.expiresAt) <= Date.parse(this.now())) {
+      this.credentials.delete(hash);
+      return null;
+    }
+    const current = this.index.packs.find((item) => item.id === found.packId);
+    if (current === undefined || current.generation !== found.generation || !current.capabilities_confirmed) {
+      this.credentials.delete(hash);
+      return null;
+    }
+    return { ...found, capabilities: [...current.capabilities] };
+  }
+
+  revokeCredentials(packId: string): void {
+    for (const [key, record] of this.credentials) {
+      if (record.packId === packId) this.credentials.delete(key);
+    }
+  }
 
   activate(id: string): UiPackActiveResponse {
     if (id !== BUILTIN_UI_PACK_ID && !this.index.packs.some((item) => item.id === id)) {
       throw notFoundPack(id);
     }
+    // C4：「装了不能激活」——能力未经确认的包激活不了，这条在服务端
+    // 判，界面藏不藏按钮都一样。
+    const target = this.index.packs.find((item) => item.id === id);
+    if (target !== undefined && !target.capabilities_confirmed) {
+      this.audit?.record({
+        actor: "owner", action: "ui_pack.activate", objectKind: "ui_pack", objectId: id,
+        result: "denied", authorization: "awaiting_capability_confirmation",
+        detail: { capabilities: target.capabilities },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("这个 UI 包的能力还没经你确认，不能激活", "You haven't confirmed this UI pack's capabilities yet, so it can't be activated"),
+        loc("先看清它声明了什么能力、意味着什么，确认后再激活", "Review what it declares and what that means, confirm, then activate"),
+        { pack_id: id, capabilities: target.capabilities },
+      );
+    }
+    this.audit?.record({
+      actor: "owner", action: "ui_pack.activate", objectKind: "ui_pack", objectId: id,
+      result: "executed", authorization: target === undefined ? "builtin" : "capabilities_confirmed",
+      detail: { capabilities: target?.capabilities ?? [] },
+    });
     this.writeIndex({
       schema_version: UI_PACK_SCHEMA_VERSION,
       active_id: id,
@@ -765,6 +980,7 @@ export class UiPackService {
     const record = this.index.packs.find((item) => item.id === id);
     if (record === undefined) throw notFoundPack(id);
 
+    this.revokeCredentials(id);
     const activeId = this.index.active_id === id ? BUILTIN_UI_PACK_ID : this.index.active_id;
     this.writeIndex({
       schema_version: UI_PACK_SCHEMA_VERSION,
