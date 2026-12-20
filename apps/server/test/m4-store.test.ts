@@ -141,7 +141,7 @@ describe("M4 store：迁移 v4", () => {
     const count = (reopened.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as {
       c: number;
     }).c;
-    assert.equal(count, 10); // 账本 v8 + sessions.kind v9（C7 原占 v8，合并重排）+ 收据作用域 v10
+    assert.equal(count, 11); // …+ B4/B5 团队语义 v11
     assert.ok(reopened.getCapabilityProfile("cap-rollback") === undefined);
   });
 });

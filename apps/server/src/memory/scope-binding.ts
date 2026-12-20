@@ -137,7 +137,8 @@ export class SessionScopeBinder {
       .prepare(
         `SELECT m.id, m.team_id, m.name, m.role, t.name AS team_name, t.parent_session_id
          FROM team_members m JOIN teams t ON t.id = m.team_id
-         WHERE m.session_id = ? ORDER BY m.created_at ASC LIMIT 1`,
+         WHERE m.session_id = ? AND m.removed_at IS NULL
+         ORDER BY (t.status IN ('active','paused')) DESC, m.created_at DESC LIMIT 1`,
       )
       .get(sessionId) as
       | {
@@ -179,6 +180,13 @@ export class SessionScopeBinder {
       // 服务端内部会话（提取/整理）保持零记忆，别被成员关系之类抬回去。
     } else if (missionId !== null && (member !== undefined || binding !== undefined || kind !== "user_chat")) {
       kind = "mission_member";
+    } else if (member !== undefined && member.role === "lead" && member.parent_session_id === sessionId && missionId === null) {
+      // B5：普通团队的 lead 就是父会话本人，kind 保持 user_chat。
+      // 把它抬成 team_member 会让它从普通会话列表里消失——用户正聊着
+      // 的会话组个队就不见了，那是最糟的体验。团队作用域钥匙照发。
+      // 【接缝5】使命 lead（missionId 非空）仍按 mission_member，
+      // kind 之争等 B11 拍，这里只定普通团队这一半。
+      kind = "user_chat";
     } else if (member !== undefined) {
       kind = missionId !== null ? "mission_member" : "team_member";
     } else if (kind === "mission_member" && missionId === null) {
@@ -448,7 +456,9 @@ export class SessionScopeBinder {
             can_forget: false,
             reason: "team_member",
           });
-          extractionScopeId = teamScope;
+          // lead 本人（user_chat）的日常提取仍进项目/用户作用域；
+          // 真成员的活才进团队作用域。
+          if (facts.kind === "team_member") extractionScopeId = teamScope;
         }
       }
 

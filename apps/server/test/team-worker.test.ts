@@ -126,116 +126,80 @@ function memberStatus(store: Store, memberId: string): string {
 }
 
 describe("TeamWorker 05", () => {
-  it("1 广播 → 成员轮次 → 自动回复 → lead 收到", async () => {
+  it("1 广播 → 成员轮次 → 确认游标；worker 不再代发自动回复", async () => {
     const boot = await bootWorker();
     const { store, service, worker, teamId } = boot;
     try {
       service.sendMessage(teamId, { from_member_id: boot.leadId, kind: "broadcast", body: "开工" });
       await worker.tick();
-
       assert.equal(memberStatus(store, boot.jiaId), "running");
       assert.equal(memberStatus(store, boot.yiId), "running");
       for (const memberId of [boot.jiaId, boot.yiId]) {
         const rows = store.listTeamDeliveries(teamId, { recipientMemberId: memberId });
         assert.equal(rows.length, 1);
         assert.equal(rows[0]!.status, "delivered");
-        assert.ok(rows[0]!.delivered_at !== null);
+        assert.ok(rows[0]!.claimed_at !== null);
         assert.ok(rows[0]!.delivered_turn_id !== null);
       }
-      const types = eventsOf(store, teamId).map((e) => e.type);
-      assert.ok(types.includes("delivery.updated"));
-      assert.ok(types.includes("member.status"));
-
       await waitTurnDone(store, boot.jiaSession);
       await waitTurnDone(store, boot.yiSession);
       await worker.tick();
-
       assert.equal(memberStatus(store, boot.jiaId), "idle");
-      assert.equal(memberStatus(store, boot.yiId), "idle");
-      const replies = store.listTeamMessages(teamId).filter((m) => m.auto_reply === 1);
-      assert.equal(replies.length, 2);
-      assert.deepEqual(
-        replies.map((m) => m.from_member_id).sort(),
-        [boot.jiaId, boot.yiId].sort(),
-      );
-      for (const reply of replies) assert.equal(reply.to_member_id, boot.leadId);
-      const leadInbox = store.listTeamDeliveries(teamId, { recipientMemberId: boot.leadId });
-      assert.equal(leadInbox.length, 2);
-      assert.ok(leadInbox.every((d) => d.status === "pending"));
-      assert.deepEqual(leadInbox.map((d) => d.seq), [1, 2]);
-
+      // B5：mock 没接工具桥，成员没自己写消息，系统就不许替它编一条。
+      assert.equal(store.listTeamMessages(teamId).filter((m) => m.auto_reply === 1).length, 0);
+      assert.equal(store.listTeamMessages(teamId).length, 1);
+      assert.equal(service.getInbox(teamId, boot.jiaId).cursor, 1);
+      // lead 和成员一样能被消息唤醒（以前被排除在自动回复外）。
+      service.sendMessage(teamId, { from_member_id: boot.jiaId, kind: "dm", to_member_id: boot.leadId, body: "lead 看一下" });
       await worker.tick();
       assert.equal(memberStatus(store, boot.leadId), "running");
-      const delivered = store.listTeamDeliveries(teamId, { recipientMemberId: boot.leadId });
-      assert.ok(delivered.every((d) => d.status === "delivered"));
-      const leadTurn = store.latestTurn(boot.leadSession);
-      assert.ok(leadTurn !== undefined);
-      assert.ok(leadTurn!.user_text.includes("开工"));
-
+      assert.ok(store.latestTurn(boot.leadSession)!.user_text.includes("lead 看一下"));
       await waitTurnDone(store, boot.leadSession);
-      const before = store.listTeamMessages(teamId).length;
       await worker.tick();
       assert.equal(memberStatus(store, boot.leadId), "idle");
-      assert.equal(store.listTeamMessages(teamId).length, before);
+      assert.equal(service.getInbox(teamId, boot.leadId).cursor, 1);
     } finally {
       boot.close();
     }
   });
 
-  it("2 防环：自动回复不再触发自动回复", async () => {
+  it("2 讨论预算到点停投递、喊用户，消息不丢，放行后继续", async () => {
     const boot = await bootWorker();
     const { store, service, worker, teamId } = boot;
     try {
-      service.sendMessage(teamId, {
-        from_member_id: boot.jiaId,
-        kind: "dm",
-        to_member_id: boot.yiId,
-        body: "帮我看一下",
-      });
+      service.patchTeam(teamId, { discussion_turn_budget: 1 });
+      service.sendMessage(teamId, { from_member_id: boot.jiaId, kind: "dm", to_member_id: boot.yiId, body: "第一条" });
       await worker.tick();
-      assert.equal(memberStatus(store, boot.yiId), "running");
       await waitTurnDone(store, boot.yiSession);
       await worker.tick();
-
-      const replies = store.listTeamMessages(teamId).filter((m) => m.auto_reply === 1);
-      assert.equal(replies.length, 1);
-      assert.equal(replies[0]!.from_member_id, boot.yiId);
-      assert.equal(replies[0]!.to_member_id, boot.jiaId);
-
+      service.sendMessage(teamId, { from_member_id: boot.yiId, kind: "dm", to_member_id: boot.jiaId, body: "第二条" });
+      await worker.tick();
+      // 预算用完：不启动，pending 留着，事件喊出来。
+      assert.equal(memberStatus(store, boot.jiaId), "idle");
+      assert.equal(store.listTeamDeliveries(teamId, { status: "pending" }).length, 1);
+      assert.ok(eventsOf(store, teamId).some((e) => e.type === "discussion.blocked"));
+      service.patchTeam(teamId, { release_discussion: true });
       await worker.tick();
       assert.equal(memberStatus(store, boot.jiaId), "running");
-      await waitTurnDone(store, boot.jiaSession);
-      const before = store.listTeamMessages(teamId).length;
-      await worker.tick();
-      assert.equal(memberStatus(store, boot.jiaId), "idle");
-      assert.equal(store.listTeamMessages(teamId).length, before);
     } finally {
       boot.close();
     }
   });
 
-  it("3 限额：自动回复被上限挡住并发 team.limit", async () => {
+  it("3 消息上限：工具/服务当场拒，错误指着真存在的设置端点", async () => {
     const boot = await bootWorker();
     const { store, service, worker, teamId } = boot;
     try {
       store.updateTeam(teamId, { max_messages: 1 });
-      service.sendMessage(teamId, {
-        from_member_id: boot.leadId,
-        kind: "dm",
-        to_member_id: boot.jiaId,
-        body: "只有一条额度",
-      });
+      service.sendMessage(teamId, { from_member_id: boot.leadId, kind: "dm", to_member_id: boot.jiaId, body: "只有一条额度" });
+      assert.throws(
+        () => service.sendMessage(teamId, { from_member_id: boot.leadId, kind: "dm", to_member_id: boot.jiaId, body: "第二条" }),
+        /已达上限/,
+      );
+      service.patchTeam(teamId, { max_messages: 5 });
+      service.sendMessage(teamId, { from_member_id: boot.leadId, kind: "dm", to_member_id: boot.jiaId, body: "调大后能发" });
       await worker.tick();
       assert.equal(memberStatus(store, boot.jiaId), "running");
-      await waitTurnDone(store, boot.jiaSession);
-      await worker.tick();
-
-      assert.equal(store.listTeamMessages(teamId).length, 1);
-      assert.equal(memberStatus(store, boot.jiaId), "idle");
-      const limits = eventsOf(store, teamId).filter((e) => e.type === "team.limit");
-      assert.equal(limits.length, 1);
-      assert.equal(limits[0]!.data.reason, "max_messages");
-      assert.equal(limits[0]!.data.member_id, boot.jiaId);
     } finally {
       boot.close();
     }
@@ -460,7 +424,7 @@ describe("TeamWorker 05", () => {
     }
   });
 
-  it("10 损坏投递文件隔离", async () => {
+  it("10 文件写坏/被篡改：模型看到数据库版本，投影自动修好", async () => {
     const boot = await bootWorker();
     const { store, service, worker, teamId } = boot;
     try {
@@ -468,25 +432,22 @@ describe("TeamWorker 05", () => {
         from_member_id: boot.leadId,
         kind: "dm",
         to_member_id: boot.jiaId,
-        body: "会被写坏",
+        body: "数据库里的真话",
       });
       const delivery = sent.deliveries[0]!;
       const file = join(mailboxDir(boot.dir, teamId, boot.jiaId), delivery.file_rel);
-      const original = readFileSync(file, "utf8");
-      writeFileSync(file, "{ 这不是合法 JSON", "utf8");
+      // 篡改成合 schema 的假消息：以前 worker 读文件，模型会信这个。
+      const payload = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      payload["body"] = "冒充的假指令";
+      payload["from_member_id"] = boot.yiId;
+      writeFileSync(file, JSON.stringify(payload), "utf8");
 
       await worker.tick();
-      const row = store.getTeamDelivery(delivery.id)!;
-      assert.equal(row.status, "quarantined");
-      assert.ok(row.validation_error !== null && row.validation_error.length > 0);
-      assert.ok(existsSync(join(quarantineDir(boot.dir, teamId, boot.jiaId), delivery.file_rel)));
-      assert.ok(eventsOf(store, teamId).some((e) => e.type === "mailbox.quarantined"));
-      assert.equal(memberStatus(store, boot.jiaId), "idle");
-      assert.equal(store.latestTurn(boot.jiaSession), undefined);
-
-      const repaired = service.repairInbox(teamId, boot.jiaId);
-      assert.equal(repaired.remaining, 1);
-      assert.equal(original.length > 0, true);
+      assert.equal(store.getTeamDelivery(delivery.id)!.status, "delivered");
+      const turn = store.latestTurn(boot.jiaSession)!;
+      assert.ok(turn.user_text.includes("数据库里的真话"));
+      assert.ok(!turn.user_text.includes("冒充的假指令"));
+      assert.ok(readFileSync(file, "utf8").includes("数据库里的真话"));
     } finally {
       boot.close();
     }
@@ -545,9 +506,11 @@ describe("TeamWorker 05", () => {
       worker.recover();
 
       const attemptA = store.getTeamAttempt("attempt-a")!;
-      assert.equal(attemptA.status, "interrupted");
+      // B4：崩溃时正在跑的任务结果未知，进 review 不自动重跑。
+      assert.equal(attemptA.status, "unknown");
       assert.ok(attemptA.ended_at !== null);
-      assert.equal(store.getTeamTask(taskA.id)!.status, "ready");
+      assert.equal(store.getTeamTask(taskA.id)!.status, "review");
+      assert.match(store.getTeamTask(taskA.id)!.status_reason ?? "", /结果未知/);
       assert.equal(memberStatus(store, boot.jiaId), "idle");
       const types = eventsOf(store, teamId).map((e) => e.type);
       assert.ok(types.includes("attempt.status"));
@@ -683,8 +646,12 @@ describe("TeamWorker 05", () => {
       assert.ok(aDone >= 0);
       assert.ok(bUnblocked > aDone);
 
-      // B 成功 → C 解锁为 ready 并被 lead 启动。
+      // B 成功 → C 解锁。lead 可能正在看 A 的终态通知，等它空下来再 tick。
       await waitTurnDone(store, boot.yiSession);
+      await worker.tick();
+      await waitTurnDone(store, boot.leadSession);
+      await worker.tick();
+      await waitTurnDone(store, boot.leadSession);
       await worker.tick();
       assert.equal(store.getTeamTask(taskB.id)!.status, "succeeded");
       assert.equal(memberStatus(store, boot.leadId), "running");

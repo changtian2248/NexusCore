@@ -29,7 +29,7 @@ import {
 import type { Store, TeamMemberRow, TeamPolicyRow, TeamRow, TeamTaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { ProfileService } from "../profiles/service.js";
-import { deriveInitialStatus } from "../teams/board.js";
+import { consumedAttempts, deriveInitialStatus } from "../teams/board.js";
 import { taskView, type TeamService } from "../teams/service.js";
 import { BudgetGate } from "../budget/gate.js";
 import { periodWindow, usageInScope } from "../budget/ledger.js";
@@ -505,11 +505,11 @@ export class DispatchService {
     this.requireTeam(teamId);
     const task = this.requireTaskRow(teamId, taskId);
     const from = task.status;
-    if (from !== "ready" && from !== "blocked" && from !== "failed" && from !== "review") {
+    if (!["ready", "blocked", "failed", "review", "waiting"].includes(from)) {
       throw new HttpError(
         ERROR_CODES.DISPATCH_INVALID_STATE,
         `任务当前为 ${task.status}，不能重派`,
-        "仅 ready/blocked/failed/review 可重派",
+        "仅 ready/blocked/failed/review/waiting 可重派",
       );
     }
 
@@ -552,7 +552,7 @@ export class DispatchService {
     }
 
     let nextStatus = from as TeamTaskStatus;
-    if (from === "failed" || from === "review") {
+    if (from === "failed" || from === "review" || from === "waiting") {
       const statusById: Record<string, TeamTaskStatus> = {};
       for (const t of this.store.listTeamTasks(teamId)) {
         statusById[t.id] = t.status as TeamTaskStatus;
@@ -561,14 +561,25 @@ export class DispatchService {
       nextStatus = derived === "blocked" ? "blocked" : "ready";
     }
 
-    this.store.updateTeamTask(taskId, {
+    // B4-5：重派必须给新 attempt。以前只改状态，attempt 上限早用尽了，
+    // worker 永远不启动——界面上的重新派单就是个死按钮。条件 UPDATE
+    // 带上读到的状态，并发改动不被盖掉。
+    const consumed = consumedAttempts(this.store.listTeamAttempts(taskId));
+    const ok = this.store.transitionTeamTask(taskId, [from], {
       assignee_member_id: assignee,
       auto_dispatch: autoDispatch,
       dispatch_json: JSON.stringify(record),
       status: nextStatus,
+      attempt_count: consumed,
+      max_attempts:
+        from === "failed" || from === "review" ? Math.max(task.max_attempts, consumed + 1) : task.max_attempts,
+      status_reason: nextStatus === from ? (task.status_reason ?? null) : "重新派单",
       ended_at: nextStatus === from ? task.ended_at : null,
       updated_at: now,
     });
+    if (!ok) {
+      throw new HttpError(ERROR_CODES.DISPATCH_INVALID_STATE, "任务状态刚被别人改了", "刷新后重试");
+    }
     const latest = this.store.getTeamTask(taskId) ?? task;
 
     if (nextStatus !== from) {

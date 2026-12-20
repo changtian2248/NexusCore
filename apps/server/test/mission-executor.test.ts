@@ -465,8 +465,9 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     assert.equal(ledger[0]!.source, "provider");
     assert.equal(b.app.missionBudget.getView(id).available_tokens, null);
 
-    // C7：主控 + 使命团队成员都带 mission_id（以前成员是空的，漏进普通列表）。
-    assert.equal(b.app.store.listMissionSessions(id).length, 2);
+    // B5：lead 行直指主控会话，不另开人；它带 mission_id，不漏普通列表。
+    assert.equal(b.app.store.listMissionSessions(id).length, 1);
+    assert.equal(leadMember.session_id, b.app.store.listMissionSessions(id)[0]!.id);
     assert.equal(b.app.store.listSessions().length, 0, "使命会话不该出现在普通列表");
   });
 
@@ -621,8 +622,8 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
 
     const leadId = b.app.store.getMission(id)!.lead_agent_id!;
     const sessionsAfter1 = b.app.store.listMissionSessions(id);
-    // C7：主控和团队成员都归使命；复用看的是数量不涨、lead 会话还是那个。
-    assert.equal(sessionsAfter1.length, 2);
+    // B5：主控本人就是 lead，只有一个使命会话。
+    assert.equal(sessionsAfter1.length, 1);
     const leadSessionId = b.app.store.listAgentBindings(leadId)[0]!.session_id!;
     assert.equal(b.app.store.listAgentBindings(leadId).length, 1);
     assert.equal(b.app.store.listTeams(leadSessionId).length, 1);
@@ -647,7 +648,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     assert.equal(cycles[1]!.status, "completed");
     const missionRow = b.app.store.getMission(id)!;
     assert.equal(missionRow.status, "sleeping");
-    assert.equal(b.app.store.listMissionSessions(id).length, 2);
+    assert.equal(b.app.store.listMissionSessions(id).length, 1);
     assert.equal(b.app.store.listAgentBindings(leadId).length, 1);
     assert.equal(b.app.store.listTeams(leadSessionId).length, 1);
     assert.equal(b.app.store.listTeamTasks(missionRow.team_id!).length, 1);

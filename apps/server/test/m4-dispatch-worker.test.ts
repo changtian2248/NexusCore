@@ -388,7 +388,7 @@ describe("M4-BE-03b worker 自动派单 / 重派交接", () => {
     });
   });
 
-  it("6. 重试交接提示词：含上次尝试摘要与独立会话说明", { timeout: 60_000 }, async () => {
+  it("6. 重试交接提示词：含上次尝试摘要，同成员不谎称独立会话", { timeout: 60_000 }, async () => {
     await withApp(async (b) => {
       const f = await makeTeam(b);
       const created = await api(b, "POST", `/api/v1/teams/${f.teamId}/tasks`, {
@@ -425,7 +425,8 @@ describe("M4-BE-03b worker 自动派单 / 重派交接", () => {
       assert.ok(turn, "应产生轮次");
       assert.ok(turn.user_text.includes("上次尝试"));
       assert.ok(turn.user_text.includes("上次出错示例"));
-      assert.ok(turn.user_text.includes("独立会话"));
+      assert.ok(turn.user_text.includes("你自己的原生会话续上"));
+      assert.ok(!turn.user_text.includes("独立会话"));
     });
   });
 });

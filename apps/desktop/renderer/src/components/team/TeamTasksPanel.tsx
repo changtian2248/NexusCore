@@ -51,6 +51,7 @@ const STATUS_TONE: Record<TeamTaskStatus, string> = {
   blocked: "warn",
   ready: "ok",
   running: "ok",
+  waiting: "warn",
   paused: "warn",
   review: "warn",
   succeeded: "ok",

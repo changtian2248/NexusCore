@@ -135,18 +135,63 @@ export function computeUnblocked(
   return out;
 }
 
-/** 5. 状态迁移表（终态不可再迁移）。 */
+/**
+ * 5. 状态迁移表。B4 起所有写路径都过它（条件 UPDATE 的前置状态就是从
+ * 这里来的），它不再是摆设。
+ *
+ * - waiting：成员把问题发出去、等别人回。任务没完成，也没失败；收到
+ *   回复的消息轮次里成员可以 submit，也可以被 lead 重新排回 ready。
+ * - failed/review 不是死胡同：人工裁决能把它们送回 ready/blocked，
+ *   或者放弃（cancelled）、接受（review → succeeded）。谁有权裁决在
+ *   service 层判，表只说形状上合不合法。
+ * - succeeded/cancelled 才是终态。
+ */
 export const TASK_TRANSITIONS: Readonly<Record<TeamTaskStatus, readonly TeamTaskStatus[]>> = {
   pending: ["blocked", "ready", "cancelled"],
   blocked: ["ready", "cancelled"],
-  ready: ["running", "blocked", "cancelled"],
-  running: ["succeeded", "failed", "review", "ready", "cancelled"],
+  ready: ["running", "blocked", "waiting", "cancelled", "succeeded"],
+  running: ["succeeded", "failed", "review", "ready", "waiting", "cancelled"],
+  waiting: ["ready", "running", "succeeded", "review", "failed", "cancelled"],
   paused: ["running", "ready", "cancelled"],
-  review: ["succeeded", "failed", "ready", "cancelled"],
+  review: ["succeeded", "failed", "ready", "blocked", "cancelled"],
   succeeded: [],
-  failed: [],
+  failed: ["ready", "blocked", "cancelled"],
   cancelled: [],
 };
+
+/** 哪些状态能合法迁到 to（条件 UPDATE 的前置集合）。 */
+export function sourcesFor(to: TeamTaskStatus): TeamTaskStatus[] {
+  return (Object.keys(TASK_TRANSITIONS) as TeamTaskStatus[]).filter((from) =>
+    TASK_TRANSITIONS[from].includes(to),
+  );
+}
+
+/**
+ * 前置失败传播：依赖里有 failed/cancelled 的 blocked/ready 任务，
+ * 原因写清是哪个前置出的事。返回 taskId → 原因。
+ */
+export function computeFailureBlocked(
+  tasks: readonly Pick<TeamTask, "id" | "title" | "status" | "depends_on">[],
+): Map<string, string> {
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const out = new Map<string, string>();
+  for (const t of tasks) {
+    if (t.status !== "blocked" && t.status !== "ready" && t.status !== "pending") continue;
+    for (const depId of t.depends_on) {
+      const dep = byId.get(depId);
+      if (dep !== undefined && (dep.status === "failed" || dep.status === "cancelled")) {
+        out.set(t.id, `阻塞：前置任务「${dep.title}」已${dep.status === "failed" ? "失败" : "取消"}`);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 真正吃掉 attempt 的尝试数：用户暂停/取消的中断不算成员的失败。 */
+export function consumedAttempts(attempts: readonly { status: string }[]): number {
+  return attempts.filter((a) => a.status !== "interrupted" && a.status !== "cancelled").length;
+}
 
 export function canTransition(from: TeamTaskStatus, to: TeamTaskStatus): boolean {
   const allowed = TASK_TRANSITIONS[from];

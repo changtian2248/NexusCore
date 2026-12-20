@@ -19,6 +19,10 @@ import {
   patchTeamMemberBodySchema,
   patchTeamTaskBodySchema,
   sendTeamMessageBodySchema,
+  patchTeamBodySchema,
+  adjudicateTeamTaskBodySchema,
+  completeTeamBodySchema,
+  replaceTeamMemberBodySchema,
   createProfileBodySchema,
   patchProfileBodySchema,
   dispatchRecommendBodySchema,
@@ -278,6 +282,8 @@ export async function registerRoutes(
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/messages", async (request, reply) => {
     const body = parseBody(postMessageBodySchema, request.body);
     const result = await runtime.postMessage(request.params.id, body.text);
+    // B4：直接介入成员会话进收件箱留痕，不绕过团队悄悄发生。
+    teams?.recordIntervention(request.params.id, body.text, result.turn_id);
     return reply.status(202).send(result);
   });
 
@@ -811,7 +817,7 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
           "status 查询参数不合法",
-          "可选值：pending/delivered/quarantined",
+          "可选值：pending/claimed/delivered/quarantined",
         );
       }
       return teams.getInbox(request.params.id, request.params.mid, {
@@ -862,6 +868,56 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
     const result = teams.sendMessage(request.params.id, body);
     return reply.status(result.deduped ? 200 : 201).send(result);
   });
+
+  // B4/B5：设置、裁决、收尾、成员出口、审批（主人面；智能体碰不到批准）。
+  app.patch<{ Params: { id: string } }>("/api/v1/teams/:id", async (request) => ({
+    team: teams.patchTeam(request.params.id, parseBody(patchTeamBodySchema, request.body)),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/complete", async (request) =>
+    teams.completeTeam(
+      request.params.id,
+      parseBody(completeTeamBodySchema, request.body ?? {}),
+    ),
+  );
+
+  app.post<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/adjudicate",
+    async (request) => ({
+      task: teams.adjudicateTask(
+        request.params.id,
+        request.params.tid,
+        parseBody(adjudicateTeamTaskBodySchema, request.body),
+      ),
+    }),
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/remove",
+    async (request) => ({ member: await teams.removeMember(request.params.id, request.params.mid) }),
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/replace",
+    async (request) => {
+      const body = parseBody(replaceTeamMemberBodySchema, request.body);
+      return teams.replaceMember(request.params.id, request.params.mid, body.member, body.transfer_tasks ?? true);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/approvals", async (request) => ({
+    approvals: teams.listApprovals(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string; aid: string } }>(
+    "/api/v1/teams/:id/approvals/:aid/approve",
+    async (request) => teams.resolveApproval(request.params.id, request.params.aid, true),
+  );
+
+  app.post<{ Params: { id: string; aid: string } }>(
+    "/api/v1/teams/:id/approvals/:aid/reject",
+    async (request) => teams.resolveApproval(request.params.id, request.params.aid, false),
+  );
 
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/events", async (request) => {
     const query = teamEventsQuerySchema.safeParse(request.query);

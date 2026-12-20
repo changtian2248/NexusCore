@@ -356,7 +356,8 @@ describe("A8 清单就是权限面", () => {
     assert.ok(names(normal).includes("nexus_memory.search"));
     assert.ok(!names(normal).includes("nexus_memory.upsert"));
     await setMode("disabled");
-    assert.deepEqual(names(normal), ["nexus_status.session"]);
+    assert.ok(names(normal).every((n) => !n.startsWith("nexus_memory.")), "关记忆只裁记忆工具，团队工具还在");
+    assert.ok(names(normal).includes("nexus_team.create_team"));
   });
 });
 
@@ -558,7 +559,7 @@ describe("A8 运行时接线与注入", () => {
     assert.equal(fourth.injection_delivery, "delta");
     assert.ok(fourth.memory_injection!.instruction_template.includes("关掉了本会话的统一记忆"));
     assert.ok(!fourth.memory_injection!.instruction_template.includes("偏好乙"));
-    assert.deepEqual(fourth.tool_channel!.tools, ["nexus_status.session"]);
+    assert.ok(fourth.tool_channel!.tools.every((n) => !n.startsWith("nexus_memory.")));
 
     // 首轮失败不记账：新会话第一轮失败，下一轮还是全份。
     const id2 = await grantedSession(b, "claude-code", "失败首轮");

@@ -18,6 +18,9 @@ import type {
   PatchTeamMemberBody,
   PatchTeamPolicyBody,
   PatchTeamTaskBody,
+  PatchTeamBody,
+  AdjudicateTeamTaskBody,
+  CompleteTeamBody,
   ReassignTeamTaskBody,
   SendTeamMessageBody,
   SessionView,
@@ -476,6 +479,12 @@ export interface NexusApi {
   pauseTeam(teamId: string): Promise<Team>;
   resumeTeam(teamId: string): Promise<Team>;
   archiveTeam(teamId: string): Promise<Team>;
+  patchTeam(teamId: string, body: PatchTeamBody): Promise<Team>;
+  completeTeam(teamId: string, body: CompleteTeamBody): Promise<{ team: Team; closeout: Record<string, unknown> }>;
+  adjudicateTeamTask(teamId: string, taskId: string, body: AdjudicateTeamTaskBody): Promise<TeamTask>;
+  removeTeamMember(teamId: string, memberId: string): Promise<TeamMember>;
+  listTeamApprovals(teamId: string): Promise<Array<Record<string, unknown>>>;
+  resolveTeamApproval(teamId: string, approvalId: string, approve: boolean): Promise<Record<string, unknown>>;
   addTeamMember(teamId: string, body: AddTeamMemberBody): Promise<TeamMember>;
   patchTeamMember(
     teamId: string,
@@ -682,6 +691,31 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
         { method: "POST", body: {} },
       );
       return readTeam(raw);
+    },
+
+    async patchTeam(teamId: string, body: PatchTeamBody): Promise<Team> {
+      return readTeam(await request(`/api/v1/teams/${encodeURIComponent(teamId)}`, { method: "PATCH", body }));
+    },
+    async completeTeam(teamId: string, body: CompleteTeamBody) {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/complete`, { method: "POST", body });
+      if (!isRecord(raw) || !isRecord(raw["team"])) throw badResponseError();
+      return { team: raw["team"] as unknown as Team, closeout: (raw["closeout"] ?? {}) as Record<string, unknown> };
+    },
+    async adjudicateTeamTask(teamId: string, taskId: string, body: AdjudicateTeamTaskBody): Promise<TeamTask> {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/adjudicate`, { method: "POST", body });
+      if (!isRecord(raw) || !isRecord(raw["task"])) throw badResponseError();
+      return raw["task"] as unknown as TeamTask;
+    },
+    async removeTeamMember(teamId: string, memberId: string): Promise<TeamMember> {
+      return readTeamMember(await request(`/api/v1/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberId)}/remove`, { method: "POST", body: {} }));
+    },
+    async listTeamApprovals(teamId: string) {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/approvals`);
+      return isRecord(raw) && Array.isArray(raw["approvals"]) ? raw["approvals"] as Array<Record<string, unknown>> : [];
+    },
+    async resolveTeamApproval(teamId: string, approvalId: string, approve: boolean) {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/approvals/${encodeURIComponent(approvalId)}/${approve ? "approve" : "reject"}`, { method: "POST", body: {} });
+      return isRecord(raw) ? raw : {};
     },
 
     async addTeamMember(teamId: string, body: AddTeamMemberBody): Promise<TeamMember> {

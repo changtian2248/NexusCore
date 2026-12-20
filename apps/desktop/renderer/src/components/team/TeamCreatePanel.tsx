@@ -13,6 +13,11 @@ interface MemberRow {
   readonly key: string;
   readonly name: string;
   readonly harnessId: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly permissionMode: string;
+  readonly writableScope: string;
+  readonly instanceId: string;
 }
 
 export interface TeamCreatePanelProps {
@@ -28,7 +33,7 @@ export interface TeamCreatePanelProps {
 const pickDefaultHarness = pickDefaultRealHarness;
 
 function newRow(key: string, harnessId: string): MemberRow {
-  return { key, name: "", harnessId };
+  return { key, name: "", harnessId, model: "", effort: "", permissionMode: "", writableScope: "", instanceId: "" };
 }
 
 /**
@@ -61,7 +66,8 @@ export function TeamCreatePanel({
     return sessions[0]?.id ?? "";
   });
   const [leadName, setLeadName] = useState("lead");
-  const [leadHarnessId, setLeadHarnessId] = useState(defaultHarness);
+  // B5：lead 就是父会话本人，执行器只能跟着父会话走，界面不给选。
+  const leadHarnessId = sessions.find((s) => s.id === parentSessionId)?.harness ?? "";
   const [rows, setRows] = useState<readonly MemberRow[]>(() => [newRow("row-0", defaultHarness)]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -72,14 +78,12 @@ export function TeamCreatePanel({
 
   // 执行器列表晚到时补选默认项
   useEffect(() => {
-    if (leadHarnessId !== "") return;
     const next = pickDefaultHarness(harnesses);
     if (next === "") return;
-    setLeadHarnessId(next);
     setRows((previous) =>
       previous.map((row) => (row.harnessId === "" ? { ...row, harnessId: next } : row)),
     );
-  }, [harnesses, leadHarnessId]);
+  }, [harnesses]);
 
   const addRow = (): void => {
     setRows((previous) => {
@@ -108,7 +112,8 @@ export function TeamCreatePanel({
     const names = [leadName.trim(), ...rows.map((row) => row.name.trim())];
     if (names.some((value) => value.length === 0)) return zhCN.team.create.errors.memberNameRequired;
     if (new Set(names).size !== names.length) return zhCN.team.create.errors.memberNameDuplicate;
-    const harnessIds = [leadHarnessId, ...rows.map((row) => row.harnessId)];
+    if (leadHarnessId === "") return zhCN.team.create.errors.parentRequired;
+    const harnessIds = rows.map((row) => row.harnessId);
     if (harnessIds.some((value) => value === "")) return zhCN.team.create.errors.harnessRequired;
     if (harnessIds.some((value) => !readyHarnesses.some((harness) => harness.id === value))) {
       return zhCN.team.create.errors.harnessNotReady;
@@ -131,7 +136,14 @@ export function TeamCreatePanel({
         name: name.trim(),
         parent_session_id: parentSessionId,
         lead: { name: leadName.trim(), harness_id: leadHarnessId },
-        members: rows.map((row) => ({ name: row.name.trim(), harness_id: row.harnessId })),
+        members: rows.map((row) => ({
+          name: row.name.trim(), harness_id: row.harnessId,
+          ...(row.model.trim() ? { model: row.model.trim() } : {}),
+          ...(row.effort.trim() ? { effort: row.effort.trim() } : {}),
+          ...(row.permissionMode.trim() ? { permission_mode: row.permissionMode.trim() } : {}),
+          ...(row.instanceId.trim() ? { instance_id: row.instanceId.trim() } : {}),
+          ...(row.writableScope.trim() ? { writable_scope: row.writableScope.split(",").map((v) => v.trim()).filter(Boolean) } : {}),
+        })),
       });
       await onCreated(result.team, result.members);
     } catch (cause) {
@@ -234,25 +246,10 @@ export function TeamCreatePanel({
               />
             </label>
 
-            <label className="field">
+            <div className="field">
               <span className="field-label">{zhCN.team.create.leadHarnessLabel}</span>
-              <span className="select-wrap">
-                <select
-                  className="select"
-                  value={leadHarnessId}
-                  onChange={(event) => setLeadHarnessId(event.target.value)}
-                  disabled={submitting || noReadyHarness}
-                  data-testid="team-create-lead-harness"
-                >
-                  {readyHarnesses.map((harness) => (
-                    <option key={harness.id} value={harness.id}>
-                      {harnessOptionLabel(harness)}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDownIcon size={14} className="select-chevron" />
-              </span>
-            </label>
+              <p className="form-note" data-testid="team-create-lead-is-parent">lead 就是父会话本人（{leadHarnessId || "先选父会话"}），不另开会话。</p>
+            </div>
           </div>
 
           <section className="form-section">
@@ -307,6 +304,11 @@ export function TeamCreatePanel({
                     <ChevronDownIcon size={14} className="select-chevron" />
                   </span>
                 </label>
+                {([["model","模型（可空）"],["effort","Effort（可空）"],["permissionMode","权限模式（可空）"],["instanceId","实例 ID（可空）"],["writableScope","可写范围，逗号分隔（可空）"]] as const).map(([key,label]) => (
+                  <label className="field" key={key}><span className="field-label">{label}</span>
+                    <input className="text-input" value={row[key]} onChange={(e) => updateRow(row.key, { [key]: e.target.value })} disabled={submitting} data-testid={`team-create-member-${key}-${index}`} />
+                  </label>
+                ))}
                 <button
                   type="button"
                   className="text-btn team-remove-row"

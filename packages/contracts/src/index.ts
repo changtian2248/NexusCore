@@ -186,6 +186,10 @@ export {
   patchTeamTaskBodySchema,
   sendTeamMessageBodySchema,
   teamEventsQuerySchema,
+  patchTeamBodySchema,
+  adjudicateTeamTaskBodySchema,
+  completeTeamBodySchema,
+  replaceTeamMemberBodySchema,
 } from "./team.js";
 export type {
   TeamStatus,
@@ -212,6 +216,10 @@ export type {
   PatchTeamTaskBody,
   SendTeamMessageBody,
   TeamEventsQuery,
+  PatchTeamBody,
+  AdjudicateTeamTaskBody,
+  CompleteTeamBody,
+  ReplaceTeamMemberBody,
 } from "./team.js";
 
 export { SERVER_OWNED_EVENT_TYPES } from "./adapter.js";

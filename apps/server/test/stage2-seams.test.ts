@@ -100,8 +100,9 @@ describe("迁移重排：三条旧库升级路径", () => {
     if (shape !== "c7-8") {
       store.db.exec("DROP INDEX sessions_kind_idx; ALTER TABLE sessions DROP COLUMN kind;");
     }
-    if (shape === "v7") store.db.exec("DELETE FROM schema_migrations WHERE version >= 8;");
-    else store.db.exec("DELETE FROM schema_migrations WHERE version >= 9;");
+    // 只回退 8/9/10 的记录；v11 的列还在库里，记录也留着（迁移器按缺号补跑）。
+    if (shape === "v7") store.db.exec("DELETE FROM schema_migrations WHERE version IN (8,9,10);");
+    else store.db.exec("DELETE FROM schema_migrations WHERE version IN (9,10);");
     store.close();
     return dir;
   }
@@ -109,7 +110,7 @@ describe("迁移重排：三条旧库升级路径", () => {
     it(`${shape} 升到 10：账本、kind、作用域列齐全，旧数据还在`, () => {
       const store = new Store(oldDb(shape));
       const versions = (store.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[]).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const tables = new Set((store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
       assert.ok(tables.has("usage_receipts") && tables.has("budget_increase_requests"));
       const receiptCols = (store.db.prepare("PRAGMA table_info(usage_receipts)").all() as { name: string }[]).map((r) => r.name);

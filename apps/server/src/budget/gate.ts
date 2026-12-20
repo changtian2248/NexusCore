@@ -497,8 +497,20 @@ export class BudgetGate {
   private resolve(sessionId: string | null, context: ModelCallContext) {
     const session = sessionId !== null ? this.store.getSession(sessionId) : undefined;
     const inferred = sessionId !== null ? attributionOfSession(this.store, sessionId) : null;
-    const teamId = context.teamId ?? inferred?.teamId ?? null;
-    const memberId = context.memberId ?? inferred?.memberId ?? null;
+    // B5：lead 就是父会话本人。用户跟它闲聊（interactive、调用方没带
+    // 团队上下文）不算团队的账，团队预算烧完也不能把聊天锁了；worker
+    // 派的团队消息/任务都明带 teamId，照常进团队池。
+    const interactiveLeadChat =
+      context.teamId === undefined &&
+      (context.entry === undefined || context.entry === "interactive") &&
+      inferred?.memberRole === "lead" &&
+      sessionId !== null &&
+      this.store.currentTeamMemberForSession(sessionId)?.parent_session_id === sessionId;
+    // 使命规划也别因为 lead 现在是成员行就进团队池：它进使命池，
+    // 团队预算烧完不该锁死主控规划。团队消息/任务都明带 teamId。
+    const noInferredTeam = interactiveLeadChat || context.entry === "mission_planning";
+    const teamId = context.teamId ?? (noInferredTeam ? null : (inferred?.teamId ?? null));
+    const memberId = context.memberId ?? (noInferredTeam ? null : (inferred?.memberId ?? null));
     let missionId = context.missionId ?? inferred?.missionId ?? null;
     if (missionId === null && teamId !== null) missionId = missionIdOfTeam(this.store, teamId);
     // C7：后台判据看 sessions.kind 字段，不看标题——用户起名「NexusMemory 笔记」

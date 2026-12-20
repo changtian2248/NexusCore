@@ -27,6 +27,8 @@ export interface SessionRow {
    * 起名「NexusMemory 笔记」不该被静默关记忆。
    */
   kind?: string;
+  /** B4：原生续接失败后待投的结构化交接（投一次即清）。 */
+  pending_handoff?: string | null;
 }
 
 export interface TurnRow {
@@ -88,6 +90,11 @@ export interface TeamRow {
   status: string;
   lead_member_id: string | null;
   max_messages: number;
+  max_members?: number;
+  discussion_turn_budget?: number;
+  discussion_turns_used?: number;
+  broadcast_cooldown_seconds?: number;
+  closeout_json?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -107,6 +114,9 @@ export interface TeamMemberRow {
   status: string;
   session_id: string;
   last_error_json: string | null;
+  instance_id?: string | null;
+  removed_at?: string | null;
+  last_seen_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -135,6 +145,8 @@ export interface TeamTaskRow {
   auto_dispatch?: number;
   /** M4：最近一次派单决策/阻塞摘要。 */
   dispatch_json?: string | null;
+  status_reason?: string | null;
+  result_json?: string | null;
 }
 
 export interface TeamAttemptRow {
@@ -166,8 +178,9 @@ export interface TeamMessageRow {
   kind: string;
   to_member_id: string | null;
   body: string;
-  /** 0 / 1 */
+  /** 0 / 1。B5 起 worker 不再代发；只留历史行。 */
   auto_reply: number;
+  sender_kind?: string;
   in_reply_to_message_id: string | null;
   created_at: string;
 }
@@ -181,6 +194,8 @@ export interface TeamDeliveryRow {
   status: string;
   delivered_at: string | null;
   delivered_turn_id: string | null;
+  claimed_at?: string | null;
+  acknowledged_at?: string | null;
   validation_error: string | null;
   file_rel: string;
   created_at: string;
@@ -1471,6 +1486,65 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX usage_receipts_memory_scope_idx ON usage_receipts(memory_scope_id, status);
     `,
   },
+  {
+    // B4/B5：团队语义。投递认领/确认、讨论轮次预算、成员移除、任务状态
+    // 原因与结构化结果、系统/用户消息、审批请求、原生会话替换史。
+    // 一个父会话一个活动团队从内存互斥升级成数据库条件唯一约束；存量
+    // 若已有重复活动团队，留最新的、其余归档（数据都在，只是不能再跑），
+    // 不能让迁移因为旧脏数据整个起不来。
+    version: 11,
+    sql: `
+      UPDATE teams SET status = 'archived'
+       WHERE status IN ('active','paused')
+         AND id NOT IN (
+           SELECT (SELECT id FROM teams t2 WHERE t2.parent_session_id = teams.parent_session_id
+                    AND t2.status IN ('active','paused')
+                    ORDER BY t2.created_at DESC, t2.id DESC LIMIT 1)
+             FROM teams WHERE status IN ('active','paused') GROUP BY parent_session_id
+         );
+      CREATE UNIQUE INDEX teams_one_active_parent_idx
+        ON teams(parent_session_id) WHERE status IN ('active','paused');
+      ALTER TABLE teams ADD COLUMN max_members INTEGER NOT NULL DEFAULT 8;
+      ALTER TABLE teams ADD COLUMN discussion_turn_budget INTEGER NOT NULL DEFAULT 40;
+      ALTER TABLE teams ADD COLUMN discussion_turns_used INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE teams ADD COLUMN broadcast_cooldown_seconds INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE teams ADD COLUMN closeout_json TEXT;
+      ALTER TABLE team_members ADD COLUMN instance_id TEXT;
+      ALTER TABLE team_members ADD COLUMN removed_at TEXT;
+      ALTER TABLE team_members ADD COLUMN last_seen_at TEXT;
+      ALTER TABLE team_tasks ADD COLUMN status_reason TEXT;
+      ALTER TABLE team_tasks ADD COLUMN result_json TEXT;
+      ALTER TABLE team_messages ADD COLUMN sender_kind TEXT NOT NULL DEFAULT 'member';
+      ALTER TABLE team_deliveries ADD COLUMN claimed_at TEXT;
+      ALTER TABLE team_deliveries ADD COLUMN acknowledged_at TEXT;
+      ALTER TABLE sessions ADD COLUMN pending_handoff TEXT;
+      CREATE TABLE team_approvals (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        requested_by_member_id TEXT,
+        payload_json TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        result_json TEXT
+      );
+      CREATE INDEX team_approvals_team_idx ON team_approvals(team_id, status);
+      CREATE TABLE session_native_replacements (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT,
+        previous_native_id TEXT,
+        new_native_id TEXT NOT NULL,
+        handoff_text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      CREATE INDEX session_native_replacements_session_idx
+        ON session_native_replacements(session_id, created_at);
+    `,
+  },
 ];
 
 export class Store {
@@ -1599,7 +1673,7 @@ export class Store {
   listSessions(): SessionRow[] {
     return this.db
       .prepare(
-        "SELECT * FROM sessions WHERE mission_id IS NULL AND kind != 'internal' ORDER BY updated_at DESC, id DESC",
+        "SELECT * FROM sessions WHERE mission_id IS NULL AND kind = 'user_chat' ORDER BY updated_at DESC, id DESC",
       )
       .all() as unknown as SessionRow[];
   }
@@ -2048,7 +2122,14 @@ export class Store {
   // ── 团队运行时（迁移 3） ──
 
   insertTeam(row: TeamRow): void {
-    insertRow(this.db, "teams", TEAM_COLUMNS, row);
+    insertRow(this.db, "teams", TEAM_COLUMNS, {
+      ...row,
+      max_members: row.max_members ?? 8,
+      discussion_turn_budget: row.discussion_turn_budget ?? 40,
+      discussion_turns_used: row.discussion_turns_used ?? 0,
+      broadcast_cooldown_seconds: row.broadcast_cooldown_seconds ?? 0,
+      closeout_json: row.closeout_json ?? null,
+    });
   }
 
   getTeam(id: string): TeamRow | undefined {
@@ -2082,6 +2163,11 @@ export class Store {
       status?: string;
       lead_member_id?: string | null;
       max_messages?: number;
+      max_members?: number;
+      discussion_turn_budget?: number;
+      discussion_turns_used?: number;
+      broadcast_cooldown_seconds?: number;
+      closeout_json?: string | null;
       updated_at?: string;
     },
   ): void {
@@ -2145,6 +2231,75 @@ export class Store {
     updateRow(this.db, "team_tasks", id, patch, TEAM_TASK_PATCH_COLUMNS);
   }
 
+  /**
+   * B4：带前置状态的条件 UPDATE。返回 false = 状态已经不是预期的那个
+   * （取消和迟到收尾撞车时，迟到的那方什么都不许改）。
+   */
+  transitionTeamTask(
+    id: string,
+    from: readonly string[],
+    patch: Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at">>,
+  ): boolean {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    for (const [key] of entries) {
+      if (!TEAM_TASK_PATCH_COLUMNS.has(key)) throw new Error(`非法的列：${key}`);
+    }
+    if (entries.length === 0 || from.length === 0) return false;
+    const sql = `UPDATE team_tasks SET ${entries.map(([k]) => `${k} = ?`).join(", ")}
+      WHERE id = ? AND status IN (${from.map(() => "?").join(", ")})`;
+    const result = this.db
+      .prepare(sql)
+      .run(...entries.map(([, v]) => v as SqlValue), id, ...from);
+    return Number(result.changes) > 0;
+  }
+
+  /** B4：投递同样走条件 UPDATE（认领/投递/确认都不能盖掉并发改动）。 */
+  transitionTeamDelivery(
+    id: string,
+    from: readonly string[],
+    patch: Partial<
+      Omit<TeamDeliveryRow, "id" | "team_id" | "message_id" | "recipient_member_id" | "seq" | "created_at">
+    >,
+  ): boolean {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    for (const [key] of entries) {
+      if (!TEAM_DELIVERY_PATCH_COLUMNS.has(key)) throw new Error(`非法的列：${key}`);
+    }
+    if (entries.length === 0 || from.length === 0) return false;
+    const sql = `UPDATE team_deliveries SET ${entries.map(([k]) => `${k} = ?`).join(", ")}
+      WHERE id = ? AND status IN (${from.map(() => "?").join(", ")})`;
+    const result = this.db
+      .prepare(sql)
+      .run(...entries.map(([, v]) => v as SqlValue), id, ...from);
+    return Number(result.changes) > 0;
+  }
+
+  /**
+   * 会话现在属于哪个团队成员行：只认活动/暂停团队、没被移除的。
+   * 父会话当过好几个已归档团队的 lead 时，旧行不能再给它发钥匙或算账。
+   */
+  currentTeamMemberForSession(sessionId: string):
+    | (TeamMemberRow & { team_status: string; parent_session_id: string; team_name: string })
+    | undefined {
+    return this.db
+      .prepare(
+        `SELECT m.*, t.status AS team_status, t.parent_session_id, t.name AS team_name
+           FROM team_members m JOIN teams t ON t.id = m.team_id
+          WHERE m.session_id = ? AND m.removed_at IS NULL AND t.status IN ('active','paused')
+          ORDER BY m.created_at DESC LIMIT 1`,
+      )
+      .get(sessionId) as
+      | (TeamMemberRow & { team_status: string; parent_session_id: string; team_name: string })
+      | undefined;
+  }
+
+  /** B4-2：本会话最后一个事件（静默检测别只翻全局最近 50 条）。 */
+  lastEventForSession(sessionId: string): EventRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1")
+      .get(sessionId) as EventRow | undefined;
+  }
+
   insertTeamAttempt(row: TeamAttemptRow): void {
     // M4 新增列：旧调用点不传时补 null。
     insertRow(this.db, "team_attempts", TEAM_ATTEMPT_COLUMNS, {
@@ -2184,7 +2339,10 @@ export class Store {
   }
 
   insertTeamMessage(row: TeamMessageRow): void {
-    insertRow(this.db, "team_messages", TEAM_MESSAGE_COLUMNS, row);
+    insertRow(this.db, "team_messages", TEAM_MESSAGE_COLUMNS, {
+      ...row,
+      sender_kind: row.sender_kind ?? "member",
+    });
   }
 
   getTeamMessage(id: string): TeamMessageRow | undefined {
@@ -3349,6 +3507,7 @@ const SESSION_COLUMNS = new Set([
   "updated_at",
   "mission_id",
   "kind",
+  "pending_handoff",
 ]);
 
 const TURN_COLUMNS = new Set([
@@ -3421,6 +3580,11 @@ const TEAM_COLUMNS = [
   "status",
   "lead_member_id",
   "max_messages",
+  "max_members",
+  "discussion_turn_budget",
+  "discussion_turns_used",
+  "broadcast_cooldown_seconds",
+  "closeout_json",
   "created_at",
   "updated_at",
 ] as const;
@@ -3440,6 +3604,9 @@ const TEAM_MEMBER_COLUMNS = [
   "status",
   "session_id",
   "last_error_json",
+  "instance_id",
+  "removed_at",
+  "last_seen_at",
   "created_at",
   "updated_at",
 ] as const;
@@ -3467,6 +3634,8 @@ const TEAM_TASK_COLUMNS = [
   // M4 新增列。
   "auto_dispatch",
   "dispatch_json",
+  "status_reason",
+  "result_json",
 ] as const;
 
 const TEAM_ATTEMPT_COLUMNS = [
@@ -3498,6 +3667,7 @@ const TEAM_MESSAGE_COLUMNS = [
   "to_member_id",
   "body",
   "auto_reply",
+  "sender_kind",
   "in_reply_to_message_id",
   "created_at",
 ] as const;
@@ -3511,6 +3681,8 @@ const TEAM_DELIVERY_COLUMNS = [
   "status",
   "delivered_at",
   "delivered_turn_id",
+  "claimed_at",
+  "acknowledged_at",
   "validation_error",
   "file_rel",
   "created_at",
@@ -3525,6 +3697,11 @@ const TEAM_PATCH_COLUMNS = new Set([
   "status",
   "lead_member_id",
   "max_messages",
+  "max_members",
+  "discussion_turn_budget",
+  "discussion_turns_used",
+  "broadcast_cooldown_seconds",
+  "closeout_json",
   "updated_at",
 ]);
 const TEAM_MEMBER_PATCH_COLUMNS = columnSet(TEAM_MEMBER_COLUMNS, [

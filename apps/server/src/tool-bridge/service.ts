@@ -63,6 +63,7 @@ function sha256(text: string): string {
 export interface ToolBridgeOptions {
   dataDir: string;
   memory: () => MemoryService | null;
+  teamTools?: () => ToolDefinition[];
   registry?: ToolRegistry;
   /** app.ts 注入账本闸（接缝3）；缺省 = 要预算的工具一律拒，只许裸建单测。 */
   budgetGate?: BudgetGate;
@@ -89,7 +90,7 @@ export class ToolBridgeService {
     private readonly options: ToolBridgeOptions,
   ) {
     this.store = new ToolBridgeStore(db);
-    this.registry = options.registry ?? builtinRegistry({ memory: options.memory });
+    this.registry = options.registry ?? builtinRegistry({ memory: options.memory, ...(options.teamTools ? { teamTools: options.teamTools } : {}) });
     this.now = options.now ?? (() => new Date().toISOString());
     this.budgetGate = options.budgetGate ?? defaultBudgetGate;
   }
@@ -116,9 +117,9 @@ export class ToolBridgeService {
     // C7：内部会话看 kind 字段，不看标题——用户起名「NexusMemory 笔记」
     // 的普通会话照常拿记忆工具（和 app.ts 注入、预算闸同一个判据）。
     if ((session.kind ?? "user_chat") === "internal") return { ...base, kind: "internal" };
-    const member = this.db.db
-      .prepare("SELECT id, team_id FROM team_members WHERE session_id = ? LIMIT 1")
-      .get(session.id) as { id: string; team_id: string } | undefined;
+    // B5：只认活动/暂停团队的当前成员行。父会话当过旧团队 lead 时，
+    // 旧行不能再决定它的归属。
+    const member = this.db.currentTeamMemberForSession(session.id);
     if (member !== undefined) {
       return { ...base, kind: "team_member", team_id: member.team_id, member_id: member.id };
     }

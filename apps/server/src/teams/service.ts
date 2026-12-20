@@ -3,13 +3,15 @@
 // 本单不含任务、消息/信箱、暂停恢复、worker。
 // 本单（04c）追加：消息发送/收件箱/repair、团队与成员生命周期。
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import {
   ERROR_CODES,
   dispatchRecordSchema,
   honestStateOf,
   type AddTeamMemberBody,
+  type AdjudicateTeamTaskBody,
+  type CompleteTeamBody,
+  type PatchTeamBody,
   type CreateTeamBody,
   type CreateTeamTaskBody,
   type HarnessDescriptor,
@@ -48,13 +50,22 @@ import { HttpError, unavailableError } from "../errors.js";
 import type { CreateSessionInput, InternalSessionOrigin, PatchSessionInput } from "../runtime.js";
 import {
   assertAcyclic,
-  canRetry,
+  assertTransition,
+  computeFailureBlocked,
+  computeUnblocked,
+  consumedAttempts,
   deriveInitialStatus,
   normalizeArtifacts,
   normalizeDependsOn,
   normalizeScope,
 } from "./board.js";
-import { mailboxDir, repairMailbox, writeDelivery, type MailboxFile } from "./mailbox.js";
+import {
+  deliveryFileName,
+  readDelivery,
+  repairMailbox,
+  writeDelivery,
+  type MailboxFile,
+} from "./mailbox.js";
 
 /** SessionRuntime 的结构子集（测试可传真实 SessionRuntime）。 */
 export interface TeamSessionPort {
@@ -65,12 +76,28 @@ export interface TeamSessionPort {
   cancel(id: string): Promise<{ turn_id: string }>;
 }
 
+/** A4 实例口子（延迟引用，app 里 providers 先建、teams 后建，其实可以直接给）。 */
+export interface TeamInstancePort {
+  getInstance(id: string): {
+    id: string;
+    harness: string;
+    slot: string | null;
+    profile: string | null;
+    defaults: { model: string | null; effort: string | null; permission_preset: string | null };
+  };
+  bindSession(sessionId: string, instanceId: string): unknown;
+  instanceForSession(sessionId: string): string | null;
+}
+
 export interface TeamServiceOptions {
   store: Store;
   dataDir: string;
   runtime: TeamSessionPort;
   now?: () => string;
   newId?: () => string;
+  instances?: TeamInstancePort;
+  /** 预算服务建在 teams 之后，用延迟引用；暂停/归档释放没启动的预留靠它。 */
+  budget?: () => { releaseReservation(id: string): void } | null;
 }
 
 export function teamView(row: TeamRow): Team {
@@ -81,6 +108,11 @@ export function teamView(row: TeamRow): Team {
     status: row.status as TeamStatus,
     lead_member_id: row.lead_member_id,
     max_messages: row.max_messages,
+    max_members: row.max_members ?? 8,
+    discussion_turn_budget: row.discussion_turn_budget ?? 40,
+    discussion_turns_used: row.discussion_turns_used ?? 0,
+    broadcast_cooldown_seconds: row.broadcast_cooldown_seconds ?? 0,
+    closeout: (parseJsonOrNull(row.closeout_json ?? null) as Record<string, unknown> | null) ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -114,6 +146,9 @@ export function memberView(row: TeamMemberRow): TeamMember {
     writable_scope: Array.isArray(scope) ? (scope as string[]) : null,
     status: row.status as TeamMemberStatus,
     session_id: row.session_id,
+    instance_id: row.instance_id ?? null,
+    removed_at: row.removed_at ?? null,
+    last_seen_at: row.last_seen_at ?? null,
     last_error: lastError === null ? null : (lastError as TurnError),
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -148,6 +183,8 @@ export function taskView(row: TeamTaskRow): TeamTask {
     // M4：自动派单开关与最近一次派单摘要（坏 JSON / 缺失 → null）。
     auto_dispatch: (row.auto_dispatch ?? 0) === 1,
     dispatch: parseDispatchRecord(row.dispatch_json),
+    status_reason: row.status_reason ?? null,
+    result: (parseJsonOrNull(row.result_json ?? null) as Record<string, unknown> | null) ?? null,
   };
 }
 
@@ -173,6 +210,7 @@ export function messageView(row: TeamMessageRow): TeamMessage {
     to_member_id: row.to_member_id,
     body: row.body,
     auto_reply: row.auto_reply === 1,
+    sender_kind: (row.sender_kind ?? "member") as "member" | "system" | "user",
     in_reply_to_message_id: row.in_reply_to_message_id,
     created_at: row.created_at,
   };
@@ -189,6 +227,8 @@ export function deliveryView(row: TeamDeliveryRow): TeamDelivery {
     status: row.status as TeamDeliveryStatus,
     delivered_at: row.delivered_at,
     delivered_turn_id: row.delivered_turn_id,
+    claimed_at: row.claimed_at ?? null,
+    acknowledged_at: row.acknowledged_at ?? null,
     validation_error: row.validation_error,
     file_rel: row.file_rel,
     created_at: row.created_at,
@@ -272,6 +312,8 @@ export class TeamService {
   private readonly listeners = new Set<(event: TeamEvent) => void>();
   /** 正在创建团队的父会话 id（createTeam 的 await 区间互斥）。 */
   private readonly creatingParents = new Set<string>();
+  private readonly instances: TeamInstancePort | null;
+  private readonly budgetRef: () => { releaseReservation(id: string): void } | null;
 
   constructor(options: TeamServiceOptions) {
     this.store = options.store;
@@ -279,6 +321,71 @@ export class TeamService {
     this.dataDir = options.dataDir;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newId = options.newId ?? (() => randomUUID());
+    this.instances = options.instances ?? null;
+    this.budgetRef = options.budget ?? (() => null);
+  }
+
+  /** 这个团队是不是使命的团队（系统通知走不走消息轮次，看这个）。 */
+  missionIdOfTeam(teamId: string): string | null {
+    const row = this.store.db
+      .prepare("SELECT id FROM missions WHERE team_id = ? ORDER BY created_at ASC LIMIT 1")
+      .get(teamId) as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
+  /**
+   * B5：按成员规格建会话。带 instance_id 时执行器/槽位/Profile 以实例
+   * 为准（规格里写了别的 harness 直接拒，不猜），会话建好立刻绑实例，
+   * 钥匙和供应商由轮次准备从凭据库取——成员不再是「建得出来但没钥匙」。
+   */
+  private async createMemberSession(
+    spec: AddTeamMemberBody,
+    title: string,
+    workspacePath: string | null,
+    origin: InternalSessionOrigin,
+  ): Promise<{ session: SessionView; instanceId: string | null }> {
+    if (spec.instance_id !== undefined) {
+      if (this.instances === null) {
+        throw invalidTeamState("实例服务没接线，不能按实例建成员", "这是服务端装配问题");
+      }
+      const instance = this.instances.getInstance(spec.instance_id);
+      if (spec.harness_id !== instance.harness) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          `实例是 ${instance.harness} 的，成员规格却写了 ${spec.harness_id}`,
+          "两者对齐，或者只给 instance_id",
+        );
+      }
+      const session = await this.runtime.createSession(
+        {
+          harness: instance.harness,
+          title,
+          harness_slot: instance.slot,
+          harness_profile: instance.profile,
+          model: spec.model ?? null,
+          effort: spec.effort ?? instance.defaults.effort,
+          permission_mode: spec.permission_mode ?? instance.defaults.permission_preset,
+          workspace_path: workspacePath,
+        },
+        { ...origin, allowNotConfigured: true },
+      );
+      this.instances.bindSession(session.id, instance.id);
+      return { session: this.runtime.getSession(session.id), instanceId: instance.id };
+    }
+    const session = await this.runtime.createSession(
+      {
+        harness: spec.harness_id,
+        title,
+        harness_slot: spec.harness_slot,
+        harness_profile: spec.harness_profile,
+        model: spec.model,
+        effort: spec.effort,
+        permission_mode: spec.permission_mode,
+        workspace_path: workspacePath,
+      },
+      origin,
+    );
+    return { session, instanceId: null };
   }
 
   subscribe(listener: (event: TeamEvent) => void): () => void {
@@ -379,36 +486,52 @@ export class TeamService {
     /** 已成功创建的成员会话 id，失败时回滚删除。 */
     const createdSessionIds: string[] = [];
     try {
-      // 4. 先预检全部执行器，避免半成品。
-      for (const spec of specs) {
-        await this.requireHarness(spec.harness_id);
+      // 4. B5 灵魂一条：lead 就是父会话主模型本人，不建新会话。
+      // 以前这里给 lead 另开一个会话——用户跟主模型聊了半天，组队后
+      // 干活的却是另一个没看过对话的陌生人。Claude Code 官方语义也
+      // 是「主会话当 lead，队友是独立会话」（来源见
+      // docs/TEAM_TOOLS_B45.md）。lead 规格只剩名字和可写范围有意义；
+      // 写了和父会话不一样的 harness 直接拒，不静默忽略。
+      const parent = this.store.getSession(body.parent_session_id);
+      if (parent === undefined) throw teamNotFound(body.parent_session_id);
+      if (body.lead.harness_id !== parent.harness) {
+        throw new HttpError(
+          ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          `lead 就是父会话本人（${parent.harness}），不能指定成 ${body.lead.harness_id}`,
+          "想换 lead 的执行器，先在父会话里换；成员可以各自选",
+        );
+      }
+      const memberSpecs = body.members ?? [];
+      const maxMembers = body.max_members ?? 8;
+      if (memberSpecs.length + 1 > maxMembers) {
+        throw new HttpError(
+          ERROR_CODES.TEAM_LIMIT_EXCEEDED,
+          `成员数 ${memberSpecs.length + 1} 超过团队上限 ${maxMembers}`,
+          "调大 max_members，或少建几个",
+        );
+      }
+      for (const spec of memberSpecs) {
+        if (spec.instance_id === undefined) await this.requireHarness(spec.harness_id);
       }
 
-      // 5. 逐个建会话。C7：成员继承父会话的使命归属和工作区——以前
-      // mission_id 没带，使命团队成员漏进普通列表、提取还写进用户作用域。
-      const parent = this.store.getSession(body.parent_session_id);
-      const missionId = parent?.mission_id ?? null;
+      // 5. 只给成员建会话。C7：成员继承父会话的使命归属和工作区。
+      // 【接缝5】使命团队里父会话本身是 mission_member，lead 行直接
+      // 指向它，kind 不动——「使命 lead 的 kind 该不该是 user_chat」
+      // 等 B11 拍，这里不偷偷改；普通团队的父会话保持 user_chat，
+      // 作用域绑定器认得「lead 且会话=父会话」不把它抬成成员。
+      const missionId = parent.mission_id ?? null;
       const teamId = this.newId();
       const now = this.now();
-      const sessions: SessionView[] = [];
-      for (const spec of specs) {
-        const session = await this.runtime.createSession(
-          {
-            harness: spec.harness_id,
-            title: `${body.name} · ${spec.name}`,
-            harness_slot: spec.harness_slot,
-            harness_profile: spec.harness_profile,
-            model: spec.model,
-            effort: spec.effort,
-            permission_mode: spec.permission_mode,
-            workspace_path: parent?.workspace_path ?? null,
-          },
-          missionId !== null
-            ? { missionId, kind: "mission_member" }
-            : { kind: "team_member" },
+      const built: Array<{ session: SessionView; instanceId: string | null }> = [];
+      for (const spec of memberSpecs) {
+        const item = await this.createMemberSession(
+          spec,
+          `${body.name} · ${spec.name}`,
+          parent.workspace_path ?? null,
+          missionId !== null ? { missionId, kind: "mission_member" } : { kind: "team_member" },
         );
-        createdSessionIds.push(session.id);
-        sessions.push(session);
+        createdSessionIds.push(item.session.id);
+        built.push(item);
       }
 
       const teamRow: TeamRow = {
@@ -418,42 +541,87 @@ export class TeamService {
         status: "active",
         lead_member_id: null,
         max_messages: body.max_messages ?? 500,
+        max_members: maxMembers,
+        discussion_turn_budget: body.discussion_turn_budget ?? 40,
+        discussion_turns_used: 0,
+        broadcast_cooldown_seconds: 0,
+        closeout_json: null,
         created_at: now,
         updated_at: now,
       };
 
-      const memberRows: TeamMemberRow[] = specs.map((spec, index) => {
-        const session = sessions[index] as SessionView;
-        const scope = normalizeScope(spec.writable_scope);
-        return {
-          id: this.newId(),
-          team_id: teamId,
-          name: spec.name,
-          role: index === 0 ? "lead" : "member",
-          harness_id: spec.harness_id,
-          harness_slot: session.harness_slot,
-          harness_profile: session.harness_profile,
-          model: session.model,
-          effort: session.effort,
-          permission_mode: session.permission_mode,
-          writable_scope_json: scope === null ? null : JSON.stringify(scope),
-          status: "idle",
-          session_id: session.id,
-          last_error_json: null,
-          created_at: now,
-          updated_at: now,
-        };
-      });
+      const leadScope = normalizeScope(body.lead.writable_scope);
+      const leadRow: TeamMemberRow = {
+        id: this.newId(),
+        team_id: teamId,
+        name: body.lead.name,
+        role: "lead",
+        harness_id: parent.harness,
+        harness_slot: parent.harness_slot,
+        harness_profile: parent.harness_profile,
+        model: parent.model,
+        effort: parent.effort,
+        permission_mode: parent.permission_mode,
+        writable_scope_json: leadScope === null ? null : JSON.stringify(leadScope),
+        status: "idle",
+        session_id: parent.id,
+        last_error_json: null,
+        instance_id: this.instances?.instanceForSession(parent.id) ?? null,
+        removed_at: null,
+        last_seen_at: now,
+        created_at: now,
+        updated_at: now,
+      };
+      const memberRows: TeamMemberRow[] = [
+        leadRow,
+        ...memberSpecs.map((spec, index) => {
+          const { session, instanceId } = built[index] as { session: SessionView; instanceId: string | null };
+          const scope = normalizeScope(spec.writable_scope);
+          return {
+            id: this.newId(),
+            team_id: teamId,
+            name: spec.name,
+            role: "member",
+            harness_id: spec.harness_id,
+            harness_slot: session.harness_slot,
+            harness_profile: session.harness_profile,
+            model: session.model,
+            effort: session.effort,
+            permission_mode: session.permission_mode,
+            writable_scope_json: scope === null ? null : JSON.stringify(scope),
+            status: "idle",
+            session_id: session.id,
+            last_error_json: null,
+            instance_id: instanceId,
+            removed_at: null,
+            last_seen_at: null,
+            created_at: now,
+            updated_at: now,
+          } satisfies TeamMemberRow;
+        }),
+      ];
 
       const leadMemberId = (memberRows[0] as TeamMemberRow).id;
 
-      this.store.transaction(() => {
-        this.store.insertTeam(teamRow);
-        for (const row of memberRows) {
-          this.store.insertTeamMember(row);
+      try {
+        this.store.transaction(() => {
+          this.store.insertTeam(teamRow);
+          for (const row of memberRows) {
+            this.store.insertTeamMember(row);
+          }
+          this.store.updateTeam(teamId, { lead_member_id: leadMemberId });
+        });
+      } catch (error) {
+        // B4：数据库条件唯一约束兜底双进程竞态，翻成用户看得懂的错。
+        if (error instanceof Error && /UNIQUE|teams_one_active/.test(error.message)) {
+          throw new HttpError(
+            ERROR_CODES.TEAM_ALREADY_ACTIVE,
+            "该父会话已有活动或暂停中的团队",
+            "先归档或结束现有团队",
+          );
         }
-        this.store.updateTeam(teamId, { lead_member_id: leadMemberId });
-      });
+        throw error;
+      }
 
       const latestTeam = this.requireTeam(teamId);
       this.emitEvent(teamId, "team.created", { team: teamView(latestTeam) });
@@ -496,15 +664,27 @@ export class TeamService {
     return this.store.listTeamTasks(teamId).map(taskView);
   }
 
-  async addMember(teamId: string, spec: AddTeamMemberBody): Promise<TeamMember> {
+  async addMember(
+    teamId: string,
+    spec: AddTeamMemberBody,
+    opts: { bypassLimit?: boolean } = {},
+  ): Promise<TeamMember> {
     const team = this.requireTeam(teamId);
     this.assertTeamMutable(team);
+    const active = this.store.listTeamMembers(teamId).filter((m) => !m.removed_at);
+    if (opts.bypassLimit !== true && active.length >= (team.max_members ?? 8)) {
+      throw new HttpError(
+        ERROR_CODES.TEAM_LIMIT_EXCEEDED,
+        `团队成员已达上限（${team.max_members ?? 8}）`,
+        "在团队设置里调大 max_members，或先移除不用的成员",
+      );
+    }
 
     if (this.store.findTeamMemberByName(teamId, spec.name) !== undefined) {
       throw duplicateName(spec.name);
     }
 
-    await this.requireHarness(spec.harness_id);
+    if (spec.instance_id === undefined) await this.requireHarness(spec.harness_id);
 
     // C7：这个团队是某个使命的团队时，新成员一出生就带使命归属；
     // 工作区跟父会话走，项目绑定才认得准。
@@ -513,17 +693,10 @@ export class TeamService {
       .get(teamId) as { id: string } | undefined;
     const parent = this.store.getSession(team.parent_session_id);
     const missionId = missionRow?.id ?? parent?.mission_id ?? null;
-    const session = await this.runtime.createSession(
-      {
-        harness: spec.harness_id,
-        title: `${team.name} · ${spec.name}`,
-        harness_slot: spec.harness_slot,
-        harness_profile: spec.harness_profile,
-        model: spec.model,
-        effort: spec.effort,
-        permission_mode: spec.permission_mode,
-        workspace_path: parent?.workspace_path ?? null,
-      },
+    const { session, instanceId } = await this.createMemberSession(
+      spec,
+      `${team.name} · ${spec.name}`,
+      parent?.workspace_path ?? null,
       missionId !== null ? { missionId, kind: "mission_member" } : { kind: "team_member" },
     );
 
@@ -545,6 +718,9 @@ export class TeamService {
         status: team.status === "paused" ? "suspended" : "idle",
         session_id: session.id,
         last_error_json: null,
+        instance_id: instanceId,
+        removed_at: null,
+        last_seen_at: null,
         created_at: now,
         updated_at: now,
       };
@@ -678,13 +854,130 @@ export class TeamService {
   }
 
   private assertTaskMutable(task: TeamTaskRow): void {
-    if (task.status === "succeeded" || task.status === "failed" || task.status === "cancelled") {
+    if (task.status === "succeeded" || task.status === "cancelled") {
       throw invalidTeamState(`任务已 ${task.status}，不能再修改`, "终态任务不可再变更");
+    }
+    if (task.status === "failed") {
+      throw invalidTeamState("任务已失败，先走裁决（重试/改派/放弃）", "裁决会保留 attempt 历史并给新 attempt");
+    }
+  }
+
+  /**
+   * B4：所有任务状态迁移的唯一入口。先过状态机表，再带前置状态做
+   * 条件 UPDATE 并查影响行数——迟到收尾撞上取消时条件不成立，任务
+   * 保持 cancelled，不被复活。返回 null = 没迁成（状态已经变了）。
+   */
+  transitionTask(
+    teamId: string,
+    taskId: string,
+    to: TeamTaskStatus,
+    extra: Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at" | "status">> = {},
+    opts: { from?: readonly TeamTaskStatus[]; silent?: boolean } = {},
+  ): TeamTaskRow | null {
+    const task = this.store.getTeamTask(taskId);
+    if (task === undefined || task.team_id !== teamId) return null;
+    const from = task.status as TeamTaskStatus;
+    if (from === to) {
+      if (Object.keys(extra).length > 0) this.store.updateTeamTask(taskId, { ...extra, updated_at: this.now() });
+      return this.store.getTeamTask(taskId) ?? task;
+    }
+    try {
+      assertTransition(from, to);
+    } catch {
+      return null;
+    }
+    const allowed = opts.from ?? [from];
+    const ok = this.store.transitionTeamTask(taskId, allowed, {
+      ...extra,
+      status: to,
+      updated_at: this.now(),
+    });
+    if (!ok) return null;
+    const latest = this.store.getTeamTask(taskId) ?? task;
+    if (opts.silent !== true) {
+      this.emitEvent(teamId, "task.status", { task: taskView(latest), from, to });
+    }
+    if (to === "succeeded") this.unblockDependents(teamId);
+    if (to === "failed" || to === "cancelled") this.propagateFailure(teamId, latest);
+    return latest;
+  }
+
+  /** 依赖全成功了就解锁；顺手清掉过期的阻塞原因。 */
+  unblockDependents(teamId: string): void {
+    const tasks = this.store.listTeamTasks(teamId).map(taskView);
+    for (const id of computeUnblocked(tasks)) {
+      const row = this.store.getTeamTask(id);
+      if (row === undefined || row.status !== "blocked") continue;
+      this.store.transitionTeamTask(id, ["blocked"], {
+        status: "ready",
+        status_reason: null,
+        updated_at: this.now(),
+      });
+      const latest = this.store.getTeamTask(id);
+      if (latest !== undefined && latest.status === "ready") {
+        this.emitEvent(teamId, "task.status", { task: taskView(latest), from: "blocked", to: "ready" });
+      }
+    }
+  }
+
+  /**
+   * B4：前置失败传播。下游不再蒙在鼓里停在 blocked——原因写清谁失败
+   * 了，lead 收到系统通知（普通团队；使命团队的结果回流归 B12，
+   * 这里只发事件，不在周期外唤醒使命 lead）。
+   */
+  propagateFailure(teamId: string, failedTask?: TeamTaskRow): void {
+    const tasks = this.store.listTeamTasks(teamId);
+    const reasons = computeFailureBlocked(tasks.map(taskView));
+    const changed: string[] = [];
+    for (const [id, reason] of reasons) {
+      const row = tasks.find((t) => t.id === id);
+      if (row === undefined) continue;
+      if (row.status === "ready" || row.status === "pending") {
+        if (this.store.transitionTeamTask(id, [row.status], { status: "blocked", status_reason: reason, updated_at: this.now() })) {
+          changed.push(id);
+          const latest = this.store.getTeamTask(id) ?? row;
+          this.emitEvent(teamId, "task.status", { task: taskView(latest), from: row.status, to: "blocked" });
+        }
+      } else if (row.status_reason !== reason) {
+        this.store.updateTeamTask(id, { status_reason: reason, updated_at: this.now() });
+        changed.push(id);
+        const latest = this.store.getTeamTask(id) ?? row;
+        this.emitEvent(teamId, "task.updated", { task: taskView(latest) });
+      }
+    }
+    if (failedTask !== undefined && this.missionIdOfTeam(teamId) === null) {
+      const downstream = changed
+        .map((id) => this.store.getTeamTask(id)?.title)
+        .filter(Boolean)
+        .join("、");
+      this.notifyLead(
+        teamId,
+        `任务「${failedTask.title}」已${failedTask.status === "cancelled" ? "取消" : "失败"}` +
+          (failedTask.status_reason ? `：${failedTask.status_reason}` : "") +
+          (downstream ? `。下游被阻塞：${downstream}。` : "。") +
+          "请决定重试、改派还是放弃（nexus_team_adjudicate_task），或先告诉用户。",
+        `system:task-${failedTask.id}-${failedTask.status}-${failedTask.attempt_count}`,
+      );
+    }
+  }
+
+  /** 系统通知给 lead（幂等键防重；团队不可用时静默放弃，事件已经记了）。 */
+  notifyLead(teamId: string, body: string, idempotencyKey: string): void {
+    try {
+      const team = this.store.getTeam(teamId);
+      if (team === undefined || team.status !== "active" || team.lead_member_id === null) return;
+      this.sendSystemMessage(teamId, team.lead_member_id, body, idempotencyKey);
+    } catch {
+      // 消息上限之类不该拖垮状态迁移本身；事件流里有事实。
     }
   }
 
   /** 新建任务（04b）：依赖规整 + 环检测 + 初始状态推导。 */
-  createTask(teamId: string, body: CreateTeamTaskBody): TeamTask {
+  createTask(
+    teamId: string,
+    body: CreateTeamTaskBody,
+    opts: { createdByMemberId?: string | null } = {},
+  ): TeamTask {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
       throw invalidTeamState(`团队已 ${team.status}，不能再新建任务`, "团队归档或完成后任务不可再变更");
@@ -735,15 +1028,20 @@ export class TeamService {
       max_attempts: body.max_attempts ?? 3,
       attempt_count: 0,
       result_summary: null,
-      created_by_member_id: null,
+      created_by_member_id: opts.createdByMemberId ?? null,
       created_at: now,
       updated_at: now,
       started_at: null,
       ended_at: null,
       auto_dispatch: autoDispatch ? 1 : 0,
     };
+    const failure = computeFailureBlocked([
+      ...existing.map(taskView),
+      { ...taskView(row), status },
+    ]).get(taskId);
+    if (failure !== undefined) row.status_reason = failure;
     this.store.insertTeamTask(row);
-    const view = taskView(row);
+    const view = taskView(this.store.getTeamTask(taskId) ?? row);
     this.emitEvent(teamId, "task.created", { task: view });
     return view;
   }
@@ -758,6 +1056,19 @@ export class TeamService {
     const columns: Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at">> = {};
     const oldStatus = task.status as TeamTaskStatus;
     let newStatus: TeamTaskStatus | null = null;
+    // B4：running 任务字段冻结。中途改负责人/依赖/可写范围，执行中的
+    // 隔离和账本会对不上；要改先取消或等它结束再裁决。
+    if (
+      oldStatus === "running" &&
+      (patch.assignee_member_id !== undefined ||
+        patch.depends_on !== undefined ||
+        patch.writable_scope !== undefined)
+    ) {
+      throw invalidTeamState(
+        "任务正在运行，负责人、依赖和可写范围不能中途改",
+        "先取消任务，或者等这一轮结束",
+      );
+    }
 
     if (patch.assignee_member_id !== undefined) {
       if (patch.assignee_member_id === null) {
@@ -818,7 +1129,18 @@ export class TeamService {
     }
 
     columns.updated_at = now;
-    this.store.updateTeamTask(taskId, columns);
+    if (newStatus !== null) {
+      assertTransition(oldStatus, newStatus);
+      const { status: _s, ...rest } = columns;
+      const moved = this.store.transitionTeamTask(taskId, [oldStatus], { ...rest, status: newStatus });
+      if (!moved) {
+        throw invalidTeamState("任务状态刚被别人改了", "刷新后按当前状态重试");
+      }
+    } else {
+      // 非状态字段也带上读到的状态做条件，别盖掉并发迁移。
+      const ok = this.store.transitionTeamTask(taskId, [oldStatus], columns);
+      if (!ok) throw invalidTeamState("任务状态刚被别人改了", "刷新后按当前状态重试");
+    }
 
     const latest = this.store.getTeamTask(taskId) ?? task;
     const view = taskView(latest);
@@ -836,8 +1158,6 @@ export class TeamService {
     this.assertTaskMutable(task);
 
     const now = this.now();
-    const oldStatus = task.status as TeamTaskStatus;
-
     const active = this.store
       .listTeamAttemptsByStatus(teamId, ["queued", "starting", "running"])
       .filter((a) => a.task_id === taskId);
@@ -856,11 +1176,13 @@ export class TeamService {
       });
     }
 
-    this.store.updateTeamTask(taskId, { status: "cancelled", ended_at: now, updated_at: now });
-    const latest = this.store.getTeamTask(taskId) ?? task;
-    const view = taskView(latest);
-    this.emitEvent(teamId, "task.status", { task: view, from: oldStatus, to: "cancelled" });
-    return view;
+    // 条件迁移：await 取消期间任务可能已经成功，那就不许再改成 cancelled。
+    const moved = this.transitionTask(teamId, taskId, "cancelled", {
+      ended_at: now,
+      status_reason: "用户或 lead 取消",
+    });
+    const latest = moved ?? this.store.getTeamTask(taskId) ?? task;
+    return taskView(latest);
   }
 
   // ───────────────────────── 04c：消息 / 收件箱 / 生命周期 ─────────────────────────
@@ -883,93 +1205,82 @@ export class TeamService {
     return team;
   }
 
-  /** 落盘 + 写库 + 事件（先写文件、后写库；失败时尽力清理本次已写入的文件）。 */
+  /**
+   * B4：数据库是信箱唯一事实源，文件是可重建的投影。
+   *
+   * 顺序反过来了：先在事务里写消息行和投递行，再写文件。文件写失败
+   * 或日后被人改坏，模型看到的发送者和正文都以数据库为准（worker
+   * 投递时核对，repair 据数据库重建）。以前先写文件、worker 读文件
+   * 拼提示词——改一个合 schema 的文件就能冒充别的成员说话，这是身份
+   * 问题，不是数据损坏。
+   */
   private deliverMessage(
     team: TeamRow,
     from: TeamMemberRow,
     kind: TeamMessageKind,
     to: TeamMemberRow | null,
     body: string,
-    opts: { clientMessageId: string | null; inReplyTo: string | null; autoReply: boolean },
+    opts: {
+      clientMessageId: string | null;
+      inReplyTo: string | null;
+      autoReply: boolean;
+      senderKind?: "member" | "system" | "user";
+      /** 介入记录之类：消息已经在轮次里了，投递直接 delivered+确认。 */
+      alreadyDeliveredTurnId?: string;
+    },
   ): { message: TeamMessage; deliveries: TeamDelivery[] } {
     const teamId = team.id;
-    const recipients =
+    const recipients = (
       kind === "dm"
         ? [to as TeamMemberRow]
-        : this.store.listTeamMembers(teamId).filter((m) => m.id !== from.id);
+        : this.store.listTeamMembers(teamId).filter((m) => m.id !== from.id)
+    ).filter((m) => !m.removed_at);
 
     const messageId = this.newId();
     const now = this.now();
-    const written: Array<{ recipientId: string; row: TeamDeliveryRow }> = [];
-
-    let messageRow: TeamMessageRow;
-    try {
+    const messageRow: TeamMessageRow = {
+      id: messageId,
+      client_message_id: opts.clientMessageId,
+      team_id: teamId,
+      from_member_id: from.id,
+      kind,
+      to_member_id: kind === "dm" ? (to as TeamMemberRow).id : null,
+      body,
+      auto_reply: opts.autoReply ? 1 : 0,
+      sender_kind: opts.senderKind ?? "member",
+      in_reply_to_message_id: opts.inReplyTo,
+      created_at: now,
+    };
+    const deliveryRows: TeamDeliveryRow[] = [];
+    this.store.transaction(() => {
+      this.store.insertTeamMessage(messageRow);
       for (const recipient of recipients) {
         const seq = this.store.nextTeamDeliverySeq(recipient.id);
         const deliveryId = this.newId();
-        const payload: MailboxFile = {
-          delivery_id: deliveryId,
-          seq,
+        const row: TeamDeliveryRow = {
+          id: deliveryId,
+          team_id: teamId,
           message_id: messageId,
-          from_member_id: from.id,
-          kind,
-          body,
-          auto_reply: opts.autoReply,
+          recipient_member_id: recipient.id,
+          seq,
+          status: opts.alreadyDeliveredTurnId ? "delivered" : "pending",
+          delivered_at: opts.alreadyDeliveredTurnId ? now : null,
+          delivered_turn_id: opts.alreadyDeliveredTurnId ?? null,
+          claimed_at: null,
+          acknowledged_at: opts.alreadyDeliveredTurnId ? now : null,
+          validation_error: null,
+          file_rel: deliveryFileName(seq, deliveryId),
           created_at: now,
         };
-        const fileRel = writeDelivery(this.dataDir, teamId, recipient.id, payload);
-        written.push({
-          recipientId: recipient.id,
-          row: {
-            id: deliveryId,
-            team_id: teamId,
-            message_id: messageId,
-            recipient_member_id: recipient.id,
-            seq,
-            status: "pending",
-            delivered_at: null,
-            delivered_turn_id: null,
-            validation_error: null,
-            file_rel: fileRel,
-            created_at: now,
-          },
-        });
+        this.store.insertTeamDelivery(row);
+        deliveryRows.push(row);
       }
-
-      messageRow = {
-        id: messageId,
-        client_message_id: opts.clientMessageId,
-        team_id: teamId,
-        from_member_id: from.id,
-        kind,
-        to_member_id: kind === "dm" ? (to as TeamMemberRow).id : null,
-        body,
-        auto_reply: opts.autoReply ? 1 : 0,
-        in_reply_to_message_id: opts.inReplyTo,
-        created_at: now,
-      };
-
-      this.store.transaction(() => {
-        this.store.insertTeamMessage(messageRow);
-        for (const item of written) {
-          this.store.insertTeamDelivery(item.row);
-        }
-      });
-    } catch (error) {
-      for (const item of written) {
-        try {
-          rmSync(join(mailboxDir(this.dataDir, teamId, item.recipientId), item.row.file_rel), {
-            force: true,
-          });
-        } catch {
-          // 清理失败不影响抛错。
-        }
-      }
-      throw error;
-    }
+    });
+    // 投影写文件：失败不回滚消息，repair 能据数据库重建。
+    for (const row of deliveryRows) this.writeMailboxProjection(row, messageRow);
 
     const message = messageView(messageRow);
-    const deliveries = written.map((item) => deliveryView(item.row));
+    const deliveries = deliveryRows.map(deliveryView);
     this.emitEvent(teamId, "message.created", { message, deliveries });
     for (const delivery of deliveries) {
       this.emitEvent(teamId, "delivery.updated", { delivery });
@@ -977,10 +1288,63 @@ export class TeamService {
     return { message, deliveries };
   }
 
+  /** 据数据库行写（或重写）信箱文件投影。 */
+  writeMailboxProjection(row: TeamDeliveryRow, message?: TeamMessageRow): boolean {
+    const msg = message ?? this.store.getTeamMessage(row.message_id);
+    if (msg === undefined) return false;
+    const payload: MailboxFile = {
+      delivery_id: row.id,
+      seq: row.seq,
+      message_id: msg.id,
+      from_member_id: msg.from_member_id,
+      kind: msg.kind as "dm" | "broadcast",
+      body: msg.body,
+      auto_reply: msg.auto_reply === 1,
+      created_at: msg.created_at,
+    };
+    try {
+      writeDelivery(this.dataDir, row.team_id, row.recipient_member_id, payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * 系统消息（任务终态、阻塞、讨论被刹车）。from 行借收件人自己的成员
+   * 行占位以满足旧表 NOT NULL，sender_kind='system' 才是真身份，提示词
+   * 和界面都按它显示「NexusCore 系统」，不冒充成员。带幂等键。
+   */
+  sendSystemMessage(
+    teamId: string,
+    toMemberId: string,
+    body: string,
+    idempotencyKey: string,
+  ): { message: TeamMessage; deliveries: TeamDelivery[]; deduped: boolean } {
+    const team = this.requireTeam(teamId);
+    const existing = this.store.getTeamMessageByClientId(teamId, idempotencyKey);
+    if (existing !== undefined) {
+      return {
+        message: messageView(existing),
+        deliveries: this.store.listTeamDeliveriesByMessage(existing.id).map(deliveryView),
+        deduped: true,
+      };
+    }
+    const to = this.requireMember(teamId, toMemberId);
+    const result = this.deliverMessage(team, to, "dm", to, body, {
+      clientMessageId: idempotencyKey,
+      inReplyTo: null,
+      autoReply: false,
+      senderKind: "system",
+    });
+    return { ...result, deduped: false };
+  }
+
   /** 发送消息（dm / broadcast），支持 client_message_id 幂等。 */
   sendMessage(
     teamId: string,
     body: SendTeamMessageBody,
+    opts: { fromTool?: boolean } = {},
   ): { message: TeamMessage; deliveries: TeamDelivery[]; deduped: boolean } {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
@@ -1023,12 +1387,44 @@ export class TeamService {
       }
     }
 
+    if (fromMember.removed_at || (to !== null && to.removed_at)) {
+      throw messageInvalid("成员已被移除，不能再收发团队消息", "看当前成员名单");
+    }
     if (this.store.countTeamMessages(teamId) >= team.max_messages) {
       throw new HttpError(
         ERROR_CODES.TEAM_LIMIT_EXCEEDED,
         `团队消息数已达上限（${team.max_messages}）`,
-        "归档团队或提高 max_messages",
+        "在团队设置里调大消息上限（PATCH /teams/:id 的 max_messages），或归档团队",
       );
+    }
+    // B5 防环的另外两道（轮次预算在 worker）：广播冷却 + 原样重复检测。
+    // 只管模型工具发出的；用户在界面里连发两遍是他自己的事。
+    if (opts.fromTool === true) {
+      const recent = this.store.listTeamMessages(teamId).slice(-30);
+      const cooldown = team.broadcast_cooldown_seconds ?? 0;
+      if (body.kind === "broadcast" && cooldown > 0) {
+        const last = [...recent].reverse().find((m) => m.kind === "broadcast" && m.from_member_id === fromMember.id);
+        if (last !== undefined && Date.parse(this.now()) - Date.parse(last.created_at) < cooldown * 1000) {
+          throw new HttpError(
+            ERROR_CODES.TEAM_LIMIT_EXCEEDED,
+            `广播冷却中（${cooldown} 秒内只能广播一次）`,
+            "重要的话先私信相关成员，别拿广播刷屏",
+          );
+        }
+      }
+      const dup = recent.some(
+        (m) =>
+          m.from_member_id === fromMember.id &&
+          m.kind === body.kind &&
+          (m.to_member_id ?? null) === (body.to_member_id ?? null) &&
+          m.body.trim() === body.body.trim(),
+      );
+      if (dup) {
+        throw messageInvalid(
+          "这条和你刚发过的一模一样，没再发",
+          "对方已经收到了；等回复，或者换个说法补新信息",
+        );
+      }
     }
 
     const result = this.deliverMessage(team, fromMember, body.kind, to, body.body, {
@@ -1039,7 +1435,10 @@ export class TeamService {
     return { ...result, deduped: false };
   }
 
-  /** 自动回复：作为 dm 走同样的校验/限额/落盘/事件流程。 */
+  /**
+   * 历史入口：B5 起 worker 不再代发自动回复（消息是成员自己用工具写的）。
+   * 方法留给旧调用点/测试，带幂等键时重复调用不产生第二条。
+   */
   sendAutoReply(
     teamId: string,
     input: {
@@ -1047,6 +1446,7 @@ export class TeamService {
       to_member_id: string;
       body: string;
       in_reply_to_message_id?: string | null;
+      client_message_id?: string | null;
     },
   ): { message: TeamMessage; deliveries: TeamDelivery[] } {
     const team = this.requireTeam(teamId);
@@ -1077,14 +1477,27 @@ export class TeamService {
       );
     }
 
+    if (input.client_message_id) {
+      const existing = this.store.getTeamMessageByClientId(teamId, input.client_message_id);
+      if (existing !== undefined) {
+        return {
+          message: messageView(existing),
+          deliveries: this.store.listTeamDeliveriesByMessage(existing.id).map(deliveryView),
+        };
+      }
+    }
     return this.deliverMessage(team, fromMember, "dm", to, input.body, {
-      clientMessageId: null,
+      clientMessageId: input.client_message_id ?? null,
       inReplyTo: input.in_reply_to_message_id ?? null,
       autoReply: true,
     });
   }
 
-  /** 收件箱：deliveries 按收件人过滤，cursor 为该成员全部投递的最大 seq。 */
+  /**
+   * 收件箱。cursor 是真消费位点：从 1 开始连续已确认的最大 seq
+   * （以前是最大 seq，消息还没投出去游标就先跑到头了）。隔离行不挡
+   * 游标——它被修复回 pending 后会重新投，确认了游标自然补上。
+   */
   getInbox(
     teamId: string,
     memberId: string,
@@ -1096,34 +1509,55 @@ export class TeamService {
       recipientMemberId: memberId,
       ...(opts?.status ? { status: opts.status } : {}),
     });
-    const all = this.store.listTeamDeliveries(teamId, { recipientMemberId: memberId });
-    const cursor = all.reduce((max, row) => (row.seq > max ? row.seq : max), 0);
+    const all = this.store
+      .listTeamDeliveries(teamId, { recipientMemberId: memberId })
+      .sort((a, b) => a.seq - b.seq);
+    let cursor = 0;
+    for (const row of all) {
+      if (row.seq !== cursor + 1) break;
+      if (row.acknowledged_at || row.status === "quarantined") cursor = row.seq;
+      else break;
+    }
     return { deliveries: rows.map(deliveryView), cursor };
   }
 
-  /** 修复隔离区：合法文件移回收件箱，对应 quarantined 行恢复 pending。 */
+  /**
+   * B4 repair：据数据库重建丢失/损坏/被篡改的信箱文件，隔离区合法文件
+   * 移回，quarantined 行恢复 pending。文件只是投影，修它不需要猜。
+   */
   repairInbox(teamId: string, memberId: string): { repaired: number; remaining: number } {
     this.requireTeam(teamId);
     this.requireMember(teamId, memberId);
-
-    const { repaired, remaining } = repairMailbox(this.dataDir, teamId, memberId);
-    if (repaired.length > 0) {
-      const rows = this.store.listTeamDeliveries(teamId, { recipientMemberId: memberId });
-      for (const name of repaired) {
-        const row = rows.find((r) => r.file_rel === name);
-        if (row !== undefined && row.status === "quarantined") {
-          this.store.updateTeamDelivery(row.id, { status: "pending", validation_error: null });
-          const latest = this.store.getTeamDelivery(row.id) ?? row;
-          this.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
-        }
+    const moved = repairMailbox(this.dataDir, teamId, memberId);
+    const remaining = moved.remaining;
+    let repaired = moved.repaired.length;
+    for (const row of this.store.listTeamDeliveries(teamId, { recipientMemberId: memberId })) {
+      const msg = this.store.getTeamMessage(row.message_id);
+      if (msg === undefined) continue;
+      const onDisk = readDelivery(this.dataDir, teamId, memberId, row.file_rel);
+      const intact =
+        onDisk.ok &&
+        onDisk.payload.body === msg.body &&
+        onDisk.payload.from_member_id === msg.from_member_id &&
+        onDisk.payload.message_id === msg.id;
+      if (!intact) {
+        if (this.writeMailboxProjection(row, msg)) repaired += 1;
+      }
+      if (row.status === "quarantined") {
+        this.store.transitionTeamDelivery(row.id, ["quarantined"], {
+          status: "pending",
+          validation_error: null,
+        });
+        const latest = this.store.getTeamDelivery(row.id) ?? row;
+        this.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
       }
     }
     this.emitEvent(teamId, "mailbox.repaired", {
       member_id: memberId,
-      repaired: repaired.length,
+      repaired,
       remaining: remaining.length,
     });
-    return { repaired: repaired.length, remaining: remaining.length };
+    return { repaired, remaining: remaining.length };
   }
 
   /** 取消活动尝试并置为指定终态。 */
@@ -1140,6 +1574,10 @@ export class TeamService {
         // 会话可能已不在运行，忽略。
       }
       this.store.updateTeamAttempt(attempt.id, { status, ended_at: now });
+      // 没真启动轮次的预留当场释放；启动过的由 runtime 按用量结算。
+      if (attempt.turn_id === null && attempt.reservation_id) {
+        this.budgetRef()?.releaseReservation(attempt.reservation_id);
+      }
       this.emitEvent(teamId, "attempt.status", {
         attempt_id: attempt.id,
         task_id: attempt.task_id,
@@ -1149,16 +1587,17 @@ export class TeamService {
     }
   }
 
-  /** running 任务回到 ready（可重试）或 failed（重试用尽）。 */
-  private requeueRunningTask(teamId: string, task: TeamTaskRow, now: string): void {
-    const next: TeamTaskStatus = canRetry(task) ? "ready" : "failed";
-    this.store.updateTeamTask(task.id, {
-      status: next,
-      ended_at: next === "failed" ? now : null,
-      updated_at: now,
-    });
-    const latest = this.store.getTeamTask(task.id) ?? task;
-    this.emitEvent(teamId, "task.status", { task: taskView(latest), from: "running", to: next });
+  /**
+   * 用户暂停打断的 running 任务回 ready，永远不因为暂停 failed（B4-3）。
+   * attempt_count 按「真正吃掉的尝试」重算，中断不算成员的失败。
+   */
+  private requeueRunningTask(teamId: string, task: TeamTaskRow, _now: string): void {
+    const consumed = consumedAttempts(this.store.listTeamAttempts(task.id));
+    this.transitionTask(teamId, task.id, "ready", {
+      ended_at: null,
+      attempt_count: consumed,
+      status_reason: "被暂停打断，恢复后继续（这次不算失败）",
+    }, { from: ["running"] });
   }
 
   private setMemberStatus(teamId: string, member: TeamMemberRow, next: TeamMemberStatus, now: string): void {
@@ -1245,14 +1684,11 @@ export class TeamService {
     }
 
     for (const task of this.store.listTeamTasks(teamId)) {
-      if (task.status === "running") {
-        this.store.updateTeamTask(task.id, { status: "cancelled", ended_at: now, updated_at: now });
-        const latest = this.store.getTeamTask(task.id) ?? task;
-        this.emitEvent(teamId, "task.status", {
-          task: taskView(latest),
-          from: "running",
-          to: "cancelled",
-        });
+      if (task.status === "running" || task.status === "waiting") {
+        this.transitionTask(teamId, task.id, "cancelled", {
+          ended_at: now,
+          status_reason: "团队归档",
+        }, { from: [task.status as TeamTaskStatus] });
       }
     }
 
@@ -1332,6 +1768,380 @@ export class TeamService {
     const view = memberView(latest);
     this.emitEvent(teamId, "member.status", { member: view, from, to: next });
     return view;
+  }
+
+  // ───────────────────────── B4/B5：设置、裁决、完成、成员出口、审批 ─────────────────────────
+
+  /** 团队设置真端点：消息上限、防环参数、人工放行讨论。 */
+  patchTeam(teamId: string, patch: PatchTeamBody): Team {
+    const team = this.requireTeam(teamId);
+    const now = this.now();
+    this.store.updateTeam(teamId, {
+      ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.max_messages !== undefined ? { max_messages: patch.max_messages } : {}),
+      ...(patch.max_members !== undefined ? { max_members: patch.max_members } : {}),
+      ...(patch.discussion_turn_budget !== undefined
+        ? { discussion_turn_budget: patch.discussion_turn_budget }
+        : {}),
+      ...(patch.broadcast_cooldown_seconds !== undefined
+        ? { broadcast_cooldown_seconds: patch.broadcast_cooldown_seconds }
+        : {}),
+      ...(patch.release_discussion === true ? { discussion_turns_used: 0 } : {}),
+      updated_at: now,
+    });
+    const view = teamView(this.requireTeam(teamId));
+    this.emitEvent(teamId, "team.updated", { team: view });
+    if (patch.release_discussion === true) {
+      this.emitEvent(teamId, "discussion.released", {
+        previous_turns_used: team.discussion_turns_used ?? 0,
+      });
+    }
+    return view;
+  }
+
+  /**
+   * review/failed 人工裁决：重试/改派给新 attempt（历史保留，attempt
+   * 上限跟着抬，重新派单不再是点了没反应的死按钮 B4-5），放弃取消，
+   * review 还能直接接受。
+   */
+  adjudicateTask(teamId: string, taskId: string, body: AdjudicateTeamTaskBody): TeamTask {
+    this.requireMutableTeam(teamId);
+    const task = this.requireTask(teamId, taskId);
+    if (task.status !== "review" && task.status !== "failed") {
+      throw invalidTeamState(`任务当前为 ${task.status}，不需要裁决`, "只有 review/failed 能裁决");
+    }
+    const now = this.now();
+    let moved: TeamTaskRow | null = null;
+    if (body.action === "abandon") {
+      moved = this.transitionTask(teamId, taskId, "cancelled", {
+        ended_at: now,
+        status_reason: body.note ?? "裁决放弃",
+      });
+    } else if (body.action === "accept") {
+      if (task.status !== "review") {
+        throw invalidTeamState("failed 任务不能直接接受", "重试、改派或放弃");
+      }
+      moved = this.transitionTask(teamId, taskId, "succeeded", {
+        ended_at: now,
+        status_reason: body.note ?? "裁决接受现有结果",
+      });
+    } else {
+      const assignee =
+        body.action === "reassign"
+          ? (body.member_id ?? null)
+          : (body.member_id ?? task.assignee_member_id);
+      if (assignee !== null) {
+        const member = this.requireMemberOfTeam(teamId, assignee);
+        if (member.removed_at) throw invalidTeamState("这个成员已被移除", "选还在队的成员");
+      }
+      const consumed = consumedAttempts(this.store.listTeamAttempts(taskId));
+      const others = this.store.listTeamTasks(teamId).filter((t) => t.id !== taskId);
+      const derived = deriveInitialStatus(
+        taskView(task).depends_on,
+        Object.fromEntries(others.map((t) => [t.id, t.status as TeamTaskStatus])),
+      );
+      moved = this.transitionTask(teamId, taskId, derived === "blocked" ? "blocked" : "ready", {
+        assignee_member_id: assignee,
+        auto_dispatch: assignee === null ? 1 : 0,
+        attempt_count: consumed,
+        max_attempts: Math.max(task.max_attempts, consumed + (body.extra_attempts ?? 1)),
+        ended_at: null,
+        status_reason: body.note ?? (body.action === "reassign" ? "裁决改派" : "裁决重试"),
+      });
+    }
+    if (moved === null) throw invalidTeamState("任务状态刚被别人改了", "刷新后重试");
+    const view = taskView(moved);
+    this.emitEvent(teamId, "task.adjudicated", { task: view, action: body.action, note: body.note ?? null });
+    return view;
+  }
+
+  /**
+   * 结构化提交结果。running 时只记结果（隔离冲突还要由 worker 收尾判
+   * review，成员不能自己宣布合并成功）；waiting/ready 时直接完成并
+   * 解锁下游、通知 lead——讨论完再交付走的就是这条。
+   */
+  submitResult(
+    teamId: string,
+    taskId: string,
+    input: {
+      summary: string;
+      details?: string;
+      artifacts?: TeamArtifact[];
+      evidence?: string[];
+      open_questions?: string[];
+      submittedByMemberId: string;
+    },
+  ): { task: TeamTask; completed: boolean } {
+    this.requireMutableTeam(teamId);
+    const task = this.requireTask(teamId, taskId);
+    const result = {
+      summary: input.summary,
+      details: input.details ?? null,
+      artifacts: normalizeArtifacts(input.artifacts),
+      evidence: input.evidence ?? [],
+      open_questions: input.open_questions ?? [],
+      submitted_by_member_id: input.submittedByMemberId,
+      submitted_at: this.now(),
+    };
+    const artifacts = result.artifacts.length > 0 ? result.artifacts : taskView(task).artifacts;
+    const extra = {
+      result_json: JSON.stringify(result),
+      result_summary: input.summary.slice(0, 2000),
+      artifacts_json: JSON.stringify(artifacts),
+    };
+    if (task.status === "running") {
+      this.store.updateTeamTask(taskId, { ...extra, updated_at: this.now() });
+      const view = taskView(this.store.getTeamTask(taskId) ?? task);
+      this.emitEvent(teamId, "task.submitted", { task: view });
+      return { task: view, completed: false };
+    }
+    if (task.status !== "waiting" && task.status !== "ready" && task.status !== "review") {
+      throw invalidTeamState(`任务当前为 ${task.status}，不能提交结果`, "看任务状态");
+    }
+    const moved = this.transitionTask(teamId, taskId, "succeeded", {
+      ...extra,
+      ended_at: this.now(),
+      status_reason: null,
+    });
+    if (moved === null) throw invalidTeamState("任务状态刚被别人改了", "刷新后重试");
+    const view = taskView(moved);
+    this.emitEvent(teamId, "task.submitted", { task: view });
+    this.notifyTaskDone(teamId, moved);
+    return { task: view, completed: true };
+  }
+
+  /** 任务终态通知 lead（B5 通知通道；使命团队等 B12 周期回流）。 */
+  notifyTaskDone(teamId: string, task: TeamTaskRow): void {
+    if (this.missionIdOfTeam(teamId) !== null) return;
+    const team = this.store.getTeam(teamId);
+    if (team === undefined || team.lead_member_id === null) return;
+    if (task.assignee_member_id === team.lead_member_id && task.status === "succeeded") {
+      // lead 自己干的活不用系统再通知它自己一遍，省一轮。
+      return;
+    }
+    const who = task.assignee_member_id
+      ? (this.store.getTeamMember(task.assignee_member_id)?.name ?? task.assignee_member_id)
+      : "未指派";
+    const open = this.store
+      .listTeamTasks(teamId)
+      .filter((t) => !["succeeded", "cancelled"].includes(t.status));
+    this.notifyLead(
+      teamId,
+      `任务「${task.title}」（${who}）已${task.status === "succeeded" ? "完成" : task.status}。` +
+        (task.result_summary ? `结果：${task.result_summary.slice(0, 1500)}` : "") +
+        (open.length === 0
+          ? " 所有任务都到终态了：汇总给用户，或者用 nexus_team_complete_team 收尾。"
+          : ` 还剩 ${open.length} 个没到终态：${open.map((t) => `「${t.title}」${t.status}`).join("、")}。`),
+      `system:task-done-${task.id}-${task.status}-${task.attempt_count}-${task.updated_at}`,
+    );
+  }
+
+  /** 成员等回复：任务进 waiting，轮次结束不被判成功也不被判失败。 */
+  markTaskWaiting(teamId: string, taskId: string, reason: string): TeamTask {
+    const task = this.requireTask(teamId, taskId);
+    const moved = this.transitionTask(teamId, taskId, "waiting", {
+      status_reason: reason,
+    }, { from: ["running", "ready"] });
+    if (moved === null) {
+      throw invalidTeamState(`任务当前为 ${task.status}，不能转 waiting`, "只有 running/ready 能等");
+    }
+    const view = taskView(moved);
+    this.emitEvent(teamId, "task.waiting", { task: view, reason });
+    return view;
+  }
+
+  /** 收尾清单 + 真完成路径。没收干净又不 force，就把清单原样退回去。 */
+  completeTeam(teamId: string, body: CompleteTeamBody = {}): { team: Team; closeout: Record<string, unknown> } {
+    const team = this.requireTeam(teamId);
+    if (team.status === "completed" || team.status === "archived") {
+      throw invalidTeamState(`团队已 ${team.status}`, "不用重复收尾");
+    }
+    const tasks = this.store.listTeamTasks(teamId);
+    const open = tasks.filter((t) => !["succeeded", "cancelled", "failed"].includes(t.status));
+    const running = this.store.listTeamAttemptsByStatus(teamId, ["queued", "starting", "running"]);
+    const pending = this.store.listTeamDeliveries(teamId, { status: "pending" });
+    const checklist = {
+      tasks_total: tasks.length,
+      tasks_succeeded: tasks.filter((t) => t.status === "succeeded").length,
+      tasks_failed: tasks.filter((t) => t.status === "failed").length,
+      tasks_cancelled: tasks.filter((t) => t.status === "cancelled").length,
+      tasks_open: open.map((t) => ({ id: t.id, title: t.title, status: t.status })),
+      running_attempts: running.length,
+      pending_deliveries: pending.length,
+    };
+    if (body.force !== true && (open.length > 0 || running.length > 0)) {
+      throw new HttpError(
+        ERROR_CODES.TEAM_INVALID_STATE,
+        "还有任务没到终态，不能收尾",
+        "等它们完成/裁决，或者明确 force",
+        { checklist },
+      );
+    }
+    const closeout = { ...checklist, summary: body.summary ?? null, forced: body.force === true, completed_at: this.now() };
+    const now = this.now();
+    for (const member of this.store.listTeamMembers(teamId)) {
+      if (member.role !== "lead" && member.status !== "stopped") {
+        this.setMemberStatus(teamId, member, "stopped", now);
+      } else if (member.role === "lead") {
+        // lead 是父会话本人：团队完了它还要陪用户聊天，回 idle 不停机。
+        this.setMemberStatus(teamId, member, "idle", now);
+      }
+    }
+    this.store.updateTeam(teamId, { status: "completed", closeout_json: JSON.stringify(closeout), updated_at: now });
+    const view = teamView(this.requireTeam(teamId));
+    this.emitEvent(teamId, "team.completed", { team: view, closeout });
+    return { team: view, closeout };
+  }
+
+  /** 移除成员：停轮次、未完成任务摘下指派、行保留（历史和账都要认人）。 */
+  async removeMember(teamId: string, memberId: string): Promise<TeamMember> {
+    this.requireMutableTeam(teamId);
+    const member = this.requireMember(teamId, memberId);
+    if (member.role === "lead") {
+      throw invalidTeamState("lead 是父会话本人，不能移除", "想结束团队就收尾或归档");
+    }
+    if (member.removed_at) return memberView(member);
+    const now = this.now();
+    const active = this.store
+      .listTeamAttemptsByStatus(teamId, ["queued", "starting", "running"])
+      .filter((a) => a.member_id === memberId);
+    await this.cancelActiveAttempts(teamId, active, now, "interrupted");
+    try {
+      await this.runtime.cancel(member.session_id);
+    } catch {
+      // 没在跑就不用取消。
+    }
+    for (const task of this.store.listTeamTasks(teamId)) {
+      if (task.assignee_member_id !== memberId) continue;
+      if (task.status === "running" || task.status === "waiting") {
+        this.transitionTask(teamId, task.id, "ready", {
+          assignee_member_id: null,
+          attempt_count: consumedAttempts(this.store.listTeamAttempts(task.id)),
+          status_reason: `成员「${member.name}」被移除，等重新指派`,
+        }, { from: [task.status as TeamTaskStatus] });
+      } else if (["ready", "blocked", "pending", "review"].includes(task.status)) {
+        this.store.updateTeamTask(task.id, { assignee_member_id: null, updated_at: now });
+      }
+    }
+    this.store.updateTeamMember(memberId, { status: "stopped", removed_at: now, updated_at: now });
+    const view = memberView(this.store.getTeamMember(memberId) ?? member);
+    this.emitEvent(teamId, "member.removed", { member: view });
+    return view;
+  }
+
+  /** 替换成员：新人入队，旧人未完成的活转过去，旧人移除。 */
+  async replaceMember(
+    teamId: string,
+    memberId: string,
+    spec: AddTeamMemberBody,
+    transferTasks = true,
+  ): Promise<{ removed: TeamMember; member: TeamMember; transferred_task_ids: string[] }> {
+    const old = this.requireMember(teamId, memberId);
+    if (old.role === "lead") throw invalidTeamState("lead 不能替换", "lead 是父会话本人");
+    const mine = this.store
+      .listTeamTasks(teamId)
+      .filter((t) => t.assignee_member_id === memberId && !["succeeded", "cancelled", "failed"].includes(t.status))
+      .map((t) => t.id);
+    // 先建新人（上限先放行一个，旧人马上走），建失败旧人原样留着。
+    const member = await this.addMember(teamId, spec, { bypassLimit: true });
+    const removed = await this.removeMember(teamId, memberId);
+    const transferred: string[] = [];
+    if (transferTasks) {
+      for (const id of mine) {
+        const task = this.store.getTeamTask(id);
+        if (task === undefined || ["succeeded", "cancelled", "failed"].includes(task.status)) continue;
+        this.store.updateTeamTask(id, {
+          assignee_member_id: member.id,
+          status_reason: `由「${old.name}」转给「${member.name}」`,
+          updated_at: this.now(),
+        });
+        transferred.push(id);
+        const latest = this.store.getTeamTask(id) ?? task;
+        this.emitEvent(teamId, "task.updated", { task: taskView(latest) });
+      }
+    }
+    return { removed, member, transferred_task_ids: transferred };
+  }
+
+  /* ---------------------------------------------------------- 审批 */
+
+  /** 超授权的动作进审批，智能体不能自批（批准只能从主人面 API 进）。 */
+  requestApproval(
+    teamId: string,
+    kind: string,
+    requestedByMemberId: string | null,
+    payload: Record<string, unknown>,
+    reason: string,
+  ): { id: string; status: string; kind: string; reason: string } {
+    const id = this.newId();
+    this.store.db
+      .prepare(
+        `INSERT INTO team_approvals (id, team_id, kind, requested_by_member_id, payload_json, reason, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      )
+      .run(id, teamId, kind, requestedByMemberId, JSON.stringify(payload), reason, this.now());
+    this.emitEvent(teamId, "approval.requested", { approval_id: id, kind, reason, payload });
+    return { id, status: "pending", kind, reason };
+  }
+
+  listApprovals(teamId: string): Array<Record<string, unknown>> {
+    this.requireTeam(teamId);
+    const rows = this.store.db
+      .prepare("SELECT * FROM team_approvals WHERE team_id = ? ORDER BY created_at ASC")
+      .all(teamId) as unknown as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      ...r,
+      payload: parseJsonOrNull(r["payload_json"] as string),
+      result: parseJsonOrNull((r["result_json"] as string | null) ?? null),
+    }));
+  }
+
+  /** 主人批准/拒绝。批准 spawn_member 就真把人建出来，不只是改个状态。 */
+  async resolveApproval(teamId: string, approvalId: string, approve: boolean): Promise<Record<string, unknown>> {
+    this.requireTeam(teamId);
+    const row = this.store.db
+      .prepare("SELECT * FROM team_approvals WHERE id = ? AND team_id = ?")
+      .get(approvalId, teamId) as Record<string, unknown> | undefined;
+    if (row === undefined) {
+      throw new HttpError(ERROR_CODES.TEAM_NOT_FOUND, `找不到审批请求: ${approvalId}`, "检查 approval id");
+    }
+    if (row["status"] !== "pending") {
+      throw invalidTeamState(`审批已经 ${String(row["status"])}`, "不用重复处理");
+    }
+    let result: Record<string, unknown> | null = null;
+    if (approve && row["kind"] === "spawn_member") {
+      const payload = parseJsonOrNull(row["payload_json"] as string) as { spec: AddTeamMemberBody };
+      const member = await this.addMember(teamId, payload.spec, { bypassLimit: true });
+      result = { member: member as unknown as Record<string, unknown> };
+    }
+    this.store.db
+      .prepare("UPDATE team_approvals SET status = ?, resolved_at = ?, result_json = ? WHERE id = ?")
+      .run(approve ? "approved" : "rejected", this.now(), result ? JSON.stringify(result) : null, approvalId);
+    this.emitEvent(teamId, "approval.resolved", { approval_id: approvalId, approved: approve, result });
+    return { id: approvalId, status: approve ? "approved" : "rejected", result };
+  }
+
+  /**
+   * 用户直接介入成员会话：消息进收件箱留痕（已投递已确认，不再触发
+   * 一轮），预算由闸按归属反查进团队池。介入是正当能力，只是不许绕过
+   * 团队悄悄发生。
+   */
+  recordIntervention(sessionId: string, text: string, turnId: string): boolean {
+    const member = this.store.currentTeamMemberForSession(sessionId);
+    if (member === undefined || member.role === "lead") return false;
+    const team = this.store.getTeam(member.team_id);
+    if (team === undefined) return false;
+    const row = this.store.getTeamMember(member.id);
+    if (row === undefined) return false;
+    this.deliverMessage(team, row, "dm", row, text, {
+      clientMessageId: `user-intervention-${turnId}`,
+      inReplyTo: null,
+      autoReply: false,
+      senderKind: "user",
+      alreadyDeliveredTurnId: turnId,
+    });
+    this.emitEvent(member.team_id, "member.intervention", { member_id: member.id, turn_id: turnId });
+    return true;
   }
 
   /** 任务执行尝试列表（04d）：团队与任务都必须存在且归属一致；按 attempt_no 升序。 */

@@ -29,6 +29,7 @@ export const TEAM_TASK_STATUSES = [
   "blocked",
   "ready",
   "running",
+  "waiting",
   "paused",
   "review",
   "succeeded",
@@ -55,7 +56,7 @@ export const TEAM_MESSAGE_KINDS = ["dm", "broadcast"] as const;
 export type TeamMessageKind = (typeof TEAM_MESSAGE_KINDS)[number];
 
 /** 投递状态。 */
-export const TEAM_DELIVERY_STATUSES = ["pending", "delivered", "quarantined"] as const;
+export const TEAM_DELIVERY_STATUSES = ["pending", "claimed", "delivered", "quarantined"] as const;
 export type TeamDeliveryStatus = (typeof TEAM_DELIVERY_STATUSES)[number];
 
 /** 团队事件类型。 */
@@ -87,6 +88,18 @@ export const TEAM_EVENT_TYPES = [
   "isolation.merged",
   "isolation.conflict",
   "isolation.rolled_back",
+  "team.completed",
+  "member.removed",
+  "member.lost",
+  "member.intervention",
+  "task.adjudicated",
+  "task.submitted",
+  "task.waiting",
+  "discussion.blocked",
+  "discussion.released",
+  "approval.requested",
+  "approval.resolved",
+  "worker.error",
 ] as const;
 export type TeamEventType = (typeof TEAM_EVENT_TYPES)[number];
 
@@ -97,6 +110,12 @@ export const teamSchema = z.object({
   status: z.enum(TEAM_STATUSES),
   lead_member_id: z.string().nullable(),
   max_messages: z.number().int(),
+  // B4/B5：防环与授权边界。旧客户端不认识也无妨（多字段），服务端永远给真值。
+  max_members: z.number().int().optional(),
+  discussion_turn_budget: z.number().int().optional(),
+  discussion_turns_used: z.number().int().optional(),
+  broadcast_cooldown_seconds: z.number().int().optional(),
+  closeout: z.record(z.unknown()).nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });
@@ -117,6 +136,9 @@ export const teamMemberSchema = z.object({
   writable_scope: z.array(z.string()).nullable(),
   status: z.enum(TEAM_MEMBER_STATUSES),
   session_id: z.string(),
+  instance_id: z.string().nullable().optional(),
+  removed_at: z.string().nullable().optional(),
+  last_seen_at: z.string().nullable().optional(),
   last_error: turnErrorSchema.nullable(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -157,6 +179,9 @@ export const teamTaskSchema = z.object({
   // M4 追加（可选，保持向后兼容）。
   auto_dispatch: z.boolean().optional(),
   dispatch: dispatchRecordSchema.nullable().optional(),
+  // B4：状态原因（阻塞因谁失败/在等谁/为什么进 review）与结构化提交结果。
+  status_reason: z.string().nullable().optional(),
+  result: z.record(z.unknown()).nullable().optional(),
 });
 
 export type TeamTask = z.infer<typeof teamTaskSchema>;
@@ -189,6 +214,7 @@ export const teamMessageSchema = z.object({
   to_member_id: z.string().nullable(),
   body: z.string(),
   auto_reply: z.boolean(),
+  sender_kind: z.enum(["member", "system", "user"]).optional(),
   in_reply_to_message_id: z.string().nullable(),
   created_at: z.string(),
 });
@@ -204,6 +230,8 @@ export const teamDeliverySchema = z.object({
   status: z.enum(TEAM_DELIVERY_STATUSES),
   delivered_at: z.string().nullable(),
   delivered_turn_id: z.string().nullable(),
+  claimed_at: z.string().nullable().optional(),
+  acknowledged_at: z.string().nullable().optional(),
   validation_error: z.string().nullable(),
   file_rel: z.string(),
   created_at: z.string(),
@@ -231,6 +259,8 @@ export const teamMemberSpecSchema = z
     effort: z.string().min(1).optional(),
     permission_mode: z.string().min(1).optional(),
     writable_scope: z.array(z.string().min(1)).nullable().optional(),
+    // B5：供应商经执行器实例进来（A4），不另设一套供应商字段。
+    instance_id: z.string().min(1).optional(),
   })
   .strict();
 
@@ -243,6 +273,8 @@ export const createTeamBodySchema = z
     lead: teamMemberSpecSchema,
     members: z.array(teamMemberSpecSchema).max(16).optional(),
     max_messages: z.number().int().min(1).max(100000).optional(),
+    max_members: z.number().int().min(1).max(64).optional(),
+    discussion_turn_budget: z.number().int().min(1).max(10000).optional(),
   })
   .strict();
 
@@ -340,3 +372,45 @@ export const teamEventsQuerySchema = z
   .strict();
 
 export type TeamEventsQuery = z.infer<typeof teamEventsQuerySchema>;
+
+/** B4：团队设置（消息上限以前指着不存在的操作，现在真有这个端点）。 */
+export const patchTeamBodySchema = z
+  .object({
+    name: z.string().min(1).max(80).optional(),
+    max_messages: z.number().int().min(1).max(100000).optional(),
+    max_members: z.number().int().min(1).max(64).optional(),
+    discussion_turn_budget: z.number().int().min(1).max(10000).optional(),
+    broadcast_cooldown_seconds: z.number().int().min(0).max(3600).optional(),
+    /** 人工放行：把本段讨论轮次计数清零，pending 投递下一 tick 继续。 */
+    release_discussion: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
+export type PatchTeamBody = z.infer<typeof patchTeamBodySchema>;
+
+/** B4：review/failed 的人工裁决。attempt 历史永远保留。 */
+export const adjudicateTeamTaskBodySchema = z
+  .object({
+    action: z.enum(["retry", "reassign", "abandon", "accept"]),
+    member_id: z.string().min(1).nullable().optional(),
+    note: z.string().max(2000).optional(),
+    extra_attempts: z.number().int().min(1).max(10).optional(),
+  })
+  .strict();
+export type AdjudicateTeamTaskBody = z.infer<typeof adjudicateTeamTaskBodySchema>;
+
+export const completeTeamBodySchema = z
+  .object({
+    force: z.boolean().optional(),
+    summary: z.string().max(20000).optional(),
+  })
+  .strict();
+export type CompleteTeamBody = z.infer<typeof completeTeamBodySchema>;
+
+export const replaceTeamMemberBodySchema = z
+  .object({
+    member: teamMemberSpecSchema,
+    transfer_tasks: z.boolean().optional(),
+  })
+  .strict();
+export type ReplaceTeamMemberBody = z.infer<typeof replaceTeamMemberBodySchema>;

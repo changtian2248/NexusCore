@@ -220,10 +220,11 @@ describe("TeamService 消息与信箱（04c）", () => {
     });
     assert.equal(dm.deliveries[0]!.seq, 3);
     const yi = b.service.getInbox(f.teamId, f.yiId);
-    assert.equal(yi.cursor, 3);
+    // B4：cursor 是真消费位点，还没投出去就是 0，不再先跑到头。
+    assert.equal(yi.cursor, 0);
     assert.deepEqual(yi.deliveries.map((d) => d.seq), [1, 2, 3]);
     const jia = b.service.getInbox(f.teamId, f.jiaId);
-    assert.equal(jia.cursor, 2);
+    assert.equal(jia.cursor, 0);
   });
 
   it("幂等：同 client_message_id 第二次 deduped", async () => {
@@ -379,16 +380,17 @@ describe("TeamService 消息与信箱（04c）", () => {
       to_member_id: f.jiaId,
       body: "三",
     });
-    b.store.updateTeamDelivery(a.deliveries[0]!.id, { status: "delivered" });
+    b.store.updateTeamDelivery(a.deliveries[0]!.id, { status: "delivered", acknowledged_at: "2026-01-01T00:00:00.000Z" });
     b.store.updateTeamDelivery(c.deliveries[0]!.id, { status: "quarantined", validation_error: "坏" });
 
     const all = b.service.getInbox(f.teamId, f.jiaId);
     assert.equal(all.deliveries.length, 3);
-    assert.equal(all.cursor, 3);
+    // 已确认的 1 + 隔离的 2，pending 的 3 还没消费。
+    assert.equal(all.cursor, 2);
     const pending = b.service.getInbox(f.teamId, f.jiaId, { status: "pending" });
     assert.equal(pending.deliveries.length, 1);
     assert.equal(pending.deliveries[0]!.id, d.deliveries[0]!.id);
-    assert.equal(pending.cursor, 3);
+    assert.equal(pending.cursor, 2);
 
     expectCode(() => b.service.getInbox(f.teamId, "ghost"), ERROR_CODES.TEAM_MEMBER_NOT_FOUND);
     expectCode(() => b.service.getInbox("ghost-team", f.jiaId), ERROR_CODES.TEAM_NOT_FOUND);
@@ -446,7 +448,8 @@ describe("TeamService 生命周期（04c）", () => {
     assert.equal(attempt?.status, "interrupted");
     assert.notEqual(attempt?.ended_at, null);
     assert.equal(b.store.getTeamTask(retryable.taskId)?.status, "ready");
-    assert.equal(b.store.getTeamTask(exhausted.taskId)?.status, "failed");
+    // B4-3：暂停不吃 attempt，用尽了也不因为暂停 failed。
+    assert.equal(b.store.getTeamTask(exhausted.taskId)?.status, "ready");
     lastEventOf(b.events, "team.paused");
     lastEventOf(b.events, "member.status");
     lastEventOf(b.events, "attempt.status");
