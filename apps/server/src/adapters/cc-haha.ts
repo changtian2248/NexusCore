@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { mkdirSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
+import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { basename, join } from "node:path";
 import { Readable } from "node:stream";
@@ -22,6 +21,8 @@ import {
   sha256Hex,
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
+import { assembleChildEnv } from "./child-env.js";
+import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 
 const SIDECAR_NAME = "claude-sidecar-x86_64-pc-windows-msvc.exe";
 const SHIM_NAME = "cc-haha.cmd";
@@ -30,7 +31,6 @@ const RAW_TAIL = 20;
 const RAW_LINE_LIMIT = 500;
 const RESULT_MESSAGE_LIMIT = 500;
 const STDERR_LIMIT = 300;
-const UNLINK_RETRIES = 3;
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -136,17 +136,6 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-/** 删除临时 prompt。失败重试后忽略，绝不把清理失败当成轮次失败。 */
-function unlinkQuiet(path: string): void {
-  for (let attempt = 0; attempt < UNLINK_RETRIES; attempt += 1) {
-    try {
-      rmSync(path, { force: true });
-      return;
-    } catch {
-      // 再试。rmSync 是同步的，这里只是把偶发占用吞掉。
-    }
-  }
-}
 
 function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
   const pid = child.pid;
@@ -375,13 +364,19 @@ export class CcHahaAdapter implements HarnessAdapter {
     ];
 
     let child: SpawnedProcess;
-    // D-042：隔离独立于记忆开关；未传 isolatedConfigDir 时 env 仍是 process.env 本身（既有断言不变）。
-    const isolated = this.isolatedConfigDir;
-    if (isolated !== undefined) mkdirSync(isolated, { recursive: true });
+    // A4：白名单组装，实例 home 优先于 D-042 的受管目录。供应商的
+    // Base URL 和凭据在 instance_run.env 里，只活这一轮。
+    const isolated = input.instance_run?.home_path ?? this.isolatedConfigDir;
+    if (isolated !== undefined && isolated !== null) mkdirSync(isolated, { recursive: true });
     try {
       child = this.spawnImpl(launched.command, args, {
         cwd,
-        env: isolated === undefined ? process.env : { ...process.env, CLAUDE_CONFIG_DIR: isolated },
+        env: assembleChildEnv({
+          injected: {
+            ...(input.instance_run?.env ?? {}),
+            ...(isolated ? { CLAUDE_CONFIG_DIR: isolated } : {}),
+          },
+        }),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -737,27 +732,62 @@ export class CcHahaAdapter implements HarnessAdapter {
 
   private placePrompt(promptText: string, state: RunState): string {
     if (promptText.length <= PROMPT_INLINE_LIMIT) return promptText;
-    const dir = join(this.dataDirOf(), "tmp");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `cc-haha-${randomUUID()}.prompt.md`);
-    writeFileSync(file, promptText, "utf8");
+    const file = writeRestrictedTemp(this.dataDirOf(), "prompt.md", promptText);
     state.promptFile = file;
     return `@${file}`;
   }
 
   /**
-   * 写一份一次性 settings 文件，把本轮切到 grok-official 供应商。
-   * 只写普通字符串与 OAuth 文件路径，不含任何真实密钥；不读取 grok-oauth.json。
+   * 写一份一次性 settings 文件。
+   *
+   * 绑了自定义供应商实例时，底子是实例受管 home 里的 settings.json
+   * （A4 生成，含模型和 Base URL，不含凭据），这里只叠本轮的记忆开关；
+   * 凭据走子进程 env，那条路 A2 黑盒验过。没绑实例或官方订阅时保持
+   * 原来的 grok-official 形态：只写普通字符串与 OAuth 文件路径，
+   * 不读取 grok-oauth.json。
    */
   private placeRunSettings(
     input: AdapterRunInput,
     state: RunState,
   ): { path: string; payloadHash: string; control: boolean } {
     const model = input.model ?? "grok-4.7";
-    const dir = join(this.dataDirOf(), "tmp");
-    const file = join(dir, `cc-haha-${randomUUID()}.settings.json`);
     // 只有传了 memory_injection 才追加原生记忆关闭开关；否则 payload 与旧行为完全相同。
     const control = input.memory_injection !== null && input.memory_injection !== undefined;
+    const run = input.instance_run ?? null;
+    if (run !== null && run.provider_protocol !== "official_subscription") {
+      let payload: Record<string, unknown> = {};
+      const managed = run.config_files[0];
+      if (managed !== undefined) {
+        try {
+          payload = JSON.parse(readFileSync(managed, "utf8")) as Record<string, unknown>;
+        } catch {
+          throw new NxcError(
+            ERROR_CODES.HARNESS_EXEC_FAILED,
+            "实例受管 settings.json 读不了",
+            "去设置里重新应用这个实例的受管配置",
+          );
+        }
+      }
+      const env = {
+        ...((payload["env"] as Record<string, string> | undefined) ?? {}),
+        // 关掉订阅通道，免得自定义供应商被 grok-official 盖掉。
+        // 这两个开关的拼写来自既有 grok 形态，真实 cc-haha 上待真测确认。
+        CC_HAHA_GROK_OAUTH_PROVIDER: "0",
+        CC_HAHA_OPENAI_OAUTH_PROVIDER: "0",
+        ANTHROPIC_MODEL: model,
+        ...(control ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" } : {}),
+      };
+      payload = { ...payload, model, env };
+      delete payload["providerEnvOwner"];
+      if (control) {
+        payload["autoMemoryEnabled"] = false;
+        payload["autoDreamEnabled"] = false;
+      }
+      const content = JSON.stringify(payload, null, 2);
+      const file = writeRestrictedTemp(this.dataDirOf(), "settings.json", content);
+      state.settingsFile = file;
+      return { path: file, payloadHash: sha256Hex(content), control };
+    }
     const env: Record<string, string> = {
       CC_HAHA_OPENAI_OAUTH_PROVIDER: "0",
       OPENAI_CODEX_OAUTH_FILE: "",
@@ -783,9 +813,9 @@ export class CcHahaAdapter implements HarnessAdapter {
       payload["autoDreamEnabled"] = false;
     }
     const content = JSON.stringify(payload, null, 2);
+    let file: string;
     try {
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(file, content, "utf8");
+      file = writeRestrictedTemp(this.dataDirOf(), "settings.json", content);
     } catch {
       // 不带原始异常全文，避免泄漏路径之外的任何信息。
       throw new NxcError(
@@ -799,9 +829,9 @@ export class CcHahaAdapter implements HarnessAdapter {
   }
 
   private cleanup(state: RunState): void {
-    if (state.promptFile) unlinkQuiet(state.promptFile);
+    if (state.promptFile) removeTempFile(this.dataDirOf(), state.promptFile, "cc-haha prompt");
     state.promptFile = null;
-    if (state.settingsFile) unlinkQuiet(state.settingsFile);
+    if (state.settingsFile) removeTempFile(this.dataDirOf(), state.settingsFile, "cc-haha settings");
     state.settingsFile = null;
   }
 

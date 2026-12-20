@@ -21,6 +21,7 @@ import {
   sha256Hex,
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
+import { assembleChildEnv } from "./child-env.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 
 const RAW_TAIL = 20;
@@ -436,7 +437,7 @@ export class CodexAdapter implements HarnessAdapter {
     // D-042：只看受管 home 的登录文件；用户个人 ~/.codex 的登录态不算 NexusCore 隔离目录可用。
     const isolatedHint =
       this.isolatedHome !== undefined && !configured
-        ? `在 NexusCore 隔离目录完成一次官方登录（CODEX_HOME=${this.isolatedHome} codex login），不会影响 ~/.codex`
+        ? "在设置里给这个 Codex 实例点「官方登录」，NexusCore 会带受管 CODEX_HOME 拉起官方流程，不会影响 ~/.codex；手动方式在登录页的高级选项里"
         : null;
     if (!installed) {
       availability = "not_installed";
@@ -653,7 +654,7 @@ export class CodexAdapter implements HarnessAdapter {
     const cwd = this.resolveCwd(input);
     const memoryText = input.memory_injection ? composeMemoryInjectionText(input.memory_injection) : "";
     const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
-    const launched = this.launchSpec(entry, cwd, memoryControl);
+    const launched = this.launchSpec(entry, cwd, memoryControl, input);
 
     let child: CodexSpawned;
     try {
@@ -1035,19 +1036,27 @@ export class CodexAdapter implements HarnessAdapter {
     entry: ResolvedEntry,
     cwd: string,
     memoryControl: boolean,
+    input?: AdapterRunInput,
   ): { command: string; args: string[]; options: SpawnOptions } {
     const logical = [...entry.prefix, "app-server"];
     // 受管关闭原生记忆：只在临时启动参数里加开关，绝不修改 ~/.codex/config.toml。
     if (memoryControl) logical.push("--disable", "memories", "-c", "features.memories=false");
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    if (this.isolatedHome !== undefined) {
-      // D-042：受管 home 优先于 injectedHome / config.codexHome。
-      mkdirSync(this.isolatedHome, { recursive: true });
-      env["CODEX_HOME"] = this.isolatedHome;
-    } else {
-      const home = this.injectedHome ?? this.readConfig().codexHome;
-      if (home) env["CODEX_HOME"] = home;
+    // A4：白名单组装。实例 home 优先，其次 D-042 的受管 home，最后旧配置。
+    // CODEX_HOME 必须预先存在（A2 实测），mkdir 是必需不是保险。
+    const instanceHome = input?.instance_run?.home_path ?? null;
+    const home =
+      instanceHome ??
+      this.isolatedHome ??
+      this.injectedHome ??
+      this.readConfig().codexHome ??
+      undefined;
+    if (instanceHome !== null || this.isolatedHome !== undefined) {
+      mkdirSync(home!, { recursive: true });
     }
+    const env = assembleChildEnv({
+      base: this.env,
+      injected: { ...(input?.instance_run?.env ?? {}), ...(home ? { CODEX_HOME: home } : {}) },
+    });
     const base: SpawnOptions = {
       cwd,
       env,

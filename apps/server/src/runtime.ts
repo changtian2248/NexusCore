@@ -9,6 +9,7 @@ import {
   type EventDataMap,
   type EventType,
   type HarnessDescriptor,
+  type InstanceRunContext,
   type MemoryInjection,
   type NexusEvent,
   type SessionView,
@@ -97,7 +98,18 @@ export class SessionRuntime {
     private readonly store: Store,
     private readonly registry: AdapterRegistry,
     /** CT3-BE-06：运行时记忆注入 provider；不传 = 既有行为（memory_injection 为 null）。 */
-    private readonly options?: { memoryInjection?: (session: SessionRow) => MemoryInjection | null },
+    private readonly options?: {
+      memoryInjection?: (session: SessionRow) => MemoryInjection | null;
+      /**
+       * A4：会话绑了实例时，轮次开始前由供应商服务备好运行上下文
+       * （漂移闸、凭据、受管 home）。dispose 在轮次结束时必调，
+       * mcode 物化的凭据靠它 scrub。
+       */
+      instanceRuns?: {
+        isBound: (sessionId: string) => boolean;
+        prepare: (sessionId: string) => { context: InstanceRunContext; dispose(): void } | null;
+      };
+    },
   ) {}
 
   subscribe(listener: (event: NexusEvent) => void): () => void {
@@ -179,10 +191,10 @@ export class SessionRuntime {
    */
   async createSession(
     input: CreateSessionInput,
-    internal?: { missionId?: string },
+    internal?: { missionId?: string; allowNotConfigured?: boolean },
   ): Promise<SessionView> {
     const entry = this.requireAdapter(input.harness);
-    const descriptor = await this.requireRunnable(entry);
+    const descriptor = await this.requireRunnable(entry, internal?.allowNotConfigured === true);
     const now = new Date().toISOString();
     const row: SessionRow = {
       id: randomUUID(),
@@ -303,8 +315,10 @@ export class SessionRuntime {
     const entry = this.requireAdapter(row.harness);
     // await 预检期间占位，避免两个并发请求同时通过上面的检查。
     this.posting.add(id);
+    let prepared: { context: InstanceRunContext; dispose(): void } | null = null;
+    let handedOff = false;
     try {
-      await this.requireRunnable(entry);
+      await this.requireRunnable(entry, this.options?.instanceRuns?.isBound(id) === true);
 
       // 预检后重新读一次会话：await 期间可能被并发修改/启动。
       const fresh = this.requireSession(id);
@@ -312,6 +326,9 @@ export class SessionRuntime {
         throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行", "等本轮结束或取消后再发");
       }
 
+      // A4：建轮次之前先备运行上下文。漂移、库锁着、没钥匙都在这里
+      // 当场报错，不留一个跑不起来的 running 轮次。
+      prepared = this.options?.instanceRuns?.prepare(id) ?? null;
       const now = new Date().toISOString();
       const turnId = randomUUID();
       const userItemId = `${turnId}:user:0`;
@@ -351,7 +368,7 @@ export class SessionRuntime {
           turn_id: turnId,
           ordinal,
           harness: fresh.harness,
-          model: fresh.model,
+          model: prepared?.context.model ?? fresh.model,
           effort: fresh.effort,
           permission_mode: fresh.permission_mode,
         },
@@ -367,7 +384,8 @@ export class SessionRuntime {
         ordinal,
         text,
         harness_session_id: fresh.harness_session_id,
-        model: fresh.model,
+        // 实例层算好的模型优先（mcode 要 slug/model，cc-haha 不能落到写死的 grok）。
+        model: prepared?.context.model ?? fresh.model,
         effort: fresh.effort,
         permission_mode: fresh.permission_mode,
         workspace_path: fresh.workspace_path,
@@ -375,12 +393,16 @@ export class SessionRuntime {
         harness_profile: fresh.harness_profile,
         signal: abort.signal,
         memory_injection: memoryInjection,
+        instance_run: prepared?.context ?? null,
       });
       this.live.set(id, { turnId, sessionId: id, cancel: () => run.cancel(), abort });
-      void this.drive(turnId, id, run.events);
+      handedOff = true;
+      const toDispose = prepared;
+      void this.drive(turnId, id, run.events).finally(() => toDispose?.dispose());
 
       return { turn_id: turnId, user_item_id: userItemId, session };
     } finally {
+      if (!handedOff) prepared?.dispose();
       this.posting.delete(id);
     }
   }
@@ -587,10 +609,16 @@ export class SessionRuntime {
     return entry;
   }
 
-  private async requireRunnable(entry: RegisteredAdapter): Promise<HarnessDescriptor> {
+  private async requireRunnable(
+    entry: RegisteredAdapter,
+    allowNotConfigured = false,
+  ): Promise<HarnessDescriptor> {
     const descriptor = await this.registry.describe(entry);
     // A1：拦的是「没装/明确没登录/被封」，不是「未验证」。未验证的能跑，
     // 界面靠 run_warning 把话说在前头；用户显式选了它，就是显式放行。
+    // A4：适配器的「未配置」看的是全局目录，不认实例。绑了实例的会话
+    // 由实例层校验凭据和登录态，这里只继续拦没装/被封/不支持。
+    if (allowNotConfigured && descriptor.availability === "not_configured") return descriptor;
     if (!honestStateOf(descriptor).runnable) {
       throw unavailableError(descriptor.availability, descriptor.unavailable_reason);
     }

@@ -164,12 +164,15 @@ describe("mcode describe", () => {
     assert.equal(JSON.stringify(descriptor).includes(SECRET), false);
   });
 
-  it("treats an apiKey key in config.yaml as logged in without leaking the value", async () => {
+  it("BUG-A4-1: provider.<slug>.options.apiKey 才算登录，值不外泄", async () => {
     const dir = scratch();
     const root = plantPackage(dir.root, "direct");
     const mcodeData = join(dir.home, ".minimax");
     mkdirSync(mcodeData, { recursive: true });
-    writeFileSync(join(mcodeData, "config.yaml"), `model: x\napiKey: ${SECRET}\n`);
+    writeFileSync(
+      join(mcodeData, "config.yaml"),
+      `defaultModel: minimax/x\nprovider:\n  minimax:\n    options:\n      apiKey: ${SECRET}\n`,
+    );
     writeConfig(dir.data, { root });
 
     const descriptor = await new McodeAdapter({ dataDir: dir.data, homeDir: dir.home }).describe();

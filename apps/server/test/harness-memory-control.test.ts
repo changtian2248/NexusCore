@@ -276,8 +276,11 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(settings["autoMemoryEnabled"], undefined);
     assert.equal(settings["autoDreamEnabled"], undefined);
     assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);
-    assert.equal(call.env, process.env);
-    assert.equal(call.env?.["CLAUDE_CONFIG_DIR"], process.env["CLAUDE_CONFIG_DIR"]);
+    // A4：env 不再是 process.env 本身。旧断言保的是「服务端令牌递给模型」这个 bug。
+    assert.notEqual(call.env, process.env);
+    assert.equal(call.env?.["CLAUDE_CONFIG_DIR"], undefined);
+    assert.equal(call.env?.["NEXUSCORE_AUTH_TOKEN"], undefined);
+    assert.equal(call.env?.["PATH"], process.env["PATH"]);
     assert.equal(call.args[call.args.indexOf("-p") + 1], "你好");
     assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.json")), false);
   });
@@ -421,8 +424,9 @@ describe("codex 受管注入与隔离", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.auth_state, "missing");
-    assert.ok((descriptor.unavailable_reason ?? "").includes("CODEX_HOME="));
-    assert.ok((descriptor.unavailable_reason ?? "").includes(isolated));
+    // A6：不再让人自己去终端拼 CODEX_HOME=… codex login，设置里一键官方登录是主路径。
+    assert.ok((descriptor.unavailable_reason ?? "").includes("官方登录"));
+    assert.equal((descriptor.unavailable_reason ?? "").includes("CODEX_HOME="), false);
 
     await collect(adapter.run(input({ workspace_path: dir.work })).events);
     assert.equal(calls[0]!.env?.["CODEX_HOME"], isolated);

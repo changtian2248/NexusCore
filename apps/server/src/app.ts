@@ -42,6 +42,10 @@ import { SessionRuntime } from "./runtime.js";
 import { TeamService } from "./teams/service.js";
 import { TeamWorker, type TeamWorkerOptions } from "./teams/worker.js";
 import { UiPackService } from "./ui-packs/service.js";
+import { CredentialService, type CredentialServiceOptions } from "./credentials/service.js";
+import { ProviderService, type ProviderServiceOptions } from "./providers/service.js";
+import { AuthService, type AuthServiceOptions } from "./auth/service.js";
+import { retryQueuedCleanups } from "./adapters/temp-files.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -90,6 +94,9 @@ export interface AppHandle {
   insights: InsightsService;
   config: ServerConfig;
   identity: IdentityService;
+  /** A4：供应商/实例/受管配置与凭据库。 */
+  providers: ProviderService;
+  credentials: CredentialService;
   close(): Promise<void>;
 }
 
@@ -152,6 +159,8 @@ async function createAppInner(
       limits?: { maxEntries?: number; maxFileBytes?: number; maxTotalBytes?: number };
     };
     /** CT6：Agent 派生继承 / 自我改进提案 / 使命洞察（可注入时钟与 id 生成器）。 */
+    /** A4：凭据后端与写入故障接缝（测试用）。 */
+    a4?: { credentials?: CredentialServiceOptions; providers?: ProviderServiceOptions; auth?: AuthServiceOptions };
     ct6?: {
       inheritance?: { now?: () => string; newId?: () => string };
       improvements?: { now?: () => string; newId?: () => string };
@@ -163,6 +172,15 @@ async function createAppInner(
   const config = resolveConfig(env);
   const store = new Store(config.dataDir);
   const identity = new IdentityService(store, config.token);
+  // A4：凭据和供应商要在 runtime 之前建好，轮次准备靠它们。
+  const credentials = new CredentialService(store, config.dataDir, {
+    env,
+    ...(options?.a4?.credentials ?? {}),
+  });
+  const providers = new ProviderService(store, config.dataDir, credentials, options?.a4?.providers);
+  const auth = new AuthService(store, providers, { env, ...(options?.a4?.auth ?? {}) });
+  // BUG-A4-2：上次删不掉的临时文件，启动时再删一遍。
+  retryQueuedCleanups(config.dataDir);
   const registry = new AdapterRegistry();
   for (const adapter of adapters ?? defaultAdapters(config.dataDir)) {
     registry.register(adapter);
@@ -171,6 +189,10 @@ async function createAppInner(
   let memoryRef: MemoryService | null = null;
   let freshEyesRef: FreshEyesService | null = null;
   const runtime = new SessionRuntime(store, registry, {
+    instanceRuns: {
+      isBound: (sessionId) => providers.instanceForSession(sessionId) !== null,
+      prepare: (sessionId) => providers.prepareSessionRun(sessionId),
+    },
     memoryInjection: (session) => {
       if (memoryRef === null) return null;
       const review = store.findReviewRunByReviewerSession(session.id);
@@ -516,6 +538,7 @@ async function createAppInner(
     },
     identity,
     store,
+    a4: { providers, credentials, auth },
   });
   return {
     server,
@@ -547,6 +570,8 @@ async function createAppInner(
     insights,
     config,
     identity,
+    providers,
+    credentials,
     close: async () => {
       stopMissionWorker?.();
       stopWorker?.();

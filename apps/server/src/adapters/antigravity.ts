@@ -14,6 +14,7 @@ import {
   type HarnessAdapter,
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
+import { assembleChildEnv } from "./child-env.js";
 
 const RAW_TAIL = 20;
 const RAW_LINE_LIMIT = 500;
@@ -392,7 +393,8 @@ export class AntigravityAdapter implements HarnessAdapter {
     try {
       child = this.spawnImpl(exe, args, {
         cwd,
-        env: { ...process.env },
+        // A4：白名单组装。AG 没有已验的隔离方式，所以只有实例声明变量，没有 home 注入。
+        env: assembleChildEnv({ injected: { ...(input.instance_run?.env ?? {}) } }),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });

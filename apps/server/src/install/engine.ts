@@ -18,6 +18,7 @@ import {
   type SlotInfo,
 } from "@nexuscore/contracts";
 import type { Store, InstallJobRow } from "../db.js";
+import { assembleChildEnv } from "../adapters/child-env.js";
 import { HttpError } from "../errors.js";
 import type { AdapterRegistry } from "../registry.js";
 import { CATALOG, catalogEntry, detectVia, isRecommended } from "./catalog.js";
@@ -535,11 +536,19 @@ export class InstallCenter {
       try {
         child = spawn(command, args, {
           cwd: dataDir,
-          env: {
-            ...process.env,
-            npm_config_cache: join(dataDir, "cache", "npm"),
-            npm_config_update_notifier: "false",
-          },
+          // A4：npm 的安装脚本是第三方代码，比模型子进程更不该看到服务端
+          // 环境。代理单独放行——没它很多网络里 npm 根本下不动。
+          env: assembleChildEnv({
+            injected: {
+              ...Object.fromEntries(
+                ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"]
+                  .filter((key) => process.env[key] !== undefined)
+                  .map((key) => [key, process.env[key]!]),
+              ),
+              npm_config_cache: join(dataDir, "cache", "npm"),
+              npm_config_update_notifier: "false",
+            },
+          }),
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
         });
