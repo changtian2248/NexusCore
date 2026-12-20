@@ -271,7 +271,17 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     const exported = await J("memory scope export", ["memory", "scope", "export", scope.id]);
     await J("memory rule-proposals", ["memory", "rule-proposals", scope.id]);
     await J("memory automation settings", ["memory", "automation", "settings"]);
-    await J("memory automation settings-set", ["memory", "automation", "settings-set", "--dream-enabled", "false"]);
+    // C12-C16：回滚、手改视图、经济账、批量归档都在 CLI 上真跑一遍。
+    await J("memory entry rollback", ["memory", "entry", "rollback", scope.id, eid, "--revision", "1", "--expected-revision", String(rev + 1)]);
+    const viewFile = join(dir, "memory", "views", scope.id, "topics", `${eid}.md`);
+    writeFileSync(viewFile, readFileSync(viewFile, "utf8").replace("pnpm check runs everything", "pnpm check runs everything, edited by hand"));
+    const edits = (await J("memory view-edits", ["memory", "view-edits", scope.id])).json;
+    assert.equal(edits.edits.length, 1);
+    await J("memory view-edit-resolve", ["memory", "view-edit-resolve", scope.id, eid, "--action", "import", "--expected-revision", String(edits.edits[0].current_revision)]);
+    await J("memory economy", ["memory", "economy"]);
+    const spare = (await J("memory entry add spare", ["memory", "entry", "add", scope.id, "--type", "reference", "--title", "spare", "--body-md", "a spare entry that nobody ever reads in this scenario"])).json;
+    await J("memory entry archive-batch", ["memory", "entry", "archive-batch", "--scope", scope.id, "--entries", `${spare.entry.id},ghost`, "--reason", "unused"]);
+    await J("memory automation settings-set", ["memory", "automation", "settings-set", "--dream-enabled", "false", "--extract-min-chars", "6000", "--extract-raw-retention-hours", "0", "--extract-harness", "mock", "--dream-harness", "mock"]);
     await J("memory automation jobs", ["memory", "automation", "jobs"]);
     await J("memory dream list", ["memory", "dream", "list", scope.id]);
     await J("memory takeover", ["memory", "takeover"]);
@@ -280,7 +290,13 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("memory injection-manifest", ["memory", "injection-manifest"]);
     mkdirSync(join(dir, "legacy"), { recursive: true });
     writeFileSync(join(dir, "legacy", "MEMORY.md"), "# old\n- remember this\n");
-    await J("memory legacy-scan", ["memory", "legacy-scan", "--paths", join(dir, "legacy")]);
+    writeFileSync(join(dir, "legacy", "AGENTS.md"), "# rules\n\n所有提交必须先跑完整测试，禁止直接推 main，每次发布务必写变更记录。\n");
+    const legacyScan = (await J("memory legacy-scan", ["memory", "legacy-scan", "--paths", join(dir, "legacy")])).json;
+    const ruleBlock = legacyScan.candidates.find((c: Json) => c.kind === "rule");
+    assert.ok(ruleBlock, JSON.stringify(legacyScan.candidates));
+    writeFileSync(join(dir, "legacy.json"), JSON.stringify({ scope_id: scope.id, items: [{ source_path: ruleBlock.source_path, type: "project", title: ruleBlock.title, summary: "", body_md: ruleBlock.body_md, tags: [], kind: "rule" }] }));
+    const legacyImport = (await J("memory legacy-import", ["memory", "legacy-import", "--body-file", join(dir, "legacy.json")])).json;
+    assert.equal(legacyImport.rule_proposal_ids.length, 1);
     const scope2 = (await J("memory scope create 2", ["memory", "scope", "create", "--kind", "project", "--owner", "repo-y", "--name", "repo y"])).json?.scope;
     writeFileSync(join(dir, "import.json"), JSON.stringify({ target_scope_id: scope2.id, entries: [{ scope_id: scope2.id, type: "project", title: "imported", body_md: "from file" }] }));
     await J("memory import", ["memory", "import", "--body-file", join(dir, "import.json")]);

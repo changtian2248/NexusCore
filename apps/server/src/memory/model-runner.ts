@@ -100,7 +100,18 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
     if (harness === null) throw executorNotConfiguredError(loc("记忆自动化", "Memory automation"));
     const label = req.kind === "extract" ? "自动提取" : "AutoDream 整理";
     const session = await this.runtime.createSession(
-      { harness, title: `NexusMemory ${label} ${req.jobId}`, model: req.model },
+      {
+        harness,
+        title: `NexusMemory ${label} ${req.jobId}`,
+        model: req.model,
+        // C14 整理/提取 Agent 收权：只读预设、不给工作区。内部会话在
+        // 工具桥上本来就拿不到任何 NexusCore 工具（清单里根本没有），
+        // 它唯一能做的就是读服务端给的提示词、吐 JSON；写记忆是
+        // 服务端拿着计划做 CAS 校验之后的事。表达不了只读的家会在
+        // 运行前被权限层拒绝，不降级成能写文件的会话。
+        permission_mode: "read_only",
+        workspace_path: null,
+      },
       { kind: "internal", ...(req.missionId !== null ? { missionId: req.missionId } : {}) },
     );
     const posted = await this.runtime.postMessage(

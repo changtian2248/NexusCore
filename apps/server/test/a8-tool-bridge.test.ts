@@ -605,7 +605,7 @@ describe("A8 运行时接线与注入", () => {
       truncated: false,
       memory_enabled: true,
       read_only: false,
-      degradation_labels: [],
+      degradation_labels: [], injected: [],
       generated_at: new Date().toISOString(),
     };
     const channel = {

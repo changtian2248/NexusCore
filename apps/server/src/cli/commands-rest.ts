@@ -96,6 +96,7 @@ export const REST_COMMANDS: CommandDef[] = [
       opt("confidence", "置信度 0..1", "Confidence, 0..1", { type: "number" }),
       opt("expires-at", "过期时间 ISO", "Expiry, ISO"),
       opt("change-reason", "为什么写", "Why"),
+      opt("confirm-previously-forgotten", "这条之前真删过，你本人确认要重新记住才给 true", "True only when you personally confirm re-remembering something you deleted", { type: "boolean" }),
     ],
     example: "nexuscore memory entry add <scope-id> --type project --title build --body-md 'pnpm check runs everything'",
   },
@@ -130,6 +131,50 @@ export const REST_COMMANDS: CommandDef[] = [
     example: "nexuscore memory entry forget <scope-id> <entry-id> --reason stale",
   },
   {
+    path: ["memory", "entry", "rollback"], method: "POST", route: "/api/v1/memory/scopes/{scope-id}/entries/{entry-id}/rollback", args: [SCOPE, ENTRY],
+    summary: { zh: "把一条记忆回滚到旧修订（写成新修订，历史不抹）", en: "Roll an entry back to an old revision (written as a new revision; history stays)" },
+    options: [
+      opt("revision", "要回到的修订号", "Revision to return to", { type: "number", required: true }),
+      opt("expected-revision", "你读到的当前修订号", "Current revision you read", { type: "number", required: true }),
+    ],
+    example: "nexuscore memory entry rollback <scope-id> <entry-id> --revision 1 --expected-revision 2",
+  },
+  {
+    path: ["memory", "entry", "archive-batch"], method: "POST", route: "/api/v1/memory/entries/archive",
+    summary: { zh: "批量归档你点名的条目（可恢复，不是真删）", en: "Archive the entries you name, in a batch (recoverable, not a real delete)" },
+    detail: { zh: "经济账只列从没被读过的候选，归档哪些由你这条命令说了算，跳过的逐条给理由。", en: "The economy report only lists never-read candidates; this command decides which ones go, and skips come back with reasons." },
+    options: [
+      opt("scope", "作用域 id", "Scope id", { field: "scope_id", required: true }),
+      opt("entries", "条目 id，逗号分隔", "Entry ids, comma-separated", { field: "entry_ids", type: "csv", required: true }),
+      opt("reason", "为什么归档", "Why"),
+    ],
+    example: "nexuscore memory entry archive-batch --scope <scope-id> --entries <id>,<id> --reason unused",
+  },
+  {
+    path: ["memory", "view-edits"], method: "GET", route: "/api/v1/memory/scopes/{scope-id}/view-edits", args: [SCOPE],
+    summary: { zh: "你手改过的 Markdown 视图（同步不会覆盖它们）", en: "Markdown views you edited by hand (sync never overwrites them)" },
+    example: "nexuscore memory view-edits <scope-id>",
+  },
+  {
+    path: ["memory", "view-edit-resolve"], method: "POST", route: "/api/v1/memory/scopes/{scope-id}/view-edits/{entry-id}/resolve", args: [SCOPE, ENTRY],
+    summary: { zh: "处置手改：import 写回库，discard 用库里版本覆盖文件", en: "Resolve a hand edit: import writes it back, discard restores the stored version" },
+    options: [
+      opt("action", "import 或 discard", "import or discard", { required: true, choices: ["import", "discard"] }),
+      opt("expected-revision", "import 时你看 diff 时库里的修订号", "For import, the revision you saw in the diff", { type: "number" }),
+    ],
+    example: "nexuscore memory view-edit-resolve <scope-id> <entry-id> --action import --expected-revision 3",
+  },
+  {
+    path: ["memory", "economy"], method: "GET", route: "/api/v1/memory/economy",
+    summary: { zh: "记忆经济账：逐家注入、缓存、检索延迟、后台成本、从没被读过的条目", en: "Memory economy: injection per harness, cache, retrieval latency, background cost, never-read entries" },
+    detail: { zh: "注入 Token 是按家校准的估计，字段和说明都标着；后台成本与缓存来自预算账本收据，是真数。", en: "Injected tokens are per-harness calibrated estimates and say so; background cost and cache come from budget ledger receipts and are real." },
+    options: [
+      opt("since", "只算这个 ISO 时刻之后", "Only count after this ISO time", { query: true }),
+      opt("scope", "只看这个作用域的条目", "Only entries in this scope", { field: "scope_id", query: true }),
+    ],
+    example: "nexuscore memory economy --json",
+  },
+  {
     path: ["memory", "import"], method: "POST", route: "/api/v1/memory/import",
     summary: { zh: "把导出的条目导入作用域", en: "Import exported entries into a scope" },
     detail: { zh: "条目是数组，--body-file 最省事。", en: "Entries are an array, so --body-file is the easy way." },
@@ -148,6 +193,7 @@ export const REST_COMMANDS: CommandDef[] = [
   {
     path: ["memory", "legacy-import"], method: "POST", route: "/api/v1/memory/legacy/import",
     summary: { zh: "逐项确认后导入旧记忆", en: "Import legacy memory, item by item" },
+    detail: { zh: "每项的 kind 决定去向：rule 进规则审批，memory 进记忆库。扫描标 unsure 的块要你自己定，别默默当记忆。", en: "Each item's kind decides where it goes: rule goes to rule approval, memory to the memory store. Blocks the scan called unsure are yours to decide; they are never silently filed as memory." },
     options: [
       opt("scope", "作用域 id", "Scope id", { field: "scope_id", required: true }),
       opt("items", "条目，JSON 数组", "Items, a JSON array", { type: "json", required: true }),
@@ -185,6 +231,8 @@ export const REST_COMMANDS: CommandDef[] = [
       opt("dream-model", "做梦用的模型", "Model for dreams"),
       opt("extract-reserve-tokens", "提取的预算预留", "Extraction budget reserve", { type: "number" }),
       opt("dream-reserve-tokens", "做梦的预算预留", "Dream budget reserve", { type: "number" }),
+      opt("extract-min-chars", "没关键词的回合攒够多少字才提取", "Characters needed before extracting a turn with no keywords", { type: "number" }),
+      opt("extract-raw-retention-hours", "提取原文保留几小时，0 是完成即清", "Hours to keep extraction source text; 0 clears it on completion", { type: "number" }),
     ],
     example: "nexuscore memory automation settings-set --dream-enabled false",
   },

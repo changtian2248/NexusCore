@@ -94,6 +94,57 @@ export const eventDataSchemas = {
   "adapter.warning": z.object({ code: z.string(), message: z.string() }).strict(),
   // A7：审批事件。条目只有脱敏摘要，原文参数不进事件史。
   "approval.requested": z.object({ item: approvalItemSchema }).strict(),
+  // C16：会话里的记忆事件，低干扰、可点开看实际内容。注入事件带这轮
+  // 真投的索引文本（增量/没投也明说），提取事件带写了哪几条、哪一版。
+  "memory.injected": z
+    .object({
+      delivery: z.enum(["full", "delta", "none"]),
+      harness: z.string(),
+      scopes: z.array(
+        z.object({
+          scope_id: z.string(),
+          name: z.string(),
+          entry_ids: z.array(z.string()),
+          entry_count: z.number().int(),
+          truncated: z.boolean(),
+          quarantined_count: z.number().int(),
+        }).strict(),
+      ),
+      index_text: z.string(),
+      injected_bytes: z.number().int(),
+      token_estimate: z.number().int(),
+      degradation_labels: z.array(z.string()),
+    })
+    .strict(),
+  "memory.extracted": z
+    .object({
+      job_id: z.string(),
+      scope_id: z.string(),
+      created: z.number().int(),
+      updated: z.number().int(),
+      skipped: z.number().int(),
+      entries: z.array(
+        z.object({
+          entry_id: z.string(),
+          title: z.string(),
+          revision: z.number().int(),
+          action: z.enum(["created", "updated", "deduplicated", "quarantined", "rule_candidate"]),
+        }).strict(),
+      ),
+      /** 被内容级墓碑挡下的候选数：删过的事实这轮又被提到，没复活。 */
+      tombstoned: z.number().int(),
+    })
+    .strict(),
+  "memory.saved": z
+    .object({
+      scope_id: z.string(),
+      entry_id: z.string(),
+      title: z.string(),
+      revision: z.number().int(),
+      action: z.enum(["created", "updated", "forgotten", "archived"]),
+      source: z.string(),
+    })
+    .strict(),
   "approval.decided": z
     .object({
       item: approvalItemSchema,

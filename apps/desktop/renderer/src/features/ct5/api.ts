@@ -63,6 +63,9 @@ import {
   upsertEntryResultSchema,
   wakeMissionBodySchema,
   wakeMissionResponseSchema,
+  archiveMemoryEntriesResultSchema,
+  memoryEconomySchema,
+  memoryViewEditsResponseSchema,
 } from "@nexuscore/contracts";
 import type {
   CreateMemoryScopeBody,
@@ -115,6 +118,9 @@ import type {
   UpsertEntryResult,
   WakeMissionBody,
   WakeMissionResponse,
+  ArchiveMemoryEntriesResult,
+  MemoryEconomy,
+  MemoryViewEdit,
 } from "@nexuscore/contracts";
 import { commonText } from "../../i18n/common.js";
 import { ApiError, parseErrorEnvelope, toApiError } from "../../lib/api.js";
@@ -342,6 +348,17 @@ function seg(value: string): string {
 // API 接口
 // ---------------------------------------------------------------------------
 
+export interface AutomationModelStatus {
+  readonly configured: boolean;
+  readonly harness: string | null;
+  readonly model: string | null;
+  readonly source: string;
+}
+export interface AutomationModels {
+  readonly extract: AutomationModelStatus;
+  readonly dream: AutomationModelStatus;
+}
+
 export interface Ct5Api {
   // 使命
   listMissions(params?: { readonly status?: MissionStatus; readonly limit?: number }): Promise<Mission[]>;
@@ -383,6 +400,12 @@ export interface Ct5Api {
   grantScope(scopeId: string, body: GrantMemoryScopeBody): Promise<MemoryScopeGrant>;
   getAutomationSettings(): Promise<MemoryAutomationSettings>;
   patchAutomationSettings(patch: MemoryAutomationSettingsPatch): Promise<MemoryAutomationSettings>;
+  getAutomationModels(): Promise<AutomationModels | null>;
+  rollbackEntry(scopeId: string, entryId: string, revision: number, expectedRevision: number): Promise<UpsertEntryResult>;
+  listViewEdits(scopeId: string): Promise<MemoryViewEdit[]>;
+  resolveViewEdit(scopeId: string, entryId: string, action: "import" | "discard", expectedRevision?: number): Promise<void>;
+  memoryEconomy(scopeId?: string): Promise<MemoryEconomy>;
+  archiveEntries(scopeId: string, entryIds: string[]): Promise<ArchiveMemoryEntriesResult>;
   listAutomationJobs(params?: AutomationJobsParams): Promise<MemoryJob[]>;
   listDreams(scopeId: string, limit?: number): Promise<MemoryDreamRun[]>;
   requestDream(scopeId: string, reason?: string): Promise<MemoryDreamRun>;
@@ -698,6 +721,44 @@ export function createCt5Api(
       });
       const parsed = parseWith(memorySettingsResponseSchema, res.body, apiLabel("记忆自动化设置"), res.status);
       return parsed.settings;
+    },
+
+    async getAutomationModels(): Promise<AutomationModels | null> {
+      const res = await request("/api/v1/memory/automation/settings");
+      const parsed = parseWith(memorySettingsResponseSchema, res.body, apiLabel("记忆自动化设置"), res.status);
+      return (parsed as { models?: AutomationModels }).models ?? null;
+    },
+
+    async rollbackEntry(scopeId, entryId, revision, expectedRevision): Promise<UpsertEntryResult> {
+      const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/entries/${seg(entryId)}/rollback`, {
+        method: "POST", body: { revision, expected_revision: expectedRevision },
+      });
+      return parseWith(upsertEntryResultSchema, res.body, apiLabel("回滚条目"), res.status);
+    },
+
+    async listViewEdits(scopeId): Promise<MemoryViewEdit[]> {
+      const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/view-edits`);
+      return parseWith(memoryViewEditsResponseSchema, res.body, apiLabel("视图手改"), res.status).edits;
+    },
+
+    async resolveViewEdit(scopeId, entryId, action, expectedRevision): Promise<void> {
+      await request(`/api/v1/memory/scopes/${seg(scopeId)}/view-edits/${seg(entryId)}/resolve`, {
+        method: "POST",
+        body: { action, ...(expectedRevision !== undefined ? { expected_revision: expectedRevision } : {}) },
+      });
+    },
+
+    async memoryEconomy(scopeId): Promise<MemoryEconomy> {
+      const query = buildQuery({ scope_id: scopeId });
+      const res = await request(`/api/v1/memory/economy${query}`);
+      return parseWith(memoryEconomySchema, res.body, apiLabel("记忆经济账"), res.status);
+    },
+
+    async archiveEntries(scopeId, entryIds): Promise<ArchiveMemoryEntriesResult> {
+      const res = await request("/api/v1/memory/entries/archive", {
+        method: "POST", body: { scope_id: scopeId, entry_ids: entryIds },
+      });
+      return parseWith(archiveMemoryEntriesResultSchema, res.body, apiLabel("批量归档"), res.status);
     },
 
     async listAutomationJobs(params: AutomationJobsParams = {}): Promise<MemoryJob[]> {

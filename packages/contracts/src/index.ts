@@ -454,6 +454,7 @@ export * from "./nxm/fresh-eyes.js";
 export * from "./nxm/automation.js";
 // C10 追加：七家记忆接管（五态/严格兼容/核验记录/规则可见）。
 export * from "./nxm/takeover.js";
+export * from "./nxm/transparency.js";
 // D-045 追加：可替换 UI 包契约（清单 / 视图 / 管理 API / 桥上下文）。
 export * from "./ui-pack.js";
 // CT5 追加：软件内通知 / 会话记忆设置 / 记忆导出导入与规则提案 / 审查列表契约。

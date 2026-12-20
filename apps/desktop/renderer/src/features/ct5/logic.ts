@@ -755,6 +755,7 @@ export interface LegacyImportOverrides {
   readonly body_md?: string;
   readonly tags?: readonly string[];
   readonly idempotency_key?: string;
+  readonly kind?: "rule" | "memory";
 }
 
 /**
@@ -777,11 +778,11 @@ export function legacyCandidateToImportItem(
       .split(/\r?\n/)
       .map((line) => line.replace(/^[\s#>*-]+/, "").trim())
       .find((line) => line.length > 0) ?? "";
-  const fallbackTitle = firstLine.length > 0 ? firstLine : ct5LogicText.legacyMemory(candidate.candidate_id);
+  const fallbackTitle = candidate.title.trim() || (firstLine.length > 0 ? firstLine : ct5LogicText.legacyMemory(candidate.candidate_id));
   const title = truncateWithEllipsis((overrides?.title ?? fallbackTitle).trim() || fallbackTitle, 80);
   const summarySource = excerpt.replace(/\s+/g, " ").trim();
   const summary = truncateWithEllipsis(overrides?.summary ?? summarySource, 280);
-  const bodySource = excerpt.trim().length > 0 ? excerpt : title;
+  const bodySource = candidate.body_md.trim().length > 0 ? candidate.body_md : excerpt.trim().length > 0 ? excerpt : title;
   const bodyMd = overrides?.body_md ?? bodySource;
   const tags =
     overrides?.tags !== undefined
@@ -798,6 +799,7 @@ export function legacyCandidateToImportItem(
     body_md: bodyMd.trim().length > 0 ? bodyMd : title,
     tags: tags.length > 0 ? tags : ["legacy"],
     idempotency_key: idempotencyKey,
+    ...(overrides?.kind !== undefined ? { kind: overrides.kind } : candidate.kind !== "unsure" ? { kind: candidate.kind } : {}),
   };
   // 构造结果必须满足契约；若外部传入不合法 override 导致失败，回退最小合法映射。
   const checked = legacyImportItemSchema.safeParse(item);

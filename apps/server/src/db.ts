@@ -501,36 +501,9 @@ export interface MissionUsageLedgerRow {
   updated_at: string;
 }
 
-export interface MemoryEntryRow {
-  id: string;
-  mission_id: string | null;
-  agent_id: string | null;
-  layer: string;
-  scope: string;
-  title: string;
-  content: string;
-  structured_json: string | null;
-  source_refs_json: string;
-  confidence: number;
-  privacy: string;
-  validation_status: string;
-  status: string;
-  expires_at: string | null;
-  superseded_by: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface MemorySourceRow {
-  id: string;
-  memory_id: string | null;
-  mission_id: string | null;
-  kind: string;
-  ref: string;
-  excerpt: string | null;
-  observed_at: string;
-  created_at: string;
-}
+// C15：主库 CT0 的 memory_entries/memory_sources 已退役。行类型、CRUD
+// 和列白名单一起删，结构上只剩记忆库一个事实源；启动时
+// migrateLegacyMainMemory 把存量行迁过去再删表。
 
 export interface ReviewRunRow {
   id: string;
@@ -3308,74 +3281,6 @@ export class Store {
     return { used: Number(row.used ?? 0), reserved: Number(row.reserved ?? 0) };
   }
 
-  // 记忆条目与来源
-
-  insertMemoryEntry(row: MemoryEntryRow): void {
-    insertRow(this.db, "memory_entries", MEMORY_ENTRY_COLUMNS, row);
-  }
-
-  getMemoryEntry(id: string): MemoryEntryRow | undefined {
-    return this.db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(id) as
-      | MemoryEntryRow
-      | undefined;
-  }
-
-  listMemoryEntries(filter?: {
-    missionId?: string;
-    layer?: string;
-    status?: string;
-  }): MemoryEntryRow[] {
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    if (filter?.missionId !== undefined) {
-      where.push("mission_id = ?");
-      params.push(filter.missionId);
-    }
-    if (filter?.layer !== undefined) {
-      where.push("layer = ?");
-      params.push(filter.layer);
-    }
-    if (filter?.status !== undefined) {
-      where.push("status = ?");
-      params.push(filter.status);
-    }
-    const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-    return this.db
-      .prepare(`SELECT * FROM memory_entries ${clause} ORDER BY updated_at DESC, id DESC`)
-      .all(...params) as unknown as MemoryEntryRow[];
-  }
-
-  updateMemoryEntry(id: string, patch: Partial<MemoryEntryRow>): void {
-    updateRow(this.db, "memory_entries", id, patch, MEMORY_ENTRY_PATCH_COLUMNS);
-  }
-
-  insertMemorySource(row: MemorySourceRow): void {
-    insertRow(this.db, "memory_sources", MEMORY_SOURCE_COLUMNS, row);
-  }
-
-  getMemorySource(id: string): MemorySourceRow | undefined {
-    return this.db.prepare("SELECT * FROM memory_sources WHERE id = ?").get(id) as
-      | MemorySourceRow
-      | undefined;
-  }
-
-  listMemorySources(filter?: { memoryId?: string; missionId?: string }): MemorySourceRow[] {
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    if (filter?.memoryId !== undefined) {
-      where.push("memory_id = ?");
-      params.push(filter.memoryId);
-    }
-    if (filter?.missionId !== undefined) {
-      where.push("mission_id = ?");
-      params.push(filter.missionId);
-    }
-    const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-    return this.db
-      .prepare(`SELECT * FROM memory_sources ${clause} ORDER BY observed_at ASC, id ASC`)
-      .all(...params) as unknown as MemorySourceRow[];
-  }
-
   // 审查运行与发现项
 
   insertReviewRun(row: ReviewRunRow): void {
@@ -4372,52 +4277,6 @@ const MISSION_USAGE_LEDGER_PATCH_COLUMNS = new Set([
   "status",
   "updated_at",
 ]);
-
-const MEMORY_ENTRY_COLUMNS = [
-  "id",
-  "mission_id",
-  "agent_id",
-  "layer",
-  "scope",
-  "title",
-  "content",
-  "structured_json",
-  "source_refs_json",
-  "confidence",
-  "privacy",
-  "validation_status",
-  "status",
-  "expires_at",
-  "superseded_by",
-  "created_at",
-  "updated_at",
-] as const;
-const MEMORY_ENTRY_PATCH_COLUMNS = new Set([
-  "layer",
-  "scope",
-  "title",
-  "content",
-  "structured_json",
-  "source_refs_json",
-  "confidence",
-  "privacy",
-  "validation_status",
-  "status",
-  "expires_at",
-  "superseded_by",
-  "updated_at",
-]);
-
-const MEMORY_SOURCE_COLUMNS = [
-  "id",
-  "memory_id",
-  "mission_id",
-  "kind",
-  "ref",
-  "excerpt",
-  "observed_at",
-  "created_at",
-] as const;
 
 const REVIEW_RUN_COLUMNS = [
   "id",

@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (225 of them). Commands that exist without that
+test suite** (231 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -3036,6 +3036,7 @@ nexuscore memory entry add <scope-id> [options]
 | `--confidence <number>` |  | Confidence, 0..1 |
 | `--expires-at <string>` |  | Expiry, ISO |
 | `--change-reason <string>` |  | Why |
+| `--confirm-previously-forgotten <boolean>` |  | True only when you personally confirm re-remembering something you deleted |
 
 ```sh
 nexuscore memory entry add <scope-id> --type project --title build --body-md 'pnpm check runs everything'
@@ -3103,6 +3104,99 @@ nexuscore memory entry forget <scope-id> <entry-id> [options]
 nexuscore memory entry forget <scope-id> <entry-id> --reason stale
 ```
 
+#### `nexuscore memory entry rollback`
+
+Roll an entry back to an old revision (written as a new revision; history stays).
+
+```sh
+nexuscore memory entry rollback <scope-id> <entry-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| <entry-id> | required | Entry id |
+| `--revision <number>` | required | Revision to return to |
+| `--expected-revision <number>` | required | Current revision you read |
+
+```sh
+nexuscore memory entry rollback <scope-id> <entry-id> --revision 1 --expected-revision 2
+```
+
+#### `nexuscore memory entry archive-batch`
+
+Archive the entries you name, in a batch (recoverable, not a real delete).
+
+The economy report only lists never-read candidates; this command decides which ones go, and skips come back with reasons.
+
+```sh
+nexuscore memory entry archive-batch [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--scope <string>` | required | Scope id |
+| `--entries <csv>` | required | Entry ids, comma-separated |
+| `--reason <string>` |  | Why |
+
+```sh
+nexuscore memory entry archive-batch --scope <scope-id> --entries <id>,<id> --reason unused
+```
+
+#### `nexuscore memory view-edits`
+
+Markdown views you edited by hand (sync never overwrites them).
+
+```sh
+nexuscore memory view-edits <scope-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+
+```sh
+nexuscore memory view-edits <scope-id>
+```
+
+#### `nexuscore memory view-edit-resolve`
+
+Resolve a hand edit: import writes it back, discard restores the stored version.
+
+```sh
+nexuscore memory view-edit-resolve <scope-id> <entry-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| <entry-id> | required | Entry id |
+| `--action <string>` | required import \| discard | import or discard |
+| `--expected-revision <number>` |  | For import, the revision you saw in the diff |
+
+```sh
+nexuscore memory view-edit-resolve <scope-id> <entry-id> --action import --expected-revision 3
+```
+
+#### `nexuscore memory economy`
+
+Memory economy: injection per harness, cache, retrieval latency, background cost, never-read entries.
+
+Injected tokens are per-harness calibrated estimates and say so; background cost and cache come from budget ledger receipts and are real.
+
+```sh
+nexuscore memory economy [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--since <string>` |  | Only count after this ISO time |
+| `--scope <string>` |  | Only entries in this scope |
+
+```sh
+nexuscore memory economy --json
+```
+
 #### `nexuscore memory import`
 
 Import exported entries into a scope.
@@ -3136,6 +3230,25 @@ nexuscore memory legacy-scan [options]
 
 ```sh
 nexuscore memory legacy-scan --paths ~/.claude/projects
+```
+
+#### `nexuscore memory legacy-import`
+
+Import legacy memory, item by item.
+
+Each item's kind decides where it goes: rule goes to rule approval, memory to the memory store. Blocks the scan called unsure are yours to decide; they are never silently filed as memory.
+
+```sh
+nexuscore memory legacy-import [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--scope <string>` | required | Scope id |
+| `--items <json>` | required | Items, a JSON array |
+
+```sh
+nexuscore memory legacy-import --body-file legacy.json
 ```
 
 #### `nexuscore memory rule-proposals`
@@ -3186,6 +3299,8 @@ nexuscore memory automation settings-set [options]
 | `--dream-model <string>` |  | Model for dreams |
 | `--extract-reserve-tokens <number>` |  | Extraction budget reserve |
 | `--dream-reserve-tokens <number>` |  | Dream budget reserve |
+| `--extract-min-chars <number>` |  | Characters needed before extracting a turn with no keywords |
+| `--extract-raw-retention-hours <number>` |  | Hours to keep extraction source text; 0 clears it on completion |
 
 ```sh
 nexuscore memory automation settings-set --dream-enabled false

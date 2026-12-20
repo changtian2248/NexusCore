@@ -273,6 +273,8 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
         dream_model: null,
         extract_reserve_tokens: 50000,
         dream_reserve_tokens: 200000,
+        extract_min_chars: 4000,
+        extract_raw_retention_hours: 0,
       });
 
       const patched = await api(b, "PATCH", "/api/v1/memory/automation/settings", {
@@ -320,7 +322,9 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       );
       assert.equal(automation.shouldExtract(LONG_KEYWORD_TEXT, LONG_ASSISTANT_TEXT), true);
       assert.equal(automation.shouldExtract("今天天气不错。".repeat(15), "嗯"), false);
-      assert.equal(automation.shouldExtract("今天天气不错。".repeat(120), "嗯"), true);
+      // C13：800 字不再触发真实调用；没关键词要攒够可配门槛（默认 4000）。
+      assert.equal(automation.shouldExtract("今天天气不错。".repeat(120), "嗯"), false);
+      assert.equal(automation.shouldExtract("今天天气不错。".repeat(600), "嗯"), true);
 
       const patched = await api(b, "PATCH", "/api/v1/memory/automation/settings", {
         body: { extract_enabled: false },
@@ -1036,7 +1040,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       const done = jobs[0]!;
       assert.equal(done.status, "completed");
       assert.equal(done.error, null);
-      assert.deepEqual(done.result, { created: 0, updated: 0, skipped: 0, entry_ids: [] });
+      assert.deepEqual(done.result, { created: 0, updated: 0, skipped: 0, tombstoned: 0, entry_ids: [] });
       const sessions = b.app.store.listAllSessions();
       const autoSession = sessions.find(
         (row) => row.title === `NexusMemory 自动提取 ${done.id}`,

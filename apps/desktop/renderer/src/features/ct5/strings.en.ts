@@ -205,7 +205,7 @@ export const ct5En = {
     maintain: "Maintain the target", expand_or_complete: "Expand or complete", complete: "Complete", replan: "Replan", request_budget: "Request budget", report: "Report", request_extension: "Request an extension",
   },
   memoryTabLabels: {
-    entries: "Entries", index: "Index", automation: "Extraction / AutoDream", grants: "Access", proposals: "Rule proposals", legacy: "Legacy memory import", takeover: "Takeover status",
+    entries: "Entries", index: "Index", automation: "Extraction / AutoDream", grants: "Access", proposals: "Rule proposals", legacy: "Legacy memory import", economy: "Economy / edits", takeover: "Takeover status",
   },
   memoryText: {
     title: "Memory", subtitle: "NexusMemory: one long-term memory shared by every executor — scopes, entries, index, automatic consolidation, access, rule proposals, and legacy imports.",
@@ -216,7 +216,7 @@ export const ct5En = {
     createScope: "Create scope", io: "Export / import", target: "Target scope: ", export: "Export JSON", exporting: "Exporting…", import: "Import JSON", importing: "Importing…",
     generated: (name: string) => `Generated ${name} (if it didn't download, copy the text below)`, copied: "Copied", copy: "Copy JSON", exportLabel: "Exported JSON (copy it manually if you like)",
     importLabel: "Import JSON (paste an export bundle or { entries: [...] }; it goes into the current scope)", importHint: '{"entries":[{"type":"user","title":"Title","body_md":"Body"}]}', importHere: "Import into this scope", clear: "Clear",
-    preview: "Markdown preview", tabs: "Memory sections", entries: "Entries", index: "Index", automation: "Extraction / AutoDream", grants: "Access", proposals: "Rule proposals", legacy: "Legacy memory import", takeover: "Takeover status",
+    preview: "Markdown preview", tabs: "Memory sections", entries: "Entries", index: "Index", automation: "Extraction / AutoDream", grants: "Access", proposals: "Rule proposals", legacy: "Legacy memory import", economy: "Economy / edits", takeover: "Takeover status",
     search: "Search entries in this scope (empty lists the most recent active ones)", currentSearch: "Current search: ", collapse: "Collapse", newEntry: "New entry", newHint: "Saving puts it in the current scope and index",
     type: "Type", shortTitle: "Short title", optionalSummary: "Summary (optional, up to 600 chars)", shortSummary: "One-line summary", body: "Body (Markdown)", bodyHint: "The memory itself", tagsLabel: "Tags (comma-separated)", tagsHint: "e.g. preferences, workflow",
     saveEntry: "Save entry", list: "Entries", total: (total: number, size: number) => `${total} total (showing ${size})`, searching: "Searching…", empty: "No entries yet.", loading: "Loading entry…",

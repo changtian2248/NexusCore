@@ -65,6 +65,8 @@ async function boot() {
       teams: { startWorker: false }, missions: { startWorker: false },
       nxmAutomation: {
         startWorker: false,
+        // C14：没配后台执行器就不会跑；测试像用户那样显式选一家。
+        defaultHarness: "capture",
         runner: { run: async () => ({ text: '{"candidates":[]}', usageTokens: 321, usageSource: "provider" as const, harnessSessionId: null }) },
       },
     },

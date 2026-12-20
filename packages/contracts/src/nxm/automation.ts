@@ -45,6 +45,14 @@ export const memoryAutomationSettingsSchema = z
     dream_model: z.string().nullable(),
     extract_reserve_tokens: z.number().int().min(0),
     dream_reserve_tokens: z.number().int().min(0),
+    /**
+     * C13：没有价值关键词时，攒够多少字才值得为提取起一次模型。
+     * 以前写死 800，普通长回复每条都触发一次真实调用；现在可配，
+     * 而且同会话的待提取回合会合并成一个任务，不为每条消息起模型。
+     */
+    extract_min_chars: z.number().int().min(200).max(100000).default(4000),
+    /** C13：提取完成之后原文留多久（小时）。0 = 完成即清，默认就是 0。 */
+    extract_raw_retention_hours: z.number().min(0).max(168).default(0),
   })
   .strict();
 
@@ -63,6 +71,8 @@ export const MEMORY_AUTOMATION_DEFAULTS: MemoryAutomationSettings = Object.freez
   dream_model: null,
   extract_reserve_tokens: 50000,
   dream_reserve_tokens: 200000,
+  extract_min_chars: 4000,
+  extract_raw_retention_hours: 0,
 });
 
 /** 自动化设置补丁（所有字段可选，至少一个字段）。 */
@@ -79,6 +89,8 @@ export const memoryAutomationSettingsPatchSchema = z
     dream_model: z.string().nullable().optional(),
     extract_reserve_tokens: z.number().int().min(0).optional(),
     dream_reserve_tokens: z.number().int().min(0).optional(),
+    extract_min_chars: z.number().int().min(200).max(100000).optional(),
+    extract_raw_retention_hours: z.number().min(0).max(168).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个字段" });
@@ -89,6 +101,32 @@ export type MemoryAutomationSettingsPatch = z.infer<typeof memoryAutomationSetti
 export const memorySettingsResponseSchema = z
   .object({
     settings: memoryAutomationSettingsSchema,
+    /**
+     * C14：提取/整理到底配没配模型。没配就明说未配置、不运行——
+     * 以前用户作用域默认跑 mock 还报「模拟整理完成」，那是假完成。
+     * `source` 说清这家是设置里选的还是自动化默认执行器。
+     */
+    models: z
+      .object({
+        extract: z
+          .object({
+            configured: z.boolean(),
+            harness: z.string().nullable(),
+            model: z.string().nullable(),
+            source: z.enum(["settings", "automation_default", "none"]),
+          })
+          .strict(),
+        dream: z
+          .object({
+            configured: z.boolean(),
+            harness: z.string().nullable(),
+            model: z.string().nullable(),
+            source: z.enum(["settings", "automation_default", "none"]),
+          })
+          .strict(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -204,6 +242,18 @@ export const memoryDreamReportSchema = z
         .strict(),
     ),
     skipped: z.array(z.string()),
+    /** C14 第 2 步真收集了什么证据；旧报告没有，所以可选。 */
+    evidence: z
+      .object({
+        entries_considered: z.number().int().min(0),
+        stale_entry_ids: z.array(z.string()),
+        conflict_entry_ids: z.array(z.string()),
+        recent_session_ids: z.array(z.string()),
+        unused_entry_ids: z.array(z.string()),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     tokens: z.number().int().nullable(),
     // 报告用量来源：沿用 USAGE_SOURCES（包含 user_grant，实际后台调用只会产出 provider/estimate/unknown）。
     usage_source: z.enum(USAGE_SOURCES).nullable(),

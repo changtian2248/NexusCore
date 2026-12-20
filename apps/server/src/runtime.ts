@@ -34,6 +34,7 @@ import { validateSelection } from "./settings/selection.js";
 import { buildNativeReplacementHandoff } from "./session-handoff.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "./locale.js";
+import { estimateTokens } from "./memory/content.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -747,6 +748,27 @@ export class SessionRuntime {
         bridge !== undefined
           ? bridge.planInjection(fresh, rawInjection)
           : { injection: rawInjection, delivery: "full" as const, commit: () => undefined };
+      // C16：这轮真投了什么进会话事件。没投（缓存命中）也记——用户
+      // 问「这轮它读了我的记忆吗」，答案不能靠猜。索引文本原样带上，
+      // 界面点开看的就是模型看到的那份。
+      if (rawInjection !== null && (rawInjection.injected.length > 0 || rawInjection.degradation_labels.length > 0)) {
+        const deliveredText =
+          planned.delivery === "none"
+            ? ""
+            : planned.injection?.index_text || planned.injection?.instruction_template || "";
+        this.emit(id, turnId, "memory.injected", {
+          delivery: planned.delivery,
+          harness: fresh.harness,
+          scopes: rawInjection.injected.map((scope) => ({
+            ...scope,
+            name: rawInjection.scopes.find((item) => item.id === scope.scope_id)?.name ?? scope.scope_id,
+          })),
+          index_text: deliveredText,
+          injected_bytes: Buffer.byteLength(deliveredText, "utf8"),
+          token_estimate: estimateTokens(deliveredText, fresh.harness),
+          degradation_labels: rawInjection.degradation_labels,
+        });
+      }
       // A9 发送前秘密扫描的调用点：每条运行路径都过这一道（规则
       // 完整版归 C5）。命中只提醒不硬拦——没有「拦下来问」的界面
       // 之前，硬拦等于真想把 Key 交给 agent 时完全没路。
@@ -1229,6 +1251,17 @@ export class SessionRuntime {
     return event;
   }
 
+  /** C16：记忆服务/自动化把事件写进会话流的正式口（广播和落库都走 emit）。 */
+  recordMemoryEvent<T extends "memory.extracted" | "memory.saved">(
+    sessionId: string,
+    turnId: string | null,
+    type: T,
+    data: EventDataMap[T],
+  ): void {
+    if (this.store.getSession(sessionId) === undefined) return;
+    this.emit(sessionId, turnId, type, data);
+  }
+
   private emitSession(sessionId: string): NexusEvent {
     const view = this.getSession(sessionId);
     return this.emit(sessionId, null, "session.updated", { session: view });
@@ -1273,6 +1306,7 @@ export class SessionRuntime {
         memory_enabled: false,
         read_only: false,
         degradation_labels: ["memory_unavailable"],
+        injected: [],
         generated_at: new Date().toISOString(),
       };
     }

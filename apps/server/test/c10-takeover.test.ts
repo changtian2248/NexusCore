@@ -46,6 +46,7 @@ function injection(over: Partial<MemoryInjection> = {}): MemoryInjection {
     memory_enabled: true,
     read_only: false,
     degradation_labels: [],
+    injected: [],
     generated_at: new Date().toISOString(),
     ...over,
   };

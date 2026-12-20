@@ -208,7 +208,7 @@ describe("CT5-BE-02 会话记忆设置（记忆库 v3）", () => {
       updated_at: "1970-01-01T00:00:00.000Z",
     });
     assert.equal(memory.store.getSessionMemorySettings("sess-1"), undefined);
-    assert.deepEqual(migrationVersions(memory), [1, 2, 3, 4, 5]);
+    assert.deepEqual(migrationVersions(memory), [1, 2, 3, 4, 5, 6]);
 
     // patch mode → updated_at 推进，store 行落盘。
     const readOnly = memory.patchSessionMemorySettings("sess-1", { mode: "read_only" });
@@ -263,11 +263,11 @@ describe("CT5-BE-02 会话记忆设置（记忆库 v3）", () => {
     memory.close();
     const reopened = openMemory(dir);
     assert.deepEqual(reopened.memory.getSessionMemorySettings("sess-1"), disabled);
-    assert.deepEqual(migrationVersions(reopened.memory), [1, 2, 3, 4, 5]);
+    assert.deepEqual(migrationVersions(reopened.memory), [1, 2, 3, 4, 5, 6]);
     reopened.memory.close();
     const reopenedAgain = openMemory(dir);
     assert.deepEqual(reopenedAgain.memory.getSessionMemorySettings("sess-1"), disabled);
-    assert.deepEqual(migrationVersions(reopenedAgain.memory), [1, 2, 3, 4, 5]);
+    assert.deepEqual(migrationVersions(reopenedAgain.memory), [1, 2, 3, 4, 5, 6]);
   });
 
   it("2. HTTP GET/PATCH：default → disabled → 400/404/401", async () => {
@@ -559,7 +559,7 @@ describe("CT5-BE-02 会话记忆设置（记忆库 v3）", () => {
         }),
         null,
       );
-      assert.deepEqual(migrationVersions(second.app.memory), [1, 2, 3, 4, 5]);
+      assert.deepEqual(migrationVersions(second.app.memory), [1, 2, 3, 4, 5, 6]);
     } finally {
       await second.app.close();
     }
@@ -588,7 +588,7 @@ describe("CT5-BE-02 会话记忆设置（记忆库 v3）", () => {
     legacy.close();
 
     const { memory } = openMemory(dir);
-    assert.deepEqual(migrationVersions(memory), [1, 2, 3, 4, 5]);
+    assert.deepEqual(migrationVersions(memory), [1, 2, 3, 4, 5, 6]);
     const appliedAt = memory.store.db
       .prepare("SELECT applied_at FROM memory_migrations WHERE version = 2")
       .get() as unknown as { applied_at: string };
@@ -599,7 +599,7 @@ describe("CT5-BE-02 会话记忆设置（记忆库 v3）", () => {
     memory.close();
 
     const reopened = openMemory(dir);
-    assert.deepEqual(migrationVersions(reopened.memory), [1, 2, 3, 4, 5]);
+    assert.deepEqual(migrationVersions(reopened.memory), [1, 2, 3, 4, 5, 6]);
     assert.equal(reopened.memory.getSessionMemorySettings("sess-upgrade").extract_enabled, false);
   });
 });

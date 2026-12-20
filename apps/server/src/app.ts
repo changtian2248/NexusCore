@@ -33,6 +33,7 @@ import { InsightsService } from "./missions/insights.js";
 import { MemoryService } from "./memory/service.js";
 import { MemoryProvisioner } from "./memory/provisioning.js";
 import { MemoryAutomationService, MemoryAutomationWorker } from "./memory/automation.js";
+import { migrateLegacyMainMemory } from "./memory/legacy.js";
 import {
   RuntimeMemoryModelRunner,
   type MemoryModelRunner,
@@ -317,6 +318,11 @@ async function createAppInner(
   });
   // C7：绑定器接上之后，每次会话记忆访问都先对账。启动先把存量会话的
   // 归属修复一遍，使命成员别等有人碰记忆才从普通列表里消失。
+  // C15：主库旧记忆表迁进记忆库再删表；C16：保存事件进会话流。
+  migrateLegacyMainMemory(store, memory, config.dataDir);
+  memory.setSavedEventSink((sessionId, turnId, data) =>
+    runtime.recordMemoryEvent(sessionId, turnId, "memory.saved", data),
+  );
   const memoryScopeBinder = new SessionScopeBinder(store, memory);
   memory.setSessionScopeBinder((sessionId) => memoryScopeBinder.bindSession(sessionId));
   binderRef = memoryScopeBinder;
@@ -469,6 +475,8 @@ async function createAppInner(
     budget: missionBudget,
     missions,
     runner: automationRunner,
+    emitMemoryEvent: (sessionId, turnId, type, data) =>
+      runtime.recordMemoryEvent(sessionId, turnId, type, data),
     ...automationServiceOptions,
     // 放在展开之后：env 兜底也算数；null 就是没配置，别让展开里的旧值盖回来。
     defaultHarness: memoryHarness,
