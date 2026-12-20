@@ -124,9 +124,11 @@ if (arg === "--list") {
   process.exit(0);
 }
 
-const files = shards.get(arg);
+// 也可以直接点名一个文件（a4-providers.test.js）：某片挂住时，
+// 诊断 workflow 把那片拆成一文件一步，不用改分片定义。
+const files = shards.get(arg) ?? (names.includes(arg) ? [arg] : undefined);
 if (!files) {
-  console.error(`[FAIL] 不认识的分片「${arg}」。有的是：${[...shards.keys()].join("、")}，或 --list。`);
+  console.error(`[FAIL] 不认识的分片或文件「${arg}」。分片有的是：${[...shards.keys()].join("、")}，或 --list。`);
   process.exit(2);
 }
 if (files.length === 0) {

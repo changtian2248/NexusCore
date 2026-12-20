@@ -112,7 +112,11 @@ test("工作目录不存在：spawn_error 也是 ENOENT（和未安装同码，�
 test("超时：录制器杀整棵树并标 timed_out", async () => {
   const ev = await recordProbe({ ...node("setInterval(()=>{},1000)"), timeoutMs: 200 });
   assert.equal(ev.exit.timed_out, true);
-  assert.equal(ev.exit.signal, "SIGKILL");
+  assert.equal(ev.exit.killed_by_recorder.signal, "SIGKILL");
+  // Windows 上整树杀走 taskkill /T /F（.cmd 垫片的真进程只杀垫片杀不掉），
+  // 被杀进程回的是退出码不是信号——signal 在那边如实为 null，不许编一个。
+  if (process.platform === "win32") assert.notEqual(ev.exit.code, 0);
+  else assert.equal(ev.exit.signal, "SIGKILL");
   assert.ok(ev.timing.duration_ms < 5000);
 });
 

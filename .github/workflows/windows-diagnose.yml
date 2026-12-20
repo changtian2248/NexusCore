@@ -1,0 +1,284 @@
+# 临时诊断：把 Windows 上红了或挂住的分片拆成一文件一步。
+# 状态本身指名文件，不用拉完整日志。定位完就删，别让它变成第二套门禁。
+# 来源 run 50670936473：isolation/process/rest-2/rest-3 红，rest-1 卡满 6 分钟。
+name: Windows 分片诊断
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    name: 诊断 (windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+      - name: Install
+        timeout-minutes: 10
+        run: pnpm install --frozen-lockfile
+      - name: server 测试编译
+        timeout-minutes: 6
+        run: pnpm --filter @nexuscore/server run pretest
+      - name: "isolation b67-acceptance-command.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs b67-acceptance-command.test.js
+      - name: "isolation b67-isolation-gate.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs b67-isolation-gate.test.js
+      - name: "isolation harness-isolation-remaining.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs harness-isolation-remaining.test.js
+      - name: "isolation isolation.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs isolation.test.js
+      - name: "isolation m4-isolation.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs m4-isolation.test.js
+      - name: "process a6-auth.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a6-auth.test.js
+      - name: "process a8-tool-bridge.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a8-tool-bridge.test.js
+      - name: "process persist.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs persist.test.js
+      - name: "process runtime-standalone.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs runtime-standalone.test.js
+      - name: "process ws.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs ws.test.js
+      - name: "rest-1/4 a3-session-binding.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a3-session-binding.test.js
+      - name: "rest-1/4 a4-credentials.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a4-credentials.test.js
+      - name: "rest-1/4 a4-providers.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a4-providers.test.js
+      - name: "rest-1/4 a4-run-chain.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a4-run-chain.test.js
+      - name: "rest-1/4 a5-settings.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a5-settings.test.js
+      - name: "rest-1/4 a7-approvals.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a7-approvals.test.js
+      - name: "rest-1/4 a9-common-runtime.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs a9-common-runtime.test.js
+      - name: "rest-1/4 agent-binding-scopes.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs agent-binding-scopes.test.js
+      - name: "rest-1/4 agent-inheritance.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs agent-inheritance.test.js
+      - name: "rest-1/4 antigravity.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs antigravity.test.js
+      - name: "rest-1/4 api.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs api.test.js
+      - name: "rest-1/4 b2-b3-budget-ledger.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs b2-b3-budget-ledger.test.js
+      - name: "rest-1/4 b45-team-tools.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs b45-team-tools.test.js
+      - name: "rest-1/4 c10-takeover.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs c10-takeover.test.js
+      - name: "rest-1/4 c7-c8-scope-binding.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs c7-c8-scope-binding.test.js
+      - name: "rest-1/4 c9-c1-privacy-identity.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs c9-c1-privacy-identity.test.js
+      - name: "rest-1/4 cc-haha.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs cc-haha.test.js
+      - name: "rest-1/4 claude-code.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs claude-code.test.js
+      - name: "rest-2/4 codex.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs codex.test.js
+      - name: "rest-2/4 ct-store-aux.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs ct-store-aux.test.js
+      - name: "rest-2/4 ct-store-core.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs ct-store-core.test.js
+      - name: "rest-2/4 ct5-routes.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs ct5-routes.test.js
+      - name: "rest-2/4 dsh.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs dsh.test.js
+      - name: "rest-2/4 harness-memory-control.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs harness-memory-control.test.js
+      - name: "rest-2/4 hermes.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs hermes.test.js
+      - name: "rest-2/4 i18n-server-copy.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs i18n-server-copy.test.js
+      - name: "rest-2/4 improvement-proposals.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs improvement-proposals.test.js
+      - name: "rest-2/4 m4-budget.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs m4-budget.test.js
+      - name: "rest-2/4 m4-dispatch-worker.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs m4-dispatch-worker.test.js
+      - name: "rest-2/4 m4-dispatch.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs m4-dispatch.test.js
+      - name: "rest-2/4 m4-profiles.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs m4-profiles.test.js
+      - name: "rest-2/4 m4-store.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs m4-store.test.js
+      - name: "rest-2/4 mcode.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mcode.test.js
+      - name: "rest-2/4 memory-automation.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-automation.test.js
+      - name: "rest-2/4 memory-dream.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-dream.test.js
+      - name: "rest-2/4 memory-export-import.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-export-import.test.js
+      - name: "rest-3/4 memory-injection.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-injection.test.js
+      - name: "rest-3/4 memory-legacy.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-legacy.test.js
+      - name: "rest-3/4 memory-migration-v2.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-migration-v2.test.js
+      - name: "rest-3/4 memory-service.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-service.test.js
+      - name: "rest-3/4 memory-store.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-store.test.js
+      - name: "rest-3/4 memory-tools-api.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs memory-tools-api.test.js
+      - name: "rest-3/4 mission-acceptance.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-acceptance.test.js
+      - name: "rest-3/4 mission-authorization.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-authorization.test.js
+      - name: "rest-3/4 mission-budget-ct2.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-budget-ct2.test.js
+      - name: "rest-3/4 mission-ct4-acceptance.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-ct4-acceptance.test.js
+      - name: "rest-3/4 mission-executor.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-executor.test.js
+      - name: "rest-3/4 mission-insights.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-insights.test.js
+      - name: "rest-3/4 mission-lifecycle.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-lifecycle.test.js
+      - name: "rest-3/4 mission-worker.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs mission-worker.test.js
+      - name: "rest-3/4 native-session-retry.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs native-session-retry.test.js
+      - name: "rest-3/4 notifications.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs notifications.test.js
+      - name: "rest-3/4 policy-decisions.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs policy-decisions.test.js
+      - name: "rest-3/4 review-finding-disposition.test.js"
+        if: ${{ !cancelled() }}
+        timeout-minutes: 3
+        run: node scripts/ci-server-tests.mjs review-finding-disposition.test.js
