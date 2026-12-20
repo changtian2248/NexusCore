@@ -618,6 +618,7 @@ describe("codex cancel", () => {
     const proc = fakeAppServer({ hang: true });
     let killCalls = 0;
     const spawnOptions: SpawnOptionsLike[] = [];
+    const taskkills: { command: string; args: readonly string[] }[] = [];
     const adapter = new CodexAdapter({
       dataDir: dir.data,
       exePath: exe,
@@ -628,6 +629,12 @@ describe("codex cancel", () => {
       },
       killProcess: () => {
         killCalls += 1;
+      },
+      // 注入假 taskkill：Linux 上不真 spawn（异步 ENOENT 会拖垮整文件），
+      // Windows 上也不真杀假 pid 4747，只断言命令与参数。
+      taskkillSpawn: (command, args) => {
+        taskkills.push({ command, args });
+        return { on: () => undefined };
       },
     });
     const run = adapter.run(input({ workspace_path: dir.work }));
@@ -645,6 +652,10 @@ describe("codex cancel", () => {
     assert.equal(spawnOptions.length, 1);
     assert.notEqual(spawnOptions[0]!.detached, true);
     assert.equal(killCalls, 0);
+    assert.ok(taskkills.length >= 1, "win32 取消必须走 taskkill");
+    for (const call of taskkills) {
+      assert.deepEqual(call, { command: "taskkill", args: ["/PID", "4747", "/T", "/F"] });
+    }
     assert.ok(sentMethods(proc).includes("turn/interrupt"));
   });
 });

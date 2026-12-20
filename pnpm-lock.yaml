@@ -185,6 +185,12 @@ importers:
 
   .: {}
 
+  apps/desktop/gateway:
+    devDependencies:
+      '@nexuscore/renderer':
+        specifier: workspace:*
+        version: link:../renderer
+
   apps/desktop/renderer:
     dependencies:
       '@nexuscore/contracts':

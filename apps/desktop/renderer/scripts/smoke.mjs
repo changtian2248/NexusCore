@@ -7,7 +7,7 @@
  *
  * 流程：
  *  1. 在系统临时目录建独立数据目录（绝不触碰 ~/.nexuscore），用非默认端口启动后端；
- *  2. 用同一个 NEXUSCORE_DATA_DIR 启动 Vite dev（5173，strictPort）；
+ *  2. 用同一个 NEXUSCORE_DATA_DIR 启动 Vite dev（默认 5173，NEXUSCORE_VITE_PORT 可换，strictPort）；
  *  3. 校验：/ 返回 HTML、/src/main.tsx 可被 Vite 转换、经代理 /api/v1/health 无鉴权头返回 200
  *     （说明代理按请求现读 server.json 注入了 Bearer token 与动态端口）；
  *  4. 用 Node 26 内置 WebSocket 经代理连 /ws?after_seq=0，必须收到 {"type":"ready"}；
@@ -17,6 +17,8 @@
  *  6. 杀掉后端：代理返回 502 + 错误信封、WS 升级被拒绝；重启后端（新 token）后代理自动恢复 200、
  *     新 WS 带 after_seq 重连成功并能收到新事件；
  *  7. 清理全部子进程、删除临时数据目录，确认 ~/.nexuscore 未被创建。
+ * 状态（D17）：跨平台（平台差异在 _e2e-helpers.mjs），进 CI 的 smoke 步骤；没装浏览器时
+ *  浏览器渲染校验会明确打印 SKIP，其余校验照跑。
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -25,11 +27,20 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  findBrowser,
+  headlessBrowserArgs,
+  killTree,
+  processGroupOptions,
+  spawnVite,
+  vitePortFromEnv,
+} from "./_e2e-helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const SERVER_ENTRY = path.join(ROOT, "apps", "server", "dist", "main.js");
-const VITE_URL = "http://localhost:5173";
-const WS_URL = "ws://localhost:5173";
+const VITE_PORT = vitePortFromEnv();
+const VITE_URL = `http://127.0.0.1:${VITE_PORT}`;
+const WS_URL = `ws://127.0.0.1:${VITE_PORT}`;
 const HOME_NEXUSCORE = path.join(os.homedir(), ".nexuscore");
 const START_PORT = Number(process.env["NEXUSCORE_SMOKE_PORT"] ?? "43127");
 
@@ -52,10 +63,6 @@ function section(title) {
   console.log(`\n== ${title} ==`);
 }
 
-function killTree(child) {
-  if (!child || child.exitCode !== null || child.pid === undefined) return;
-  spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-}
 
 async function isPortFree(port) {
   return new Promise((resolve) => {
@@ -84,6 +91,7 @@ function startBackend(dataDir, port) {
       NEXUSCORE_PORT: String(port),
     },
     stdio: ["ignore", "pipe", "pipe"],
+    ...processGroupOptions(),
   });
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
@@ -112,11 +120,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
 
 function startVite(dataDir) {
   const logs = [];
-  const child = spawn("cmd", ["/c", "pnpm", "--filter", "@nexuscore/renderer", "dev"], {
-    cwd: ROOT,
-    env: { ...process.env, NEXUSCORE_DATA_DIR: dataDir },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawnVite(ROOT, dataDir, VITE_PORT);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (chunk) => logs.push(String(chunk).trimEnd()));
@@ -265,21 +269,6 @@ function typesOf(events) {
   return events.map((event) => event.type);
 }
 
-function findBrowser() {
-  const override = process.env["NEXUSCORE_SMOKE_BROWSER"];
-  const candidates = [
-    override,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    path.join(process.env["LOCALAPPDATA"] ?? "", "Google", "Chrome", "Application", "chrome.exe"),
-  ].filter((item) => typeof item === "string" && item.length > 0);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
 
 /** 用无头浏览器加载真实页面并 dump DOM（验证 React 实际渲染结果）。 */
 function dumpDomWithHeadlessBrowser(browserPath) {
@@ -289,6 +278,7 @@ function dumpDomWithHeadlessBrowser(browserPath) {
       browserPath,
       [
         "--headless=new",
+        ...headlessBrowserArgs(),
         "--disable-gpu",
         "--no-first-run",
         "--no-default-browser-check",
@@ -342,8 +332,8 @@ async function main() {
     if (!fs.existsSync(SERVER_ENTRY)) {
       throw new Error(`找不到后端构建产物：${SERVER_ENTRY}（先构建 apps/server）`);
     }
-    if (!(await isPortFree(5173))) {
-      throw new Error("端口 5173 已被占用，无法启动 Vite dev（strictPort）");
+    if (!(await isPortFree(VITE_PORT))) {
+      throw new Error("Vite 端口已被占用，无法启动 Vite dev（strictPort；可用 NEXUSCORE_VITE_PORT 换一个）");
     }
     port = await findFreePort(START_PORT);
     console.log(`后端端口（非默认，用于验证代理动态读取 server.json）：${port}`);
@@ -579,8 +569,8 @@ async function main() {
   await sleep(300);
   const homeExistsAfter = fs.existsSync(HOME_NEXUSCORE);
   check("未创建 ~/.nexuscore（与运行前状态一致）", homeExistsAfter === homeExistedBefore, `before=${homeExistedBefore} after=${homeExistsAfter}`);
-  const port5173Free = await isPortFree(5173);
-  check("后台 Vite 进程已清理（5173 已释放）", port5173Free);
+  const vitePortIsFree = await isPortFree(VITE_PORT);
+  check("后台 Vite 进程已清理（Vite 端口已释放）", vitePortIsFree);
   let portFree = false;
   for (let i = 0; i < 20 && !portFree; i += 1) {
     portFree = port !== null ? await isPortFree(port) : true;

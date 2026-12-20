@@ -1,0 +1,16 @@
+{
+  "name": "@nexuscore/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "typecheck": "node --check server.mjs && node --check gateway.test.mjs",
+    "pretest": "pnpm --filter @nexuscore/renderer build",
+    "test": "node --test gateway.test.mjs",
+    "build": "node --check server.mjs"
+  },
+  "devDependencies": {
+    "@nexuscore/renderer": "workspace:*"
+  }
+}

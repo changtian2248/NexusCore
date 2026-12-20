@@ -79,6 +79,16 @@ export interface CodexOptions {
   /** 仅测试用：向指定 pid（含负 pid=进程组）发信号。默认走 process.kill。 */
   killProcess?: (pid: number, signal: NodeJS.Signals | number) => void;
   /**
+   * 仅测试用：win32 上终止进程树时 spawn taskkill 的实现。默认走 node:child_process spawn。
+   * 测试注入假 spawn 并断言参数，绝不在 Linux 上真 spawn taskkill（异步 ENOENT 会变成
+   * uncaughtException 拖垮整个测试文件），也不在 Windows 上真杀假 pid。
+   */
+  taskkillSpawn?: (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ) => { on(event: "error", listener: (error: Error) => void): unknown };
+  /**
    * D-042：codex 受管 CODEX_HOME。设置后 spawn env 强制 `CODEX_HOME=<isolatedHome>`，
    * threads/sessions/rollout/索引/历史全部落在该目录，不写用户 `~/.codex`。未传 = 旧行为。
    */
@@ -325,6 +335,7 @@ function killTree(
   child: CodexSpawned,
   platform: NodeJS.Platform,
   killProcess: (pid: number, signal: NodeJS.Signals | number) => void,
+  taskkillSpawn: NonNullable<CodexOptions["taskkillSpawn"]>,
 ): void {
   const pid = child.pid;
   if (pid === undefined) {
@@ -336,14 +347,23 @@ function killTree(
     return;
   }
   if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    } catch {
+    const fallback = (): void => {
       try {
         child.kill();
       } catch {
         // 进程可能已经退出
       }
+    };
+    try {
+      const killer = taskkillSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+      // spawn 失败（如 taskkill 不在 PATH）是异步 'error' 事件，try/catch 接不住；
+      // 没监听器就会变成 uncaughtException 崩掉整个 server。
+      killer.on("error", fallback);
+    } catch {
+      fallback();
     }
     return;
   }
@@ -374,6 +394,7 @@ export class CodexAdapter implements HarnessAdapter {
   private readonly dataDirOf: () => string;
   private readonly rpcTimeoutMs: number;
   private readonly killProcess: (pid: number, signal: NodeJS.Signals | number) => void;
+  private readonly taskkillSpawn: NonNullable<CodexOptions["taskkillSpawn"]>;
   private readonly isolatedHome: string | undefined;
 
   constructor(options: CodexOptions = {}) {
@@ -383,6 +404,9 @@ export class CodexAdapter implements HarnessAdapter {
       ((pid, signal) => {
         process.kill(pid, signal);
       });
+    this.taskkillSpawn =
+      options.taskkillSpawn ??
+      ((command, args, spawnOptions) => nodeSpawn(command, [...args], spawnOptions));
     this.homeDir = options.homeDir ?? homedir();
     this.platform = options.platform ?? osPlatform();
     this.spawnImpl =
@@ -455,7 +479,7 @@ export class CodexAdapter implements HarnessAdapter {
         return;
       }
       state.aborted = true;
-      if (state.child) killTree(state.child, this.platform, this.killProcess);
+      if (state.child) killTree(state.child, this.platform, this.killProcess, this.taskkillSpawn);
       state.finishAbort?.();
     };
 
@@ -838,7 +862,7 @@ export class CodexAdapter implements HarnessAdapter {
     } catch (error) {
       if (isAbort(error) || state.aborted) {
         this.interrupt(state, send);
-        if (state.child) killTree(state.child, this.platform, this.killProcess);
+        if (state.child) killTree(state.child, this.platform, this.killProcess, this.taskkillSpawn);
         throw abortError();
       }
       throw error;

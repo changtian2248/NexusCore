@@ -1,0 +1,100 @@
+# CI 门禁与测试接线（D17，2026-12-20）
+
+红灯有人看见，这是这一页的全部目的。D17 之前 CI 只有两个只构建的 workflow，
+所以三处问题全没人发现：server 在 Linux 上红着（750/752）、7 条 renderer 组件测试
+被 vitest 的 include 挡在门外从没跑过、gateway 13 条不在 workspace 里
+`pnpm -r test` 根本不跑它。
+
+## 一条命令
+
+```bash
+pnpm install --frozen-lockfile
+pnpm check          # typecheck -> 四套测试 -> 构建，任一步红就停
+pnpm check -- --smoke   # 最后再加跨平台 smoke
+pnpm smoke          # 单独跑 smoke（真实后端 + Vite 代理 + 离线兜底）
+```
+
+本地和 CI 用同一个入口（`scripts/check.mjs`），不存在「CI 上跑的和本地不一样」。
+干净副本（无任何 `dist/`、`dist-test/`、`node_modules/`）直接跑就行：根脚本用
+`--workspace-concurrency=1` 按拓扑串行，各包的 `pre*` 钩子保证前置齐——
+renderer/server 先构建 contracts（它的 dist 是两边的类型来源），gateway 的
+pretest 先构建 renderer（第 8 条验真实 `renderer/dist`，dist 缺了直接红，不再 skip）。
+单独跑某个包也一样，前置钩子都在包自己身上。
+
+串行是故意的。并行时 renderer 和 server 会抢 contracts 的 dist，旧的
+`pnpm -r typecheck` 在干净副本上就是这么挂的（renderer 一片 TS2307）。
+
+## CI 跑什么
+
+`.github/workflows/ci.yml`：push（所有分支）和 PR 触发，`ubuntu-22.04` 和
+`windows-latest` 两个 runner 都跑 `pnpm check` + `pnpm smoke`，`fail-fast: false`
+（一边红了也要看另一边，平台差异正是要抓的）。两个打包 workflow
+（build-linux / build-windows）也先过 `pnpm check` 才打包，红代码不许打成安装包。
+
+### 分支保护还没开（阻塞，如实说）
+
+workflow 只是「会亮红灯」，「红了不许合并」要仓库管理员在 GitHub 设置里开，
+D17 没有仓库写权限，这一步没做、也没法在这里声称做了。要开的是：
+
+1. Settings → Branches → 对默认分支加 ruleset / branch protection；
+2. Require status checks to pass before merging，勾上这两个 check
+   （名字和 ci.yml 的 job 名一字不差，workflow 先推上去跑过一次才会出现在列表里）：
+   - `门禁 (ubuntu-22.04)`
+   - `门禁 (windows-latest)`
+3. Require branches to be up to date before merging 建议一起开；
+4. 验收方式：开一个故意带红测试的 PR，确认两个 check 红且合并按钮被挡，再关掉它。
+
+在第 4 步真做完之前，任何文档都不许写「CI 门禁已生效」。
+
+## 四套测试各管什么（别只报总数）
+
+测试数量不是质量证据。验证文档报测试结果时，按下面四套分别报，注明平台和
+skip 数；只写一个「全仓 N 条全绿」的，直接打回。
+
+| 套件 | 覆盖领域 | 负例 / 边界在哪 |
+|---|---|---|
+| contracts（`packages/contracts/test`） | 全部 Zod 契约：会话/团队/使命/记忆/M4/CT2/CT4/CT5/CT6/UI 包/错误码分区 | 每个 schema 都有「合法样本过 + 缺字段/未知字段/越界值被拒」，`.strict()` 不是摆设 |
+| server（`apps/server/test`，68 个文件） | 七家适配器（夹具）、团队运行时、使命生命周期与 worker、预算/决策/授权、记忆全链、安装槽位、备份、UI 包、隔离、WS/事件分页、独立进程重启恢复 | 401/404/409/403、幂等键、唯一约束、租约过期、迁移版本、路径穿越（ZIP）、审批拒绝都有用例；但适配器对端是手写夹具，这套绿不等于真 CLI 能跑（那是 D18） |
+| renderer（vitest，逻辑 + 组件） | API 客户端、事件存储、格式化、团队/使命/记忆逻辑、宿主桥；`workspaces.test.tsx` 用 SSR 真渲染 5 个工作空间和设置 7 个标签 | 损坏的本地偏好回退、分页边界、断线重连；没有 DOM 交互覆盖，点按钮那层靠 smoke/interact |
+| gateway（`apps/desktop/gateway`，13 条） | 静态服务与缓存头、`/api` 与 `/ws` 代理注入、子进程托管、远程模式、真实 renderer/dist | 路径穿越/越界符号链接、server.json 缺失或损坏 → 502、伪造 token 被清、非法远程选项抛错且不泄露 token |
+
+## smoke 与 interact 的真实状态
+
+- `smoke.mjs` / `smoke-offline.mjs`：已跨平台，进 CI。平台差异收在
+  `apps/desktop/renderer/scripts/_e2e-helpers.mjs`（进程组终止、不用 shell 起
+  Vite、PATH 找浏览器、端口可用 `NEXUSCORE_VITE_PORT` 换）。没装浏览器时浏览器
+  校验明确打印 SKIP，其余照跑；CI 两个 runner 都预装 Chrome，那里会真跑。
+- `interact.mjs` / `interact-teams.mjs` / `interact-m4.mjs`：**手动脚本，
+  不计自动化覆盖。** 平台代码已经换成共享 helper，但还没在 Linux 或 CI 上
+  真跑过（D17 的机器上没浏览器）。谁在有浏览器的机器上把它们跑绿了，
+  就把对应脚本加进 `scripts/smoke-all.mjs` 和这一页；跑绿之前不许在任何
+  验证文档里把它们算进「自动化覆盖」。这三条同时是 D20 手动清单的输入。
+
+## D17 修掉的竞态（没有加重试）
+
+- 使命 wake 撞 409：`mission-lifecycle.test.ts` 只关了 team worker，后台
+  mission worker 还在跑，慢机器上它抢先消费 trigger/建周期，测试再手动
+  wake 就撞状态冲突。现在 team / mission / 记忆自动化三个 worker 全关，
+  这个文件完全手动驱动生命周期。
+- codex 的 win32 taskkill：测试在 Linux 上真 spawn 了 taskkill，异步 ENOENT
+  变成 uncaughtException 拖垮整个测试文件；真在 Windows 上跑还会去杀假
+  pid 4747。现在 `CodexAdapter` 可注入 `taskkillSpawn`，测试注入假 spawn
+  并断言命令和参数（`taskkill /PID 4747 /T /F`），两个平台都真验这条逻辑。
+  顺带修了生产代码同处一个真 bug：spawn 的异步 `error` 事件之前没监听器，
+  taskkill 不在 PATH 时会崩掉整个 server；现在失败回退到 `child.kill()`。
+  其余六家适配器有同一模式（`antigravity/cc-haha/claude-code/dsh/hermes/mcode`
+  的 killTree 都没挂 error 监听器），归 D9 一并收，D17 没动它们。
+
+- 时间戳毫秒分辨率：D17 限单核复跑新抓到一条——`team-tasks.test.ts` 断言
+  `updated_at` 变了，但创建和更新落在同一毫秒时 ISO 时间戳一模一样。改成注入
+  可控时钟并断言精确值。notifications / session-memory-settings 同模式的两处
+  本来就是推进式假时钟，不受影响。
+
+## 已知没解决的
+
+- `apps/server/test/support.ts` 的 `boot()` 三个后台 worker 全开，有些端到端
+  用例确实靠 worker 自动推进，所以没全局关。以后再出现 flaky，先查是不是
+  这类用例和 worker 抢状态，别加重试。
+- CI 还没在 GitHub 上真跑过（要先推上去），Windows runner 上 smoke 的浏览器
+  校验、串行 check 的总时长都还没实测。第一次 CI 红了先看是不是环境问题，
+  修环境，别删步骤。

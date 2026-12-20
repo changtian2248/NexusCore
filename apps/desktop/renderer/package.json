@@ -6,8 +6,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "pretypecheck": "pnpm --filter @nexuscore/contracts build",
     "typecheck": "tsc --noEmit",
+    "pretest": "pnpm --filter @nexuscore/contracts build",
     "test": "vitest run",
+    "prebuild": "pnpm --filter @nexuscore/contracts build",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "smoke": "node scripts/smoke.mjs",
