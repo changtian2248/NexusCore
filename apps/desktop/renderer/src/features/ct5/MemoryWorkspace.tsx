@@ -27,7 +27,7 @@ import { ct5Api, ct5ErrorMessage } from "./api.js";
 import { TakeoverTab } from "./TakeoverTab.js";
 import { memoryText as mt, memoryTabLabels, ui } from "./strings.js";
 import {
-  AUTOMATION_POLICY_NOTE,
+  automationPolicyNote,
   buildEntryCreateBody,
   buildEntryPatchBody,
   buildExportDownload,
@@ -1045,7 +1045,7 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
 
   return (
     <div className="ct5-tab-body" data-testid="ct5-memory-automation">
-      <p className="ct5-policy-note">{AUTOMATION_POLICY_NOTE}</p>
+      <p className="ct5-policy-note">{automationPolicyNote()}</p>
 
       <form className="ct5-card ct5-form" onSubmit={(event) => void handleSaveSettings(event)}>
         <div className="ct5-card-head">

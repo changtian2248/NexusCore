@@ -1,3 +1,4 @@
+import { inline } from "../../i18n/inline.js";
 import {
   AGENT_MEMORY_SCOPES,
   BEHAVIOR_TENDENCIES,
@@ -237,7 +238,7 @@ function MissionAgents({ missions, missionId, onMission }: {
     const ticket = selection.current;
     try {
       await evolutionApi.activateAgent(agent.id);
-      if (ticket === selection.current) setNotice({ tone: "success", text: `${agent.name} 已启用。` });
+      if (ticket === selection.current) setNotice({ tone: "success", text: inline.evolution.activated(agent.name) });
       load();
     } catch (cause) { if (ticket === selection.current) setError(cause); }
   };
@@ -285,7 +286,7 @@ function ProposalWorkspace({ missions }: { missions: Mission[] }) {
   const { items: proposals, loading, error, setError, load } = useRemoteList(read);
   const [showCreate, setShowCreate] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const respond = async (id: string, decision: "approve" | "reject", note: string) => { try { await evolutionApi.respondProposal(id, decision, note.trim() || undefined); setNotice({ tone: "success", text: "人工审批结果已记录。" }); await load(); } catch (cause) { setError(cause); } };
+  const respond = async (id: string, decision: "approve" | "reject", note: string) => { try { await evolutionApi.respondProposal(id, decision, note.trim() || undefined); setNotice({ tone: "success", text: inline.evolution.reviewRecorded }); await load(); } catch (cause) { setError(cause); } };
   return <section className="evo-section"><div className="evo-toolbar"><div><h2>{s.improvement}</h2><p>{s.manualReviewOnly}</p></div><div className="evo-actions"><select className="evo-input" value={status} onChange={(event) => setStatus(event.target.value as ImprovementProposalStatus | "")} aria-label={s.filterStatus}><option value="">{s.all}</option>{IMPROVEMENT_PROPOSAL_STATUSES.map((value) => <option key={value} value={value}>{proposalStatusLabels[value]}</option>)}</select><select className="evo-input" value={layer} onChange={(event) => setLayer(event.target.value as ImprovementLayer | "")} aria-label={s.filterLayer}><option value="">{s.all}</option>{IMPROVEMENT_LAYERS.map((value) => <option key={value} value={value}>{layerLabels[value]}</option>)}</select><button className="btn btn-ghost btn-sm" onClick={() => void load()} disabled={loading}><RefreshIcon size={14} />{s.refresh}</button><button className="btn btn-primary btn-sm" onClick={() => setShowCreate((value) => !value)}><SparklesIcon size={14} />{s.newProposal}</button></div></div>{notice !== null && <NoticeBar notice={notice} onClose={() => setNotice(null)} />}{error !== null && <ErrorText error={error} />}{showCreate && <CreateProposal missions={missions} onDone={async () => { setShowCreate(false); setNotice({ tone: "success", text: "提案已提交，等待人工审批。" }); await load(); }} />}{loading ? <div className="evo-empty">{s.loading}</div> : proposals.length === 0 ? <div className="evo-empty"><p>{s.empty}</p><button className="btn btn-secondary btn-sm" onClick={() => void load()}>{s.retry}</button></div> : <div className="evo-proposal-list">{proposals.map((proposal) => <ProposalCard proposal={proposal} key={proposal.id} onRespond={(decision, note) => respond(proposal.id, decision, note)} />)}</div>}<p className="evo-policy"><InfoIcon size={15} /> {s.noAutoApply}</p></section>;
 }
 

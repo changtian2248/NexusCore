@@ -34,9 +34,12 @@ import type {
   WakePolicyMode,
 } from "@nexuscore/contracts";
 
+import { compactTokens } from "../../i18n/common.js";
+import { getLocale } from "../../i18n/locale.js";
+
 // 展示映射统一从 strings.ts 再导出，组件与单测只依赖 logic.ts 即可。
 export {
-  AUTOMATION_POLICY_NOTE,
+  automationPolicyNote,
   BEHAVIOR_TENDENCY_LABELS,
   DECISION_AUTHORITY_LABELS,
   DECISION_KIND_LABELS,
@@ -394,9 +397,7 @@ function trimFixed(value: number, digits: number): string {
 export function formatTokenCount(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n) || n < 0) return "—";
   if (n === 0) return "0";
-  if (n >= 100_000_000) return `${trimFixed(n / 100_000_000, 2)} 亿`;
-  if (n >= 10_000) return `${trimFixed(n / 10_000, 1)} 万`;
-  return Math.trunc(n).toLocaleString("en-US");
+  return compactTokens(n);
 }
 
 /**
@@ -406,6 +407,15 @@ export function formatTokenCount(n: number | null | undefined): string {
 export function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
   const total = Math.round(ms);
+  if (getLocale() === "en") {
+    if (total === 0) return "0s";
+    if (total < 1000) return `${total}ms`;
+    if (total < 60_000) return `${trimFixed(total / 1000, 1)}s`;
+    if (total < 3_600_000) { const m = Math.floor(total / 60_000); const sec = Math.floor((total % 60_000) / 1000); return sec > 0 ? `${m}m ${sec}s` : `${m}m`; }
+    if (total < 86_400_000) { const h = Math.floor(total / 3_600_000); const m = Math.floor((total % 3_600_000) / 60_000); return m > 0 ? `${h}h ${m}m` : `${h}h`; }
+    const d = Math.floor(total / 86_400_000); const h = Math.floor((total % 86_400_000) / 3_600_000);
+    return h > 0 ? `${d}d ${h}h` : `${d}d`;
+  }
   if (total === 0) return "0 秒";
   if (total < 1000) return `${total} 毫秒`;
   if (total < 60_000) return `${trimFixed(total / 1000, 1)} 秒`;

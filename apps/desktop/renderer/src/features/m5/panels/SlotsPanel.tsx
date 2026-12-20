@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SlotInfo } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage } from "../api.js";
-import { SLOT_ISOLATION_NOTE, describeSlot, formatDateTime } from "../logic.js";
+import { describeSlot, formatDateTime, m5Notes } from "../logic.js";
 import type { M5ToastFn } from "../strings.js";
 import { ErrorLine, Notice, type UiNotice } from "../ui.js";
 
@@ -130,7 +130,7 @@ export function SlotsPanel({ refreshNonce = 0, onToast }: SlotsPanelProps) {
       <div className="m5-panel-head">
         <div>
           <h3 className="m5-panel-title">槽位管理</h3>
-          <p className="m5-policy-note">{SLOT_ISOLATION_NOTE}</p>
+          <p className="m5-policy-note">{m5Notes.slotIsolation}</p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload} disabled={loading}>
           刷新

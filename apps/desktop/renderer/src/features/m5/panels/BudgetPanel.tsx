@@ -9,15 +9,13 @@ import type {
 } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage, type ListReservationsParams } from "../api.js";
 import {
-  BUDGET_NOTICE,
   buildMissionBudgetPatch,
   buildTeamBudgetPatch,
   describeBudgetLedger,
   formatDateTime,
   formatTokenCount,
   reservationStatusLabel,
-  resourceStrategyLabel,
-} from "../logic.js";
+  resourceStrategyLabel, m5Notes } from "../logic.js";
 import type { MissionBudgetPeriodChoice, M5ToastFn } from "../logic.js";
 import { ErrorLine, ErrorList, Notice, type UiNotice } from "../ui.js";
 
@@ -323,7 +321,7 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
       <div className="m5-panel-head">
         <div>
           <h3 className="m5-panel-title">额度与预算</h3>
-          <p className="m5-policy-note">{BUDGET_NOTICE}</p>
+          <p className="m5-policy-note">{m5Notes.budgetNotice}</p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
           刷新

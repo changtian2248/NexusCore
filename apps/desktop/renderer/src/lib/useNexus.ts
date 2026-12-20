@@ -7,7 +7,7 @@ import type {
   SessionView,
   TeamEvent,
 } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import { api, toApiError } from "./api.js";
 import {
   createInitialEventState,
@@ -309,7 +309,7 @@ export function useNexus(): NexusHook {
       setHarnessesError(null);
     } catch (error) {
       setHarnessesError(toApiError(error).message);
-      reportError(error, zhCN.toasts.harnessRefreshFailed);
+      reportError(error, copy.toasts.harnessRefreshFailed);
     } finally {
       setHarnessesLoading(false);
     }
@@ -336,7 +336,7 @@ export function useNexus(): NexusHook {
         dispatch({ type: "session.upsert", session });
         return true;
       } catch (error) {
-        reportError(error, failureTitle ?? zhCN.toasts.patchFailed);
+        reportError(error, failureTitle ?? copy.toasts.patchFailed);
         return false;
       }
     },
@@ -350,7 +350,7 @@ export function useNexus(): NexusHook {
         dispatch({ type: "session.upsert", session: result.session });
         return true;
       } catch (error) {
-        reportError(error, zhCN.toasts.sendFailed);
+        reportError(error, copy.toasts.sendFailed);
         return false;
       }
     },
@@ -363,7 +363,7 @@ export function useNexus(): NexusHook {
         await api.cancelSession(id);
         return true;
       } catch (error) {
-        reportError(error, zhCN.toasts.cancelFailed);
+        reportError(error, copy.toasts.cancelFailed);
         return false;
       }
     },

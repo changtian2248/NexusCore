@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Team } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { lazy, fmt, copy  } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import { sessionStatusLabel } from "../../lib/format.js";
 import { teamStatusLabel } from "../../lib/teamFormat.js";
@@ -8,7 +8,7 @@ import { ShellPinIcon, ShellSearchIcon, XIcon } from "../Icons.js";
 import type { SidebarProps } from "../Sidebar.js";
 
 const PIN_STORAGE_KEY = "nexuscore.pinnedSessions";
-const t = zhCN.shell;
+const t = lazy(() => copy.shell); // 模块级抄会冻住语言
 
 function readPins(): Set<string> {
   try {
@@ -44,7 +44,7 @@ export function useSidebarLists(sessions: SidebarProps["sessions"], teams: reado
     const others = [];
     for (const session of sessions) {
       if (query) {
-        const title = session.title || zhCN.header.untitled;
+        const title = session.title || copy.header.untitled;
         const text = `${title} ${session.harness} ${session.model ?? ""} ${sessionStatusLabel(session.status)}`;
         if (!text.toLowerCase().includes(query)) continue;
       }

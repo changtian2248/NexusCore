@@ -1,3 +1,4 @@
+import { inline } from "../../i18n/inline.js";
 import { useState, type FormEvent } from "react";
 import type {
   CreateTeamTaskBody,
@@ -6,7 +7,7 @@ import type {
   TeamTask,
   TeamTaskStatus,
 } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import type { TeamDetail } from "../../lib/teamState.js";
 import { attemptStatusLabel, excerpt, shortId, taskStatusLabel } from "../../lib/teamFormat.js";
@@ -120,10 +121,10 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
   const [isolations, setIsolations] = useState<Record<string, IsolationState>>({});
   const [isolationBusy, setIsolationBusy] = useState<Record<string, boolean>>({});
 
-  const m4 = zhCN.team.m4.tasks;
+  const m4 = copy.team.m4.tasks;
 
   const memberName = (id: string | null): string => {
-    if (id === null || id.length === 0) return zhCN.team.tasks.assigneeNone;
+    if (id === null || id.length === 0) return copy.team.tasks.assigneeNone;
     return members.find((member) => member.id === id)?.name ?? shortId(id);
   };
 
@@ -141,16 +142,16 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
     const trimmedTitle = title.trim();
     const trimmedDescription = description.trim();
     if (trimmedTitle.length === 0) {
-      setFormError(zhCN.team.tasks.errors.titleRequired);
+      setFormError(copy.team.tasks.errors.titleRequired);
       return;
     }
     if (trimmedDescription.length === 0) {
-      setFormError(zhCN.team.tasks.errors.descriptionRequired);
+      setFormError(copy.team.tasks.errors.descriptionRequired);
       return;
     }
     const parsedMax = Number(maxAttempts);
     if (!Number.isInteger(parsedMax) || parsedMax < 1 || parsedMax > 10) {
-      setFormError(zhCN.team.tasks.errors.maxAttemptsInvalid);
+      setFormError(copy.team.tasks.errors.maxAttemptsInvalid);
       return;
     }
     const parsedPriority = Number(priority);
@@ -170,7 +171,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
     setCreating(true);
     const created = await applyAction(
       () => api.createTeamTask(teamId, body),
-      fmt(zhCN.team.toasts.taskCreated, { title: body.title }),
+      fmt(copy.team.toasts.taskCreated, { title: body.title }),
     );
     setCreating(false);
     if (created === null) return; // 失败：保留输入
@@ -258,11 +259,11 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
       kind === "merge"
         ? await applyAction(
             () => api.mergeIsolation(teamId, task.id, { isolation_id: isolation.id }),
-            zhCN.team.toasts.isolationMerged,
+            copy.team.toasts.isolationMerged,
           )
         : await applyAction(
             () => api.rollbackIsolation(teamId, task.id, { isolation_id: isolation.id }),
-            zhCN.team.toasts.isolationRolledBack,
+            copy.team.toasts.isolationRolledBack,
           );
     setIsolationBusy((previous) => ({ ...previous, [isolation.id]: false }));
     if (result === null) return;
@@ -284,23 +285,23 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
 
       {/* 新建任务表单 */}
       <form className="card team-task-form" onSubmit={(event) => void handleCreate(event)}>
-        <h3 className="field-label">{zhCN.team.tasks.newTask}</h3>
+        <h3 className="field-label">{copy.team.tasks.newTask}</h3>
         <div className="team-task-form-grid">
           <label className="field">
-            <span className="field-label">{zhCN.team.tasks.titleLabel}</span>
+            <span className="field-label">{copy.team.tasks.titleLabel}</span>
             <input
               className="text-input"
               value={title}
               maxLength={200}
               autoComplete="off"
-              placeholder={zhCN.team.tasks.titlePlaceholder}
+              placeholder={copy.team.tasks.titlePlaceholder}
               disabled={readOnly || creating}
               onChange={(event) => setTitle(event.target.value)}
               data-testid="team-task-title"
             />
           </label>
           <label className="field">
-            <span className="field-label">{zhCN.team.tasks.assigneeLabel}</span>
+            <span className="field-label">{copy.team.tasks.assigneeLabel}</span>
             <select
               className="select"
               value={assignee}
@@ -308,7 +309,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
               onChange={(event) => setAssignee(event.target.value)}
               data-testid="team-task-assignee"
             >
-              <option value="">{zhCN.team.tasks.assigneeNone}</option>
+              <option value="">{copy.team.tasks.assigneeNone}</option>
               {members.map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
@@ -317,7 +318,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
             </select>
           </label>
           <label className="field">
-            <span className="field-label">{zhCN.team.tasks.priorityLabel}</span>
+            <span className="field-label">{copy.team.tasks.priorityLabel}</span>
             <input
               className="text-input"
               type="number"
@@ -330,7 +331,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
             />
           </label>
           <label className="field">
-            <span className="field-label">{zhCN.team.tasks.maxAttemptsLabel}</span>
+            <span className="field-label">{copy.team.tasks.maxAttemptsLabel}</span>
             <input
               className="text-input"
               type="number"
@@ -356,11 +357,11 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
         </label>
 
         <label className="field">
-          <span className="field-label">{zhCN.team.tasks.descriptionLabel}</span>
+          <span className="field-label">{copy.team.tasks.descriptionLabel}</span>
           <textarea
             className="text-input team-textarea"
             value={description}
-            placeholder={zhCN.team.tasks.descriptionPlaceholder}
+            placeholder={copy.team.tasks.descriptionPlaceholder}
             disabled={readOnly || creating}
             onChange={(event) => setDescription(event.target.value)}
             data-testid="team-task-description"
@@ -368,11 +369,11 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
         </label>
 
         <label className="field">
-          <span className="field-label">{zhCN.team.tasks.acceptanceLabel}</span>
+          <span className="field-label">{copy.team.tasks.acceptanceLabel}</span>
           <textarea
             className="text-input team-textarea"
             value={acceptance}
-            placeholder={zhCN.team.tasks.acceptancePlaceholder}
+            placeholder={copy.team.tasks.acceptancePlaceholder}
             disabled={readOnly || creating}
             onChange={(event) => setAcceptance(event.target.value)}
             data-testid="team-task-acceptance"
@@ -380,9 +381,9 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
         </label>
 
         <fieldset className="team-dep-fieldset" disabled={readOnly || creating}>
-          <legend className="field-label">{zhCN.team.tasks.dependsLabel}</legend>
+          <legend className="field-label">{copy.team.tasks.dependsLabel}</legend>
           {tasks.length === 0 ? (
-            <p className="form-note">{zhCN.team.tasks.dependsNone}</p>
+            <p className="form-note">{copy.team.tasks.dependsNone}</p>
           ) : (
             <div className="team-dep-grid">
               {tasks.map((task) => (
@@ -405,7 +406,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
             {formError}
           </p>
         )}
-        {readOnly && <p className="form-note">{zhCN.team.tasks.readOnlyHint}</p>}
+        {readOnly && <p className="form-note">{copy.team.tasks.readOnlyHint}</p>}
 
         <div className="team-form-row">
           <button
@@ -414,7 +415,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
             disabled={readOnly || creating}
             data-testid="team-task-create"
           >
-            {creating ? zhCN.team.tasks.creating : zhCN.team.tasks.create}
+            {creating ? copy.team.tasks.creating : copy.team.tasks.create}
           </button>
         </div>
       </form>
@@ -422,7 +423,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
       {/* 任务列表 */}
       {sorted.length === 0 ? (
         <p className="team-empty" data-testid="team-tasks-empty">
-          {zhCN.team.tasks.empty}
+          {copy.team.tasks.empty}
         </p>
       ) : (
         <div className="team-task-list">
@@ -457,26 +458,26 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                 </header>
 
                 <p className="team-task-meta">
-                  {zhCN.team.tasks.priorityLabel} {task.priority} · {zhCN.team.tasks.assigneeLabel}：
-                  {memberName(task.assignee_member_id)} · 尝试 {task.attempt_count}/{task.max_attempts}
+                  {copy.team.tasks.priorityLabel} {task.priority} · {copy.team.tasks.assigneeLabel}：
+                  {memberName(task.assignee_member_id)} · {inline.team.attempts(task.attempt_count, task.max_attempts)}
                 </p>
 
                 {task.depends_on.length > 0 && (
                   <p className="team-task-meta">
-                    {zhCN.team.tasks.dependsPrefix}
+                    {copy.team.tasks.dependsPrefix}
                     {task.depends_on.map((id) => taskTitle(id)).join("、")}
                   </p>
                 )}
 
                 {task.writable_scope !== null && task.writable_scope.length > 0 && (
                   <p className="team-task-meta">
-                    {zhCN.team.tasks.writableScopeLabel}：{task.writable_scope.join(", ")}
+                    {copy.team.tasks.writableScopeLabel}：{task.writable_scope.join(", ")}
                   </p>
                 )}
 
                 {task.result_summary !== null && excerpt(task.result_summary, 160).length > 0 && (
                   <p className="team-task-summary">
-                    {zhCN.team.tasks.resultSummary}：{excerpt(task.result_summary, 160)}
+                    {copy.team.tasks.resultSummary}：{excerpt(task.result_summary, 160)}
                   </p>
                 )}
 
@@ -515,7 +516,7 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                     data-testid="team-task-attempts-toggle"
                     onClick={() => void handleToggleAttempts(task)}
                   >
-                    {isExpanded ? zhCN.team.tasks.hideAttempts : zhCN.team.tasks.showAttempts}
+                    {isExpanded ? copy.team.tasks.hideAttempts : copy.team.tasks.showAttempts}
                   </button>
                   {cancellable && (
                     <button
@@ -525,11 +526,11 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                       onClick={() =>
                         void applyAction(
                           () => api.cancelTeamTask(teamId, task.id),
-                          fmt(zhCN.team.toasts.taskCancelled, { title: task.title }),
+                          fmt(copy.team.toasts.taskCancelled, { title: task.title }),
                         )
                       }
                     >
-                      {zhCN.team.tasks.cancelTask}
+                      {copy.team.tasks.cancelTask}
                     </button>
                   )}
                   {reassignVisible && (
@@ -582,11 +583,11 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
                 {isExpanded && (
                   <div className="team-attempt-list" data-testid="team-task-attempts">
                     {attemptState === undefined || attemptState.phase === "loading" ? (
-                      <p className="form-note">{zhCN.team.tasks.attemptsLoading}</p>
+                      <p className="form-note">{copy.team.tasks.attemptsLoading}</p>
                     ) : attemptState.phase === "failed" ? (
-                      <p className="team-error-text">{zhCN.team.tasks.attemptsLoadFailed}</p>
+                      <p className="team-error-text">{copy.team.tasks.attemptsLoadFailed}</p>
                     ) : attemptState.items.length === 0 ? (
-                      <p className="form-note">{zhCN.team.tasks.noAttempts}</p>
+                      <p className="form-note">{copy.team.tasks.noAttempts}</p>
                     ) : (
                       attemptState.items.map((attempt) => (
                         <div key={attempt.id} className="team-attempt-item">

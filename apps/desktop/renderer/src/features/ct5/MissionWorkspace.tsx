@@ -1,3 +1,4 @@
+import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   BEHAVIOR_TENDENCIES, DECISION_AUTHORITY_PRESETS, RESOURCE_STRATEGIES, WAKE_POLICY_MODES,
@@ -329,15 +330,14 @@ function LeadExecutorNotice() {
     return (
       <div className="ct5-card" role="alert" data-testid="mission-lead-not-configured">
         <p className="ct5-warn-text">
-          使命主控未配置执行器：周期不会自己跑，更不会拿模拟执行器糊弄。先在「设置 → 执行器」安装并登录一家真实执行器，
-          再用环境变量 NEXUSCORE_CT_LEAD_HARNESS 指定主控（设置界面里的指定入口还在 A5）。想先演练流程可以显式指定 mock，输出会标模拟。
+          {inline.mission.leadMissing}
         </p>
       </div>
     );
   }
   return (
     <p className="ct5-muted ct5-small" data-testid="mission-lead-executor">
-      使命主控执行器：{lead}{lead === "mock" ? "（模拟演练，不调用真实模型）" : ""}
+      {inline.mission.lead(lead)}
     </p>
   );
 }

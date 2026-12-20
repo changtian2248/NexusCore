@@ -4,6 +4,8 @@ import type {
   TaskIsolation,
   TeamBudgetStatus,
 } from "@nexuscore/contracts";
+import { compactTokens } from "../i18n/common.js";
+import { getLocale } from "../i18n/locale.js";
 
 /**
  * M4 前端纯逻辑工具：不依赖 React / DOM / fetch，便于单测与复用。
@@ -21,6 +23,7 @@ export function sortProfiles(profiles: readonly CapabilityProfile[]): Capability
 /** token 数量的中文可读格式。 */
 export function formatTokenCount(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0";
+  if (getLocale() === "en") return compactTokens(n);
   if (n >= 100_000_000) return `${(n / 1e8).toFixed(2)} 亿`;
   if (n >= 10_000) {
     const wan = n / 10_000;
@@ -82,6 +85,6 @@ export function summarizeDecisionExclusions(
     message:
       candidate.blockers.length > 0
         ? candidate.blockers.map((blocker) => blocker.message).join("；")
-        : "不可用",
+        : getLocale() === "en" ? "Unavailable" : "不可用",
   }));
 }

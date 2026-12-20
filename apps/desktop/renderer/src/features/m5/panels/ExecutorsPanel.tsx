@@ -7,7 +7,6 @@ import type {
 } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage } from "../api.js";
 import {
-  INSTALL_NOTICE,
   authStateLabel,
   availabilityLabel,
   buildInstallJobBody,
@@ -17,8 +16,7 @@ import {
   installStateLabel,
   installableLabel,
   selectInstallVersions,
-  verificationLabel,
-} from "../logic.js";
+  verificationLabel, m5Notes } from "../logic.js";
 import type { M5ToastFn } from "../strings.js";
 import { ErrorLine, Notice, type UiNotice } from "../ui.js";
 
@@ -266,7 +264,7 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
       <div className="m5-panel-head">
         <div>
           <h3 className="m5-panel-title">执行器与安装</h3>
-          <p className="m5-hint">{INSTALL_NOTICE}</p>
+          <p className="m5-hint">{m5Notes.installNotice}</p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload} disabled={loading}>
           刷新

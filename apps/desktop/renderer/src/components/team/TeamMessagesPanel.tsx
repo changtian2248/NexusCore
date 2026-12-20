@@ -6,7 +6,7 @@ import type {
   TeamEvent,
   TeamMessage,
 } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import type { TeamDetail } from "../../lib/teamState.js";
 import { deliveryStatusLabel, excerpt, shortId } from "../../lib/teamFormat.js";
@@ -89,7 +89,7 @@ export function TeamMessagesPanel({
   const effectiveTo = recipients.some((member) => member.id === toId) ? toId : (recipients[0]?.id ?? "");
 
   const memberName = (id: string | null): string => {
-    if (id === null || id.length === 0) return zhCN.team.tasks.assigneeNone;
+    if (id === null || id.length === 0) return copy.team.tasks.assigneeNone;
     return members.find((member) => member.id === id)?.name ?? shortId(id);
   };
 
@@ -98,15 +98,15 @@ export function TeamMessagesPanel({
     if (sending || readOnly) return;
     const trimmed = body.trim();
     if (fromId.length === 0) {
-      setFormError(zhCN.team.messages.errors.senderRequired);
+      setFormError(copy.team.messages.errors.senderRequired);
       return;
     }
     if (trimmed.length === 0) {
-      setFormError(zhCN.team.messages.errors.bodyRequired);
+      setFormError(copy.team.messages.errors.bodyRequired);
       return;
     }
     if (kind === "dm" && effectiveTo.length === 0) {
-      setFormError(zhCN.team.messages.errors.recipientRequired);
+      setFormError(copy.team.messages.errors.recipientRequired);
       return;
     }
     const payload: SendTeamMessageBody =
@@ -120,10 +120,10 @@ export function TeamMessagesPanel({
     if (result === null) return; // 失败：保留输入
     notify(
       result.deduped
-        ? { kind: "info", message: zhCN.team.messages.dedupedToast }
+        ? { kind: "info", message: copy.team.messages.dedupedToast }
         : {
             kind: "success",
-            message: fmt(zhCN.team.messages.sentToast, { count: result.deliveries.length }),
+            message: fmt(copy.team.messages.sentToast, { count: result.deliveries.length }),
           },
     );
     setBody("");
@@ -137,7 +137,7 @@ export function TeamMessagesPanel({
     if (seq !== inboxReqRef.current) return; // 过期响应：不改数据 / 错误 / loading
     setLoadingInbox(false);
     if (result === null) {
-      setInboxError(zhCN.team.messages.inboxLoadFailed);
+      setInboxError(copy.team.messages.inboxLoadFailed);
       return;
     }
     setInboxError(null);
@@ -152,7 +152,7 @@ export function TeamMessagesPanel({
     if (res === null) return;
     notify({
       kind: res.repaired > 0 ? "success" : "info",
-      message: fmt(zhCN.team.messages.repairResult, { repaired: res.repaired, remaining: res.remaining }),
+      message: fmt(copy.team.messages.repairResult, { repaired: res.repaired, remaining: res.remaining }),
     });
     await refreshInbox(inboxMemberId, inboxStatus);
   };
@@ -163,10 +163,10 @@ export function TeamMessagesPanel({
     <div className="team-panel team-messages-layout" data-testid="team-tab-panel-messages">
       <div className="team-messages-left">
         <form className="card team-msg-form" onSubmit={(event) => void handleSend(event)}>
-          <h3 className="field-label">{zhCN.team.messages.sendTitle}</h3>
+          <h3 className="field-label">{copy.team.messages.sendTitle}</h3>
           <div className="team-task-form-grid">
             <label className="field">
-              <span className="field-label">{zhCN.team.messages.senderLabel}</span>
+              <span className="field-label">{copy.team.messages.senderLabel}</span>
               <select
                 className="select"
                 value={fromId}
@@ -182,7 +182,7 @@ export function TeamMessagesPanel({
               </select>
             </label>
             <label className="field">
-              <span className="field-label">{zhCN.team.messages.kindLabel}</span>
+              <span className="field-label">{copy.team.messages.kindLabel}</span>
               <select
                 className="select"
                 value={kind}
@@ -190,15 +190,15 @@ export function TeamMessagesPanel({
                 onChange={(event) => setKind(event.target.value === "broadcast" ? "broadcast" : "dm")}
                 data-testid="team-msg-kind"
               >
-                <option value="dm">{zhCN.team.messages.kindDm}</option>
-                <option value="broadcast">{zhCN.team.messages.kindBroadcast}</option>
+                <option value="dm">{copy.team.messages.kindDm}</option>
+                <option value="broadcast">{copy.team.messages.kindBroadcast}</option>
               </select>
             </label>
             {kind === "dm" && (
               <label className="field">
-                <span className="field-label">{zhCN.team.messages.recipientLabel}</span>
+                <span className="field-label">{copy.team.messages.recipientLabel}</span>
                 {recipients.length === 0 ? (
-                  <span className="form-note">{zhCN.team.messages.noOtherMembers}</span>
+                  <span className="form-note">{copy.team.messages.noOtherMembers}</span>
                 ) : (
                   <select
                     className="select"
@@ -219,20 +219,20 @@ export function TeamMessagesPanel({
           </div>
 
           <label className="field">
-            <span className="field-label">{zhCN.team.messages.bodyLabel}</span>
+            <span className="field-label">{copy.team.messages.bodyLabel}</span>
             <textarea
               className="text-input team-textarea"
               value={body}
-              placeholder={zhCN.team.messages.bodyPlaceholder}
+              placeholder={copy.team.messages.bodyPlaceholder}
               disabled={readOnly || sending}
               onChange={(event) => setBody(event.target.value)}
               data-testid="team-msg-body"
             />
           </label>
 
-          {kind === "broadcast" && <p className="form-note">{zhCN.team.messages.broadcastHint}</p>}
+          {kind === "broadcast" && <p className="form-note">{copy.team.messages.broadcastHint}</p>}
           {formError !== null && <p className="team-error-text">{formError}</p>}
-          {readOnly && <p className="form-note">{zhCN.team.messages.readOnlyHint}</p>}
+          {readOnly && <p className="form-note">{copy.team.messages.readOnlyHint}</p>}
 
           <div className="team-form-row">
             <button
@@ -241,16 +241,16 @@ export function TeamMessagesPanel({
               disabled={readOnly || sending || members.length === 0 || (kind === "dm" && recipients.length === 0)}
               data-testid="team-msg-send"
             >
-              {sending ? zhCN.team.messages.sending : zhCN.team.messages.send}
+              {sending ? copy.team.messages.sending : copy.team.messages.send}
             </button>
           </div>
         </form>
 
         <section className="card team-msg-history">
-          <h3 className="field-label">{zhCN.team.messages.historyTitle}</h3>
+          <h3 className="field-label">{copy.team.messages.historyTitle}</h3>
           {history.length === 0 ? (
             <p className="team-empty" data-testid="team-messages-empty">
-              {zhCN.team.messages.empty}
+              {copy.team.messages.empty}
             </p>
           ) : (
             <div className="team-msg-list" data-testid="team-messages-history">
@@ -260,17 +260,17 @@ export function TeamMessagesPanel({
                     <span className="team-msg-sender">{memberName(message.from_member_id)}</span>
                     <span className="team-badge team-badge-muted">
                       {message.kind === "broadcast"
-                        ? zhCN.team.messages.kindBroadcast
-                        : zhCN.team.messages.kindDm}
+                        ? copy.team.messages.kindBroadcast
+                        : copy.team.messages.kindDm}
                     </span>
                     {message.auto_reply && (
                       <span className="team-badge team-badge-warn">
-                        {zhCN.team.messages.autoReplyBadge}
+                        {copy.team.messages.autoReplyBadge}
                       </span>
                     )}
                     {deliveries !== null && (
                       <span className="team-msg-count">
-                        {fmt(zhCN.team.messages.deliveryCount, { count: deliveries })}
+                        {fmt(copy.team.messages.deliveryCount, { count: deliveries })}
                       </span>
                     )}
                   </p>
@@ -283,10 +283,10 @@ export function TeamMessagesPanel({
       </div>
 
       <section className="card team-inbox">
-        <h3 className="field-label">{zhCN.team.messages.inboxTitle}</h3>
+        <h3 className="field-label">{copy.team.messages.inboxTitle}</h3>
         <div className="team-task-form-grid">
           <label className="field">
-            <span className="field-label">{zhCN.team.messages.memberSelectLabel}</span>
+            <span className="field-label">{copy.team.messages.memberSelectLabel}</span>
             <select
               className="select"
               value={inboxMemberId}
@@ -307,7 +307,7 @@ export function TeamMessagesPanel({
             </select>
           </label>
           <label className="field">
-            <span className="field-label">{zhCN.team.messages.statusFilterLabel}</span>
+            <span className="field-label">{copy.team.messages.statusFilterLabel}</span>
             <select
               className="select"
               value={inboxStatus}
@@ -320,7 +320,7 @@ export function TeamMessagesPanel({
               }}
               data-testid="team-inbox-status"
             >
-              <option value="">{zhCN.team.messages.filterAll}</option>
+              <option value="">{copy.team.messages.filterAll}</option>
               {DELIVERY_STATUSES.map((status) => (
                 <option key={status} value={status}>
                   {deliveryStatusLabel(status)}
@@ -338,7 +338,7 @@ export function TeamMessagesPanel({
             onClick={() => void refreshInbox(inboxMemberId, inboxStatus)}
             data-testid="team-inbox-load"
           >
-            {loadingInbox ? zhCN.team.messages.loadingInbox : zhCN.team.messages.loadInbox}
+            {loadingInbox ? copy.team.messages.loadingInbox : copy.team.messages.loadInbox}
           </button>
           <button
             type="button"
@@ -347,7 +347,7 @@ export function TeamMessagesPanel({
             onClick={() => void handleRepair()}
             data-testid="team-inbox-repair"
           >
-            {repairing ? zhCN.team.messages.repairing : zhCN.team.messages.repair}
+            {repairing ? copy.team.messages.repairing : copy.team.messages.repair}
           </button>
         </div>
 
@@ -360,10 +360,10 @@ export function TeamMessagesPanel({
         )}
 
         {inbox === null ? (
-          <p className="form-note">{zhCN.team.messages.inboxHint}</p>
+          <p className="form-note">{copy.team.messages.inboxHint}</p>
         ) : inbox.deliveries.length === 0 ? (
           <p className="team-empty" data-testid="team-inbox-empty">
-            {zhCN.team.messages.emptyInbox}
+            {copy.team.messages.emptyInbox}
           </p>
         ) : (
           <div className="team-inbox-list" data-testid="team-inbox-list">
@@ -374,12 +374,12 @@ export function TeamMessagesPanel({
                   <span className={`team-badge team-badge-${delivery.status === "quarantined" ? "error" : delivery.status === "delivered" ? "ok" : "muted"}`}>
                     {deliveryStatusLabel(delivery.status)}
                   </span>
-                  <span>{delivery.delivered_at ?? zhCN.usage.empty}</span>
+                  <span>{delivery.delivered_at ?? copy.usage.empty}</span>
                   <span className="team-inbox-msg">{shortId(delivery.message_id)}</span>
                 </p>
                 {delivery.validation_error !== null && (
                   <p className="team-error-text">
-                    {zhCN.team.messages.validationError}：{delivery.validation_error}
+                    {copy.team.messages.validationError}：{delivery.validation_error}
                   </p>
                 )}
               </article>

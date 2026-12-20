@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TeamAttempt, TeamDelivery, TeamDeliveryStatus, TeamEvent } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import { api, toApiError } from "./api.js";
 import {
   applyTeamEventToDetail,
@@ -55,7 +55,7 @@ export function useTeamWorkspace(teamId: string | null, nexus: NexusHook): TeamW
       const apiError = toApiError(cause);
       pushToast({
         kind: "error",
-        title: zhCN.team.toasts.actionFailed,
+        title: copy.team.toasts.actionFailed,
         message: apiError.message,
         hint: apiError.hint,
         code: apiError.code,
@@ -200,7 +200,7 @@ export function useTeamWorkspace(teamId: string | null, nexus: NexusHook): TeamW
       setDetail((previous) => applyTeamEventToDetail(previous, event));
       setEvents((previous) => appendTeamEvent(previous, event));
       if (event.type === "team.limit") {
-        pushToast({ kind: "warning", message: zhCN.team.toasts.limitReached });
+        pushToast({ kind: "warning", message: copy.team.toasts.limitReached });
       }
     });
   }, [teamId, onTeamEvent, pushToast]);

@@ -9,11 +9,7 @@ import type {
 } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage, type BackupPresetsView } from "../api.js";
 import {
-  BACKUP_PASSWORD_WARNING,
   BACKUP_PRESET_LABELS,
-  BACKUP_RESTORE_CONFIRM_PREFIX,
-  BACKUP_SECRETS_NOTE,
-  BACKUP_SESSIONS_NOTE,
   backupCategoryLabel,
   backupJobKindLabel,
   backupJobStatusLabel,
@@ -21,8 +17,7 @@ import {
   describeBackup,
   effectiveBackupCategories,
   formatBytes,
-  formatDateTime,
-} from "../logic.js";
+  formatDateTime, m5Notes } from "../logic.js";
 import type { BackupFormInput, M5ToastFn } from "../logic.js";
 import { ErrorLine, ErrorList, Notice, type UiNotice } from "../ui.js";
 
@@ -433,7 +428,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
 
   const handleConfirmRestore = async (backup: BackupSummary, target: RestoreTargetState): Promise<void> => {
     if (target.loading || target.creating || target.preview === null) return;
-    if (!window.confirm(`${BACKUP_RESTORE_CONFIRM_PREFIX}（${backup.id}）？`)) return;
+    if (!window.confirm(`${m5Notes.backupRestoreConfirm}（${backup.id}）？`)) return;
     patchRestore(backup.id, { creating: true, error: null });
     try {
       const body =
@@ -752,7 +747,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
               />
               <span>包含会话记录 include_sessions（默认关闭）</span>
             </label>
-            <p className="m5-hint">{BACKUP_SESSIONS_NOTE}</p>
+            <p className="m5-hint">{m5Notes.backupSessions}</p>
             {includeSessions && (
               <label className="m5-check">
                 <input
@@ -790,8 +785,8 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
               onChange={(event) => setPasswordConfirm(event.target.value)}
             />
           </label>
-          {containsSecrets && <p className="m5-warn-text m5-field-full">{BACKUP_SECRETS_NOTE}</p>}
-          {password.length > 0 && <p className="m5-warn-text m5-field-full">{BACKUP_PASSWORD_WARNING}</p>}
+          {containsSecrets && <p className="m5-warn-text m5-field-full">{m5Notes.backupSecrets}</p>}
+          {password.length > 0 && <p className="m5-warn-text m5-field-full">{m5Notes.backupPasswordWarning}</p>}
         </div>
 
         <ErrorList errors={formErrors} />

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SessionView } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import type { SessionEventState } from "../lib/eventStore.js";
 import { AlertTriangleIcon, ArrowDownIcon, LogoMark, XIcon } from "./Icons.js";
 import { TurnBlock, UserBubble } from "./TurnBlock.js";
@@ -104,7 +104,7 @@ export function MessageList({ session, sessionState }: MessageListProps) {
         ref={scrollRef}
         onScroll={handleScroll}
         role="log"
-        aria-label={zhCN.timeline.ariaLabel}
+        aria-label={copy.timeline.ariaLabel}
         tabIndex={0}
       >
         <div className="timeline-content">
@@ -114,10 +114,10 @@ export function MessageList({ session, sessionState }: MessageListProps) {
                 <LogoMark size={30} />
               </span>
               <p className="timeline-intro-title">
-                {isDraft ? zhCN.timeline.draftIntroTitle : zhCN.timeline.lockedIntroTitle}
+                {isDraft ? copy.timeline.draftIntroTitle : copy.timeline.lockedIntroTitle}
               </p>
               <p className="timeline-intro-body">
-                {isDraft ? zhCN.timeline.draftIntroBody : zhCN.timeline.lockedIntroBody}
+                {isDraft ? copy.timeline.draftIntroBody : copy.timeline.lockedIntroBody}
               </p>
             </div>
           )}
@@ -133,7 +133,7 @@ export function MessageList({ session, sessionState }: MessageListProps) {
           ))}
 
           {warnings.length > 0 && (
-            <div className="timeline-warnings" aria-label={zhCN.timeline.warningsTitle}>
+            <div className="timeline-warnings" aria-label={copy.timeline.warningsTitle}>
               {warnings.map((warning) => (
                 <div className="warning-banner" role="status" key={warning.seq}>
                   <AlertTriangleIcon size={15} className="warning-banner-icon" />
@@ -145,8 +145,8 @@ export function MessageList({ session, sessionState }: MessageListProps) {
                     type="button"
                     className="icon-btn icon-btn-xs"
                     onClick={() => dismissWarning(warning.seq)}
-                    aria-label={zhCN.timeline.dismiss}
-                    title={zhCN.timeline.dismiss}
+                    aria-label={copy.timeline.dismiss}
+                    title={copy.timeline.dismiss}
                   >
                     <XIcon size={13} />
                   </button>
@@ -162,11 +162,11 @@ export function MessageList({ session, sessionState }: MessageListProps) {
           type="button"
           className={`scroll-bottom-btn${hasNew ? " has-new" : ""}`}
           onClick={() => scrollToBottom(true)}
-          aria-label={zhCN.timeline.scrollToBottom}
+          aria-label={copy.timeline.scrollToBottom}
         >
           <ArrowDownIcon size={14} />
-          <span>{zhCN.timeline.scrollToBottom}</span>
-          {hasNew && <span className="scroll-bottom-new">{zhCN.timeline.newContent}</span>}
+          <span>{copy.timeline.scrollToBottom}</span>
+          {hasNew && <span className="scroll-bottom-new">{copy.timeline.newContent}</span>}
         </button>
       )}
     </div>

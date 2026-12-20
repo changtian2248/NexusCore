@@ -2,12 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { InstallJob, InstallOverview } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage } from "./api.js";
 import {
-  INSTALL_NOTICE,
   buildInstallJobBody,
   describeInstallJob,
   onboardingPlan,
-  parseDismiss,
-} from "./logic.js";
+  parseDismiss, m5Notes } from "./logic.js";
 import { ErrorLine, Notice, type UiNotice } from "./ui.js";
 
 export interface OnboardingWizardProps {
@@ -320,7 +318,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                 {overviewLoading ? "扫描中…" : "刷新扫描"}
               </button>
             </div>
-            <p className="m5-hint">{INSTALL_NOTICE}</p>
+            <p className="m5-hint">{m5Notes.installNotice}</p>
 
             {overviewError !== null && (
               <div className="m5-error-block" role="alert">

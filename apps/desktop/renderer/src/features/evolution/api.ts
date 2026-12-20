@@ -1,3 +1,4 @@
+import { apiErrors, apiLabel } from "../../i18n/apiLabels.js";
 import { changeAgentBindingBodySchema, deriveAgentBodySchema } from "@nexuscore/contracts";
 import type {
   Agent,
@@ -32,8 +33,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function fail(label: string): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-BAD_RESPONSE",
-    message: `${label}响应不符合契约`,
-    hint: "请确认前端与后端契约版本一致（packages/contracts）",
+    message: apiErrors.badContractBare(label),
+    hint: apiLabel("请确认前端与后端契约版本一致（packages/contracts）"),
     status: 200,
   });
 }
@@ -56,7 +57,7 @@ async function request(fetchImpl: EvolutionFetch, path: string, init?: RequestIn
     body = undefined;
   }
   if (!response.ok) throw new ApiError(parseErrorEnvelope(body, response.status));
-  if (body === undefined) throw fail("服务");
+  if (body === undefined) throw fail(apiLabel("服务"));
   return body;
 }
 
@@ -104,17 +105,17 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
   const ct5 = createCt5Api(fetchImpl);
   return {
     async listMissions() {
-      return array<Mission>(await request(fetchImpl, "/api/v1/missions"), "missions", "使命列表");
+      return array<Mission>(await request(fetchImpl, "/api/v1/missions"), "missions", apiLabel("使命列表"));
     },
     async listAgents(missionId) {
       // 后端没有 /missions/:id/agents；使命详情 GET /missions/:id 的 agents 字段即成员列表。
       const raw = await request(fetchImpl, `/api/v1/missions/${seg(missionId)}`);
-      if (!isRecord(raw) || !Array.isArray(raw["agents"])) throw fail("Agent 列表");
+      if (!isRecord(raw) || !Array.isArray(raw["agents"])) throw fail(apiLabel("Agent 列表"));
       return raw["agents"] as Agent[];
     },
     async getAgent(agentId) {
       const raw = await request(fetchImpl, `/api/v1/agents/${seg(agentId)}`);
-      const agent = field<Agent>(raw, "agent", "Agent 详情");
+      const agent = field<Agent>(raw, "agent", apiLabel("Agent 详情"));
       const binding = isRecord(raw) && (isRecord(raw["binding"]) || raw["binding"] === null)
         ? (raw["binding"] as AgentBinding | null)
         : null;
@@ -140,8 +141,8 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
         body: JSON.stringify(payload),
       });
       return {
-        agent: field<Agent>(raw, "agent", "派生 Agent"),
-        inheritance: field<AgentDeriveResponse["inheritance"]>(raw, "inheritance", "继承记录"),
+        agent: field<Agent>(raw, "agent", apiLabel("派生 Agent")),
+        inheritance: field<AgentDeriveResponse["inheritance"]>(raw, "inheritance", apiLabel("继承记录")),
       };
     },
     async activateAgent(agentId) {
@@ -149,7 +150,7 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
         method: "POST",
         body: JSON.stringify({}),
       });
-      return { agent: field<Agent>(raw, "agent", "启用 Agent") };
+      return { agent: field<Agent>(raw, "agent", apiLabel("启用 Agent")) };
     },
     async listSourceScopes(source) {
       // 作用域 owner 字段恒为 "owner"；按确定性 scope id（scope_mission_<id> / scope_agent_<id>）匹配。
@@ -163,7 +164,7 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
     },
     async listEntries(scopeId) {
       const result = await ct5.searchEntries(scopeId, "", 50);
-      if (result.scope_id !== scopeId) throw fail("源记忆域");
+      if (result.scope_id !== scopeId) throw fail(apiLabel("源记忆域"));
       return result.items.filter((entry) => entry.scope_id === scopeId && entry.status === "active");
     },
     async listProposals(params) {
@@ -173,21 +174,21 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
       if (params.mission_id !== undefined) query.set("mission_id", params.mission_id);
       query.set("limit", String(params.limit ?? 50));
       const raw = await request(fetchImpl, `/api/v1/improvement-proposals?${query.toString()}`);
-      return array<ImprovementProposal>(raw, "proposals", "提案列表");
+      return array<ImprovementProposal>(raw, "proposals", apiLabel("提案列表"));
     },
     async createProposal(body) {
       const raw = await request(fetchImpl, "/api/v1/improvement-proposals", {
         method: "POST",
         body: JSON.stringify(body),
       });
-      return field<ImprovementProposal>(raw, "proposal", "创建提案");
+      return field<ImprovementProposal>(raw, "proposal", apiLabel("创建提案"));
     },
     async respondProposal(id, decision, note) {
       const raw = await request(fetchImpl, `/api/v1/improvement-proposals/${seg(id)}/respond`, {
         method: "POST",
         body: JSON.stringify(note === undefined ? { decision } : { decision, note }),
       });
-      return field<ImprovementProposal>(raw, "proposal", "审批提案");
+      return field<ImprovementProposal>(raw, "proposal", apiLabel("审批提案"));
     },
   };
 }
@@ -208,11 +209,11 @@ export function parseProposalJson(input: string):
   try {
     parsed = JSON.parse(input) as unknown;
   } catch {
-    return { ok: false, message: "提案 JSON 必须是合法 JSON。" };
+    return { ok: false, message: apiLabel("提案 JSON 必须是合法 JSON。") };
   }
-  if (!isRecord(parsed)) return { ok: false, message: "提案 JSON 顶层必须是对象。" };
+  if (!isRecord(parsed)) return { ok: false, message: apiLabel("提案 JSON 顶层必须是对象。") };
   if (JSON.stringify(parsed).length > 65536) {
-    return { ok: false, message: "提案 JSON 序列化后不得超过 65536 字符。" };
+    return { ok: false, message: apiLabel("提案 JSON 序列化后不得超过 65536 字符。") };
   }
   return { ok: true, value: parsed };
 }

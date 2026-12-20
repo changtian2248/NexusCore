@@ -1,10 +1,11 @@
+import { inline } from "../i18n/inline.js";
 import {
   CAPABILITY_KEYS,
   honestStateOf,
   type CapabilityKey,
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 
 /**
  * A1 诚实状态的界面层。
@@ -56,9 +57,9 @@ export function hasRunnableReal(harnesses: readonly HarnessDescriptor[]): boolea
 /** 安装/配置轴文案。登录探测不到时把话说全，不含糊成「未配置」。 */
 export function installAxisLabel(harness: HarnessDescriptor): string {
   const state = honestStateOf(harness);
-  const base = zhCN.harnessState.install[state.install_state];
+  const base = copy.harnessState.install[state.install_state];
   if (state.install_state === "installed_unconfigured" && harness.auth_state === "unknown") {
-    return `${base}（${zhCN.harnessState.authUnknownSuffix}）`;
+    return `${base}（${copy.harnessState.authUnknownSuffix}）`;
   }
   return base;
 }
@@ -66,9 +67,9 @@ export function installAxisLabel(harness: HarnessDescriptor): string {
 /** 验证轴文案，带日期和版本。模拟执行器不参与验证，也别写成未验证待办。 */
 export function verificationAxisLabel(harness: HarnessDescriptor): string {
   const state = honestStateOf(harness);
-  if (state.simulated) return zhCN.harnessState.simulatedVerification;
+  if (state.simulated) return copy.harnessState.simulatedVerification;
   const { level, verified_at, harness_version } = state.verification;
-  const base = zhCN.harnessState.verification[level];
+  const base = copy.harnessState.verification[level];
   if (level === "unverified") return base;
   const details = [verified_at, harness_version === null ? null : `v${harness_version}`]
     .filter((part): part is string => part !== null && part !== "")
@@ -91,12 +92,12 @@ export interface CapabilityClaimTag {
 export function capabilityClaimTags(harness: HarnessDescriptor): CapabilityClaimTag[] {
   const claims = honestStateOf(harness).capability_claims;
   return CAPABILITY_KEYS.map((key) => {
-    const claim = claims?.[key] ?? { level: "unsupported" as const, reason: "服务端没有给能力声明" };
+    const claim = claims?.[key] ?? { level: "unsupported" as const, reason: inline.api.noCapabilityClaim };
     return {
       key,
-      label: zhCN.harnessDetail.capability[key],
+      label: copy.harnessDetail.capability[key],
       level: claim.level,
-      levelLabel: zhCN.harnessState.capabilityLevel[claim.level],
+      levelLabel: copy.harnessState.capabilityLevel[claim.level],
       reason: claim.reason,
       verified: claim.level === "verified",
       present: claim.level !== "unsupported",
@@ -108,7 +109,7 @@ export function capabilityClaimTags(harness: HarnessDescriptor): CapabilityClaim
 export function harnessOptionLabel(harness: HarnessDescriptor): string {
   const state = honestStateOf(harness);
   const tag = state.simulated
-    ? zhCN.harnessDetail.simulatedBadge
-    : zhCN.harnessState.verification[state.verification.level];
+    ? copy.harnessDetail.simulatedBadge
+    : copy.harnessState.verification[state.verification.level];
   return `${harness.name}（${harness.id} · ${tag}）`;
 }

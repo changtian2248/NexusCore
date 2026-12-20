@@ -1,0 +1,166 @@
+# NexusCore
+
+[简体中文](README.md) · **English**
+
+NexusCore puts several AI coding executors (Claude Code, Codex, cc-haha, DSH,
+MiniMax Code, Hermes, Antigravity) into one workbench, so sessions, events,
+scheduling, memory, and budgets live in one place instead of seven.
+
+The point isn't to wrap chat windows. NexusCore owns the layer underneath:
+which provider and credential an executor runs with, what it's allowed to do
+without asking, how many tokens a team may spend, what gets remembered across
+executors, and whether any of that has actually been verified.
+
+> **Status, plainly:** NexusCore is under heavy construction and isn't a
+> finished product yet. The runtime is real code with a large offline test
+> suite, and some real paths have run (below), but **no executor is currently
+> marked verified end to end**, the installers haven't been proven on clean
+> machines, and long chains on real executors are still being closed out.
+> The interface says "Unverified" where that's true, and this README won't
+> sound more finished than the interface does.
+
+## What it does
+
+- **Sessions across executors.** One timeline for messages, reasoning, tool
+  calls, and usage, whatever ran the turn. A draft session can still switch
+  executors; once native context exists, the executor locks and the interface
+  says why.
+- **Executor instances, providers, and credentials.** An instance is one
+  executor with one managed configuration and one credential reference, so
+  the same CLI can run against an official subscription in one session and a
+  third-party provider in another. Credentials live in a local vault and
+  never come back in plain text.
+- **Permissions and approvals.** Unified presets map to each executor's
+  native flags every turn. Actions that need a human go to an approval inbox
+  with the action, its parameters, the risk, and an expiry — an approval you
+  can't see in full is a rubber stamp.
+- **Teams.** A lead and members collaborate in their own sessions, with a
+  task board, dependencies, mailboxes, dispatch by capability profile, write
+  isolation (Git worktree first), and a team budget.
+- **Missions.** Long-running goals that wake on a schedule, plan each cycle,
+  ask you to decide asynchronously, and get independent "fresh eyes" reviews
+  from a reviewer with zero memory of the work.
+- **One memory (NexusMemory).** Scopes, entries, an index that's injected
+  into prompts, automatic extraction and consolidation, grants, and legacy
+  imports. Four server-enforced session modes: default, don't read this
+  time, don't generate this time, and no memory at all. Private sessions and
+  sessions with memory off stay out of backups by default.
+- **Budgets with one gate.** A global ledger records where every number came
+  from — provider-reported, local estimate, simulated, unknown — and a
+  single budget gate decides whether work may start. Unknown usage gets
+  reserved conservatively instead of being treated as free.
+- **A replaceable interface.** The desktop UI is a UI pack; you can import
+  another one and hot-switch to it, and the built-in interface is just the
+  default pack.
+
+## Honest status is a feature
+
+Most multi-agent tools show a green dot and hope. NexusCore tracks two
+separate axes for every executor: whether it's installed and configured, and
+whether it has been verified. Installed doesn't mean verified.
+
+- **Unverified** — adapter code and fake-process fixture tests exist.
+  Fixtures count as regression, not as the adapter working.
+- **Probes passed** — zero-cost probes recorded how the real CLI actually
+  fails (no credentials, bad credentials, bad flags, being killed). That
+  proves what the CLI looks like, not that the adapter handles it.
+- **Verified end to end** — a real run, with evidence committed to the repo.
+  Only this level may show "Ready" or "Recommended", and nothing has it yet.
+
+Historical runs on old code paths don't count, simulated executors never
+appear in the real list by default, and mock numbers are labeled simulated
+instead of borrowing a provider's name. The single source of truth is
+`packages/contracts/src/capability-matrix.ts`; the rules are in
+`docs/VERIFICATION_GOVERNANCE.md` (Chinese).
+
+What has actually run, with evidence in `docs/evidence/`:
+
+- Zero-cost probes against all seven executors — 122 scenarios, which
+  overturned several adapter assumptions (`docs/HARNESS_SHAPES.md`).
+- A real session through a managed Claude Code instance against a MiniMax
+  provider, including the MCP tool bridge and a ledger receipt.
+- Team message round-trips on real executors. The cc-haha run delivered all
+  five hops but then failed to resume one member's session, so it isn't
+  counted as working — the evidence file says exactly where it stopped.
+
+## Languages
+
+The interface is available in Simplified Chinese and English. It follows
+your system language by default (your browser's, on the web), and you can
+pick a language under Settings → Interface & UI packs; the choice sticks and
+switching doesn't reload the page. Some settings panels and server-provided
+labels are still Chinese-only — `docs/I18N.md` lists what's covered and what
+isn't, and `docs/I18N_GLOSSARY.md` holds the shared terminology.
+
+## Getting started
+
+You need Node.js 24 or newer and pnpm 12.
+
+```bash
+pnpm install
+pnpm check     # typecheck + every test suite + build, one command
+pnpm dev       # start the local service
+pnpm --filter @nexuscore/renderer dev   # the interface, in another terminal
+```
+
+`pnpm check` works from a clean copy with no `dist/`; the pre-builds are
+wired up. CI runs the same command on Linux and Windows for pushes and pull
+requests (branch protection isn't on yet — see `docs/CI.md`).
+
+| Variable | Default | What it does |
+|---|---|---|
+| `NEXUSCORE_PORT` | `43110` | Listening port, bound to `127.0.0.1` only |
+| `NEXUSCORE_DATA_DIR` | `~/.nexuscore` | Database, memory, backups, and `runtime/server.json` |
+| `NEXUSCORE_AUTH_TOKEN` | random per start | Fixed token; otherwise one is written to `server.json` |
+| `NEXUSCORE_LOG` | off | Set to `1` for request logs |
+
+The service prints one line with its address and no token. If the port is
+taken, it says so and exits non-zero rather than drifting somewhere else.
+
+## Security boundaries worth knowing
+
+- Everything is local. The gateway requires a desktop credential and checks
+  Host and Origin, memory tools require a per-session credential the service
+  issued (a self-reported header doesn't count; no credential means 401),
+  and one data directory gets exactly one runtime.
+- **Remote mode is disabled.** Older sections of the Chinese README describe
+  it as history, not as something you can turn on.
+- NexusCore calls executors you installed yourself. It doesn't copy, embed,
+  or redistribute their code or binaries, and it doesn't read your existing
+  credentials — managed homes need their own sign-in.
+
+## Repository layout
+
+```
+apps/server            HTTP + WebSocket + SQLite + executor adapters
+apps/desktop           renderer (React), local gateway, Tauri shell
+packages/contracts     contract v1: schemas, types, error codes, capability matrix
+docs/                  specs, verification records, evidence
+```
+
+## Documentation
+
+The Chinese README doubles as the detailed development log, stage by stage,
+so this page doesn't try to mirror it line for line — it covers what the
+product is and where it stands. Most documents under `docs/` are still
+Chinese-only. The ones that matter most for judging the project:
+
+- `docs/VERIFICATION_GOVERNANCE.md` — what counts as verified, and what doesn't
+- `docs/evidence/` — committed records of real runs and probes
+- `docs/contracts/API_v1.md` — the API contract
+- `docs/使用手册_zh-CN.md` — the user manual (Chinese)
+- `docs/I18N.md` / `docs/I18N_GLOSSARY.md` — language coverage and terminology
+
+A full command-line interface with a bilingual manual is in progress; the
+desktop UI is meant to be a shell over the same operations, not the only way
+in. Until that lands and its commands have been run for real, this README
+won't list commands that don't exist yet.
+
+## License
+
+GNU General Public License v3.0 (GPL-3.0-only); see [`LICENSE`](LICENSE).
+Third-party dependencies keep their own licenses (`docs/LICENSES.md`).
+NexusCore isn't affiliated with or endorsed by any model provider or
+executor vendor; names like `codex`, `cc-haha`, `dsh`, `mcode`,
+`claude-code`, `hermes`, and `antigravity` only identify compatible local
+executors.

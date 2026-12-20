@@ -3,6 +3,7 @@ import { UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, type UiPackActive } f
 import { HostBridge, describeError, isManagerHotkey, resolveIframeSrc, type HostBridgeStatus } from "./bridge.js";
 import { createHostEventSource, type HostEventSource } from "./events.js";
 import { UiPackCenter } from "../features/packs/UiPackCenter.js";
+import { getLocale } from "../i18n/locale.js";
 
 type BridgeStatusView = HostBridgeStatus | "builtin";
 type BridgeManifest = { boot?: { timeout_ms?: number }; start_path?: string | null } | null;
@@ -142,7 +143,7 @@ export function HostApp() {
     const storagePrefix = `nexuscore.uipack.${active.id}.`;
     const bridge = new HostBridge({
       pack: { id: active.id, name: active.name, version: active.version, capabilities: active.capabilities, entry_url: active.entry_url, generation: active.generation, manifest: toBridgeManifest(active), builtin: false },
-      host: { version: UI_PACK_HOST_VERSION, locale: navigator.language || "zh-CN", theme: readTheme(), themeTokens: null },
+      host: { version: UI_PACK_HOST_VERSION, locale: getLocale(), theme: readTheme(), themeTokens: null },
       isBuiltin: false,
       deps: {
         postToPack: (message) => iframe.contentWindow?.postMessage(message, "*"),

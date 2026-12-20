@@ -6,6 +6,7 @@
  * - 上层方法用 `@nexuscore/contracts` 的 schema 做 safeParse 校验，响应不合契约时给出可读错误；
  * - 失败统一可用 `ct5ErrorMessage(error)` 显示为 `code: message`。
  */
+import { apiErrors, apiLabel } from "../../i18n/apiLabels.js";
 import {
   createDreamBodySchema,
   createMemoryScopeBodySchema,
@@ -172,8 +173,8 @@ function issuesToText(issues: ReadonlyArray<ZodIssueLike>): string {
 function badResponseError(label: string, detail: string, status: number): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-BAD_RESPONSE",
-    message: `${label}不符合契约：${detail}`,
-    hint: "请确认前端与后端契约版本一致（packages/contracts）",
+    message: apiErrors.badContract(label, detail),
+    hint: apiLabel("请确认前端与后端契约版本一致（packages/contracts）"),
     status,
   });
 }
@@ -181,8 +182,8 @@ function badResponseError(label: string, detail: string, status: number): ApiErr
 function clientValidationError(label: string, detail: string): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-INVALID_REQUEST",
-    message: `${label}不合法：${detail}`,
-    hint: "请检查输入后重试",
+    message: apiErrors.invalid(label, detail),
+    hint: apiLabel("请检查输入后重试"),
     status: 0,
   });
 }
@@ -206,7 +207,7 @@ function parseField<T>(
   label: string,
   status: number,
 ): T {
-  if (!isRecord(raw)) throw badResponseError(label, "响应顶层应为对象", status);
+  if (!isRecord(raw)) throw badResponseError(label, apiLabel("响应顶层应为对象"), status);
   return parseWith(schema, raw[field], `${label}.${field}`, status);
 }
 
@@ -217,17 +218,17 @@ function parseArrayField<T>(
   label: string,
   status: number,
 ): T[] {
-  if (!isRecord(raw)) throw badResponseError(label, "响应顶层应为对象", status);
+  if (!isRecord(raw)) throw badResponseError(label, apiLabel("响应顶层应为对象"), status);
   const list = raw[field];
-  if (!Array.isArray(list)) throw badResponseError(label, `缺少 ${field} 数组`, status);
+  if (!Array.isArray(list)) throw badResponseError(label, apiErrors.missingArray(field), status);
   return list.map((item, index) => parseWith(schema, item, `${label}.${field}[${index}]`, status));
 }
 
 function timeoutError(): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-TIMEOUT",
-    message: "请求超时",
-    hint: "本地服务长时间没有响应，请稍后重试",
+    message: apiLabel("请求超时"),
+    hint: apiLabel("本地服务长时间没有响应，请稍后重试"),
     status: 0,
   });
 }
@@ -292,7 +293,7 @@ export async function ct5Request(
     throw new ApiError(parseErrorEnvelope(parsed, response.status));
   }
   if (parsed === undefined) {
-    throw badResponseError("服务响应", "响应不是合法 JSON", response.status);
+    throw badResponseError(apiLabel("服务响应"), apiLabel("响应不是合法 JSON"), response.status);
   }
   return { status: response.status, body: parsed };
 }
@@ -437,29 +438,29 @@ export function createCt5Api(
     // ------------------------------ 使命 ------------------------------
     async listMissions(params = {}): Promise<Mission[]> {
       const query = buildQuery({ status: params.status, limit: params.limit });
-      return getArrayField(`/api/v1/missions${query}`, missionSchema, "missions", "使命列表");
+      return getArrayField(`/api/v1/missions${query}`, missionSchema, "missions", apiLabel("使命列表"));
     },
 
     async createMission(body: CreateMissionBody): Promise<MissionDetail> {
-      const validated = validateRequest(createMissionBodySchema, body, "创建使命请求");
+      const validated = validateRequest(createMissionBodySchema, body, apiLabel("创建使命请求"));
       const res = await request("/api/v1/missions", { method: "POST", body: validated });
-      return parseWith(missionDetailSchema, res.body, "创建使命响应", res.status);
+      return parseWith(missionDetailSchema, res.body, apiLabel("创建使命响应"), res.status);
     },
 
     async getMission(id: string): Promise<MissionDetail> {
       const res = await request(`/api/v1/missions/${seg(id)}`);
-      return parseWith(missionDetailSchema, res.body, "使命详情", res.status);
+      return parseWith(missionDetailSchema, res.body, apiLabel("使命详情"), res.status);
     },
 
     async missionEvents(id: string, afterSeq = 0, limit = 200): Promise<MissionEventsPage> {
       const query = buildQuery({ after_seq: afterSeq, limit });
       const res = await request(`/api/v1/missions/${seg(id)}/events${query}`);
-      return parseWith(missionEventsPageSchema, res.body, "使命事件", res.status);
+      return parseWith(missionEventsPageSchema, res.body, apiLabel("使命事件"), res.status);
     },
 
     async missionBudget(id: string): Promise<MissionBudgetView> {
       const res = await request(`/api/v1/missions/${seg(id)}/budget`);
-      return parseWith(missionBudgetViewSchema, res.body, "使命预算", res.status);
+      return parseWith(missionBudgetViewSchema, res.body, apiLabel("使命预算"), res.status);
     },
 
     async listDecisions(id: string, status?: DecisionStatus): Promise<Decision[]> {
@@ -468,7 +469,7 @@ export function createCt5Api(
         `/api/v1/missions/${seg(id)}/decisions${query}`,
         decisionSchema,
         "decisions",
-        "决策列表",
+        apiLabel("决策列表"),
       );
     },
 
@@ -477,12 +478,12 @@ export function createCt5Api(
       decisionId: string,
       body: DecisionRespondBody,
     ): Promise<Decision> {
-      const validated = validateRequest(decisionRespondBodySchema, body, "决策回复请求");
+      const validated = validateRequest(decisionRespondBodySchema, body, apiLabel("决策回复请求"));
       const res = await request(
         `/api/v1/missions/${seg(id)}/decisions/${seg(decisionId)}/respond`,
         { method: "POST", body: validated },
       );
-      const parsed = parseWith(decisionRespondResponseSchema, res.body, "决策回复响应", res.status);
+      const parsed = parseWith(decisionRespondResponseSchema, res.body, apiLabel("决策回复响应"), res.status);
       return parsed.decision;
     },
 
@@ -493,16 +494,16 @@ export function createCt5Api(
     ): Promise<MissionDetail | WakeMissionResponse> {
       const base = `/api/v1/missions/${seg(id)}/${action}`;
       if (action === "wake") {
-        const validated = validateRequest(wakeMissionBodySchema, body ?? {}, "唤醒使命请求");
+        const validated = validateRequest(wakeMissionBodySchema, body ?? {}, apiLabel("唤醒使命请求"));
         const res = await request(base, { method: "POST", body: validated });
-        return parseWith(wakeMissionResponseSchema, res.body, "唤醒使命响应", res.status);
+        return parseWith(wakeMissionResponseSchema, res.body, apiLabel("唤醒使命响应"), res.status);
       }
       if (action !== "start" && action !== "pause" && action !== "resume" && action !== "stop") {
-        throw clientValidationError("使命动作", `未知动作 ${String(action)}`);
+        throw clientValidationError(apiLabel("使命动作"), apiErrors.unknownAction(String(action)));
       }
-      const validated = validateRequest(missionActionBodySchema, body ?? {}, "使命动作请求");
+      const validated = validateRequest(missionActionBodySchema, body ?? {}, apiLabel("使命动作请求"));
       const res = await request(base, { method: "POST", body: validated });
-      return parseWith(missionDetailSchema, res.body, "使命动作响应", res.status);
+      return parseWith(missionDetailSchema, res.body, apiLabel("使命动作响应"), res.status);
     },
 
     async missionFreshEyes(id: string): Promise<ReviewRun[]> {
@@ -510,7 +511,7 @@ export function createCt5Api(
         `/api/v1/missions/${seg(id)}/fresh-eyes`,
         reviewRunSchema,
         "review_runs",
-        "独立审查列表",
+        apiLabel("独立审查列表"),
       );
     },
 
@@ -519,7 +520,7 @@ export function createCt5Api(
         `/api/v1/missions/${seg(id)}/fresh-eyes/${seg(runId)}/findings`,
         reviewFindingSchema,
         "findings",
-        "审查发现列表",
+        apiLabel("审查发现列表"),
       );
     },
 
@@ -529,42 +530,42 @@ export function createCt5Api(
       findingId: string,
       body: DisposeReviewFindingBody,
     ): Promise<DisposeReviewFindingResponse> {
-      const validated = validateRequest(disposeReviewFindingBodySchema, body, "审查发现处置请求");
+      const validated = validateRequest(disposeReviewFindingBodySchema, body, apiLabel("审查发现处置请求"));
       const res = await request(
         `/api/v1/missions/${seg(id)}/fresh-eyes/${seg(runId)}/findings/${seg(findingId)}/disposition`,
         { method: "POST", body: validated },
       );
-      return parseWith(disposeReviewFindingResponseSchema, res.body, "审查发现处置响应", res.status);
+      return parseWith(disposeReviewFindingResponseSchema, res.body, apiLabel("审查发现处置响应"), res.status);
     },
 
     async missionInsights(id: string): Promise<MissionInsights> {
       const res = await request(`/api/v1/missions/${seg(id)}/insights`);
-      const parsed = parseWith(missionInsightsResponseSchema, res.body, "使命洞察", res.status);
+      const parsed = parseWith(missionInsightsResponseSchema, res.body, apiLabel("使命洞察"), res.status);
       return parsed.insights;
     },
 
     // ------------------------------ 统一记忆 ------------------------------
     async listScopes(): Promise<MemoryScope[]> {
-      return getArrayField("/api/v1/memory/scopes", memoryScopeSchema, "scopes", "作用域列表");
+      return getArrayField("/api/v1/memory/scopes", memoryScopeSchema, "scopes", apiLabel("作用域列表"));
     },
 
     async createScope(body: CreateMemoryScopeBody): Promise<MemoryScope> {
-      const validated = validateRequest(createMemoryScopeBodySchema, body, "创建作用域请求");
+      const validated = validateRequest(createMemoryScopeBodySchema, body, apiLabel("创建作用域请求"));
       const res = await request("/api/v1/memory/scopes", { method: "POST", body: validated });
-      return parseField(memoryScopeSchema, res.body, "scope", "创建作用域响应", res.status);
+      return parseField(memoryScopeSchema, res.body, "scope", apiLabel("创建作用域响应"), res.status);
     },
 
     async scopeIndex(scopeId: string, maxTokens?: number): Promise<MemoryIndex> {
       const query = buildQuery({ max_tokens: maxTokens });
       const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/index${query}`);
-      return parseWith(memoryIndexSchema, res.body, "作用域索引", res.status);
+      return parseWith(memoryIndexSchema, res.body, apiLabel("作用域索引"), res.status);
     },
 
     async searchEntries(scopeId: string, query: string, limit = 10): Promise<MemorySearchResult> {
       const validated = validateRequest(
         memoryToolSearchInputSchema,
         { scope_id: scopeId, query, limit },
-        "记忆搜索请求",
+        apiLabel("记忆搜索请求"),
       );
       const body = {
         scope_id: validated.scope_id,
@@ -575,26 +576,26 @@ export function createCt5Api(
         method: "POST",
         body,
       });
-      return parseWith(memorySearchResultSchema, res.body, "记忆搜索响应", res.status);
+      return parseWith(memorySearchResultSchema, res.body, apiLabel("记忆搜索响应"), res.status);
     },
 
     async getEntry(scopeId: string, entryId: string): Promise<MemoryReadResult> {
       const res = await request(
         `/api/v1/memory/scopes/${seg(scopeId)}/entries/${seg(entryId)}`,
       );
-      return parseWith(memoryReadResultSchema, res.body, "记忆条目详情", res.status);
+      return parseWith(memoryReadResultSchema, res.body, apiLabel("记忆条目详情"), res.status);
     },
 
     async createEntry(scopeId: string, body: NxmCreateMemoryEntryBody): Promise<UpsertEntryResult> {
-      const validated = validateRequest(nxmCreateMemoryEntryBodySchema, body, "新建条目请求");
+      const validated = validateRequest(nxmCreateMemoryEntryBodySchema, body, apiLabel("新建条目请求"));
       if (validated.scope_id !== scopeId) {
-        throw clientValidationError("新建条目请求", "scope_id 必须与路径作用域一致");
+        throw clientValidationError(apiLabel("新建条目请求"), apiLabel("scope_id 必须与路径作用域一致"));
       }
       const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/entries`, {
         method: "POST",
         body: validated,
       });
-      return parseWith(upsertEntryResultSchema, res.body, "新建条目响应", res.status);
+      return parseWith(upsertEntryResultSchema, res.body, apiLabel("新建条目响应"), res.status);
     },
 
     async patchEntry(
@@ -602,12 +603,12 @@ export function createCt5Api(
       entryId: string,
       body: UpdateMemoryEntryBody,
     ): Promise<UpsertEntryResult> {
-      const validated = validateRequest(updateMemoryEntryBodySchema, body, "更新条目请求");
+      const validated = validateRequest(updateMemoryEntryBodySchema, body, apiLabel("更新条目请求"));
       const res = await request(
         `/api/v1/memory/scopes/${seg(scopeId)}/entries/${seg(entryId)}`,
         { method: "PATCH", body: validated },
       );
-      return parseWith(upsertEntryResultSchema, res.body, "更新条目响应", res.status);
+      return parseWith(upsertEntryResultSchema, res.body, apiLabel("更新条目响应"), res.status);
     },
 
     async forgetEntry(
@@ -615,23 +616,23 @@ export function createCt5Api(
       entryId: string,
       body: ForgetEntryBody,
     ): Promise<MemoryForgetResult> {
-      const validated = validateRequest(forgetEntryBodySchema, body, "遗忘条目请求");
+      const validated = validateRequest(forgetEntryBodySchema, body, apiLabel("遗忘条目请求"));
       const res = await request(
         `/api/v1/memory/scopes/${seg(scopeId)}/entries/${seg(entryId)}/forget`,
         { method: "POST", body: validated },
       );
-      return parseWith(memoryForgetResultSchema, res.body, "遗忘条目响应", res.status);
+      return parseWith(memoryForgetResultSchema, res.body, apiLabel("遗忘条目响应"), res.status);
     },
 
     async exportScope(scopeId: string): Promise<MemoryExport> {
       const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/export`);
-      return parseWith(memoryExportSchema, res.body, "记忆导出包", res.status);
+      return parseWith(memoryExportSchema, res.body, apiLabel("记忆导出包"), res.status);
     },
 
     async importEntries(body: MemoryImportBody): Promise<MemoryImportResponse> {
-      const validated = validateRequest(memoryImportBodySchema, body, "记忆导入请求");
+      const validated = validateRequest(memoryImportBodySchema, body, apiLabel("记忆导入请求"));
       const res = await request("/api/v1/memory/import", { method: "POST", body: validated });
-      return parseWith(memoryImportResponseSchema, res.body, "记忆导入响应", res.status);
+      return parseWith(memoryImportResponseSchema, res.body, apiLabel("记忆导入响应"), res.status);
     },
 
     async listRuleProposals(scopeId: string): Promise<MemoryRuleProposal[]> {
@@ -639,7 +640,7 @@ export function createCt5Api(
         `/api/v1/memory/scopes/${seg(scopeId)}/rule-proposals`,
         memoryRuleProposalSchema,
         "proposals",
-        "规则提案列表",
+        apiLabel("规则提案列表"),
       );
     },
 
@@ -647,13 +648,13 @@ export function createCt5Api(
       const validated = validateRequest(
         respondMemoryRuleProposalBodySchema,
         { decision },
-        "规则提案处置请求",
+        apiLabel("规则提案处置请求"),
       );
       const res = await request(`/api/v1/memory/rule-proposals/${seg(id)}/respond`, {
         method: "POST",
         body: validated,
       });
-      const parsed = parseWith(memoryRuleProposalResponseSchema, res.body, "规则提案处置响应", res.status);
+      const parsed = parseWith(memoryRuleProposalResponseSchema, res.body, apiLabel("规则提案处置响应"), res.status);
       return parsed.proposal;
     },
 
@@ -662,22 +663,22 @@ export function createCt5Api(
         `/api/v1/memory/scopes/${seg(scopeId)}/grants`,
         memoryScopeGrantSchema,
         "grants",
-        "授权列表",
+        apiLabel("授权列表"),
       );
     },
 
     async grantScope(scopeId: string, body: GrantMemoryScopeBody): Promise<MemoryScopeGrant> {
-      const validated = validateRequest(grantMemoryScopeBodySchema, body, "作用域授权请求");
+      const validated = validateRequest(grantMemoryScopeBodySchema, body, apiLabel("作用域授权请求"));
       const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/grants`, {
         method: "POST",
         body: validated,
       });
-      return parseField(memoryScopeGrantSchema, res.body, "grant", "作用域授权响应", res.status);
+      return parseField(memoryScopeGrantSchema, res.body, "grant", apiLabel("作用域授权响应"), res.status);
     },
 
     async getAutomationSettings(): Promise<MemoryAutomationSettings> {
       const res = await request("/api/v1/memory/automation/settings");
-      const parsed = parseWith(memorySettingsResponseSchema, res.body, "记忆自动化设置", res.status);
+      const parsed = parseWith(memorySettingsResponseSchema, res.body, apiLabel("记忆自动化设置"), res.status);
       return parsed.settings;
     },
 
@@ -687,13 +688,13 @@ export function createCt5Api(
       const validated = validateRequest(
         memoryAutomationSettingsPatchSchema,
         patch,
-        "记忆自动化设置补丁",
+        apiLabel("记忆自动化设置补丁"),
       );
       const res = await request("/api/v1/memory/automation/settings", {
         method: "PATCH",
         body: validated,
       });
-      const parsed = parseWith(memorySettingsResponseSchema, res.body, "记忆自动化设置", res.status);
+      const parsed = parseWith(memorySettingsResponseSchema, res.body, apiLabel("记忆自动化设置"), res.status);
       return parsed.settings;
     },
 
@@ -708,7 +709,7 @@ export function createCt5Api(
         `/api/v1/memory/automation/jobs${query}`,
         memoryJobSchema,
         "jobs",
-        "记忆后台任务列表",
+        apiLabel("记忆后台任务列表"),
       );
     },
 
@@ -718,50 +719,50 @@ export function createCt5Api(
         `/api/v1/memory/scopes/${seg(scopeId)}/dreams${query}`,
         memoryDreamRunSchema,
         "dream_runs",
-        "AutoDream 运行列表",
+        apiLabel("AutoDream 运行列表"),
       );
     },
 
     async requestDream(scopeId: string, reason?: string): Promise<MemoryDreamRun> {
       const raw = reason !== undefined && reason.trim().length > 0 ? { reason: reason.trim() } : {};
-      const validated = validateRequest(createDreamBodySchema, raw, "手跑整理请求");
+      const validated = validateRequest(createDreamBodySchema, raw, apiLabel("手跑整理请求"));
       const res = await request(`/api/v1/memory/scopes/${seg(scopeId)}/dreams`, {
         method: "POST",
         body: validated,
       });
-      const parsed = parseWith(memoryDreamRunResponseSchema, res.body, "手跑整理响应", res.status);
+      const parsed = parseWith(memoryDreamRunResponseSchema, res.body, apiLabel("手跑整理响应"), res.status);
       return parsed.dream_run;
     },
 
     async cancelDream(id: string): Promise<MemoryDreamRun> {
       const res = await request(`/api/v1/memory/dreams/${seg(id)}/cancel`, { method: "POST" });
-      const parsed = parseWith(memoryDreamRunResponseSchema, res.body, "取消整理响应", res.status);
+      const parsed = parseWith(memoryDreamRunResponseSchema, res.body, apiLabel("取消整理响应"), res.status);
       return parsed.dream_run;
     },
 
     async rollbackDream(id: string): Promise<MemoryDreamRun> {
       const res = await request(`/api/v1/memory/dreams/${seg(id)}/rollback`, { method: "POST" });
-      const parsed = parseWith(memoryDreamRunResponseSchema, res.body, "回滚整理响应", res.status);
+      const parsed = parseWith(memoryDreamRunResponseSchema, res.body, apiLabel("回滚整理响应"), res.status);
       return parsed.dream_run;
     },
 
     async scanLegacy(paths: string[]): Promise<LegacyScanResult> {
-      const validated = validateRequest(legacyScanBodySchema, { paths }, "旧记忆扫描请求");
+      const validated = validateRequest(legacyScanBodySchema, { paths }, apiLabel("旧记忆扫描请求"));
       const res = await request("/api/v1/memory/legacy/scan", { method: "POST", body: validated });
-      return parseWith(legacyScanResultSchema, res.body, "旧记忆扫描结果", res.status);
+      return parseWith(legacyScanResultSchema, res.body, apiLabel("旧记忆扫描结果"), res.status);
     },
 
     async importLegacy(scopeId: string, items: LegacyImportItem[]): Promise<LegacyImportResult> {
       const validated = validateRequest(
         legacyImportBodySchema,
         { scope_id: scopeId, items },
-        "旧记忆导入请求",
+        apiLabel("旧记忆导入请求"),
       );
       const res = await request("/api/v1/memory/legacy/import", {
         method: "POST",
         body: validated,
       });
-      return parseWith(legacyImportResultSchema, res.body, "旧记忆导入结果", res.status);
+      return parseWith(legacyImportResultSchema, res.body, apiLabel("旧记忆导入结果"), res.status);
     },
 
     // ------------------------------ 通知中心 ------------------------------
@@ -772,25 +773,25 @@ export function createCt5Api(
         limit: params.limit,
       });
       const res = await request(`/api/v1/notifications${query}`);
-      return parseWith(notificationListResponseSchema, res.body, "通知列表", res.status);
+      return parseWith(notificationListResponseSchema, res.body, apiLabel("通知列表"), res.status);
     },
 
     async markNotificationRead(id: string): Promise<NotificationView> {
       const res = await request(`/api/v1/notifications/${seg(id)}/read`, { method: "POST" });
-      const parsed = parseWith(notificationReadResponseSchema, res.body, "标记通知已读", res.status);
+      const parsed = parseWith(notificationReadResponseSchema, res.body, apiLabel("标记通知已读"), res.status);
       return parsed.notification;
     },
 
     async markAllNotificationsRead(): Promise<{ readonly updated: number }> {
       const res = await request("/api/v1/notifications/read-all", { method: "POST" });
-      const parsed = parseWith(notificationReadAllResponseSchema, res.body, "全部通知已读", res.status);
+      const parsed = parseWith(notificationReadAllResponseSchema, res.body, apiLabel("全部通知已读"), res.status);
       return { updated: parsed.updated };
     },
 
     // ------------------------------ 会话记忆设置 ------------------------------
     async getSessionMemorySettings(sessionId: string): Promise<SessionMemorySettings> {
       const res = await request(`/api/v1/sessions/${seg(sessionId)}/memory-settings`);
-      const parsed = parseWith(sessionMemorySettingsResponseSchema, res.body, "会话记忆设置", res.status);
+      const parsed = parseWith(sessionMemorySettingsResponseSchema, res.body, apiLabel("会话记忆设置"), res.status);
       return parsed.settings;
     },
 
@@ -801,35 +802,35 @@ export function createCt5Api(
       const validated = validateRequest(
         patchSessionMemorySettingsBodySchema,
         patch,
-        "会话记忆设置补丁",
+        apiLabel("会话记忆设置补丁"),
       );
       const res = await request(`/api/v1/sessions/${seg(sessionId)}/memory-settings`, {
         method: "PATCH",
         body: validated,
       });
-      const parsed = parseWith(sessionMemorySettingsResponseSchema, res.body, "会话记忆设置", res.status);
+      const parsed = parseWith(sessionMemorySettingsResponseSchema, res.body, apiLabel("会话记忆设置"), res.status);
       return parsed.settings;
     },
 
     async rememberInSession(sessionId: string, body: SessionRememberBody): Promise<UpsertEntryResult> {
       const res = await request(`/api/v1/sessions/${seg(sessionId)}/memory/remember`, {
         method: "POST",
-        body: validateRequest(sessionRememberBodySchema, body, "会话内记住"),
+        body: validateRequest(sessionRememberBodySchema, body, apiLabel("会话内记住")),
       });
-      return parseWith(upsertEntryResultSchema, res.body, "会话内记住", res.status);
+      return parseWith(upsertEntryResultSchema, res.body, apiLabel("会话内记住"), res.status);
     },
 
     async forgetInSession(sessionId: string, body: SessionForgetBody): Promise<MemoryForgetResult> {
       const res = await request(`/api/v1/sessions/${seg(sessionId)}/memory/forget`, {
         method: "POST",
-        body: validateRequest(sessionForgetBodySchema, body, "会话内忘记"),
+        body: validateRequest(sessionForgetBodySchema, body, apiLabel("会话内忘记")),
       });
-      return parseWith(memoryForgetResultSchema, res.body, "会话内忘记", res.status);
+      return parseWith(memoryForgetResultSchema, res.body, apiLabel("会话内忘记"), res.status);
     },
 
     async sessionDeletionPreview(sessionId: string): Promise<SessionDeletionPreview> {
       const res = await request(`/api/v1/sessions/${seg(sessionId)}/deletion-preview`);
-      return parseWith(sessionDeletionPreviewSchema, res.body, "删除会话预览", res.status);
+      return parseWith(sessionDeletionPreviewSchema, res.body, apiLabel("删除会话预览"), res.status);
     },
 
     async deleteSession(sessionId: string, deleteDerivedMemories: boolean): Promise<SessionDeletionResult> {
@@ -838,10 +839,10 @@ export function createCt5Api(
         body: validateRequest(
           deleteSessionBodySchema,
           { delete_derived_memories: deleteDerivedMemories },
-          "删除会话",
+          apiLabel("删除会话"),
         ),
       });
-      return parseWith(sessionDeletionResultSchema, res.body, "删除会话", res.status);
+      return parseWith(sessionDeletionResultSchema, res.body, apiLabel("删除会话"), res.status);
     },
   };
 }

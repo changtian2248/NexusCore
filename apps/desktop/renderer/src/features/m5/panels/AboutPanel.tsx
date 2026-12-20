@@ -1,11 +1,7 @@
 import { useState } from "react";
 import {
-  ABOUT_DATA_DIR_NOTE,
-  ABOUT_KNOWN_LIMITS,
   ABOUT_SHORTCUTS,
-  ABOUT_THEME_NOTE,
-  ABOUT_VERSION,
-} from "../logic.js";
+  ABOUT_VERSION, m5Notes } from "../logic.js";
 import {
   MEASURE_TARGET_P95_MS,
   runLocalPerfSelfTest,
@@ -55,7 +51,7 @@ export function AboutPanel() {
 
         <article className="m5-card">
           <h4 className="m5-card-title">数据目录</h4>
-          <p className="m5-text">{ABOUT_DATA_DIR_NOTE}</p>
+          <p className="m5-text">{m5Notes.aboutDataDir}</p>
           <p className="m5-hint">
             设置工作空间只读展示本机探测结果与公开路径；Profile / 槽位 / 备份 / 预算的编辑都只写入 NexusCore
             数据目录内。
@@ -66,7 +62,7 @@ export function AboutPanel() {
       <article className="m5-card">
         <h4 className="m5-card-title">能力矩阵与已知限制摘要</h4>
         <ul className="m5-bullet-list">
-          {ABOUT_KNOWN_LIMITS.map((item) => (
+          {m5Notes.knownLimits.map((item) => (
             <li key={item}>{item}</li>
           ))}
         </ul>
@@ -149,7 +145,7 @@ export function AboutPanel() {
 
       <article className="m5-card">
         <h4 className="m5-card-title">主题切换</h4>
-        <p className="m5-text">{ABOUT_THEME_NOTE}</p>
+        <p className="m5-text">{m5Notes.aboutTheme}</p>
       </article>
     </section>
   );

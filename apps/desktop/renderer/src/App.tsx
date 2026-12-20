@@ -12,7 +12,7 @@ import { ShellDialog } from "./components/shell/ShellDialog.js";
 import { WelcomeView } from "./components/shell/WelcomeView.js";
 import { WorkspaceBar, pages, useShellShortcuts, type Overlay, type Workspace } from "./components/shell/WorkspaceBar.js";
 import { LogoMark, RefreshIcon, ServerIcon } from "./components/Icons.js";
-import { fmt, zhCN } from "./i18n/zh-CN.js";
+import { copy, fmt, useLocale } from "./i18n/index.js";
 import { toApiError } from "./lib/api.js";
 import { selectOrderedSessions } from "./lib/eventStore.js";
 import { useTheme } from "./lib/theme.js";
@@ -37,8 +37,8 @@ function BootingView() {
         <span className="center-card-icon" aria-hidden="true">
           <LogoMark size={34} />
         </span>
-        <p className="center-title">{zhCN.connection.bootingTitle}</p>
-        <p className="center-hint">{zhCN.connection.bootingHint}</p>
+        <p className="center-title">{copy.connection.bootingTitle}</p>
+        <p className="center-hint">{copy.connection.bootingHint}</p>
         <span className="spinner" aria-hidden="true" />
       </div>
     </div>
@@ -52,14 +52,14 @@ function OfflineView({ onRetry }: { readonly onRetry: () => void }) {
         <span className="center-card-icon center-card-icon-warn" aria-hidden="true">
           <ServerIcon size={28} />
         </span>
-        <p className="center-title">{zhCN.connection.offlineTitle}</p>
-        <p className="center-hint">{zhCN.connection.offlineHint}</p>
+        <p className="center-title">{copy.connection.offlineTitle}</p>
+        <p className="center-hint">{copy.connection.offlineHint}</p>
         <div className="center-retry-row">
           <span className="spinner spinner-sm" aria-hidden="true" />
-          <span className="center-retrying">{zhCN.connection.retrying}</span>
+          <span className="center-retrying">{copy.connection.retrying}</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
             <RefreshIcon size={13} />
-            {zhCN.connection.retryNow}
+            {copy.connection.retryNow}
           </button>
         </div>
       </div>
@@ -68,7 +68,7 @@ function OfflineView({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 function ShortcutHelp() {
-  const t = zhCN.shell;
+  const t = copy.shell;
   return (
     <dl className="m5-kv">
       {pages.map(({ id }, index) => (
@@ -88,7 +88,7 @@ function ReconnectBanner() {
   return (
     <div className="reconnect-banner" role="status">
       <span className="spinner spinner-xs" aria-hidden="true" />
-      <span>{zhCN.connection.reconnectingBanner}</span>
+      <span>{copy.connection.reconnectingBanner}</span>
     </div>
   );
 }
@@ -96,6 +96,8 @@ function ReconnectBanner() {
 export function App() {
   const nexus = useNexus();
   const theme = useTheme();
+  // 订阅语言：切换时整树重渲染，文案活代理随即落到新字典，不刷新页面。
+  useLocale();
   const nowMs = useNow(30_000);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [harnessDetailsOpen, setHarnessDetailsOpen] = useState(false);
@@ -122,15 +124,15 @@ export function App() {
 
   const connection: ConnectionIndicator = useMemo(() => {
     if (nexus.phase === "ready" && nexus.wsStatus === "connected") {
-      return { label: zhCN.sidebar.serviceConnected, tone: "ok" };
+      return { label: copy.sidebar.serviceConnected, tone: "ok" };
     }
     if (
       nexus.phase === "booting" ||
       (nexus.phase === "ready" && nexus.wsStatus === "connecting" && !nexus.hasConnectedOnce)
     ) {
-      return { label: zhCN.sidebar.serviceConnecting, tone: "warn" };
+      return { label: copy.sidebar.serviceConnecting, tone: "warn" };
     }
-    return { label: zhCN.sidebar.serviceDisconnected, tone: "bad" };
+    return { label: copy.sidebar.serviceDisconnected, tone: "bad" };
   }, [nexus.phase, nexus.wsStatus, nexus.hasConnectedOnce]);
 
   const showReconnectBanner =
@@ -216,9 +218,9 @@ export function App() {
           <button
             type="button"
             className="nc-tool"
-            aria-label={zhCN.shell.help}
+            aria-label={copy.shell.help}
             aria-haspopup="dialog"
-            title={`${zhCN.shell.help} · ?`}
+            title={`${copy.shell.help} · ?`}
             onClick={() => openOverlay("help")}
           >
             ?
@@ -233,7 +235,7 @@ export function App() {
           className="main-area"
           id={`workspace-${workspace}`}
           role="tabpanel"
-          aria-label={zhCN.shell.pages[workspace]}
+          aria-label={copy.shell.pages[workspace]}
           tabIndex={0}
         >
           {workspace === "settings" ? (
@@ -267,14 +269,14 @@ export function App() {
                 setTeamView({ kind: "team", teamId: team.id });
                 nexus.pushToast({
                   kind: "success",
-                  message: fmt(zhCN.team.create.success, { name: team.name }),
+                  message: fmt(copy.team.create.success, { name: team.name }),
                 });
               }}
               onError={(error) => {
                 const apiError = toApiError(error);
                 nexus.pushToast({
                   kind: "error",
-                  title: zhCN.team.toasts.actionFailed,
+                  title: copy.team.toasts.actionFailed,
                   message: apiError.message,
                   hint: apiError.hint,
                   code: apiError.code,
@@ -343,7 +345,7 @@ export function App() {
                 } catch (error) {
                   nexus.pushToast({
                     kind: "error",
-                    title: zhCN.shell.managerError,
+                    title: copy.shell.managerError,
                     message: toApiError(error).message,
                   });
                 }

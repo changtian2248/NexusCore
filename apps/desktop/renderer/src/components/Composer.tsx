@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type { HarnessDescriptor } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
 import { AlertTriangleIcon, ArrowUpIcon, StopIcon } from "./Icons.js";
 import { honestStateOf, isRunnable } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
@@ -127,18 +127,18 @@ export function Composer({
   };
 
   const placeholder = !available
-    ? fmt(zhCN.composer.placeholderUnavailable, { harness: harnessName })
+    ? fmt(copy.composer.placeholderUnavailable, { harness: harnessName })
     : running
-      ? zhCN.composer.placeholderRunning
-      : fmt(zhCN.composer.placeholder, { harness: harnessName });
+      ? copy.composer.placeholderRunning
+      : fmt(copy.composer.placeholder, { harness: harnessName });
 
   const unavailableText =
     descriptor?.unavailable_reason !== null && descriptor?.unavailable_reason !== undefined
-      ? fmt(zhCN.composer.unavailableReason, {
+      ? fmt(copy.composer.unavailableReason, {
           harness: harnessName,
           reason: descriptor.unavailable_reason,
         })
-      : fmt(zhCN.composer.unavailableNoReason, { harness: harnessName });
+      : fmt(copy.composer.unavailableNoReason, { harness: harnessName });
 
   return (
     <div className="composer-dock">
@@ -162,7 +162,7 @@ export function Composer({
         }}
       >
         <label className="sr-only" htmlFor={inputId}>
-          {zhCN.composer.inputLabel}
+          {copy.composer.inputLabel}
         </label>
         <textarea
           id={inputId}
@@ -180,22 +180,22 @@ export function Composer({
           placeholder={placeholder}
           rows={1}
           disabled={disabled}
-          aria-label={zhCN.composer.inputLabel}
+          aria-label={copy.composer.inputLabel}
           spellCheck={false}
           autoComplete="off"
         />
 
         <div className="composer-bar">
           {harnessId === "mock" && available ? (
-            <div className="composer-chips" role="group" aria-label={zhCN.composer.mockLabel}>
-              <span className="composer-chips-label">{zhCN.composer.mockLabel}</span>
+            <div className="composer-chips" role="group" aria-label={copy.composer.mockLabel}>
+              <span className="composer-chips-label">{copy.composer.mockLabel}</span>
               {MOCK_TOKENS.map((token) => (
                 <button
                   key={token}
                   type="button"
                   className="chip"
                   onClick={() => insertToken(token)}
-                  aria-label={fmt(zhCN.composer.insertChip, { token })}
+                  aria-label={fmt(copy.composer.insertChip, { token })}
                   disabled={sending}
                 >
                   {token}
@@ -209,9 +209,9 @@ export function Composer({
           <div className="composer-actions">
             <span className="composer-hint">
               {running ? (
-                <><span className="spinner spinner-xs" aria-hidden="true" />{zhCN.composer.hintRunning}</>
+                <><span className="spinner spinner-xs" aria-hidden="true" />{copy.composer.hintRunning}</>
               ) : (
-                <><kbd>{sessionCopy.enter}</kbd> {zhCN.composer.hint} <kbd>{sessionCopy.newlineKey}</kbd></>
+                <><kbd>{sessionCopy.enter}</kbd> {copy.composer.hint} <kbd>{sessionCopy.newlineKey}</kbd></>
               )}
             </span>
             {running ? (
@@ -220,21 +220,21 @@ export function Composer({
                 className="composer-btn composer-btn-stop"
                 onClick={() => void handleStop()}
                 disabled={cancelling}
-                aria-label={zhCN.composer.stopLabel}
+                aria-label={copy.composer.stopLabel}
               >
                 <StopIcon size={13} />
-                <span>{zhCN.composer.stop}</span>
+                <span>{copy.composer.stop}</span>
               </button>
             ) : (
               <button
                 type="submit"
                 className="composer-btn composer-btn-send"
                 disabled={!canSend}
-                aria-label={zhCN.composer.sendLabel}
-                title={zhCN.composer.sendLabel}
+                aria-label={copy.composer.sendLabel}
+                title={copy.composer.sendLabel}
               >
                 <ArrowUpIcon size={15} />
-                <span>{sending ? sessionCopy.sending : zhCN.composer.send}</span>
+                <span>{sending ? sessionCopy.sending : copy.composer.send}</span>
               </button>
             )}
           </div>

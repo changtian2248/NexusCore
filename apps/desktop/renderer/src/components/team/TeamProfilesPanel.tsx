@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CapabilityProfile } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { copy, fmt, lazy } from "../../i18n/index.js";
 import { api, toApiError } from "../../lib/api.js";
 import { formatTokenCount, sortProfiles } from "../../lib/m4Logic.js";
 import type { NexusHook } from "../../lib/useNexus.js";
@@ -10,7 +10,8 @@ import type { NexusHook } from "../../lib/useNexus.js";
  * 无团队依赖，接口只有 notify。
  */
 
-const copy = zhCN.team.m4.profiles;
+// 模块级直接抄会冻住启动时的语言，lazy 让每次读都落到当前字典。
+const m4 = lazy(() => copy.team.m4.profiles);
 
 export interface TeamProfilesPanelProps {
   readonly notify: NexusHook["pushToast"];
@@ -55,7 +56,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
       const apiError = toApiError(cause);
       notify({
         kind: "error",
-        title: copy.loadFailed,
+        title: m4.loadFailed,
         message: apiError.message,
         hint: apiError.hint,
         code: apiError.code,
@@ -109,7 +110,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
     const speed = parseRating(form.speed);
     const cost = parseRating(form.cost);
     if (quality === null || speed === null || cost === null) {
-      setFormError(copy.ratingInvalid);
+      setFormError(m4.ratingInvalid);
       return;
     }
     setFormError(null);
@@ -122,7 +123,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
       });
       replaceProfile(next);
       closeEditor();
-      notify({ kind: "success", message: copy.saved });
+      notify({ kind: "success", message: m4.saved });
     } catch (cause) {
       reportError(cause);
     } finally {
@@ -137,7 +138,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
       const next = await api.resetProfile(profile.id);
       replaceProfile(next);
       if (editingId === profile.id) closeEditor();
-      notify({ kind: "success", message: copy.resetDone });
+      notify({ kind: "success", message: m4.resetDone });
     } catch (cause) {
       reportError(cause);
     } finally {
@@ -148,21 +149,21 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
   return (
     <div className="team-panel" data-testid="team-tab-panel-profiles">
       <div className="card m4-profiles-head">
-        <h3 className="field-label">{copy.title}</h3>
-        <p className="form-note">{copy.subtitle}</p>
+        <h3 className="field-label">{m4.title}</h3>
+        <p className="form-note">{m4.subtitle}</p>
       </div>
 
       {loading ? (
         <p className="form-note" data-testid="m4-profiles-loading">
-          {zhCN.team.workspace.loading}
+          {copy.team.workspace.loading}
         </p>
       ) : error !== null ? (
         <p className="team-error-text" data-testid="m4-profiles-error">
-          {copy.loadFailed}：{error}
+          {m4.loadFailed}：{error}
         </p>
       ) : profiles.length === 0 ? (
         <p className="team-empty" data-testid="m4-profiles-empty">
-          {copy.empty}
+          {m4.empty}
         </p>
       ) : (
         <div className="m4-profiles-list" data-testid="m4-profiles-list">
@@ -178,10 +179,10 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                 <header className="m4-profile-head">
                   <span className="m4-profile-label">{profile.label}</span>
                   <span className="m4-badge" data-testid="m4-profile-source">
-                    {copy.source[profile.source]}
+                    {m4.source[profile.source]}
                   </span>
                   {profile.subjective.flagship && (
-                    <span className="m4-badge m4-badge-flagship">{copy.flagship}</span>
+                    <span className="m4-badge m4-badge-flagship">{m4.flagship}</span>
                   )}
                 </header>
 
@@ -192,22 +193,22 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
 
                 <div className="m4-profile-ratings">
                   <span className="m4-rating">
-                    {copy.quality} {profile.subjective.ratings.quality}
+                    {m4.quality} {profile.subjective.ratings.quality}
                   </span>
                   <span className="m4-rating">
-                    {copy.speed} {profile.subjective.ratings.speed}
+                    {m4.speed} {profile.subjective.ratings.speed}
                   </span>
                   <span className="m4-rating">
-                    {copy.cost} {profile.subjective.ratings.cost}
+                    {m4.cost} {profile.subjective.ratings.cost}
                   </span>
                 </div>
 
                 <p className="m4-profile-observed">
-                  {fmt(copy.observed, { n: profile.observed.sample_count })}
+                  {fmt(m4.observed, { n: profile.observed.sample_count })}
                   {" · "}
                   {profile.observed.avg_tokens === null
                     ? "-"
-                    : fmt(copy.observedAvg, { tokens: formatTokenCount(profile.observed.avg_tokens) })}
+                    : fmt(m4.observedAvg, { tokens: formatTokenCount(profile.observed.avg_tokens) })}
                   {profile.observed.avg_duration_ms !== null
                     ? ` · ${Math.round(profile.observed.avg_duration_ms)} ms`
                     : ""}
@@ -225,7 +226,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                     onClick={() => openEditor(profile)}
                     data-testid="m4-profile-edit"
                   >
-                    {copy.edit}
+                    {m4.edit}
                   </button>
                   <button
                     type="button"
@@ -234,7 +235,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                     onClick={() => void handleReset(profile)}
                     data-testid="m4-profile-reset"
                   >
-                    {copy.reset}
+                    {m4.reset}
                   </button>
                 </div>
 
@@ -247,10 +248,10 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                       void handleSave(profile);
                     }}
                   >
-                    <p className="field-label">{copy.ratingsLabel}</p>
+                    <p className="field-label">{m4.ratingsLabel}</p>
                     <div className="m4-profile-form-grid">
                       <label className="field">
-                        <span className="field-label">{copy.quality}</span>
+                        <span className="field-label">{m4.quality}</span>
                         <input
                           className="text-input"
                           type="number"
@@ -262,12 +263,12 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                           onChange={(event) =>
                             setForm({ ...form, quality: event.target.value })
                           }
-                          aria-label={copy.quality}
+                          aria-label={m4.quality}
                           data-testid="m4-profile-quality"
                         />
                       </label>
                       <label className="field">
-                        <span className="field-label">{copy.speed}</span>
+                        <span className="field-label">{m4.speed}</span>
                         <input
                           className="text-input"
                           type="number"
@@ -277,12 +278,12 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                           value={form.speed}
                           disabled={busy}
                           onChange={(event) => setForm({ ...form, speed: event.target.value })}
-                          aria-label={copy.speed}
+                          aria-label={m4.speed}
                           data-testid="m4-profile-speed"
                         />
                       </label>
                       <label className="field">
-                        <span className="field-label">{copy.cost}</span>
+                        <span className="field-label">{m4.cost}</span>
                         <input
                           className="text-input"
                           type="number"
@@ -292,20 +293,20 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                           value={form.cost}
                           disabled={busy}
                           onChange={(event) => setForm({ ...form, cost: event.target.value })}
-                          aria-label={copy.cost}
+                          aria-label={m4.cost}
                           data-testid="m4-profile-cost"
                         />
                       </label>
                     </div>
 
                     <label className="field">
-                      <span className="field-label">{copy.notesLabel}</span>
+                      <span className="field-label">{m4.notesLabel}</span>
                       <textarea
                         className="text-input team-textarea"
                         value={form.notes}
                         disabled={busy}
                         onChange={(event) => setForm({ ...form, notes: event.target.value })}
-                        aria-label={copy.notesLabel}
+                        aria-label={m4.notesLabel}
                         data-testid="m4-profile-notes"
                       />
                     </label>
@@ -318,7 +319,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                         onChange={(event) => setForm({ ...form, flagship: event.target.checked })}
                         data-testid="m4-profile-flagship"
                       />
-                      <span>{copy.flagship}</span>
+                      <span>{m4.flagship}</span>
                     </label>
 
                     {formError !== null && (
@@ -334,7 +335,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                         disabled={busy}
                         data-testid="m4-profile-save"
                       >
-                        {busy ? copy.saving : copy.save}
+                        {busy ? m4.saving : m4.save}
                       </button>
                       <button
                         type="button"
@@ -343,7 +344,7 @@ export function TeamProfilesPanel({ notify }: TeamProfilesPanelProps) {
                         onClick={closeEditor}
                         data-testid="m4-profile-cancel"
                       >
-                        {copy.cancel}
+                        {m4.cancel}
                       </button>
                     </div>
                   </form>

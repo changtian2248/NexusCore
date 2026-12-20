@@ -1,5 +1,5 @@
 import type { HarnessDescriptor, SessionView, Team } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
 import { availabilityLabel, formatRelativeTime, harnessTone, sessionStatusLabel } from "../lib/format.js";
 import { honestStateOf, installAxisLabel, isRunnable, verificationAxisLabel, visibleHarnesses } from "../lib/honestState.js";
 import { teamStatusLabel, teamStatusTone } from "../lib/teamFormat.js";
@@ -36,21 +36,21 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
   onRefreshHarnesses, onOpenHarnessDetails, connection, theme, nowMs, teams = [], teamsLoading = false,
   selectedTeamId = null, onSelectTeam, onNewTeam, collapsed = false, onToggleCollapsed, onOpenCommands }: SidebarProps) {
   const { filter, setFilter, filtering, filteredSessions, filteredTeams, pins, togglePin } = useSidebarLists(sessions, teams);
-  const themeModeLabel = zhCN.theme[theme.preference];
-  const themeSwitchLabel = fmt(zhCN.theme.switchLabel, { mode: themeModeLabel });
+  const themeModeLabel = copy.theme[theme.preference];
+  const themeSwitchLabel = fmt(copy.theme.switchLabel, { mode: themeModeLabel });
   return (
-    <aside className={`sidebar${collapsed ? " nc-sidebar-collapsed" : ""}`} aria-label={zhCN.app.fullName}>
+    <aside className={`sidebar${collapsed ? " nc-sidebar-collapsed" : ""}`} aria-label={copy.app.fullName}>
       <header className="brand">
         <span className="brand-logo"><span className="brand-logo-inner" aria-hidden="true"><LogoMark size={25} /></span></span>
-        {!collapsed && <span className="brand-text"><b>{zhCN.app.name}</b><i>·</i><span>{zhCN.app.tagline}</span></span>}
-        <button type="button" className="nc-brand-search" title={zhCN.shell.shortcutHint} aria-label={zhCN.shell.palette} onClick={onOpenCommands}><ShellSearchIcon size={15} /></button>
+        {!collapsed && <span className="brand-text"><b>{copy.app.name}</b><i>·</i><span>{copy.app.tagline}</span></span>}
+        <button type="button" className="nc-brand-search" title={copy.shell.shortcutHint} aria-label={copy.shell.palette} onClick={onOpenCommands}><ShellSearchIcon size={15} /></button>
         <button type="button" className="icon-btn theme-btn" onClick={theme.cycle} aria-label={themeSwitchLabel} title={themeSwitchLabel}><ThemeIcon preference={theme.preference} /></button>
       </header>
       {!collapsed && <>
-        <button type="button" className="new-session-btn btn btn-primary" onClick={onNewSession}><PlusIcon size={16} />{zhCN.sidebar.newSession}</button>
+        <button type="button" className="new-session-btn btn btn-primary" onClick={onNewSession}><PlusIcon size={16} />{copy.sidebar.newSession}</button>
         <SidebarFilter value={filter} onChange={setFilter} />
-        <header className="section-head"><span className="section-title">{zhCN.sidebar.sessions}</span><span className="section-count">{filteredSessions.length}</span></header>
-        <nav className="session-nav" aria-label={zhCN.sidebar.sessionsAria}>
+        <header className="section-head"><span className="section-title">{copy.sidebar.sessions}</span><span className="section-count">{filteredSessions.length}</span></header>
+        <nav className="session-nav" aria-label={copy.sidebar.sessionsAria}>
           {filteredSessions.length ? <ul className="session-list">{filteredSessions.map((session) => {
             const status = session.status;
             const selected = session.id === selectedSessionId;
@@ -61,7 +61,7 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
                   <span className={`status-dot status-dot-${status}`} aria-hidden="true" />
                   <span className="session-item-main">
                     <span className="session-item-title-row">
-                      <span className="session-item-title">{session.title || zhCN.header.untitled}</span>
+                      <span className="session-item-title">{session.title || copy.header.untitled}</span>
                       {status === "running" && <span className="run-bars" aria-hidden="true"><i /><i /><i /></span>}
                       <span className="sr-only">{sessionStatusLabel(status)}</span>
                     </span>
@@ -75,18 +75,18 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
                 <SessionPin pinned={pinned} onToggle={() => togglePin(session.id)} />
               </li>
             );
-          })}</ul> : filtering ? <p className="nc-filter-empty">{zhCN.shell.noSessions}</p> : (
-            <div className="sidebar-empty"><p className="sidebar-empty-title">{zhCN.sidebar.emptyTitle}</p><p className="sidebar-empty-hint">{zhCN.sidebar.emptyHint}</p></div>
+          })}</ul> : filtering ? <p className="nc-filter-empty">{copy.shell.noSessions}</p> : (
+            <div className="sidebar-empty"><p className="sidebar-empty-title">{copy.sidebar.emptyTitle}</p><p className="sidebar-empty-hint">{copy.sidebar.emptyHint}</p></div>
           )}
         </nav>
-        <section className="team-sidebar" aria-label={zhCN.team.sidebar.aria}>
+        <section className="team-sidebar" aria-label={copy.team.sidebar.aria}>
           <div className="section-head section-head-tight">
-            <span className="section-title">{zhCN.team.sidebar.title}</span>
+            <span className="section-title">{copy.team.sidebar.title}</span>
             <span className="section-count">{filteredTeams.length}</span>
-            <button type="button" className="text-btn" onClick={onNewTeam}>{zhCN.team.sidebar.newTeam}</button>
+            <button type="button" className="text-btn" onClick={onNewTeam}>{copy.team.sidebar.newTeam}</button>
           </div>
           {!filteredTeams.length ? (
-            <p className="team-empty">{teamsLoading ? zhCN.team.sidebar.loading : filtering ? zhCN.shell.noTeams : zhCN.team.sidebar.emptyTitle}</p>
+            <p className="team-empty">{teamsLoading ? copy.team.sidebar.loading : filtering ? copy.shell.noTeams : copy.team.sidebar.emptyTitle}</p>
           ) : <ul className="team-list">{filteredTeams.map((team) => {
             const selected = team.id === selectedTeamId;
             return (
@@ -102,13 +102,13 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
             );
           })}</ul>}
         </section>
-        <footer className="sidebar-footer"><section className="harness-panel"><div className="section-head section-head-tight"><span className="section-title">{zhCN.sidebar.harnesses}</span><span className="section-head-actions"><button type="button" className="text-btn" onClick={onOpenHarnessDetails}>{zhCN.sidebar.harnessDetails}</button><button type="button" className="icon-btn" onClick={onRefreshHarnesses} disabled={harnessesLoading} aria-label={zhCN.sidebar.refreshHarnesses}><RefreshIcon className={harnessesLoading ? "spin" : undefined} size={14} /></button></span></div>
+        <footer className="sidebar-footer"><section className="harness-panel"><div className="section-head section-head-tight"><span className="section-title">{copy.sidebar.harnesses}</span><span className="section-head-actions"><button type="button" className="text-btn" onClick={onOpenHarnessDetails}>{copy.sidebar.harnessDetails}</button><button type="button" className="icon-btn" onClick={onRefreshHarnesses} disabled={harnessesLoading} aria-label={copy.sidebar.refreshHarnesses}><RefreshIcon className={harnessesLoading ? "spin" : undefined} size={14} /></button></span></div>
           {/* A1：正式列表不含模拟执行器；每行同时给安装/配置和验证两条轴，未验证不打绿点。 */}
-          {visibleHarnesses(harnesses, false).length ? <ul className="harness-list">{visibleHarnesses(harnesses, false).map((harness) => { const honest = honestStateOf(harness); const verified = honest.verification.level === "e2e_verified"; return <li key={harness.id} className={`harness-row${isRunnable(harness) ? "" : " is-unavailable"}`}><div className="harness-row-main"><span className={`status-dot ${verified && isRunnable(harness) ? "status-dot-idle" : "status-dot-error"}`} /><span className="harness-name">{harness.name}</span><span className={`harness-state state-${harness.availability}`}>{availabilityLabel(harness.availability)}</span></div><p className="harness-reason">{installAxisLabel(harness)} · {verificationAxisLabel(harness)}{!isRunnable(harness) && harness.unavailable_reason !== null ? ` · ${harness.unavailable_reason}` : ""}</p></li>; })}</ul> : harnessesLoading ? <p className="harness-empty">{zhCN.newSession.harnessesLoading}</p> : harnessesError !== null ? <p className="harness-empty harness-load-error" role="alert">{zhCN.sidebar.harnessLoadFailed}：{harnessesError}</p> : <p className="harness-empty">{zhCN.sidebar.noHarness}</p>}
-          {visibleHarnesses(harnesses, false).length > 0 && harnessesError !== null && !harnessesLoading && <p className="harness-empty harness-load-error" role="alert">{zhCN.sidebar.harnessLoadFailedStale}：{harnessesError}</p>}
-        </section><div className="sidebar-service"><span className={`conn-dot conn-${connection.tone}`} /><span>{zhCN.sidebar.service} · {connection.label}</span><button type="button" className="icon-btn" onClick={onToggleCollapsed} aria-label={zhCN.shell.collapse} title={zhCN.shell.collapse}><ShellPanelIcon size={16} /></button></div></footer>
+          {visibleHarnesses(harnesses, false).length ? <ul className="harness-list">{visibleHarnesses(harnesses, false).map((harness) => { const honest = honestStateOf(harness); const verified = honest.verification.level === "e2e_verified"; return <li key={harness.id} className={`harness-row${isRunnable(harness) ? "" : " is-unavailable"}`}><div className="harness-row-main"><span className={`status-dot ${verified && isRunnable(harness) ? "status-dot-idle" : "status-dot-error"}`} /><span className="harness-name">{harness.name}</span><span className={`harness-state state-${harness.availability}`}>{availabilityLabel(harness.availability)}</span></div><p className="harness-reason">{installAxisLabel(harness)} · {verificationAxisLabel(harness)}{!isRunnable(harness) && harness.unavailable_reason !== null ? ` · ${harness.unavailable_reason}` : ""}</p></li>; })}</ul> : harnessesLoading ? <p className="harness-empty">{copy.newSession.harnessesLoading}</p> : harnessesError !== null ? <p className="harness-empty harness-load-error" role="alert">{copy.sidebar.harnessLoadFailed}：{harnessesError}</p> : <p className="harness-empty">{copy.sidebar.noHarness}</p>}
+          {visibleHarnesses(harnesses, false).length > 0 && harnessesError !== null && !harnessesLoading && <p className="harness-empty harness-load-error" role="alert">{copy.sidebar.harnessLoadFailedStale}：{harnessesError}</p>}
+        </section><div className="sidebar-service"><span className={`conn-dot conn-${connection.tone}`} /><span>{copy.sidebar.service} · {connection.label}</span><button type="button" className="icon-btn" onClick={onToggleCollapsed} aria-label={copy.shell.collapse} title={copy.shell.collapse}><ShellPanelIcon size={16} /></button></div></footer>
       </>}
-      {collapsed && <button className="nc-collapsed-open" type="button" title={zhCN.shell.expand} aria-label={zhCN.shell.expand} onClick={onToggleCollapsed}><ShellPanelIcon size={16} /></button>}
+      {collapsed && <button className="nc-collapsed-open" type="button" title={copy.shell.expand} aria-label={copy.shell.expand} onClick={onToggleCollapsed}><ShellPanelIcon size={16} /></button>}
     </aside>
   );
 }

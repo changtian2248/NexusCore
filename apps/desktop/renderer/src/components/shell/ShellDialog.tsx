@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { zhCN } from "../../i18n/zh-CN.js";
+import { copy } from "../../i18n/index.js";
 import { XIcon } from "../Icons.js";
 import type { Overlay } from "./WorkspaceBar.js";
 
@@ -9,7 +9,7 @@ export function ShellDialog({ kind, onClose, children }: {
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const t = zhCN.shell;
+  const t = copy.shell;
   const title = { commands: t.palette, packs: t.packCenter, help: t.help }[kind];
   useLayoutEffect(() => {
     const node = dialog.current;

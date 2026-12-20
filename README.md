@@ -1,5 +1,7 @@
 # NexusCore · 枢核工作台
 
+**简体中文** · [English](README.en.md)
+
 把多个 AI 编程执行器（harness）收进一个工作台，统一会话、事件和调度。
 后端已接入模拟执行器、cc-haha、dsh、minimax-code、antigravity、claude-code、codex 与 hermes；桌面端前端已重做为全新工作台界面：5 个工作空间（会话 / 使命 / 记忆 / 演化 / 设置）、命令面板、UI 包中心与外观设置（见下文「UI 重做」，2026-12-20）。七家真实 harness 当前验证轴全部未验证（`codex`/`cc-haha` 在旧路径上有真实运行记录，原始证据没入库，只算历史，见下文「当前状态」和 `docs/VERIFICATION_GOVERNANCE.md`）。
 

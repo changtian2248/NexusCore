@@ -5,7 +5,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type { HarnessDescriptor } from "@nexuscore/contracts";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import { authStateLabel, versionLabel } from "../lib/capabilities.js";
 import {
   capabilityClaimTags,
@@ -51,7 +51,7 @@ function DetailPair({
 
 function ValueChips({ values }: { readonly values: readonly string[] }) {
   if (values.length === 0) {
-    return <span className="detail-empty">{zhCN.harnessDetail.listEmpty}</span>;
+    return <span className="detail-empty">{copy.harnessDetail.listEmpty}</span>;
   }
   return (
     <div className="detail-chips">
@@ -77,57 +77,57 @@ function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor })
           {availabilityLabel(harness.availability)}
         </span>
         {honest.recommended && (
-          <span className="harness-state state-ready">{zhCN.harnessDetail.recommendedBadge}</span>
+          <span className="harness-state state-ready">{copy.harnessDetail.recommendedBadge}</span>
         )}
       </div>
 
       <dl className="detail-grid">
-        <DetailPair term={zhCN.harnessDetail.authStateLabel}>
+        <DetailPair term={copy.harnessDetail.authStateLabel}>
           {authStateLabel(harness.auth_state)}
         </DetailPair>
-        <DetailPair term={zhCN.harnessDetail.installAxisLabel}>
+        <DetailPair term={copy.harnessDetail.installAxisLabel}>
           {installAxisLabel(harness)}
         </DetailPair>
         <DetailPair
-          term={zhCN.harnessDetail.verificationAxisLabel}
+          term={copy.harnessDetail.verificationAxisLabel}
           tone={honest.verification.level === "e2e_verified" ? undefined : "warning"}
         >
           {verificationAxisLabel(harness)}
         </DetailPair>
         {honest.verification.evidence !== null && (
-          <DetailPair term={zhCN.harnessDetail.evidenceLabel} wide>
+          <DetailPair term={copy.harnessDetail.evidenceLabel} wide>
             {honest.verification.evidence}
           </DetailPair>
         )}
         {honest.verification.historical_note !== null && (
-          <DetailPair term={zhCN.harnessDetail.historicalLabel} wide tone="muted">
+          <DetailPair term={copy.harnessDetail.historicalLabel} wide tone="muted">
             {honest.verification.historical_note}
           </DetailPair>
         )}
         {honest.run_warning !== null && (
-          <DetailPair term={zhCN.harnessDetail.runWarningLabel} wide tone="warning">
+          <DetailPair term={copy.harnessDetail.runWarningLabel} wide tone="warning">
             {honest.run_warning}
           </DetailPair>
         )}
         <DetailPair
-          term={zhCN.harnessDetail.versionLabel}
+          term={copy.harnessDetail.versionLabel}
           wide
           tone={harness.version === null ? "muted" : undefined}
         >
           {versionLabel(harness.version)}
         </DetailPair>
-        <DetailPair term={zhCN.harnessDetail.descriptionLabel} wide>
+        <DetailPair term={copy.harnessDetail.descriptionLabel} wide>
           {harness.description}
         </DetailPair>
         {harness.unavailable_reason !== null && (
-          <DetailPair term={zhCN.harnessDetail.unavailableReasonLabel} wide tone="warning">
+          <DetailPair term={copy.harnessDetail.unavailableReasonLabel} wide tone="warning">
             {harness.unavailable_reason}
           </DetailPair>
         )}
       </dl>
 
       <div className="detail-section">
-        <span className="detail-section-label">{zhCN.harnessDetail.capabilitiesLabel}</span>
+        <span className="detail-section-label">{copy.harnessDetail.capabilitiesLabel}</span>
         <div className="cap-tags" role="list">
           {tags.map((tag) => (
             <span
@@ -150,19 +150,19 @@ function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor })
 
       <div className="detail-section-grid">
         <div className="detail-section">
-          <span className="detail-section-label">{zhCN.harnessDetail.effortsLabel}</span>
+          <span className="detail-section-label">{copy.harnessDetail.effortsLabel}</span>
           <ValueChips values={harness.capabilities.efforts} />
         </div>
         <div className="detail-section">
-          <span className="detail-section-label">{zhCN.harnessDetail.permissionModesLabel}</span>
+          <span className="detail-section-label">{copy.harnessDetail.permissionModesLabel}</span>
           <ValueChips values={harness.capabilities.permission_modes} />
         </div>
       </div>
 
       <div className="detail-section">
-        <span className="detail-section-label">{zhCN.harnessDetail.modelsLabel}</span>
+        <span className="detail-section-label">{copy.harnessDetail.modelsLabel}</span>
         {harness.models.length === 0 ? (
-          <span className="detail-empty">{zhCN.harnessDetail.modelsEmpty}</span>
+          <span className="detail-empty">{copy.harnessDetail.modelsEmpty}</span>
         ) : (
           <ul className="detail-model-list">
             {harness.models.map((model) => (
@@ -170,7 +170,7 @@ function HarnessDetailCard({ harness }: { readonly harness: HarnessDescriptor })
                 <span className="detail-model-label">{model.label}</span>
                 <code className="detail-model-id">{model.id}</code>
                 {model.is_default === true && (
-                  <span className="detail-model-default">{zhCN.harnessDetail.defaultModel}</span>
+                  <span className="detail-model-default">{copy.harnessDetail.defaultModel}</span>
                 )}
               </li>
             ))}
@@ -264,9 +264,9 @@ export function HarnessDetailPanel({
         <div className="modal-head">
           <div>
             <h2 className="modal-title" id={titleId}>
-              {zhCN.harnessDetail.title}
+              {copy.harnessDetail.title}
             </h2>
-            <p className="modal-subtitle">{zhCN.harnessDetail.subtitle}</p>
+            <p className="modal-subtitle">{copy.harnessDetail.subtitle}</p>
           </div>
           <div className="modal-head-actions">
             <button
@@ -277,15 +277,15 @@ export function HarnessDetailPanel({
               data-testid="harness-detail-refresh"
             >
               <RefreshIcon size={13} className={loading ? "spin" : undefined} />
-              {loading ? zhCN.harnessDetail.refreshing : zhCN.harnessDetail.refresh}
+              {loading ? copy.harnessDetail.refreshing : copy.harnessDetail.refresh}
             </button>
             <button
               type="button"
               ref={closeRef}
               className="icon-btn"
               onClick={onClose}
-              aria-label={zhCN.harnessDetail.close}
-              title={zhCN.harnessDetail.close}
+              aria-label={copy.harnessDetail.close}
+              title={copy.harnessDetail.close}
               data-testid="harness-detail-close"
             >
               <XIcon size={16} />
@@ -296,17 +296,17 @@ export function HarnessDetailPanel({
         {showInitialLoading && (
           <div className="detail-state" role="status">
             <span className="spinner" aria-hidden="true" />
-            <p className="detail-state-text">{zhCN.harnessDetail.loading}</p>
+            <p className="detail-state-text">{copy.harnessDetail.loading}</p>
           </div>
         )}
 
         {showErrorOnly && (
           <div className="detail-state detail-state-error" role="alert">
             <AlertCircleIcon size={22} />
-            <p className="detail-state-title">{zhCN.harnessDetail.errorTitle}</p>
+            <p className="detail-state-title">{copy.harnessDetail.errorTitle}</p>
             <p className="detail-state-text">{error}</p>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onRefresh} disabled={loading}>
-              {zhCN.harnessDetail.retry}
+              {copy.harnessDetail.retry}
             </button>
           </div>
         )}
@@ -314,8 +314,8 @@ export function HarnessDetailPanel({
         {showEmpty && (
           <div className="detail-state" role="status">
             <ServerIcon size={24} />
-            <p className="detail-state-title">{zhCN.harnessDetail.emptyTitle}</p>
-            <p className="detail-state-text">{zhCN.harnessDetail.emptyHint}</p>
+            <p className="detail-state-title">{copy.harnessDetail.emptyTitle}</p>
+            <p className="detail-state-text">{copy.harnessDetail.emptyHint}</p>
           </div>
         )}
 
@@ -325,10 +325,10 @@ export function HarnessDetailPanel({
               <div className="detail-error-banner" role="alert">
                 <AlertCircleIcon size={15} />
                 <span>
-                  {zhCN.harnessDetail.errorTitle}：{error}
+                  {copy.harnessDetail.errorTitle}：{error}
                 </span>
                 <button type="button" className="text-btn" onClick={onRefresh} disabled={loading}>
-                  {zhCN.harnessDetail.retry}
+                  {copy.harnessDetail.retry}
                 </button>
               </div>
             )}
