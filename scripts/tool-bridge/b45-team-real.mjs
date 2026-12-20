@@ -13,7 +13,7 @@
 //
 // 用法：先 pnpm --filter @nexuscore/server build，再
 //   node scripts/tool-bridge/b45-team-real.mjs
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -82,15 +82,29 @@ async function localProxyForwarder() {
 const forwarder = await localProxyForwarder();
 
 const { createApp } = await import(join(ROOT, "apps/server/dist/app.js"));
-const { ClaudeCodeAdapter } = await import(join(ROOT, "apps/server/dist/adapters/claude-code.js"));
 
+// 第二家：node scripts/tool-bridge/b45-team-real.mjs cc-haha
+// cc-haha 只黑盒官方二进制（官方 .deb 的 Linux sidecar），没克隆没读源码。
+const HARNESS = process.argv[2] ?? "claude-code";
+if (!["claude-code", "cc-haha"].includes(HARNESS)) throw new Error("这条脚本只跑有工具桥且能用 MiniMax 实例凭据的家");
 const dir = mkdtempSync(join(tmpdir(), "nexuscore-b45-team-"));
-const exe = join(PROBE_ENV, "installs/claude-code/node_modules/.bin/claude");
-if (!existsSync(exe)) throw new Error(`Claude 二进制不在 ${exe}`);
-const adapter = new ClaudeCodeAdapter({
-  dataDir: dir, homeDir: join(dir, "home"), exePath: exe,
-  isolatedConfigDir: join(dir, "claude-config"),
-});
+let adapter; let binaryNote;
+if (HARNESS === "claude-code") {
+  const { ClaudeCodeAdapter } = await import(join(ROOT, "apps/server/dist/adapters/claude-code.js"));
+  const exe = join(PROBE_ENV, "installs/claude-code/node_modules/.bin/claude");
+  if (!existsSync(exe)) throw new Error(`Claude 二进制不在 ${exe}`);
+  adapter = new ClaudeCodeAdapter({ dataDir: dir, homeDir: join(dir, "home"), exePath: exe, isolatedConfigDir: join(dir, "claude-config") });
+  binaryNote = "Claude Code 官方二进制";
+} else {
+  const { CcHahaAdapter } = await import(join(ROOT, "apps/server/dist/adapters/cc-haha.js"));
+  const sidecar = join(PROBE_ENV, "installs/cc-haha/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries/claude-sidecar-x86_64-unknown-linux-gnu");
+  if (!existsSync(sidecar)) throw new Error(`cc-haha sidecar 不在 ${sidecar}`);
+  const ccHome = join(dir, "cc-home"); mkdirSync(ccHome, { recursive: true });
+  // 适配器写死了 Windows sidecar 名；Linux 官方二进制软链过去（产品缺口另记）。
+  symlinkSync(sidecar, join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+  adapter = new CcHahaAdapter({ dataDir: dir, homeDir: join(dir, "home"), ccHome, isolatedConfigDir: join(dir, "harness/cc-haha/home") });
+  binaryNote = "cc-haha v0.9.6 Linux sidecar（官方 .deb，纯黑盒）";
+}
 const app = await createApp(
   { NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: "b45-team" },
   [adapter],
@@ -101,7 +115,10 @@ const app = await createApp(
   },
 );
 
-const steps = [];
+// 全新数据目录没跑过 canary，C10 严格闸会拦；这次验的是团队语义，
+// 像用户逐家放宽那样显式切兼容并写进证据，不假装严格模式跑通的。
+app.memoryTakeover.patchSettings({ default_mode: "compat" });
+const steps = [{ step: "takeover_mode", mode: "compat", why: "全新目录无 canary 记录；接管证据在 docs/evidence/c10-takeover/" }];
 app.credentials.initialize("b45-team-throwaway-passphrase");
 const provider = app.providers.createProvider({
   name: "MiniMax 国内", protocol: "anthropic_compat", base_url: BASE_URL,
@@ -118,9 +135,9 @@ const imported = app.providers.importProviderCredential(provider.id, {
 steps.push({ step: "import_credential", set: imported.credential.set, backend: imported.credential.backend, warnings: imported.warnings });
 const pool = app.providers.createQuotaPool("MiniMax 真测池", "缝合验证：收据要打池标签");
 const instance = app.providers.createInstance({
-  name: "Claude · MiniMax", harness: "claude-code", provider_id: provider.id, quota_pool_id: pool.id,
+  name: `${HARNESS} · MiniMax`, harness: HARNESS, provider_id: provider.id, quota_pool_id: pool.id,
 });
-steps.push({ step: "create_instance", harness: "claude-code", home_mode: instance.home.mode, quota_pool: pool.name });
+steps.push({ step: "create_instance", harness: HARNESS, home_mode: instance.home.mode, quota_pool: pool.name });
 
 const ws = join(dir, "workspace"); mkdirSync(ws);
 // 用实例开会话走产品 HTTP 端点：未登录的官方目录不该挡住实例会话。
@@ -187,8 +204,8 @@ const nativeBySession={}; for(const t of turns){if(t.harness_session_id){(native
 const nativeStable=Object.values(nativeBySession).every(s=>s.size===1);
 const ok=lead?.session_id===session.id && tasks.some(t=>t.status==="succeeded"&&(t.result_summary??"").includes(SECRET)) && has("阿乙","阿甲") && has("阿甲","lead") && has("lead","阿甲") && has("阿甲","阿乙") && messages.every(m=>m.auto_reply===0) && nativeStable && hits.length===0;
 const usage=receipts.map(r=>({entry:r.entry,status:r.status,session_id:r.session_id,team_id:r.team_id,input:r.input_tokens,output:r.output_tokens,total:r.total_tokens,settled:r.settled_tokens,source:r.usage_source,model:r.model_actual??r.model_requested}));
-const evidence={recorded_at:new Date().toISOString(),method:"真实付费调用（青柠授权，输出硬上限 8000 万 token）：全新数据目录，A4 MiniMax 供应商+凭据库导入，Claude Code 官方二进制经 MCP 工具桥；用户只给父会话一句目标，lead 自己建队加人派活。脚本环境无模型钥匙，结束后全目录扫过。",endpoint:BASE_URL,model:MODEL,harness:"claude-code（只有这一家真跑；第二家未验证）",secret_for_this_test:SECRET,duration_ms:Date.now()-started,steps,parent_session_id:session.id,lead_session_id:lead?.session_id,team,members,sessions,tasks,message_chain:chain,deliveries,turns:turns.map(t=>({...t,usage:t.usage_json?JSON.parse(t.usage_json):null,error:t.error_json?JSON.parse(t.error_json):null,usage_json:undefined,error_json:undefined})),bridge_audit:audit,receipts:usage,total_output_tokens:usage.reduce((a,r)=>a+(r.output??0),0),total_input_tokens:usage.reduce((a,r)=>a+(r.input??0),0),native_ids_by_session:Object.fromEntries(Object.entries(nativeBySession).map(([k,v])=>[k,[...v]])),key_scan_hits:hits,verdict:ok?"b45_real_multi_hop_verified_one_harness":"not_verified_see_evidence"};
+const evidence={recorded_at:new Date().toISOString(),method:"真实付费调用（青柠授权，输出硬上限 8000 万 token）：全新数据目录，A4 MiniMax 供应商+凭据库导入，"+binaryNote+"经 MCP 工具桥；用户只给父会话一句目标，lead 自己建队加人派活。脚本环境无模型钥匙，结束后全目录扫过。",endpoint:BASE_URL,model:MODEL,harness:HARNESS,binary:binaryNote,secret_for_this_test:SECRET,duration_ms:Date.now()-started,steps,parent_session_id:session.id,lead_session_id:lead?.session_id,team,members,sessions,tasks,message_chain:chain,deliveries,turns:turns.map(t=>({...t,usage:t.usage_json?JSON.parse(t.usage_json):null,error:t.error_json?JSON.parse(t.error_json):null,usage_json:undefined,error_json:undefined})),bridge_audit:audit,receipts:usage,total_output_tokens:usage.reduce((a,r)=>a+(r.output??0),0),total_input_tokens:usage.reduce((a,r)=>a+(r.input??0),0),native_ids_by_session:Object.fromEntries(Object.entries(nativeBySession).map(([k,v])=>[k,[...v]])),key_scan_hits:hits,verdict:ok?`b45_real_multi_hop_verified_${HARNESS}`:"not_verified_see_evidence"};
 mkdirSync(EVIDENCE,{recursive:true}); const ser=JSON.stringify(evidence,null,2); if(ser.includes(KEY))throw new Error("证据里有密钥");
-writeFileSync(join(EVIDENCE,"claude-code-b45-real.json"),ser+"\n");
+writeFileSync(join(EVIDENCE,`${HARNESS}-b45-real.json`),ser+"\n");
 console.log(JSON.stringify({verdict:evidence.verdict,chain:chain.map(m=>`${m.from}→${m.to}`),tasks:tasks.map(t=>({title:t.title,status:t.status,summary:t.result_summary})),lead_is_parent:lead?.session_id===session.id,nativeStable,output:evidence.total_output_tokens,input:evidence.total_input_tokens,receipts:usage.length,audit:audit.length,key_hits:hits.length},null,2));
 await app.close(); forwarder.close(); rmSync(dir,{recursive:true,force:true}); if(!ok)process.exitCode=2;

@@ -82,7 +82,7 @@ describe("A5 凭据与设置逻辑", () => {
     expect(searchSettings("")).toEqual([]);
     expect(isDangerousPermission("bypassPermissions")).toBe(true);
     expect(isDangerousPermission("read-only")).toBe(false);
-    expect(permissionNote("codex", "workspace-write")).toContain("审批收件箱"); // A7 已接回，不再写「写死 never」
+    expect(permissionNote("codex", "workspace-write")).toContain("收件箱问你"); // A7 已接回，不再写「写死 never」
     expect(permissionNote("dsh", "没登记的")).toContain("还没登记");
   });
 });

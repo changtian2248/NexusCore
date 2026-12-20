@@ -39,7 +39,8 @@ class ScriptedAdapter implements HarnessAdapter {
     return {
       id: this.id, name: this.id, description: "脚本化", installed: true, version: "1",
       auth_state: "configured", availability: "ready", unavailable_reason: null,
-      capabilities: { streaming: true, resume: true, cancel: true, models: false, slots: false, profiles: false, permission_modes: [], efforts: [] },
+      // models: true——A5 校验后，改成员模型的前提是这家吃模型参数
+      capabilities: { streaming: true, resume: true, cancel: true, models: true, slots: false, profiles: false, permission_modes: [], efforts: [] },
       models: [],
     };
   }
