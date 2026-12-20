@@ -159,6 +159,10 @@ export interface TeamTaskRow {
   handoff_id?: string | null;
   /** B12：lead 分配的任务硬配额；null = 只受使命/团队池约束。 */
   budget_tokens?: number | null;
+  /** B8：1 = 用户锁定（故障停等人），0 = 自动/lead 指派（故障可改派）。 */
+  assignment_locked?: number;
+  /** B8：结构化派单契约（类别/复杂度/工具/权限/上下文估计）JSON。 */
+  dispatch_contract_json?: string | null;
 }
 
 export interface TeamAttemptRow {
@@ -1766,6 +1770,82 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // 第六阶段调度线 B8/B9/B10/B13/B15/B16（合并时注意：第六阶段其它
+    // 线若也用了 17，要改号并复跑迁移测试）。用户锁定和自动指派分家、
+    // 任务结构化派单契约、不可变画像样本、多态唤醒（使命/会话/系统，
+    // 不再 mission_id NOT NULL 一条使命一条）、显式用户请求记录、
+    // 受管扩展覆盖层、预飞估算账。存量任务 assignment_locked=0：
+    // 以前分不清谁指派的，不追认成用户锁定。
+    version: 17,
+    sql: `
+      ALTER TABLE team_tasks ADD COLUMN assignment_locked INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN dispatch_contract_json TEXT;
+      CREATE TABLE profile_samples (
+        attempt_id TEXT PRIMARY KEY,
+        combo_key TEXT NOT NULL,
+        harness_id TEXT NOT NULL,
+        harness_slot TEXT, harness_profile TEXT, provider TEXT,
+        model TEXT, effort TEXT, instance_id TEXT, harness_version TEXT,
+        status TEXT NOT NULL,
+        attempt_no INTEGER NOT NULL,
+        tokens INTEGER, duration_ms INTEGER, tool_calls INTEGER,
+        acceptance_verdict TEXT,
+        ended_at TEXT, recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX profile_samples_combo_idx ON profile_samples(combo_key);
+      CREATE TABLE user_request_records (
+        id TEXT PRIMARY KEY,
+        session_id TEXT,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE wake_schedules (
+        id TEXT PRIMARY KEY,
+        owner_kind TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        timezone TEXT NOT NULL DEFAULT 'UTC',
+        next_wake_at TEXT,
+        interval_seconds INTEGER,
+        time_of_day TEXT,
+        weekday INTEGER,
+        monitor_json TEXT,
+        prompt TEXT,
+        reason TEXT,
+        user_request_id TEXT,
+        catchup TEXT NOT NULL DEFAULT 'once',
+        missed_count INTEGER NOT NULL DEFAULT 0,
+        last_fired_at TEXT,
+        last_result TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX wake_schedules_due_idx ON wake_schedules(status, next_wake_at);
+      CREATE TABLE managed_extensions (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        harness TEXT,
+        workspace_path TEXT,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        tools_json TEXT,
+        last_diagnostic TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (kind, name, harness, workspace_path)
+      );
+      CREATE TABLE preflight_estimates (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        estimated_input_tokens INTEGER NOT NULL,
+        detail_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export class Store {
@@ -2454,6 +2534,8 @@ export class Store {
       include_dirty_workspace: row.include_dirty_workspace ?? 0,
       rework_count: row.rework_count ?? 0,
       gate_pending: row.gate_pending ?? 0,
+      assignment_locked: row.assignment_locked ?? 0,
+      dispatch_contract_json: row.dispatch_contract_json ?? null,
     });
   }
 
@@ -3829,6 +3911,8 @@ const TEAM_TASK_COLUMNS = [
   "gate_pending",
   "handoff_id",
   "budget_tokens",
+  "assignment_locked",
+  "dispatch_contract_json",
 ] as const;
 
 const TEAM_ATTEMPT_COLUMNS = [

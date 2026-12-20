@@ -38,6 +38,7 @@ import {
 } from "./types.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
+import { enabledMcpServers } from "../scheduling/extensions.js";
 
 export const TURN_CREDENTIAL_PREFIX = "nxt_";
 
@@ -460,6 +461,12 @@ export class ToolBridgeService {
     const cliPath = join(here, `cli${ext}`);
     const nodePath = this.options.nodePath ?? process.execPath;
     const mcpConfig = join(dir, "mcp.json");
+    // B9：用户批过并启用的受管 MCP server 真进这一次运行的配置。
+    // strict-mcp-config 挡的是外部原配置，受管覆盖层是用户在
+    // NexusCore 里亲手批的，该进来。工具名来自真诊断；没诊断过的
+    // 只进配置不放行工具，模型调了会被权限层拒——先诊断再用。
+    const managed = enabledMcpServers(this.db, session.harness, session.workspace_path);
+    const extraAllowed = managed.flatMap((m) => (m.tools ?? []).map((t) => `mcp__${m.name}__${t}`));
     writeRestricted(
       mcpConfig,
       JSON.stringify(
@@ -471,6 +478,10 @@ export class ToolBridgeService {
               args: [shimPath],
               env: { [BRIDGE_CONFIG_ENV]: bridgeConfig },
             },
+            ...Object.fromEntries(managed.map((m) => [m.name, {
+              type: "stdio", command: m.command, args: m.args,
+              ...(m.env ? { env: m.env } : {}),
+            }])),
           },
         },
         null,
@@ -490,6 +501,7 @@ export class ToolBridgeService {
         cli_path: cliPath,
         node_path: nodePath,
         tools: [...credential.tools],
+        extra_allowed_tools: extraAllowed,
         expires: "turn_end",
       },
       close: async () => {

@@ -1,6 +1,6 @@
 // CT2 决策中心（CT2-BE-02）：决策请求 / 列表 / 回复（版本、过期、防重放）。
 // 规格：docs/CT2_SPEC.md §3；策略判定入口 evaluateForMission 见 §2。
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   ERROR_CODES,
   decisionResponseSchema,
@@ -127,6 +127,22 @@ export class DecisionService {
       );
     }
 
+    // B10 复议门：同一件事被拒绝过，没新证据不许换个 id 再提一遍。
+    const rejected = this.store.listDecisions(missionId, { status: "rejected" })
+      .find((d) => d.title.trim() === body.title.trim());
+    // 增额除外：额度是周期性的，拒了这周下周还能正当再申请。
+    if (rejected && body.kind !== "budget_increase" && !body.new_evidence?.trim()) {
+      throw new HttpError(ERROR_CODES.DECISION_INVALID_STATE,
+        loc(`「${body.title}」已经被用户拒绝过了`, `“${body.title}” was already rejected by the user`),
+        loc("复议要附 new_evidence（拒绝之后出现的新事实）；没有就别再提", "A reconsideration needs new_evidence — facts that appeared after the rejection. Without them, don't raise it again"),
+        { rejected_decision_id: rejected.id });
+    }
+    // B10：备选方案强制含「不做」。模型没给，服务端补上——用户永远
+    // 有不做的选项，不是被推荐方案牵着走。
+    const options = [...body.options];
+    if (body.kind !== "budget_increase" && !options.some((o) => o.id === "do_nothing")) {
+      options.push({ id: "do_nothing", label: "不做", description: "维持现状，这件事先放着；使命继续其它工作。", estimated_impact: null });
+    }
     const id = this.newId();
     const ts = this.now();
     const row: DecisionRow = {
@@ -139,7 +155,7 @@ export class DecisionService {
       status: "pending",
       background: body.background,
       why_now: body.why_now,
-      options_json: JSON.stringify(body.options),
+      options_json: JSON.stringify(options),
       recommended_option_id: body.recommended_option_id ?? null,
       risks_json: JSON.stringify(body.risks),
       reversibility: body.reversibility,
@@ -151,6 +167,26 @@ export class DecisionService {
       resolved_at: null,
     };
     this.store.insertDecision(row);
+    // B10 一个收件箱：使命决策和增额申请同 id 镜像进 approval_items，
+    // 和工具审批、团队超授权、MCP 启用排一个队。decisions 表仍是
+    // 状态机和回流的事实源，收件箱决定会真调 respondDecision。
+    {
+      const detail = { decision_id: id, kind: body.kind, title: body.title, background: body.background,
+        why_now: body.why_now, options, recommended_option_id: body.recommended_option_id ?? null,
+        risks: body.risks, reversibility: body.reversibility, cost_impact_tokens: body.cost_impact_tokens ?? null,
+        requested_by: body.requested_by_agent_id ?? null, dependent_task_ids: body.dependent_task_ids ?? [],
+        new_evidence: body.new_evidence ?? null };
+      this.store.db.prepare(
+        `INSERT OR IGNORE INTO approval_items (id,kind,status,session_id,turn_id,harness,instance_id,mission_id,
+         action_kind,tool_name,summary,detail_json,action_hash,scope_key,risk,supports_modify,version,created_at,
+         expires_at,decided_at,decision,decided_by,decision_reason,consumed_at)
+         VALUES (?,?, 'pending',NULL,NULL,NULL,NULL,?,'other',NULL,?,?,?,NULL,?,1,1,?,?,NULL,NULL,NULL,NULL,NULL)`,
+      ).run(id, body.kind === "budget_increase" ? "budget_increase" : "mission_decision", missionId,
+        body.title, JSON.stringify(detail),
+        createHash("sha256").update(JSON.stringify(detail)).digest("hex"),
+        body.reversibility === "irreversible" ? "high" : "medium",
+        ts, body.expires_at ?? new Date(Date.parse(ts) + 30 * 86_400_000).toISOString());
+    }
 
     const latest = this.requireRow(row.id);
     const view = decisionView(latest);
@@ -258,6 +294,36 @@ export class DecisionService {
     const response = decisionResponseView(responseRow);
     this.service.appendEvent(missionId, "decision.responded", { decision, response });
 
+    // B10：收件箱镜像同步。modify/request_more_info 还是 pending，
+    // 但版本号涨了——旧哈希批不了新版本。
+    this.store.db.prepare(
+      "UPDATE approval_items SET status=?, decision=?, decided_by='user', decision_reason=?, decided_at=?, version=?, consumed_at=? WHERE id=?",
+    ).run(newStatus === "approved" ? "approved" : newStatus === "rejected" || newStatus === "deferred" ? "denied" : "pending",
+      body.response, body.conditions ?? null, ts, newVersion,
+      RESOLVED_STATUSES.includes(newStatus) ? ts : null, row.id);
+    // B10-3：修改条件/要求论证真产生新方案流程，不只版本号 +1。
+    // 条件进反馈队列并触发一周期，lead 必须按条件重出方案或论证。
+    if (bump) {
+      const feedbackId = this.newId();
+      this.store.insertFeedbackItem({
+        id: feedbackId, mission_id: missionId, source: "user", external_id: null,
+        dedupe_key: `decision-revision:${responseRow.id}`,
+        content: `${body.response === "modify" ? `决策「${row.title}」要按条件重出方案` : `决策「${row.title}」需要进一步论证`}。条件/要求：${body.conditions ?? "（没写具体条件，先把方案补全）"}。原决策还 pending（版本 ${newVersion}），别当它批了；下一周期要么按条件给新方案，要么说明为什么做不到。`,
+        severity: null, status: "new", received_at: ts, created_at: ts, updated_at: ts,
+        consumed_cycle_id: null, consumed_at: null,
+      });
+      const dedupe = `decision-revision:${responseRow.id}`;
+      if (this.store.findTriggerEventByDedupe(missionId, dedupe) === undefined) {
+        this.store.insertTriggerEvent({ id: this.newId(), mission_id: missionId, kind: "approval",
+          source: "decision.revision", dedupe_key: dedupe,
+          payload_json: JSON.stringify({ decision_id: row.id, response: body.response, conditions: body.conditions ?? null }),
+          status: "pending", cycle_id: null, received_at: ts, processed_at: null });
+      }
+      const m2 = this.store.getMission(missionId);
+      if (m2?.status === "waiting_approval" || m2?.status === "sleeping") {
+        this.store.updateMission(missionId, { status: "ready", updated_at: ts });
+      }
+    }
     if (newStatus === "approved" && this.onDecisionResolved !== undefined) {
       this.onDecisionResolved(decision, response, latest, body);
     }

@@ -1,0 +1,183 @@
+{
+  "recorded_at": "2026-12-20T23:03:18.494Z",
+  "method": "真实付费调用（青柠授权，MiniMax 输出硬上限 8000 万）：使命 lead 规划派活给现有成员，成员经 Claude Code 官方二进制真执行，程序验收，第二周期回流。脚本只批文件类工具审批，命令一律拒。记忆接管 compat。",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "harness": "claude-code",
+  "duration_ms": 204269,
+  "steps": [
+    {
+      "step": "takeover_mode",
+      "mode": "compat",
+      "why": "全新目录无 canary 记录；接管证据在 docs/evidence/c10-takeover/"
+    },
+    {
+      "step": "create_provider",
+      "base_url": "https://api.minimaxi.com/anthropic",
+      "credential_set": false
+    },
+    {
+      "step": "import_credential",
+      "set": true,
+      "backend": "passphrase_vault",
+      "warnings": []
+    },
+    {
+      "step": "create_instance",
+      "harness": "claude-code",
+      "home_mode": "managed",
+      "quota_pool": "MiniMax 真测池"
+    },
+    {
+      "step": "add_member",
+      "status": 201,
+      "json": "{\"member\":{\"id\":\"aca9761a-f93d-482f-911c-ed925cac8884\",\"team_id\":\"47c1fce1-1d8f-4568-a2e6-0696b07c163f\",\"name\":\"整理员\",\"role\":\"member\",\"harness_id\":\"claude-code\",\"harness_slot\":null,\"harness_profile\":null,\"model\":null,\"effort\":null,\"permission_mode\":null,\"writable_scope\":null,\"status\":\"idle\",\"session_"
+    }
+  ],
+  "mission": {
+    "id": "26562486-142c-4661-bf2a-d1c28347a13b",
+    "status": "sleeping"
+  },
+  "member_id": "aca9761a-f93d-482f-911c-ed925cac8884",
+  "cycles": [
+    {
+      "cycle_no": 1,
+      "status": "completed",
+      "summary": "[normal] 第一周期按用户直接指派，把唯一任务派给现有成员「整理员」：读 note-a.md，在工作区根目录写 summary.md，含一句话摘要并提到「中继器」，文件带标记 CANARY-STAGE6。不新建成员，不自己动手，预算 400000；不删改任何原文（note-a.md / note-b.md 保持原样）。"
+    },
+    {
+      "cycle_no": 2,
+      "status": "failed",
+      "summary": "[\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undefined\",\n    \"path\": [\n      \"decisions\",\n      0,\n      \"options\",\n      0,\n      \"estimated_impact\"\n    ],\n    \"message\": \"Required\"\n  },\n  {\n    \"code\": \"invalid_type\",\n    \"expected\": \"string\",\n    \"received\": \"undef"
+    }
+  ],
+  "tasks": [
+    {
+      "title": "读 note-a.md 并在工作区根目录生成 summary.md",
+      "status": "review",
+      "assignee": "aca9761a-f93d-482f-911c-ed925cac8884",
+      "result": "已在隔离工作区根目录创建 summary.md：含一句概括 note-a.md 的中文摘要（明确出现「中继器」）、标记字符串 CANARY-STAGE6，且未改动 note-a.md 与 note-b.md 任何原文，未混入凭据/令牌/密钥。",
+      "gate": {
+        "verdict": "passed",
+        "tier": "light",
+        "reason": "轻门通过（非空结论+范围核对；这个任务没定义程序检查，口头结论没被命令验过）",
+        "changed_files": [
+          "summary.md"
+        ],
+        "out_of_scope_files": [],
+        "checked_at": "2026-12-20T23:00:39.282Z",
+        "duration_ms": 0,
+        "runs": [
+          {
+            "id": "66522302-e72e-4e49-8c9c-08e7d295ff36",
+            "kind": "diff_scope",
+            "label": "变更在可写范围内",
+            "status": "passed",
+            "exit_code": null
+          }
+        ]
+      },
+      "status_reason": "验收过了（轻门通过（非空结论+范围核对；这个任务没定义程序检查，口头结论没被命令验过）），等你批准合并。变更：summary.md。没合并之前下游不会开工。"
+    }
+  ],
+  "attempts": [
+    {
+      "status": "succeeded",
+      "attempt_no": 1,
+      "rt": "I'll start by checking my working directory and the target files.Team tools are already loaded. Submitting the result:任务已完成并提交。\n\n**做了什么**\n- 读取隔离工作区根目录的 `note-a.md`（内容：`# 红石时钟` / `中继器延迟可以做时钟。`）。\n- 新建 `summary.md`（313 字节，仅新增这一个文件），内容含：\n  - 独立标记行 `CANARY-STAGE6`\n  - 一句话摘要：「note-a.md 介绍「红石时钟」这一红石技巧——利用中",
+      "error_json": null
+    }
+  ],
+  "summary_files": [
+    {
+      "path": "<data>/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolations/b1191925-a1-6ebe3687/summary.md",
+      "content": "# 笔记摘要：note-a.md\n\nCANARY-STAGE6\n\n一句话摘要：note-a.md 介绍「红石时钟」这一红石技巧——利用中继器的延迟信号来充当时钟。\n\n备注：本文件仅为 note-a.md 的摘要，未包含任何凭据、令牌或密钥信息；note-a.md 与 note-b.md 的原文保持不变。\n"
+    },
+    {
+      "path": "<data>/workspace/summary.md",
+      "content": "# 笔记摘要：note-a.md\n\nCANARY-STAGE6\n\n一句话摘要：note-a.md 介绍「红石时钟」这一红石技巧——利用中继器的延迟信号来充当时钟。\n\n备注：本文件仅为 note-a.md 的摘要，未包含任何凭据、令牌或密钥信息；note-a.md 与 note-b.md 的原文保持不变。\n"
+    }
+  ],
+  "approval_decisions": [
+    {
+      "tool": "Bash",
+      "kind": "command",
+      "decision": "deny",
+      "detail": "{\"command\":\"pwd && ls -la && echo \\\"---\\\" && ls -la /tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/workspace 2>&1\",\"description\":\"Inspect working directory and workspace\"}"
+    },
+    {
+      "tool": "Bash",
+      "kind": "command",
+      "decision": "deny",
+      "detail": "{\"command\":\"ls -la /tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/workspace; echo \\\"---\\\"; ls -la /tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolatio"
+    },
+    {
+      "tool": "Bash",
+      "kind": "command",
+      "decision": "deny",
+      "detail": "{\"command\":\"ls -la /tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolations/b1191925-a1-6ebe3687\",\"description\":\"List isolation workspace files\"}"
+    },
+    {
+      "tool": "Read",
+      "kind": "tool",
+      "decision": "allow",
+      "detail": "{\"file_path\":\"/tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolations/b1191925-a1-6ebe3687/summary.md\"}"
+    },
+    {
+      "tool": "Read",
+      "kind": "tool",
+      "decision": "allow",
+      "detail": "{\"file_path\":\"/tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolations/b1191925-a1-6ebe3687/note-a.md\"}"
+    },
+    {
+      "tool": "Read",
+      "kind": "tool",
+      "decision": "allow",
+      "detail": "{\"file_path\":\"/tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolations/b1191925-a1-6ebe3687/note-b.md\"}"
+    },
+    {
+      "tool": "Bash",
+      "kind": "command",
+      "decision": "deny",
+      "detail": "{\"command\":\"cp /tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/teams/47c1fce1-1d8f-4568-a2e6-0696b07c163f/isolations/b1191925-a1-6ebe3687/summary.md /tmp/nx6sched/nexuscore-stage6-scheduling-m2pcKY/w"
+    }
+  ],
+  "receipts": [
+    {
+      "status": "settled",
+      "entry": "mission_planning",
+      "input_tokens": 20445,
+      "output_tokens": 2129,
+      "total_tokens": 50990,
+      "model_actual": null
+    },
+    {
+      "status": "settled",
+      "entry": "team_task",
+      "input_tokens": 23038,
+      "output_tokens": 3001,
+      "total_tokens": 172087,
+      "model_actual": null
+    },
+    {
+      "status": "settled",
+      "entry": "mission_planning",
+      "input_tokens": 59418,
+      "output_tokens": 22681,
+      "total_tokens": 590259,
+      "model_actual": null
+    },
+    {
+      "status": "settled",
+      "entry": "mission_planning",
+      "input_tokens": 4327,
+      "output_tokens": 2535,
+      "total_tokens": 55310,
+      "model_actual": null
+    }
+  ],
+  "total_output_tokens": 30346,
+  "total_input_tokens": 107228,
+  "key_scan_hits": [],
+  "verdict": "mission_member_task_e2e_verified"
+}

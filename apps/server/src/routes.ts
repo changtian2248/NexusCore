@@ -362,10 +362,40 @@ export async function registerRoutes(
   }));
 
   app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => {
-    const item = runtime.approvals.decide(
-      request.params.id,
-      parseBody(approvalDecideBodySchema, request.body),
-    );
+    const body = parseBody(approvalDecideBodySchema, request.body);
+    // B10：使命决策/增额在收件箱里决定，真调决策状态机（回流、触发、
+    // 增额放款都走同一条路），不只改镜像的状态。哈希/版本先在这里验，
+    // 批的必须是看见的那一份。modified_input 可带 option_id 和
+    // approved_amount_tokens（部分批准）。
+    const peek = runtime.approvals.getItem(request.params.id);
+    if ((peek.kind === "mission_decision" || peek.kind === "budget_increase") && ct2?.decisions && peek.mission_id) {
+      if (body.action_hash !== peek.action_hash || body.version !== peek.version) {
+        throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
+          loc("动作哈希或版本对不上，拒绝执行", "The action hash or version doesn't match, so it won't run"),
+          loc("刷新收件箱再决定", "Refresh the inbox, then decide"));
+      }
+      if (peek.status !== "pending") {
+        throw new HttpError(ERROR_CODES.APPROVAL_ALREADY_DECIDED,
+          loc("这条已经决定过了，不可重放", "This one is already decided and can't be replayed"), null);
+      }
+      const extra = (body.modified_input ?? {}) as Record<string, unknown>;
+      const detail = peek.detail as Record<string, unknown>;
+      const result = ct2.decisions.respondDecision(peek.mission_id, peek.id, {
+        response: body.decision === "deny" ? "reject" : body.decision === "allow_modified" && extra["modify"] === true ? "modify" : "approve",
+        option_id: typeof extra["option_id"] === "string" ? extra["option_id"] : (detail["recommended_option_id"] as string | null) ?? null,
+        conditions: body.reason ?? null,
+        ...(typeof extra["approved_amount_tokens"] === "number" ? { approved_amount_tokens: extra["approved_amount_tokens"] } : {}),
+      }, actorOf(request as { nxcActor?: Actor }));
+      return { item: runtime.approvals.getItem(peek.id), decision: result.decision };
+    }
+    const item = runtime.approvals.decide(request.params.id, body);
+    if (item.kind === "mcp_enable" && item.status === "approved") {
+      const extId = (item.detail as Record<string, unknown>)["extension_id"];
+      if (typeof extId === "string" && c1?.store) {
+        c1.store.db.prepare("UPDATE managed_extensions SET enabled=1, updated_at=? WHERE id=?")
+          .run(new Date().toISOString(), extId);
+      }
+    }
     // 第三阶段接缝：团队条目在收件箱批准不是改个状态就完——真把成员
     // 建出来（含 brief 投递）。执行失败如实抛：收件箱那条已批准、团队
     // 执行记录还 pending，用户能在团队页重试，不会假装人加上了。

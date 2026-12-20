@@ -214,6 +214,17 @@ export class MissionService {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly listeners = new Set<(event: MissionEvent) => void>();
+  /** B15：runtime 的真取消。app 接线时挂上；没挂时暂停仍挡 worker。 */
+  private cancelSession: ((sessionId: string) => Promise<unknown>) | null = null;
+  attachCancelHook(fn: (sessionId: string) => Promise<unknown>): void { this.cancelSession = fn; }
+  private cancelMissionTurns(missionId: string): void {
+    if (!this.cancelSession) return;
+    const mission = this.store.getMission(missionId);
+    const sessions = new Set<string>();
+    if (mission?.team_id) for (const m of this.store.listTeamMembers(mission.team_id)) sessions.add(m.session_id);
+    for (const r of this.store.db.prepare("SELECT id FROM sessions WHERE mission_id=?").all(missionId) as unknown as Array<{id:string}>) sessions.add(r.id);
+    for (const id of sessions) void this.cancelSession(id).catch(() => undefined);
+  }
 
   constructor(options: MissionWiring) {
     this.store = options.store;
@@ -572,6 +583,9 @@ export class MissionService {
     const reason = body?.reason ?? "paused";
     this.cancelRunningCycles(id, reason, ts);
     this.store.updateMission(id, { status: "paused", updated_at: ts });
+    // B15 暂停语义统一：停派单停唤醒靠 worker 查状态，在跑轮次默认
+    // 立刻取消，用户选了「跑完这轮」才让它收尾。
+    if (body?.finish_current_turn !== true) this.cancelMissionTurns(id);
     this.appendEvent(id, "mission.paused", {
       mission: missionView(this.latestMissionRow(id)),
       reason: body?.reason ?? null,
@@ -614,6 +628,7 @@ export class MissionService {
       this.appendEvent(id, "wake.skipped", { trigger_id: trigger.id, reason: "mission_stopped" });
     }
 
+    if (body?.finish_current_turn !== true) this.cancelMissionTurns(id);
     this.store.updateMission(id, {
       status: "archived",
       next_wake_at: null,

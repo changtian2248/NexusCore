@@ -59,6 +59,11 @@ import { retryQueuedCleanups } from "./adapters/temp-files.js";
 import { ToolBridgeService } from "./tool-bridge/service.js";
 import { MemoryTakeoverService } from "./memory/takeover.js";
 import { MemoryCanaryService } from "./memory/canary.js";
+import { WakeService } from "./scheduling/wakes.js";
+import { ExtensionService } from "./scheduling/extensions.js";
+import { OpsService } from "./scheduling/ops.js";
+import { BudgetFaceService } from "./scheduling/budget-face.js";
+import type { SchedulingServices } from "./scheduling/routes.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -120,6 +125,7 @@ export interface AppHandle {
   /** C10：七家接管状态/严格兼容闸 + canary。 */
   memoryTakeover: MemoryTakeoverService;
   memoryCanary: MemoryCanaryService;
+  scheduling: SchedulingServices;
   close(): Promise<void>;
 }
 
@@ -362,6 +368,7 @@ async function createAppInner(
     runtime,
     profiles,
     service: teams,
+    dataDir: config.dataDir,
     ...(options?.m4?.dispatch ?? {}),
   });
   const budget = new BudgetService({
@@ -385,6 +392,7 @@ async function createAppInner(
     dataDir: config.dataDir,
     ...(options?.missions?.service ?? {}),
   });
+  missions.attachCancelHook((sessionId) => runtime.cancel(sessionId));
   // CT2：决策中心与使命预算池互相依赖（预算的 createDecision ↔ 决策的 onDecisionResolved），
   // 用延迟引用打破循环构造：先建 budget（createDecision 闭包读 decisionsRef），再建 decisions。
   let decisionsRef: DecisionService | null = null;
@@ -667,6 +675,20 @@ async function createAppInner(
       providers.bindSession(sessionId, instanceId);
     },
   });
+  const scheduling: SchedulingServices = {
+    wakes: new WakeService(store, runtime, clockNow),
+    extensions: new ExtensionService(store),
+    ops: new OpsService(store, runtime),
+    budgetFace: new BudgetFaceService(store),
+    store,
+  };
+  // B13：唤醒 tick 和使命/团队 worker 同节奏但独立——一个使命长回合
+  // 不该拖住会话唤醒。紧急停止时不触发。
+  const { emergencyStopActive } = await import("./scheduling/ops.js");
+  const wakeTimer = options?.missions?.startWorker === false ? null : setInterval(() => {
+    if (!emergencyStopActive(store)) void scheduling.wakes.tick().catch(() => undefined);
+  }, 5000);
+  if (wakeTimer && typeof wakeTimer.unref === "function") wakeTimer.unref();
   const server = await startServer(config, runtime, {
     log: env["NEXUSCORE_LOG"] === "1",
     install,
@@ -689,6 +711,7 @@ async function createAppInner(
     a4: { providers, credentials, auth },
     settings,
     toolBridge,
+    scheduling,
   });
   return {
     server,
@@ -728,7 +751,9 @@ async function createAppInner(
     toolBridge,
     memoryTakeover,
     memoryCanary,
+    scheduling,
     close: async () => {
+      if (wakeTimer) clearInterval(wakeTimer);
       stopMissionWorker?.();
       stopWorker?.();
       stopAutomationWorker?.();

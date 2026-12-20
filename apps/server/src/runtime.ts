@@ -28,6 +28,7 @@ import type { AdapterRegistry, RegisteredAdapter } from "./registry.js";
 import type { PreparedTurnChannel, ToolBridgeService } from "./tool-bridge/service.js";
 import { OUTAGE_TEMPLATE, OUTAGE_WARNING, type MemoryTakeoverService } from "./memory/takeover.js";
 import { ApprovalService } from "./approvals/service.js";
+import { managedRulesText } from "./scheduling/extensions.js";
 import { isFullAccessChoice, resolvePermission } from "./approvals/permissions.js";
 import { nativeRequestFromPrompt, promptReplyOf } from "./approvals/prompt.js";
 import { validateSelection } from "./settings/selection.js";
@@ -781,11 +782,13 @@ export class SessionRuntime {
       // 带着交接的这一轮要是撞网络失败了，交接就没了，下一轮的
       // 全新会话照样什么都不知道。
       const handoff = fresh.pending_handoff ?? null;
+      // B9：受管规则真进运行（首轮和交接轮），优先级在配置面可配。
+      const rules = ordinal === 1 || handoff !== null ? managedRulesText(this.store, fresh.workspace_path) : "";
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
         ordinal,
-        text: handoff === null ? text : `${handoff}\n\n---\n\n${text}`,
+        text: [rules, handoff, text].filter((x) => x).join("\n\n---\n\n"),
         harness_session_id: fresh.harness_session_id,
         // 实例层算好的模型优先（mcode 要 slug/model，cc-haha 不能落到写死的 grok）。
         model: prepared?.context.model ?? fresh.model,

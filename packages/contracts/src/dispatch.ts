@@ -79,6 +79,8 @@ export const dispatchCandidateSchema = z
      * 可选只是为了不破坏 v1 旧夹具，服务端恒提供。
      */
     warnings: z.array(z.string()).optional(),
+    /** B8：这个成员当前队列深度（已派未完 + 在跑），评分含负载。 */
+    queue_depth: z.number().int().min(0).optional(),
     estimated: dispatchEstimateSchema,
   })
   .strict();

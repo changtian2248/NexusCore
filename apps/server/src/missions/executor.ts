@@ -1194,10 +1194,15 @@ export class MissionCycleExecutor {
 
   /** 轮询轮次终态；超时取消会话并返回 timedOut（由调用方按失败路径结算）。 */
   private async awaitTurn(sessionId: string, turnId: string): Promise<AwaitTurnResult> {
-    const deadline = Date.now() + this.turnTimeoutMs;
+    let deadline = Date.now() + this.turnTimeoutMs;
     for (;;) {
       const turn = this.store.getTurn(turnId);
-      if (turn !== undefined && turn.status !== "running") {
+      // 第六阶段真测撞出来的：等工具审批不是轮次结束。以前 lead 一
+      // 伸手要审批，周期就被判 failed（"lead turn waiting_approval"），
+      // 用户批了也白批。团队 worker 在 B67 修过同款，使命这边漏了。
+      // 等审批期间暂停计时，审批自己的有效期会兜底。
+      if (turn?.status === "waiting_approval") deadline += this.pollIntervalMs;
+      else if (turn !== undefined && turn.status !== "running") {
         return { timedOut: false, turn };
       }
       if (Date.now() >= deadline) {

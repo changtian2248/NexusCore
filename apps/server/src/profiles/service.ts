@@ -144,6 +144,14 @@ export class ProfileService {
     if (existing) return existing;
     const now = this.now();
     const seed = seedForHarness(parts.harness_id);
+    // B8：新 combo 不许一出生就带着种子的「质量 5」。具体组合（带
+    // 模型/槽位/实例维度）从中性 3 分起步，种子评价只留在 harness
+    // 级默认行上并标清是定性评价；样本攒够了分数才有意义。
+    const specific = !!(parts.model || parts.harness_slot || parts.harness_profile || parts.provider || parts.effort);
+    const subjective = specific
+      ? { ratings: { quality: 3, speed: 3, cost: 3 }, strengths: [], weaknesses: [], best_for: [],
+          notes: "新组合，中性起步；harness 级种子评价见默认行，样本不足时分数不确定", flagship: false }
+      : seed.subjective;
     const row: CapabilityProfileRow = {
       id: this.newId(),
       combo_key: comboKey,
@@ -154,9 +162,9 @@ export class ProfileService {
       model: nullable(parts.model),
       effort: nullable(parts.effort),
       label: seed.label,
-      subjective_json: JSON.stringify(seed.subjective),
+      subjective_json: JSON.stringify(subjective),
       observed_json: JSON.stringify(emptyObserved(now)),
-      source: seed.source,
+      source: specific ? "default" : seed.source,
       user_overridden: 0,
       created_at: now,
       updated_at: now,
@@ -297,105 +305,96 @@ export class ProfileService {
     return this.rowToView(row, this.computeObservedForRow(row));
   }
 
-  /** 一次遍历所有团队 attempts，按 combo key 聚合观测。 */
-  private aggregateObserved(): Map<string, ProfileObserved> {
-    const now = this.now();
-    const accs = new Map<string, ObservedAccumulator>();
-    for (const team of this.store.listTeams()) {
-      const memberKeys = new Map<string, string>();
-      for (const member of this.store.listTeamMembers(team.id)) {
-        memberKeys.set(
-          member.id,
-          profileComboKey({
-            harness_id: member.harness_id,
-            harness_slot: member.harness_slot,
-            harness_profile: member.harness_profile,
-            provider: null,
-            model: member.model,
-            effort: member.effort,
-          }),
-        );
+  /**
+   * B8 画像观测不可变：attempt 落终态时按当时 combo（含实例/供应商）
+   * 写样本行，INSERT OR IGNORE——删成员不丢样本，换绑不回溯改组，
+   * 失败样本进均值。tool_calls 和版本从收据取，不再是写死占位。
+   * 每次聚合前先同步一遍新终态；worker 收尾后也会调。
+   */
+  syncSamples(): number {
+    let added = 0;
+    const rows = this.store.db.prepare(
+      `SELECT a.*, m.harness_id, m.harness_slot, m.harness_profile, m.model, m.effort, m.session_id AS member_session
+       FROM team_attempts a LEFT JOIN team_members m ON m.id = a.member_id
+       WHERE a.status IN ('succeeded','failed')
+       AND NOT EXISTS (SELECT 1 FROM profile_samples s WHERE s.attempt_id = a.id)`,
+    ).all() as unknown as Array<Record<string, unknown>>;
+    for (const a of rows) {
+      if (!a["harness_id"]) continue; // 成员已删且从没同步过的老样本救不回来，如实跳过
+      let instance: string | null = null; let provider: string | null = null;
+      let toolCalls: number | null = null; let version: string | null = null;
+      const rec = this.store.db.prepare(
+        "SELECT instance_id, provider_id, tool_calls, config_snapshot_json, total_tokens FROM usage_receipts WHERE attempt_id=? ORDER BY created_at DESC LIMIT 1",
+      ).get(String(a["id"])) as Record<string, unknown> | undefined;
+      if (rec) {
+        instance = (rec["instance_id"] as string) ?? null;
+        provider = (rec["provider_id"] as string) ?? null;
+        toolCalls = rec["tool_calls"] === null ? null : Number(rec["tool_calls"]);
+        try { version = (JSON.parse(String(rec["config_snapshot_json"] ?? "{}")) as { harness_version?: string; version?: string }).harness_version ?? null; } catch { /* 没版本就空 */ }
       }
-      for (const task of this.store.listTeamTasks(team.id)) {
-        for (const attempt of this.store.listTeamAttempts(task.id)) {
-          if (attempt.status !== "succeeded" && attempt.status !== "failed") continue;
-          const key = memberKeys.get(attempt.member_id);
-          if (key === undefined) continue;
-          let acc = accs.get(key);
-          if (!acc) {
-            acc = {
-              sample: 0,
-              success: 0,
-              failure: 0,
-              tokens: [],
-              durations: [],
-              retries: 0,
-              acceptanceFailures: 0,
-              gated: 0,
-              lastUsedAt: null,
-            };
-            accs.set(key, acc);
-          }
-          acc.sample += 1;
-          if (attempt.status === "succeeded") acc.success += 1;
-          else acc.failure += 1;
-          if (attempt.attempt_no > 1) acc.retries += 1;
-          // B7：返工率。分母是真过过验收门的 attempt，没过门的
-          // 老样本不进分母——不然老数据会把返工率稀释成假好看。
-          if (attempt.acceptance_json) {
-            try {
-              const gate = JSON.parse(attempt.acceptance_json) as { verdict?: string };
-              acc.gated += 1;
-              if (gate.verdict !== "passed") acc.acceptanceFailures += 1;
-            } catch { /* 坏 JSON 不算样本 */ }
-          }
-          const tokens = this.parseTotalTokens(attempt.usage_json);
-          if (tokens !== null) acc.tokens.push(tokens);
-          if (attempt.started_at && attempt.ended_at) {
-            const duration = Date.parse(attempt.ended_at) - Date.parse(attempt.started_at);
-            if (Number.isFinite(duration) && duration >= 0) acc.durations.push(duration);
-          }
-          if (attempt.ended_at && (acc.lastUsedAt === null || attempt.ended_at > acc.lastUsedAt)) {
-            acc.lastUsedAt = attempt.ended_at;
-          }
-        }
+      if (!instance && a["member_session"]) {
+        try { instance = (this.store.db.prepare("SELECT instance_id FROM session_instance_bindings WHERE session_id=?").get(String(a["member_session"])) as {instance_id:string}|undefined)?.instance_id ?? null; } catch { /* 表可能不在 */ }
       }
+      const parts = { harness_id: String(a["harness_id"]), harness_slot: (a["harness_slot"] as string) ?? null,
+        harness_profile: (a["harness_profile"] as string) ?? null, provider,
+        model: (a["model"] as string) ?? null, effort: (a["effort"] as string) ?? null };
+      let verdict: string | null = null;
+      try { verdict = a["acceptance_json"] ? (JSON.parse(String(a["acceptance_json"])) as {verdict?:string}).verdict ?? null : null; } catch { /* 坏 JSON */ }
+      this.ensureProfile(parts);
+      const tokens = this.parseTotalTokens((a["usage_json"] as string) ?? null) ?? (rec?.["total_tokens"] != null ? Number(rec["total_tokens"]) : null);
+      const duration = a["started_at"] && a["ended_at"] ? Date.parse(String(a["ended_at"])) - Date.parse(String(a["started_at"])) : null;
+      const r = this.store.db.prepare(
+        `INSERT OR IGNORE INTO profile_samples (attempt_id, combo_key, harness_id, harness_slot, harness_profile,
+         provider, model, effort, instance_id, harness_version, status, attempt_no, tokens, duration_ms,
+         tool_calls, acceptance_verdict, ended_at, recorded_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(String(a["id"]), profileComboKey(parts), parts.harness_id, parts.harness_slot, parts.harness_profile,
+        provider, parts.model, parts.effort, instance, version, String(a["status"]), Number(a["attempt_no"]),
+        tokens, duration !== null && duration >= 0 ? duration : null, toolCalls, verdict,
+        (a["ended_at"] as string) ?? null, this.now());
+      added += Number(r.changes);
     }
-
-    const result = new Map<string, ProfileObserved>();
-    for (const [key, acc] of accs) {
-      if (acc.sample === 0) continue;
-      const sorted = [...acc.tokens].sort((a, b) => a - b);
-      const avgTokens =
-        sorted.length > 0 ? sorted.reduce((sum, n) => sum + n, 0) / sorted.length : null;
-      const p90Tokens =
-        sorted.length > 0
-          ? (sorted[Math.max(0, Math.ceil(0.9 * sorted.length) - 1)] ?? null)
-          : null;
-      const avgDuration =
-        acc.durations.length > 0
-          ? Math.round(acc.durations.reduce((sum, n) => sum + n, 0) / acc.durations.length)
-          : null;
-      result.set(key, {
-        sample_count: acc.sample,
-        success_count: acc.success,
-        failure_count: acc.failure,
-        avg_tokens: avgTokens,
-        p90_tokens: p90Tokens,
-        avg_duration_ms: avgDuration,
-        // 当前无数据源，不伪造。
-        avg_tool_calls: null,
-        retries: acc.retries,
-        acceptance_failures: acc.acceptanceFailures,
-        rework_rate: acc.gated > 0 ? acc.acceptanceFailures / acc.gated : null,
-        last_used_at: acc.lastUsedAt,
-        versions: [],
-        updated_at: now,
-      });
-    }
-    return result;
+    return added;
   }
 
+  /** 聚合不可变样本；没有样本表的老数据在 syncSamples 里先补。 */
+  private aggregateObserved(): Map<string, ProfileObserved> {
+    this.syncSamples();
+    const samples = this.store.db.prepare("SELECT * FROM profile_samples").all() as unknown as Array<Record<string, unknown>>;
+    if (samples.length > 0 || true) {
+      const now = this.now();
+      const accs = new Map<string, { sample:number; success:number; failure:number; tokens:number[]; durations:number[]; tools:number[]; versions:Set<string>; retries:number; accFail:number; gated:number; last:string|null }>();
+      for (const x of samples) {
+        const key = String(x["combo_key"]);
+        // 供应商进 combo 后，老画像行（provider=null）也要看得到样本：
+        // 同时记一份去供应商的键，展示不丢，样本本身不变。
+        const legacyKey = profileComboKey({ harness_id: String(x["harness_id"]), harness_slot: (x["harness_slot"] as string)??null, harness_profile: (x["harness_profile"] as string)??null, provider: null, model: (x["model"] as string)??null, effort: (x["effort"] as string)??null });
+        for (const k of new Set([key, legacyKey])) {
+          let a = accs.get(k);
+          if (!a) { a = { sample:0,success:0,failure:0,tokens:[],durations:[],tools:[],versions:new Set(),retries:0,accFail:0,gated:0,last:null }; accs.set(k,a); }
+          a.sample++; if (x["status"]==="succeeded") a.success++; else a.failure++;
+          if (Number(x["attempt_no"])>1) a.retries++;
+          if (x["tokens"]!=null) a.tokens.push(Number(x["tokens"]));
+          if (x["duration_ms"]!=null) a.durations.push(Number(x["duration_ms"]));
+          if (x["tool_calls"]!=null) a.tools.push(Number(x["tool_calls"]));
+          if (x["harness_version"]) a.versions.add(String(x["harness_version"]));
+          if (x["acceptance_verdict"]) { a.gated++; if (x["acceptance_verdict"]!=="passed") a.accFail++; }
+          if (x["ended_at"] && (!a.last || String(x["ended_at"])>a.last)) a.last = String(x["ended_at"]);
+        }
+      }
+      const out = new Map<string, ProfileObserved>();
+      for (const [k,a] of accs) {
+        const sorted=[...a.tokens].sort((x,y)=>x-y);
+        out.set(k, { sample_count:a.sample, success_count:a.success, failure_count:a.failure,
+          avg_tokens: sorted.length? sorted.reduce((x,y)=>x+y,0)/sorted.length : null,
+          p90_tokens: sorted.length? (sorted[Math.max(0,Math.ceil(0.9*sorted.length)-1)] ?? null) : null,
+          avg_duration_ms: a.durations.length? Math.round(a.durations.reduce((x,y)=>x+y,0)/a.durations.length) : null,
+          avg_tool_calls: a.tools.length? a.tools.reduce((x,y)=>x+y,0)/a.tools.length : null,
+          retries:a.retries, acceptance_failures:a.accFail, rework_rate: a.gated? a.accFail/a.gated : null,
+          last_used_at:a.last, versions:[...a.versions], updated_at: now });
+      }
+      return out;
+    }
+  }
   private parseTotalTokens(raw: string | null): number | null {
     if (!raw) return null;
     try {

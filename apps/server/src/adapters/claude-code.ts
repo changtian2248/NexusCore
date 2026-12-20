@@ -653,9 +653,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
             ...(channel.tools.length > 0
               ? [
                   "--allowedTools",
-                  channel.tools
-                    .map((t) => `mcp__${channel.server_name}__${t.replaceAll(".", "_")}`)
-                    .join(","),
+                  [...channel.tools.map((t) => `mcp__${channel.server_name}__${t.replaceAll(".", "_")}`),
+                   ...(channel.extra_allowed_tools ?? [])].join(","),
                 ]
               : []),
           ]

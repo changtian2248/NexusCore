@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **264 条 `/api/v1` 路由注册**，命令表有
-**269 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **294 条 `/api/v1` 路由注册**，命令表有
+**299 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 244 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 274 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -318,3 +318,33 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore import-plan confirm-auth` | 确认导入登录态 | `POST /api/v1/auth-import/{plan-id}/confirm` | C | 会真搬登录态文件，测试不碰账号材料 |
 | `nexuscore mission fresh-eyes-report` | 记录审查报告 | `POST /api/v1/missions/{mission-id}/fresh-eyes/{run-id}/report` | A |  |
 | `nexuscore mission fresh-eyes-dispose` | 处置一条审查发现 | `POST /api/v1/missions/{mission-id}/fresh-eyes/{run-id}/findings/{finding-id}/disposition` | A |  |
+| `nexuscore wake list` | 全部唤醒（使命/会话/系统），含下次触发、错过次数和「关窗会停」的如实口径 | `GET /api/v1/wakes` | A |  |
+| `nexuscore wake create` | 排一个唤醒：一次性/定频/每天/每周/监控。普通会话必须带 --user-request（你的原话） | `POST /api/v1/wakes` | A |  |
+| `nexuscore wake show` | 一条唤醒 | `GET /api/v1/wakes/{id}` | A |  |
+| `nexuscore wake update` | 暂停/恢复/取消或改一条唤醒 | `PATCH /api/v1/wakes/{id}` | A |  |
+| `nexuscore wake tick` | 立刻跑一轮唤醒调度（正常每 5 秒自己跑） | `POST /api/v1/wakes/tick` | A |  |
+| `nexuscore runtime presence` | 后台在不在：关掉窗口使命会不会停，如实说 | `GET /api/v1/runtime/presence` | A |  |
+| `nexuscore user-request record` | 记一条明确的用户请求（会话唤醒绑定用） | `POST /api/v1/user-requests` | A |  |
+| `nexuscore extension list` | MCP/Skills/插件/规则统一清单，含内置工具桥和每家注入是否真接 | `GET /api/v1/extensions` | A |  |
+| `nexuscore extension create` | 加一个受管扩展（不改你的外部原配置） | `POST /api/v1/extensions` | A |  |
+| `nexuscore extension show` | 一个扩展 | `GET /api/v1/extensions/{id}` | A |  |
+| `nexuscore extension update` | 改扩展；MCP 改了命令要重新批 | `PATCH /api/v1/extensions/{id}` | A |  |
+| `nexuscore extension remove` | 删受管扩展 | `DELETE /api/v1/extensions/{id}` | A |  |
+| `nexuscore extension enable` | 启用。MCP 是任意命令执行面，进审批收件箱等你批 | `POST /api/v1/extensions/{id}/enable` | A |  |
+| `nexuscore extension disable` | 停用 | `POST /api/v1/extensions/{id}/disable` | A |  |
+| `nexuscore extension diagnose` | 真起进程做 MCP 握手，列工具；坏命令说清为什么 | `POST /api/v1/extensions/{id}/diagnose` | A |  |
+| `nexuscore ops running` | 在跑清单：轮次、团队任务、使命周期、安装，含预留 token 和时长 | `GET /api/v1/ops/running` | A |  |
+| `nexuscore ops emergency-stop` | 紧急停止：停派单停唤醒，取消全部在跑轮次。状态留着对账 | `POST /api/v1/ops/emergency-stop` | A |  |
+| `nexuscore ops resume` | 解除紧急停止 | `POST /api/v1/ops/resume` | A |  |
+| `nexuscore ops stop` | 单停在跑清单里的一项 | `POST /api/v1/ops/stop/{kind}/{id}` | A |  |
+| `nexuscore ops digest` | 放学摘要：花了多少、推进了什么、卡在哪、等你拍什么、空转几次 | `GET /api/v1/ops/digest` | A |  |
+| `nexuscore ops notification-prefs` | 通知节奏：分级和免打扰时段 | `GET /api/v1/ops/notification-prefs` | A |  |
+| `nexuscore ops notification-prefs-set` | 改通知节奏 | `PUT /api/v1/ops/notification-prefs` | A |  |
+| `nexuscore dispatch concurrency` | 并发上限（全局/每执行器） | `GET /api/v1/dispatch/concurrency` | A |  |
+| `nexuscore dispatch concurrency-set` | 改并发上限 | `PUT /api/v1/dispatch/concurrency` | A |  |
+| `nexuscore team task-contract` | 给任务写结构化派单契约（类别/复杂度/工具/权限/上下文估计） | `PUT /api/v1/team-tasks/{id}/dispatch-contract` | A |  |
+| `nexuscore session preflight` | 发送前预飞：构成估算、池子余量、上轮实际做锚、超阈值选项 | `POST /api/v1/sessions/{session-id}/preflight` | A |  |
+| `nexuscore session preflight-accuracy` | 预飞估算 vs 实际 usage 的误差 | `GET /api/v1/sessions/{session-id}/preflight-accuracy` | A |  |
+| `nexuscore budget dashboard` | 预算仪表板：按天/执行器/供应商/模型/入口/使命/团队，含缓存命中率和燃烧速率 | `GET /api/v1/budget/dashboard` | A |  |
+| `nexuscore budget waste-review` | 浪费复盘：重试、返工、缓存差，数字出收据可下钻 | `GET /api/v1/budget/waste-review` | A |  |
+| `nexuscore budget export` | 导出账本 JSON（--format csv 出 CSV） | `GET /api/v1/budget/export` | A |  |

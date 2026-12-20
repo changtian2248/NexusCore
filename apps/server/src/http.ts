@@ -41,6 +41,7 @@ import { registerAuthRoutes } from "./auth/routes.js";
 import type { AuthService } from "./auth/service.js";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { registerSettingsRoutes } from "./settings/routes.js";
+import { registerSchedulingRoutes, type SchedulingServices } from "./scheduling/routes.js";
 import type { SettingsService } from "./settings/service.js";
 
 export interface RunningServer {
@@ -88,6 +89,7 @@ export async function startServer(
     toolBridge?: ToolBridgeService;
     /** A5：模型目录/有效配置/连接测试/原生资产/全局默认。 */
     settings?: SettingsService;
+    scheduling?: SchedulingServices;
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -155,6 +157,7 @@ export async function startServer(
   await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store, toolBridge: options.toolBridge });
   if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime); registerAuthRoutes(app, options.a4.auth); }
   if (options.settings) registerSettingsRoutes(app, options.settings);
+  if (options.scheduling) registerSchedulingRoutes(app, options.scheduling);
 
   // 本轮启动时间：runtime 信息端点与 runtime/server.json 共用同一个值。
   const startedAt = new Date().toISOString();

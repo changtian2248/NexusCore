@@ -88,6 +88,8 @@ export const APPROVAL_ITEM_KINDS = [
   // 第三阶段接缝：团队超授权（超上限加人、lead 想给成员完全放行）真进了这张表，
   // 执行记录仍在 team_approvals，两边同 id 同步，收件箱批准会真把人建出来。
   "team_approval",
+  // B9/B10：MCP server 是任意命令执行面，启用进同一个收件箱。
+  "mcp_enable",
 ] as const;
 export type ApprovalItemKind = (typeof APPROVAL_ITEM_KINDS)[number];
 

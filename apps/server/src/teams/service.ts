@@ -1164,6 +1164,8 @@ export class TeamService {
       rework_count: 0,
       gate_pending: 0,
       budget_tokens: body.budget_tokens ?? null,
+      assignment_locked: opts.createdByMemberId == null && body.assignee_member_id ? 1 : 0,
+      dispatch_contract_json: null,
     };
     const failure = computeFailureBlocked([
       ...existing.map(taskView),
