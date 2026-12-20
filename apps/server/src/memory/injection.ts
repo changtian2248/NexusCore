@@ -195,7 +195,7 @@ export function buildInjection(
       const remaining = maxTokens - used;
       const share = Math.max(100, Math.floor(remaining / remainingScopes));
       const index = memory.index(actor, scope.id, { maxTokens: share });
-      const header = `## ${scope.name} (${scope.kind}:${scope.id})`;
+      const header = `## ${scope.name}（${scope.kind}，scope_id=${scope.id}）`;
       let section = index.content.length > 0 ? `${header}\n${index.content}` : header;
       if (index.truncated) {
         truncated = true;
@@ -207,8 +207,10 @@ export function buildInjection(
   }
 
   const indexText = sections.join("\n\n");
+  // scope_id= 写全：真会话里模型把「project:scope_…」整串当 id 传，
+  // 连吃三次 ACCESS_DENIED 才猜出裸 id（stage2-seam 证据）。
   const scopesLabel =
-    allowedScopes.map((scope) => `${scope.name}(${scope.kind}:${scope.id})`).join(", ") || "（无授权记忆作用域）";
+    allowedScopes.map((scope) => `${scope.name}（${scope.kind}，scope_id=${scope.id}）`).join("，") || "（无授权记忆作用域）";
   const access =
     mode !== undefined
       ? sessionMemoryAccess(mode)
