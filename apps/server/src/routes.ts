@@ -1029,6 +1029,11 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
 
 function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void {
   app.get("/api/v1/backup/presets", async () => backup.listPresets());
+  app.get("/api/v1/ui-preferences", async () => ({ preferences: backup.uiPreferences() }));
+  app.put<{ Params: { name: string }; Body: { value: unknown } }>("/api/v1/ui-preferences/:name", async (request) => {
+    backup.setUiPreference(request.params.name, (request.body as { value: unknown } | null)?.value ?? null);
+    return { preferences: backup.uiPreferences() };
+  });
 
   app.post("/api/v1/backup/presets", async (request, reply) => {
     const body = parseBody(saveUserPresetBodySchema, request.body);
@@ -1056,7 +1061,7 @@ function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void 
   // 静态路径先注册：/backups/import 与 /backups/:id 共存时静态优先。
   app.post("/api/v1/backups/import", async (request, reply) => {
     const body = parseBody(importBackupBodySchema, request.body);
-    return reply.status(201).send({ backup: backup.importBackup(body.path) });
+    return reply.status(201).send({ backup: await backup.importBackup(body.path) });
   });
 
   app.post("/api/v1/backups", async (request, reply) => {
@@ -1087,20 +1092,12 @@ function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void 
   // 密码只走请求体：不进 query、不进日志、不进响应。
   app.post<{ Params: { id: string } }>("/api/v1/backups/:id/restore/preview", async (request) => {
     const body = parseBody(restorePreviewBodySchema, request.body);
-    return backup.previewRestore(
-      request.params.id,
-      body.password === undefined ? {} : { password: body.password },
-    );
+    return backup.previewRestore(request.params.id, body);
   });
 
   app.post<{ Params: { id: string } }>("/api/v1/backups/:id/restore", async (request, reply) => {
     const body = parseBody(createRestoreBodySchema, request.body);
-    const job = await backup.createRestoreJob(
-      request.params.id,
-      body.password === undefined
-        ? { confirm: body.confirm }
-        : { confirm: body.confirm, password: body.password },
-    );
+    const job = await backup.createRestoreJob(request.params.id, body);
     return reply.status(202).send({ job });
   });
 

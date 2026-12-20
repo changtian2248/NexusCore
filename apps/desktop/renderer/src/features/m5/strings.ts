@@ -244,6 +244,7 @@ export const BACKUP_CATEGORY_LABELS: Record<BackupCategory, string> = {
   secrets: "密钥/凭据",
   app_settings: "应用设置",
   sessions: "会话",
+  database: "整库（团队使命记忆账本）",
 };
 
 export function backupCategoryLabel(category: string): string {
@@ -253,7 +254,7 @@ export function backupCategoryLabel(category: string): string {
 export const BACKUP_PRESET_LABELS: Record<BackupPresetId, string> = {
   settings: "轻量备份（仅设置）",
   standard: "标准备份（设置 + 技能 + 记忆）",
-  full: "完整备份（含密钥）",
+  full: "无损换机迁移（整库 + 各家设置 + 密钥）",
   custom: "自定义备份",
 };
 
@@ -285,9 +286,9 @@ export function backupJobStatusLabel(status: string): string {
 export const BACKUP_PASSWORD_WARNING =
   "忘记密码将永久无法恢复：NexusCore 不保存口令，也不提供找回或后门密钥。";
 export const BACKUP_SESSIONS_NOTE = "包含会话记录会增大归档体积。私有会话和关了记忆的会话默认不进备份，除非你在下面显式勾选。";
-export const BACKUP_SECRETS_NOTE = "所选类别包含密钥/凭据：必须设置密码并对整包加密。";
+export const BACKUP_SECRETS_NOTE = "带 API Key 必须设密码，整包加密。OAuth 登录态永远不进包，恢复后走官方登录。无损换机迁移是当前按推荐默认推进的覆盖面，还待青柠最终点头。";
 
-export const BACKUP_RESTORE_CONFIRM_PREFIX = "确认恢复该备份？将覆盖 NexusCore 受管目录中的对应项";
+export const BACKUP_RESTORE_CONFIRM_PREFIX = "确认恢复该备份？恢复前会自动快照，失败整体回滚；使命和唤醒恢复后一律暂停";
 
 // ---------------------------------------------------------------------------
 // 关于与帮助
@@ -299,7 +300,7 @@ export const ABOUT_KNOWN_LIMITS: readonly string[] = [
   "真实 npm 联网安装与真实 registry 拉取、真实 harness 槽位启动仍待联网与授权验证（见 docs/VERIFICATION_M2.5.md）。",
   "统一记忆接管仅 cc-haha / codex 做过隔离 canary 实测；claude-code、mcode、dsh、hermes 仅接入隔离代码未真测，antigravity 待定；MCP/CLI 记忆工具桥尚未接入（见 docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md）。",
   "额度面板只读展示本机探测结果 + 本地台账/手填预算，不访问任何供应商额度接口，也不读取凭据。",
-  "备份恢复只写回 NexusCore 受管数据目录，不自动写回外部真实配置；dsh 插件只给出重装清单，不自动联网安装。",
+  "备份是带 Ed25519 签名的 ZIP；dsh 插件只给出重装清单，不自动联网安装。OAuth 登录态不进包，恢复后要重新登录。",
   "首次向导仅在你点击并确认后创建安装任务，不静默安装任何东西。",
 ];
 

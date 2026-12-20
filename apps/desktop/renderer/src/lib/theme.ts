@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { fetchUiPreference, saveUiPreference } from "./ui-preferences.js";
 
 /** 主题偏好：默认跟随系统，可手动切换并记住（localStorage）。 */
 export type ThemePreference = "system" | "light" | "dark";
@@ -53,6 +54,11 @@ export function useTheme(): ThemeState {
   );
 
   useEffect(() => {
+    void fetchUiPreference<unknown>("theme").then((value) => {
+      if (isThemePreference(value)) setPreference(value);
+    });
+  }, []);
+  useEffect(() => {
     const update = (): void => {
       setResolved(applyTheme(preference));
     };
@@ -69,6 +75,7 @@ export function useTheme(): ThemeState {
   const cycle = useCallback(() => {
     setPreference((previous) => {
       const next = nextThemePreference(previous);
+      saveUiPreference("theme", next);
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, next);
       } catch {

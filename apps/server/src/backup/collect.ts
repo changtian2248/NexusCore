@@ -7,24 +7,42 @@ import type { Store } from "../db.js";
 import { CATALOG } from "../install/catalog.js";
 import { readDshSlots } from "../install/slots.js";
 import type { BackupManifest, ManifestEntry } from "./archive.js";
+import { snapshotDatabase, snapshotMemoryFile } from "./database.js";
 import { effectiveCategories, type ResolvedPreset } from "./presets.js";
+import { SecretScanner } from "./secret-content.js";
 
-export const SECRET_KEY_RE =
-  /(api[-_]?key|apikey|token|secret|password|passwd|authorization|credential|oauth)/i;
+/**
+ * C18 采集：覆盖面按无损换机迁移（推荐默认，待青柠最终点头），
+ * 秘密判定全走内容扫描。
+ *
+ * 无损包里有：主库整库一致性快照（应用设置、执行器实例、供应商、
+ * 团队/成员/任务/消息、使命/周期/决策、预算账本、通知、画像、
+ * 会话全在表里）、NexusMemory 全库、团队信箱文件、各 Harness 的
+ * 受管目录和实例 home、外部原配置与 prompts/skills/memory 树。
+ * 不进包的也写清：OAuth 刷新令牌（记「要重新登录」）、本机身份令牌、
+ * 安装状态、缓存日志、隔离 worktree（那是代码仓库的副本，不是数据）。
+ *
+ * 每一份内容入包前都过 SecretScanner，包括目录树里的每个文件和
+ * 会话事件——审计四条漏路全在这一步堵。含密钥包把原值抽进加密的
+ * 秘密清单；无密码包遮盖并列明，成品还会再扫一遍（service.ts）。
+ */
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-const TEXT_CATEGORIES = new Set(["yaml", "yml", "toml", "env"]);
+export const MIGRATION_NOTE =
+  "无损换机迁移是当前按推荐默认推进的覆盖面，还待青柠最终点头；点头前名字和内容先按这个口径对齐。";
 
 export interface CollectInput {
   store: Store;
   dataDir: string;
-  /** 默认 os.homedir()；测试注入临时目录，避免读真实 home。 */
   homeDir?: string;
   scope: { mode: "all" | "harnesses"; harnesses: string[] };
   preset: ResolvedPreset;
   include_sessions: boolean;
-  /** C9：默认排除的会话（私有/关了记忆）。include_private_sessions=true 时调用方传空集。 */
   excluded_session_ids?: ReadonlySet<string>;
+  /** C5 凭据库入口。没给就采不到 API Key，清单会明说。 */
+  credentials?: { listRefs(): string[]; resolve(ref: string): string | null };
+  /** 签名私钥的引用，永远不进包。 */
+  exclude_credential_ref?: string | null;
   now?: () => string;
 }
 
@@ -33,6 +51,8 @@ export interface CollectedFile {
   data: Buffer;
   sha256: string;
   size: number;
+  harness_id: string;
+  category: string;
 }
 
 export interface DshPluginManifest {
@@ -45,265 +65,269 @@ export interface CollectResult {
   files: CollectedFile[];
   manifest: BackupManifest;
   dsh_plugins: DshPluginManifest[];
+  contains_secrets: boolean;
 }
 
-interface Skip {
-  harness_id: string;
-  category: string;
-  reason: string;
-}
+interface Skip { harness_id: string; category: string; reason: string }
+interface Relogin { harness_id: string; path: string; reason: string }
 
-interface SecretRef {
-  harness_id: string;
-  path: string;
-}
+/** OAuth/登录态文件：刷新令牌跨机搬运可能触发厂商风控，永远不进包。 */
+const OAUTH_FILES = new Set([".credentials.json", "auth.json", "grok-oauth.json", "oauth.json"]);
+/** 受管 home 里不算数据的目录：缓存、日志、Harness 自己的会话历史、临时文件。 */
+const SKIP_DIRS = new Set(["cache", "caches", "logs", "log", "tmp", "temp", "node_modules", ".git", "sessions", "projects", "history", "shell-snapshots", "statsig", "telemetry", "isolations"]);
 
-interface SecretBlob {
-  archivePath: string;
-  json?: Record<string, string>;
-  text?: string[];
-}
+class Collector {
+  readonly files: CollectedFile[] = [];
+  readonly skipped: Skip[] = [];
+  readonly relogin: Relogin[] = [];
+  readonly scanner: SecretScanner;
+  private readonly seen = new Set<string>();
 
-export function stripSecretJson(value: unknown): { clean: unknown; removed: string[] } {
-  const removed: string[] = [];
-  return { clean: stripValue(value, "", removed), removed };
-}
-
-function stripValue(value: unknown, prefix: string, removed: string[]): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item, index) => stripValue(item, `${prefix}[${index}]`, removed));
+  constructor(readonly input: CollectInput, readonly home: string) {
+    this.scanner = new SecretScanner(input.preset.categories.includes("secrets"));
   }
-  if (value !== null && typeof value === "object") {
-    const clean: Record<string, unknown> = {};
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      const path = prefix === "" ? key : `${prefix}.${key}`;
-      if (SECRET_KEY_RE.test(key)) {
-        removed.push(path);
-        continue;
-      }
-      clean[key] = stripValue(child, path, removed);
+
+  get includeSecrets(): boolean { return this.input.preset.categories.includes("secrets"); }
+
+  skip(harness_id: string, category: string, reason: string): void {
+    this.skipped.push({ harness_id, category, reason });
+  }
+
+  /** 扫描后入包。扫出「整份不入包」（坏 JSON/二进制带钥匙）就记跳过。 */
+  push(path: string, raw: Buffer, harnessId: string, category: string, kind: "json" | "text" | "auto" = "auto", prescanned = false): void {
+    if (this.seen.has(path)) return;
+    const data = prescanned ? raw : this.scanner.scanFile(path, raw, kind);
+    if (data === null) {
+      this.skip(harnessId, category, `${path} 含无法安全遮盖的秘密（坏 JSON 或二进制），整份没进包`);
+      return;
     }
-    return clean;
+    this.seen.add(path);
+    this.files.push({
+      path, data, size: data.length,
+      sha256: createHash("sha256").update(data).digest("hex"),
+      harness_id: harnessId, category,
+    });
   }
-  return value;
-}
 
-export function splitSecretLines(text: string): { clean: string; secret: string | null } {
-  const clean: string[] = [];
-  const secret: string[] = [];
-  const lines = text.split(/\r?\n/);
-  const trailingNewline = text.endsWith("\n");
-  lines.forEach((line, index) => {
-    const last = index === lines.length - 1 && line === "" && trailingNewline;
-    if (last) return;
-    const key = lineKey(line);
-    if (key !== null && SECRET_KEY_RE.test(key)) secret.push(line);
-    else clean.push(line);
-  });
-  return {
-    clean: clean.length === 0 ? "" : `${clean.join("\n")}\n`,
-    secret: secret.length === 0 ? null : `${secret.join("\n")}\n`,
-  };
-}
+  pushJson(path: string, value: unknown, harnessId: string, category: string, exemptKeys?: ReadonlySet<string>): void {
+    const scanned = this.scanner.scanJsonValue(path, value, "", exemptKeys);
+    this.push(path, Buffer.from(`${JSON.stringify(scanned, null, 2)}\n`, "utf8"), harnessId, category, "auto", true);
+  }
 
-/** 行首键名：第一个 `:` 或 `=` 之前，去引号与空白。注释/空行返回 null。 */
-function lineKey(line: string): string | null {
-  const trimmed = line.trim();
-  if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith(";")) return null;
-  const match = /^["']?([^"'=:]+?)["']?\s*[:=]/.exec(trimmed);
-  return match?.[1]?.trim() ?? null;
+  tree(root: string, archiveBase: string, harnessId: string, category: string, opts: { skipDirs?: boolean } = {}): number {
+    let count = 0;
+    const walk = (dir: string): void => {
+      let entries: Dirent[];
+      try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = join(dir, entry.name);
+        const stat = safeStat(full);
+        if (stat === undefined) continue;
+        if (stat.isSymbolicLink()) { this.skip(harnessId, category, `跳过符号链接 ${entry.name}`); continue; }
+        if (stat.isDirectory()) {
+          if (opts.skipDirs === true && SKIP_DIRS.has(entry.name)) continue;
+          walk(full);
+          continue;
+        }
+        if (!stat.isFile()) continue;
+        const rel = relative(root, full).split(sep).join("/");
+        if (OAUTH_FILES.has(entry.name)) {
+          this.relogin.push({ harness_id: harnessId, path: rel, reason: "OAuth 登录态不进包，恢复后走官方登录" });
+          continue;
+        }
+        if (stat.size > MAX_FILE_BYTES) { this.skip(harnessId, category, `单文件超过 5MB: ${rel}`); continue; }
+        const kind = entry.name.endsWith(".json") ? "json" : "auto";
+        this.push(`${archiveBase}/${rel}`, readFileSync(full), harnessId, category, kind);
+        count += 1;
+      }
+    };
+    walk(root);
+    return count;
+  }
 }
 
 export async function collectBackup(input: CollectInput): Promise<CollectResult> {
   const home = input.homeDir ?? homedir();
   const now = input.now ?? (() => new Date().toISOString());
-  const harnesses =
-    input.scope.mode === "all" ? CATALOG.map((entry) => entry.id) : [...input.scope.harnesses];
-  const files: CollectedFile[] = [];
-  const skipped: Skip[] = [];
-  const secretsExcluded: SecretRef[] = [];
-  const secrets = new Map<string, SecretBlob>();
-  const includeSecrets = input.preset.categories.includes("secrets");
-
-  const keepSecret = (harnessId: string, source: string, blob: SecretBlob): void => {
-    secretsExcluded.push({ harness_id: harnessId, path: source });
-    if (!includeSecrets) return;
-    const existing = secrets.get(blob.archivePath);
-    if (existing === undefined) {
-      secrets.set(blob.archivePath, blob);
-      return;
-    }
-    if (blob.json !== undefined) Object.assign(existing.json ?? (existing.json = {}), blob.json);
-    if (blob.text !== undefined) (existing.text ?? (existing.text = [])).push(...blob.text);
-  };
-
-  if (input.scope.mode === "all") {
-    collectAppSettings(input.store, files, secretsExcluded);
-  }
-
-  const sessionSummary: {
-    harness_id: string;
-    sessions: number;
-    turns: number;
-    events: number;
-    bytes: number;
-  }[] = [];
+  const harnesses = input.scope.mode === "all" ? CATALOG.map((e) => e.id) : [...input.scope.harnesses];
+  const c = new Collector(input, home);
+  const categories = new Set(input.preset.categories);
+  const excludedSessions = input.excluded_session_ids ?? new Set<string>();
   let dshPlugins: DshPluginManifest[] = [];
+  const sessionSummary: { harness_id: string; sessions: number; turns: number; events: number; bytes: number }[] = [];
+  const databaseSummary: { kind: string; tables: number; rows: number }[] = [];
+  const databaseNotes: string[] = [];
+
+  if (categories.has("database") && input.scope.mode === "all") {
+    const main = snapshotDatabase(input.store.db, "nexuscore-database", { excludedSessionIds: excludedSessions, now });
+    c.pushJson("payload/database/nexuscore.json", main, "app", "database", new Set(["key"]));
+    databaseSummary.push({ kind: main.kind, tables: Object.keys(main.tables).length, rows: Object.values(main.tables).reduce((n, t) => n + t.rows.length, 0) });
+    databaseNotes.push(...main.notes);
+    const memory = snapshotMemoryFile(join(input.dataDir, "memory", "memory.sqlite3"), { excludedSessionIds: excludedSessions, now });
+    if (memory !== null) {
+      c.pushJson("payload/database/nexusmemory.json", memory, "app", "database", new Set(["key"]));
+      databaseSummary.push({ kind: memory.kind, tables: Object.keys(memory.tables).length, rows: Object.values(memory.tables).reduce((n, t) => n + t.rows.length, 0) });
+    } else {
+      c.skip("app", "database", "NexusMemory 库还不存在");
+    }
+    // 团队信箱文件（投递行指着它们）；隔离 worktree 是仓库副本，不进。
+    c.tree(join(input.dataDir, "teams"), "payload/managed/teams", "app", "database", { skipDirs: true });
+  } else if (categories.has("database")) {
+    c.skip("app", "database", "数据库只在「全部」范围里备份——半个库恢复出来是坏数据");
+  } else if (input.scope.mode === "all") {
+    // 没选数据库时至少带应用设置（含收回服务端的外观/主题/置顶）。
+    c.pushJson("payload/app_settings/kv.json", { entries: input.store.listKv() }, "app", "app_settings", new Set(["key"]));
+  }
 
   for (const harnessId of harnesses) {
-    const categories = new Set(
-      effectiveCategories(input.preset, harnessId, { includeAppSettings: false }),
-    );
-    if (categories.has("settings")) {
-      collectManagedSettings(input.dataDir, harnessId, files, keepSecret);
-      collectExternal(home, input.dataDir, harnessId, "settings", files, skipped, keepSecret);
+    const wanted = new Set(effectiveCategories(input.preset, harnessId, { includeAppSettings: false }));
+    if (wanted.has("settings")) {
+      collectManaged(c, harnessId);
+      collectExternal(c, harnessId, "settings");
     }
     for (const category of ["prompts", "skills", "memory"] as const) {
-      if (!categories.has(category)) continue;
-      collectExternal(home, input.dataDir, harnessId, category, files, skipped, keepSecret);
+      if (wanted.has(category)) collectExternal(c, harnessId, category);
     }
-    if (categories.has("secrets")) {
-      collectExternal(home, input.dataDir, harnessId, "secrets", files, skipped, keepSecret);
+    if (wanted.has("secrets")) collectExternal(c, harnessId, "secrets");
+    if (wanted.has("plugins")) {
+      if (harnessId === "dsh") dshPlugins = collectDshPlugins(c);
+      else c.skip(harnessId, "plugins", "该执行器没有插件");
     }
-    if (categories.has("plugins")) {
-      if (harnessId === "dsh") {
-        dshPlugins = collectDshPlugins(input.dataDir, files, skipped, keepSecret);
-      } else {
-        skipped.push({ harness_id: harnessId, category: "plugins", reason: "该执行器没有插件" });
+    if (input.include_sessions && !categories.has("database")) {
+      collectSessions(c, harnessId, sessionSummary, excludedSessions);
+    }
+  }
+  if (categories.has("settings")) collectInstanceHomes(c, harnesses);
+
+  // API Key：凭据库里的引用逐把取。库锁着 resolve 会抛——含密钥包采不到
+  // 钥匙就该整个失败，不能产出一个「说了含 Key 其实没有」的包。
+  const credentials: { ref: string; value: string }[] = [];
+  if (c.includeSecrets) {
+    if (input.credentials === undefined) {
+      c.skip("app", "secrets", "凭据库入口没接上，API Key 没进包");
+    } else {
+      for (const ref of input.credentials.listRefs()) {
+        if (ref === input.exclude_credential_ref) continue;
+        const value = input.credentials.resolve(ref);
+        if (value !== null) credentials.push({ ref, value });
       }
     }
-    if (input.include_sessions) {
-      collectSessions(input.store, harnessId, files, skipped, sessionSummary, input.excluded_session_ids);
-    }
+  }
+  const containsSecrets = Object.keys(c.scanner.substitutions).length > 0 || credentials.length > 0;
+  if (containsSecrets) {
+    // 秘密清单本身不过扫描器，它就是秘密；加密由归档层保证，密码闸在 service。
+    const body = Buffer.from(JSON.stringify({ version: 1, substitutions: c.scanner.substitutions, credentials }, null, 2), "utf8");
+    c.files.push({
+      path: "payload/secrets/secrets.json", data: body, size: body.length,
+      sha256: createHash("sha256").update(body).digest("hex"), harness_id: "app", category: "secrets",
+    });
   }
 
-  if (includeSecrets) {
-    for (const blob of secrets.values()) {
-      const body = blob.json !== undefined ? jsonBuffer(blob.json) : Buffer.from(blob.text?.join("") ?? "", "utf8");
-      if (body.length === 0) continue;
-      pushFile(files, blob.archivePath, body);
-    }
-  }
-
-  const entries: ManifestEntry[] = files.map((file) => ({
-    path: file.path,
-    size: file.size,
-    sha256: file.sha256,
+  const entries: ManifestEntry[] = c.files.map((f) => ({
+    path: f.path, size: f.size, sha256: f.sha256, harness_id: f.harness_id, category: f.category,
   }));
   const manifest: BackupManifest = {
-    format_version: 1,
+    format_version: 2,
     kind: "backup",
     created_at: now(),
     app_version: "0.1.0",
+    platform: process.platform,
     scope: { mode: input.scope.mode, harnesses },
-    preset: {
-      id: input.preset.preset_id,
-      label: input.preset.label,
-      categories: input.preset.categories,
-      user_preset_id: input.preset.user_preset_id,
-    },
-    include_sessions: input.include_sessions,
-    contains_secrets: includeSecrets,
-    requires_password: includeSecrets,
+    preset: { id: input.preset.preset_id, label: input.preset.label, categories: input.preset.categories, user_preset_id: input.preset.user_preset_id },
+    include_sessions: input.include_sessions || categories.has("database"),
+    contains_secrets: containsSecrets,
+    contains_credentials: credentials.length > 0,
+    credential_count: credentials.length,
+    requires_password: containsSecrets,
+    migration_note: MIGRATION_NOTE,
     harnesses,
     entries,
-    skipped,
-    secrets_excluded: secretsExcluded,
+    skipped: c.skipped,
+    relogin_required: c.relogin,
+    redacted_secrets: c.includeSecrets ? [] : c.scanner.findings,
+    secret_locations: c.includeSecrets ? c.scanner.findings : [],
+    database: databaseSummary,
+    database_notes: databaseNotes,
     dsh_plugins: dshPlugins,
     session_summary: sessionSummary,
   };
-  return { files, manifest, dsh_plugins: dshPlugins };
+  return { files: c.files, manifest, dsh_plugins: dshPlugins, contains_secrets: containsSecrets };
 }
 
-function collectAppSettings(store: Store, files: CollectedFile[], excluded: SecretRef[]): void {
-  const entries = store.listKv().flatMap((row) => {
-    if (SECRET_KEY_RE.test(row.key)) {
-      excluded.push({ harness_id: "app", path: `app_kv/${row.key}` });
-      return [];
-    }
-    return [row];
-  });
-  pushFile(files, "payload/app_settings/kv.json", jsonBuffer({ entries }));
-}
-
-function collectManagedSettings(
-  dataDir: string,
-  harnessId: string,
-  files: CollectedFile[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-): void {
+function collectManaged(c: Collector, harnessId: string): void {
+  const base = join(c.input.dataDir, "harness", harnessId);
   for (const name of ["config.json", "slots.json"]) {
-    const full = join(dataDir, "harness", harnessId, name);
-    const data = readRegular(full);
+    const data = readRegular(join(base, name));
     if (data === undefined) continue;
-    absorbJson(harnessId, `harness/${harnessId}/${name}`, name, data, files, keepSecret, `payload/harness/${harnessId}/settings/${name}`);
+    if (name === "slots.json") {
+      // 槽位表是本机安装状态（源机绝对路径）。进包留档可以，恢复不写回，
+      // 清单明说，免得用户以为槽位会跟着走。
+      c.skip(harnessId, "settings", "slots.json 是本机安装状态，不进包；新机器上重新发现槽位");
+      continue;
+    }
+    c.push(`payload/managed/harness/${harnessId}/${name}`, data, harnessId, "settings", "json");
+  }
+  const homeDir = join(base, "home");
+  if (safeStat(homeDir)?.isDirectory()) {
+    c.tree(homeDir, `payload/managed/harness/${harnessId}/home`, harnessId, "settings", { skipDirs: true });
   }
 }
 
-interface SourceSpec {
-  category: BackupCategory;
-  /** 相对 homeDir；hermes 的目录由 dataDir 决定，单独处理。 */
-  paths: string[];
-  kind: "json" | "text" | "tree" | "secret-file";
+function collectInstanceHomes(c: Collector, harnesses: string[]): void {
+  const root = join(c.input.dataDir, "instances");
+  let ids: string[] = [];
+  try { ids = readdirSync(root); } catch { return; }
+  const harnessOf = new Map<string, string>();
+  try {
+    const rows = c.input.store.db.prepare("SELECT id, harness FROM executor_instances").all() as unknown as { id: string; harness: string }[];
+    for (const row of rows) harnessOf.set(row.id, row.harness);
+  } catch { /* 实例表还没建 */ }
+  for (const id of ids) {
+    const harnessId = harnessOf.get(id) ?? "app";
+    if (c.input.scope.mode !== "all" && !harnesses.includes(harnessId)) continue;
+    const homeDir = join(root, id, "home");
+    if (!safeStat(homeDir)?.isDirectory()) continue;
+    c.tree(homeDir, `payload/managed/instances/${id}/home`, harnessId, "settings", { skipDirs: true });
+  }
 }
 
+interface SourceSpec { category: BackupCategory; paths: string[]; kind: "json" | "text" | "tree" | "oauth" }
+
+/**
+ * 外部原配置的已知路径。受管目录和实例 home 是主路（以实例为单位收，
+ * 不靠这张表），这张表只收用户自己在 ~/.claude 这类地方攒的东西。
+ * 没验过的路径不编：Antigravity 只有 settings 是实测过的。
+ */
 const EXTERNAL: Record<string, SourceSpec[]> = {
   "cc-haha": [
     { category: "settings", paths: [".claude/cc-haha/providers.json", ".claude/cc-haha/settings.json"], kind: "json" },
-    { category: "secrets", paths: [".claude/cc-haha/grok-oauth.json"], kind: "secret-file" },
+    { category: "secrets", paths: [".claude/cc-haha/grok-oauth.json"], kind: "oauth" },
   ],
   mcode: [
     { category: "settings", paths: [".minimax/config.yaml"], kind: "text" },
     { category: "skills", paths: [".minimax/skills"], kind: "tree" },
     { category: "memory", paths: [".minimax/memory"], kind: "tree" },
-    { category: "secrets", paths: [".minimax/auth.json"], kind: "secret-file" },
+    { category: "secrets", paths: [".minimax/auth.json"], kind: "oauth" },
   ],
   codex: [
     { category: "settings", paths: [".codex/config.toml"], kind: "text" },
     { category: "prompts", paths: [".codex/prompts"], kind: "tree" },
     { category: "skills", paths: [".codex/skills"], kind: "tree" },
-    { category: "secrets", paths: [".codex/auth.json"], kind: "secret-file" },
+    { category: "secrets", paths: [".codex/auth.json"], kind: "oauth" },
   ],
   "claude-code": [
     { category: "settings", paths: [".claude/settings.json"], kind: "json" },
     { category: "prompts", paths: [".claude/commands"], kind: "tree" },
     { category: "skills", paths: [".claude/skills"], kind: "tree" },
     { category: "memory", paths: [".claude/memory"], kind: "tree" },
-    { category: "secrets", paths: [".claude/.credentials.json"], kind: "secret-file" },
+    { category: "secrets", paths: [".claude/.credentials.json"], kind: "oauth" },
   ],
   antigravity: [
     { category: "settings", paths: [".gemini/antigravity-cli/settings.json"], kind: "json" },
   ],
 };
 
-function collectExternal(
-  home: string,
-  dataDir: string,
-  harnessId: string,
-  category: BackupCategory,
-  files: CollectedFile[],
-  skipped: Skip[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-): void {
-  if (harnessId === "hermes") {
-    collectHermes(home, dataDir, category, files, skipped, keepSecret);
-    return;
-  }
-  const specs = (EXTERNAL[harnessId] ?? []).filter((spec) => spec.category === category);
-  if (specs.length === 0) {
-    if (category !== "secrets") {
-      skipped.push({ harness_id: harnessId, category, reason: "该执行器没有这一类内容" });
-    }
-    return;
-  }
-  for (const spec of specs) {
-    for (const rel of spec.paths) {
-      takeSource(home, harnessId, category, rel, spec.kind, files, skipped, keepSecret);
-    }
-  }
-}
-
-function hermesHome(home: string, dataDir: string): string {
+export function hermesHome(home: string, dataDir: string): string {
   const config = readRegular(join(dataDir, "harness", "hermes", "config.json"));
   if (config !== undefined) {
     try {
@@ -311,229 +335,99 @@ function hermesHome(home: string, dataDir: string): string {
       if (parsed !== null && typeof parsed === "object" && typeof (parsed as { home?: unknown }).home === "string") {
         return (parsed as { home: string }).home;
       }
-    } catch {
-      // 配置坏了就退回默认目录。
-    }
+    } catch { /* 配置坏了就退回默认目录 */ }
   }
   return join(home, ".hermes");
 }
 
-function collectHermes(
-  home: string,
-  dataDir: string,
-  category: BackupCategory,
-  files: CollectedFile[],
-  skipped: Skip[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-): void {
-  const root = hermesHome(home, dataDir);
-  const map: Partial<Record<BackupCategory, { rel: string; kind: SourceSpec["kind"] }>> = {
-    settings: { rel: "config.yaml", kind: "text" },
-    skills: { rel: "skills", kind: "tree" },
-    memory: { rel: "memories", kind: "tree" },
-    secrets: { rel: ".env", kind: "text" },
-  };
-  const spec = map[category];
-  if (spec === undefined) {
-    skipped.push({ harness_id: "hermes", category, reason: "该执行器没有这一类内容" });
+function collectExternal(c: Collector, harnessId: string, category: BackupCategory): void {
+  if (harnessId === "hermes") {
+    const root = hermesHome(c.home, c.input.dataDir);
+    const map: Partial<Record<BackupCategory, { rel: string; kind: SourceSpec["kind"] }>> = {
+      settings: { rel: "config.yaml", kind: "text" },
+      skills: { rel: "skills", kind: "tree" },
+      memory: { rel: "memories", kind: "tree" },
+      secrets: { rel: ".env", kind: "text" }, // .env 里是 API Key，不是 OAuth；扫描器抽值
+    };
+    const spec = map[category];
+    if (spec === undefined) { c.skip(harnessId, category, "该执行器没有这一类内容"); return; }
+    takeSource(c, root, harnessId, category, spec.rel, spec.kind);
     return;
   }
-  takeSource(root, "hermes", category, spec.rel, spec.kind, files, skipped, keepSecret, true);
+  const specs = (EXTERNAL[harnessId] ?? []).filter((s) => s.category === category);
+  if (specs.length === 0) {
+    if (category !== "secrets") c.skip(harnessId, category, "该执行器没有已知的外部原配置路径（受管目录照常收）");
+    return;
+  }
+  for (const spec of specs) for (const rel of spec.paths) takeSource(c, c.home, harnessId, category, rel, spec.kind);
 }
 
-function takeSource(
-  root: string,
-  harnessId: string,
-  category: BackupCategory,
-  rel: string,
-  kind: SourceSpec["kind"],
-  files: CollectedFile[],
-  skipped: Skip[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-  rootIsHome = false,
-): void {
+function takeSource(c: Collector, root: string, harnessId: string, category: BackupCategory, rel: string, kind: SourceSpec["kind"]): void {
   const full = join(root, ...rel.split("/"));
   const stat = safeStat(full);
-  if (stat === undefined) {
-    skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
+  if (stat === undefined) { c.skip(harnessId, category, `${rel} 不存在`); return; }
+  if (kind === "oauth") {
+    c.relogin.push({ harness_id: harnessId, path: rel, reason: "OAuth 登录态不进包，恢复后走官方登录" });
     return;
   }
-  const source = rootIsHome ? rel : rel;
+  const archivePath = `payload/external/${harnessId}/${rel}`;
   if (kind === "tree") {
-    if (!stat.isDirectory()) {
-      skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
-      return;
-    }
-    walkTree(full, full, harnessId, category, files, skipped);
+    if (!stat.isDirectory()) { c.skip(harnessId, category, `${rel} 不是目录`); return; }
+    c.tree(full, archivePath, harnessId, category);
     return;
   }
-  if (!stat.isFile()) {
-    skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
-    return;
-  }
-  if (stat.size > MAX_FILE_BYTES) {
-    skipped.push({ harness_id: harnessId, category, reason: "单文件超过 5MB" });
-    return;
-  }
-  const data = readFileSync(full);
-  const fileName = rel.split("/").at(-1) ?? rel;
-  if (kind === "secret-file") {
-    const archivePath = `payload/secrets/${harnessId}/${fileName}`;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(data.toString("utf8"));
-    } catch {
-      parsed = undefined;
-    }
-    if (parsed === undefined) {
-      keepSecret(harnessId, source, { archivePath: archivePath.replace(/\.json$/, ".secrets.txt"), text: [data.toString("utf8")] });
-    } else {
-      keepSecret(harnessId, source, { archivePath: archivePath.replace(/\.json$/, ".secrets.json"), json: flattenJson(parsed, "") });
-    }
-    return;
-  }
-  if (kind === "json") {
-    absorbJson(harnessId, source, fileName, data, files, keepSecret, `payload/harness/${harnessId}/${category}/${fileName}`);
-    return;
-  }
-  absorbText(harnessId, source, fileName, data.toString("utf8"), files, keepSecret, `payload/harness/${harnessId}/${category}/${fileName}`);
+  if (!stat.isFile()) { c.skip(harnessId, category, `${rel} 不是文件`); return; }
+  if (stat.size > MAX_FILE_BYTES) { c.skip(harnessId, category, `${rel} 超过 5MB`); return; }
+  c.push(archivePath, readFileSync(full), harnessId, category, kind === "json" ? "json" : "text");
 }
 
-function absorbJson(
-  harnessId: string,
-  source: string,
-  fileName: string,
-  data: Buffer,
-  files: CollectedFile[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-  archivePath: string,
-): void {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(data.toString("utf8"));
-  } catch {
-    pushFile(files, archivePath, data);
-    return;
-  }
-  const { clean, removed } = stripSecretJson(parsed);
-  if (removed.length > 0) {
-    const extracted: Record<string, string> = {};
-    for (const path of removed) {
-      const value = valueAt(parsed, path);
-      extracted[path] = typeof value === "string" ? value : JSON.stringify(value);
-    }
-    keepSecret(harnessId, source, {
-      archivePath: `payload/secrets/${harnessId}/${fileName}.secrets.json`,
-      json: extracted,
-    });
-  }
-  pushFile(files, archivePath, jsonBuffer(clean));
-}
-
-function absorbText(
-  harnessId: string,
-  source: string,
-  fileName: string,
-  text: string,
-  files: CollectedFile[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-  archivePath: string,
-): void {
-  const { clean, secret } = splitSecretLines(text);
-  if (secret !== null) {
-    keepSecret(harnessId, source, {
-      archivePath: `payload/secrets/${harnessId}/${fileName}.secrets.txt`,
-      text: [secret],
-    });
-  }
-  pushFile(files, archivePath, Buffer.from(clean, "utf8"));
-}
-
-function walkTree(
-  root: string,
-  dir: string,
-  harnessId: string,
-  category: BackupCategory,
-  files: CollectedFile[],
-  skipped: Skip[],
-): void {
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    skipped.push({ harness_id: harnessId, category, reason: "文件/目录不存在" });
-    return;
-  }
-  for (const entry of entries) {
-    const full = join(dir, entry.name);
-    const stat = safeStat(full);
-    if (stat === undefined) continue;
-    if (stat.isSymbolicLink()) {
-      skipped.push({ harness_id: harnessId, category, reason: `跳过符号链接 ${entry.name}` });
-      continue;
-    }
-    if (stat.isDirectory()) {
-      walkTree(root, full, harnessId, category, files, skipped);
-      continue;
-    }
-    if (!stat.isFile()) continue;
-    if (stat.size > MAX_FILE_BYTES) {
-      skipped.push({ harness_id: harnessId, category, reason: `单文件超过 5MB: ${entry.name}` });
-      continue;
-    }
-    const rel = relative(root, full).split(sep).join("/");
-    pushFile(files, `payload/harness/${harnessId}/${category}/${rel}`, readFileSync(full));
-  }
-}
-
-function collectDshPlugins(
-  dataDir: string,
-  files: CollectedFile[],
-  skipped: Skip[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-): DshPluginManifest[] {
-  const slots = readDshSlots(dataDir);
-  if (slots.length === 0) {
-    skipped.push({ harness_id: "dsh", category: "plugins", reason: "没有槽位" });
-    return [];
-  }
+function collectDshPlugins(c: Collector): DshPluginManifest[] {
+  const slots = readDshSlots(c.input.dataDir);
+  if (slots.length === 0) { c.skip("dsh", "plugins", "没有槽位"); return []; }
   const manifests: DshPluginManifest[] = [];
   for (const slot of slots) {
     const profilesDir = join(slot.dshHome, "profiles");
-    const profileNames = listDirNames(profilesDir).filter((name) => safeStat(join(profilesDir, name))?.isDirectory());
+    const names = listDirNames(profilesDir).filter((n) => safeStat(join(profilesDir, n))?.isDirectory());
     const profiles: DshPluginManifest["profiles"] = [];
-    for (const profile of profileNames) {
-      const profileDir = join(profilesDir, profile);
-      const pkg = readRegular(join(profileDir, "package.json"));
-      const plugins = pkg === undefined ? [] : packageDeps(pkg);
-      profiles.push({ profile, plugins });
-      const lock = readRegular(join(profileDir, "package-lock.json"));
-      if (lock !== undefined) {
-        pushFile(files, `payload/harness/dsh/plugins/${slot.id}/${profile}/package-lock.json`, lock);
-      }
-      collectPluginSettings(profileDir, profileDir, slot.id, profile, files, keepSecret);
+    for (const profile of names) {
+      const dir = join(profilesDir, profile);
+      const pkg = readRegular(join(dir, "package.json"));
+      profiles.push({ profile, plugins: pkg === undefined ? [] : packageDeps(pkg) });
+      const lock = readRegular(join(dir, "package-lock.json"));
+      if (lock !== undefined) c.push(`payload/dsh-plugins/${slot.id}/${profile}/package-lock.json`, lock, "dsh", "plugins", "json");
+      // 插件设置：文本类文件逐个扫，node_modules 不进（清单重装）。
+      const walk = (d: string): void => {
+        let entries: Dirent[];
+        try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+        for (const entry of entries) {
+          if (entry.isSymbolicLink()) continue;
+          const full = join(d, entry.name);
+          if (entry.isDirectory()) { if (entry.name !== "node_modules") walk(full); continue; }
+          if (!entry.isFile() || entry.name === "package-lock.json" || entry.name === "package.json") continue;
+          const ext = entry.name.split(".").at(-1) ?? "";
+          if (!["json", "yaml", "yml", "toml", "env"].includes(ext)) continue;
+          const data = readRegular(full);
+          if (data === undefined) continue;
+          const rel = relative(dir, full).split(sep).join("/");
+          c.push(`payload/dsh-plugins/${slot.id}/${profile}/${rel}`, data, "dsh", "plugins", ext === "json" ? "json" : "text");
+        }
+      };
+      walk(dir);
     }
-    if (profileNames.length === 0) {
-      skipped.push({ harness_id: "dsh", category: "plugins", reason: `槽位 ${slot.id} 没有 profile` });
-    }
+    if (names.length === 0) c.skip("dsh", "plugins", `槽位 ${slot.id} 没有 profile`);
     manifests.push({ slot_id: slot.id, version: slot.version === "" ? null : slot.version, profiles });
   }
-  pushFile(files, "payload/harness/dsh/plugins/manifest.json", jsonBuffer(manifests));
+  c.pushJson("payload/dsh-plugins/manifest.json", manifests, "dsh", "plugins");
   return manifests;
 }
 
 function packageDeps(data: Buffer): { name: string; version: string }[] {
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(data.toString("utf8"));
-  } catch {
-    return [];
-  }
+  try { parsed = JSON.parse(data.toString("utf8")); } catch { return []; }
   if (parsed === null || typeof parsed !== "object") return [];
-  const record = parsed as Record<string, unknown>;
   const out: { name: string; version: string }[] = [];
   for (const field of ["dependencies", "devDependencies"]) {
-    const deps = record[field];
+    const deps = (parsed as Record<string, unknown>)[field];
     if (deps === null || typeof deps !== "object") continue;
     for (const [name, version] of Object.entries(deps as Record<string, unknown>)) {
       out.push({ name, version: typeof version === "string" ? version : String(version) });
@@ -542,156 +436,38 @@ function packageDeps(data: Buffer): { name: string; version: string }[] {
   return out;
 }
 
-function collectPluginSettings(
-  root: string,
-  dir: string,
-  slotId: string,
-  profile: string,
-  files: CollectedFile[],
-  keepSecret: (harnessId: string, source: string, blob: SecretBlob) => void,
-): void {
-  let entries: Dirent[];
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.isSymbolicLink()) continue;
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectPluginSettings(root, full, slotId, profile, files, keepSecret);
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    if (entry.name === "package-lock.json" || entry.name === "package.json") continue;
-    const ext = entry.name.split(".").at(-1) ?? "";
-    if (!TEXT_CATEGORIES.has(ext) && ext !== "json") continue;
-    const rel = relative(root, full).split(sep).join("/");
-    const data = readRegular(full);
-    if (data === undefined) continue;
-    const archivePath = `payload/harness/dsh/plugins/${slotId}/${profile}/${rel}`;
-    if (ext === "json") absorbJson("dsh", `dsh/${slotId}/${profile}/${rel}`, entry.name, data, files, keepSecret, archivePath);
-    else absorbText("dsh", `dsh/${slotId}/${profile}/${rel}`, entry.name, data.toString("utf8"), files, keepSecret, archivePath);
-  }
-}
-
 function collectSessions(
-  store: Store,
-  harnessId: string,
-  files: CollectedFile[],
-  skipped: Skip[],
+  c: Collector, harnessId: string,
   summary: { harness_id: string; sessions: number; turns: number; events: number; bytes: number }[],
-  excluded?: ReadonlySet<string>,
+  excluded: ReadonlySet<string>,
 ): void {
-  const all = store.backupSessions(harnessId);
-  // C9：私有/关了记忆的会话默认不进备份。跳过理由只报数量，标题都不写进清单。
-  const sessions = excluded === undefined ? all : all.filter((session) => !excluded.has(session.id));
-  const dropped = all.length - sessions.length;
-  if (dropped > 0) {
-    skipped.push({
-      harness_id: harnessId,
-      category: "sessions",
-      reason: `${dropped} 个私有或关了记忆的会话未包含（需要时在备份时显式勾选）`,
-    });
+  const all = c.input.store.backupSessions(harnessId);
+  const sessions = all.filter((s) => !excluded.has(s.id));
+  if (all.length > sessions.length) {
+    c.skip(harnessId, "sessions", `${all.length - sessions.length} 个私有或关了记忆的会话未包含（需要时在备份时显式勾选）`);
   }
-  if (sessions.length === 0) {
-    if (dropped === 0) skipped.push({ harness_id: harnessId, category: "sessions", reason: "没有会话" });
-    return;
+  if (sessions.length === 0) { if (all.length === 0) c.skip(harnessId, "sessions", "没有会话"); return; }
+  const ids = sessions.map((s) => s.id);
+  const turns = c.input.store.backupTurns(ids).filter((t) => !["running", "queued", "pending"].includes(t.status));
+  const turnIds = new Set(turns.map((t) => t.id));
+  const events = c.input.store.backupEvents(ids).filter((e) => e.turn_id === null || turnIds.has(e.turn_id));
+  // 漏路四：events 原样导出。入库脱敏之外，导出再扫一道。
+  const files: [string, unknown[]][] = [
+    ["sessions.ndjson", sessions], ["turns.ndjson", turns], ["events.ndjson", events],
+  ];
+  let bytes = 0;
+  for (const [name, rows] of files) {
+    const body = rows.map((r) => JSON.stringify(r)).join("\n");
+    const raw = Buffer.from(rows.length === 0 ? "" : `${body}\n`, "utf8");
+    bytes += raw.length;
+    c.push(`payload/sessions/${harnessId}/${name}`, raw, harnessId, "sessions", "text");
   }
-  const ids = sessions.map((session) => session.id);
-  const turns = store.backupTurns(ids);
-  const events = store.backupEvents(ids);
-  const sessionsFile = ndjson(sessions);
-  const turnsFile = ndjson(turns);
-  const eventsFile = ndjson(events);
-  pushFile(files, `payload/sessions/${harnessId}/sessions.ndjson`, sessionsFile);
-  pushFile(files, `payload/sessions/${harnessId}/turns.ndjson`, turnsFile);
-  pushFile(files, `payload/sessions/${harnessId}/events.ndjson`, eventsFile);
-  summary.push({
-    harness_id: harnessId,
-    sessions: sessions.length,
-    turns: turns.length,
-    events: events.length,
-    bytes: sessionsFile.length + turnsFile.length + eventsFile.length,
-  });
+  summary.push({ harness_id: harnessId, sessions: sessions.length, turns: turns.length, events: events.length, bytes });
 }
 
-function listDirNames(dir: string): string[] {
-  try {
-    return readdirSync(dir);
-  } catch {
-    return [];
-  }
-}
-
-function safeStat(path: string): ReturnType<typeof lstatSync> | undefined {
-  try {
-    return lstatSync(path);
-  } catch {
-    return undefined;
-  }
-}
-
+function listDirNames(dir: string): string[] { try { return readdirSync(dir); } catch { return []; } }
+function safeStat(path: string): ReturnType<typeof lstatSync> | undefined { try { return lstatSync(path); } catch { return undefined; } }
 function readRegular(path: string): Buffer | undefined {
   const stat = safeStat(path);
-  if (stat === undefined || !stat.isFile() || stat.isSymbolicLink()) return undefined;
-  return readFileSync(path);
-}
-
-function ndjson(rows: unknown[]): Buffer {
-  const body = rows.map((row) => JSON.stringify(row)).join("\n");
-  return Buffer.from(rows.length === 0 ? "" : `${body}\n`, "utf8");
-}
-
-function jsonBuffer(value: unknown): Buffer {
-  return Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
-}
-
-function pushFile(files: CollectedFile[], path: string, data: Buffer): void {
-  files.push({
-    path: path.split(sep).join("/"),
-    data,
-    size: data.length,
-    sha256: createHash("sha256").update(data).digest("hex"),
-  });
-}
-
-function flattenJson(value: unknown, prefix: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => Object.assign(out, flattenJson(item, `${prefix}[${index}]`)));
-    return out;
-  }
-  if (value !== null && typeof value === "object") {
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      const path = prefix === "" ? key : `${prefix}.${key}`;
-      if (child !== null && typeof child === "object") Object.assign(out, flattenJson(child, path));
-      else out[path] = typeof child === "string" ? child : JSON.stringify(child);
-    }
-    return out;
-  }
-  if (prefix !== "") out[prefix] = typeof value === "string" ? value : JSON.stringify(value);
-  return out;
-}
-
-function valueAt(value: unknown, path: string): unknown {
-  const segments = path.split(".").flatMap((segment) => {
-    const parts: (string | number)[] = [];
-    const head = /^([^[]+)/.exec(segment);
-    if (head?.[1] !== undefined && head[1] !== "") parts.push(head[1]);
-    for (const index of segment.matchAll(/\[(\d+)\]/g)) parts.push(Number(index[1]));
-    return parts;
-  });
-  let current = value;
-  for (const segment of segments) {
-    if (typeof segment === "number") {
-      if (!Array.isArray(current)) return undefined;
-      current = current[segment];
-    } else {
-      if (current === null || typeof current !== "object") return undefined;
-      current = (current as Record<string, unknown>)[segment];
-    }
-  }
-  return current;
+  return stat === undefined || !stat.isFile() || stat.isSymbolicLink() ? undefined : readFileSync(path);
 }

@@ -324,6 +324,9 @@ async function createAppInner(
     dataDir: config.dataDir,
     // C9：备份每次现查私有/关记忆会话；测试注入的同名 dep 可以覆盖。
     privateSessionIds: () => memory.backupExcludedSessionIds(),
+    // C17/C19：签名私钥和 API Key 都走同一套凭据库；缺家判定用安装中心的真状态。
+    credentials,
+    installedHarnesses: async () => (await install.overview()).harnesses.filter((h) => h.installed).map((h) => h.harness_id),
     ...(options?.backup ?? {}),
   });
   const teams = new TeamService({

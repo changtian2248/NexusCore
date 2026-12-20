@@ -4,6 +4,7 @@ import { fmt, zhCN } from "../../i18n/zh-CN.js";
 import { api } from "../../lib/api.js";
 import { sessionStatusLabel } from "../../lib/format.js";
 import { teamStatusLabel } from "../../lib/teamFormat.js";
+import { fetchUiPreference, saveUiPreference } from "../../lib/ui-preferences.js";
 import { ShellPinIcon, ShellSearchIcon, XIcon } from "../Icons.js";
 import type { SidebarProps } from "../Sidebar.js";
 
@@ -26,12 +27,18 @@ export function useSidebarLists(sessions: SidebarProps["sessions"], teams: reado
   const [filter, setFilter] = useState("");
   const [pins, setPins] = useState(readPins);
   const query = filter.trim().toLowerCase();
+  useEffect(() => {
+    void fetchUiPreference<unknown>("pinned_sessions").then((value) => {
+      if (Array.isArray(value)) setPins(new Set(value.filter((id): id is string => typeof id === "string")));
+    });
+  }, []);
 
   function togglePin(id: string) {
     const next = new Set(pins);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setPins(next);
+    saveUiPreference("pinned_sessions", [...next]);
     try {
       window.localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify([...next]));
     } catch {

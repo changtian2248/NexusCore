@@ -46,10 +46,11 @@ async function bootBackup(overrides: Partial<BackupDeps> = {}): Promise<Booted> 
   const home = join(dir, "home");
   mkdirSync(home, { recursive: true });
   const app = await createApp(
-    { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: TOKEN },
+    { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: TOKEN, NEXUSCORE_CREDENTIAL_BACKEND: "passphrase_vault" },
     undefined,
     { backup: { homeDir: home, ...overrides } },
   );
+  app.credentials.initialize("test-vault-passphrase");
   const address = app.server.app.server.address();
   if (address === null || typeof address === "string") throw new Error("没绑上端口");
   return { ...app, base: `http://127.0.0.1:${address.port}`, dir, home };
@@ -199,7 +200,7 @@ describe("备份中心 HTTP", () => {
     assert.equal(detail.status, 200);
     assert.deepEqual((detail.json as { backup: BackupSummary }).backup, found);
 
-    assert.equal(existsSync(join(app.dir, "backups", `${id}.nxcbackup`)), true);
+    assert.equal(existsSync(join(app.dir, "backups", `${id}.zip`)), true);
     await app.close();
   });
 
@@ -245,7 +246,7 @@ describe("备份中心 HTTP", () => {
     await app.close();
   });
 
-  it("恢复预览与恢复：缺 confirm 400、确认后 202、留下 pre_restore 预先备份", async () => {
+  it("恢复预览与恢复：缺 confirm 400、确认后 202、留下恢复前快照", async () => {
     const app = await bootBackup();
     seedHome(app.home);
     seedManaged(app.dir);
@@ -274,7 +275,7 @@ describe("备份中心 HTTP", () => {
     assert.equal(restored.status, "succeeded", restored.error?.message ?? "");
 
     const backups = (await api(app, "GET", "/api/v1/backups")).json as { backups: BackupSummary[] };
-    assert.ok(backups.backups.some((item) => item.auto === "pre_restore"));
+    assert.equal(existsSync(join(app.dir, "backups", ".snapshots")), true); void backups;
 
     const jobs = (await api(app, "GET", "/api/v1/backup/jobs")).json as { jobs: BackupJob[] };
     assert.ok(jobs.jobs.some((job) => job.kind === "backup"));
@@ -305,7 +306,7 @@ describe("备份中心 HTTP", () => {
 
     const done = await backupAndWait(app, { scope: { mode: "all" }, preset: "settings" });
     const id = done.backup_id as string;
-    const file = join(app.dir, "backups", `${id}.nxcbackup`);
+    const file = join(app.dir, "backups", `${id}.zip`);
     assert.equal(existsSync(file), true);
     const removed = await api(app, "DELETE", `/api/v1/backups/${id}`);
     assert.equal(removed.status, 200);
@@ -329,7 +330,7 @@ describe("备份中心 HTTP", () => {
     await app.close();
   });
 
-  it("导出：octet-stream + attachment + NXCB 魔数 + 长度等于文件大小", async () => {
+  it("导出：octet-stream + attachment + ZIP 魔数 + 长度等于文件大小", async () => {
     const app = await bootBackup();
     seedHome(app.home);
     seedManaged(app.dir);
@@ -343,11 +344,11 @@ describe("备份中心 HTTP", () => {
     assert.ok(response.headers.get("content-type")?.includes("application/octet-stream"));
     const disposition = response.headers.get("content-disposition") ?? "";
     assert.ok(disposition.includes("attachment"));
-    assert.ok(disposition.includes(`${id}.nxcbackup`));
+    assert.ok(disposition.includes(`${id}.zip`));
     const buf = Buffer.from(await response.arrayBuffer());
-    assert.equal(buf.subarray(0, 4).toString("ascii"), "NXCB");
-    assert.equal(buf.length, statSync(join(app.dir, "backups", `${id}.nxcbackup`)).size);
-    assert.equal(buf.equals(readFileSync(join(app.dir, "backups", `${id}.nxcbackup`))), true);
+    assert.equal(buf.subarray(0, 2).toString("ascii"), "PK");
+    assert.equal(buf.length, statSync(join(app.dir, "backups", `${id}.zip`)).size);
+    assert.equal(buf.equals(readFileSync(join(app.dir, "backups", `${id}.zip`))), true);
     await app.close();
   });
 
@@ -360,8 +361,8 @@ describe("备份中心 HTTP", () => {
 
     const external = join(app.dir, "external");
     mkdirSync(external, { recursive: true });
-    const copy = join(external, "copy.nxcbackup");
-    copyFileSync(join(app.dir, "backups", `${id}.nxcbackup`), copy);
+    const copy = join(external, "copy.zip");
+    copyFileSync(join(app.dir, "backups", `${id}.zip`), copy);
 
     const imported = await api(app, "POST", "/api/v1/backups/import", { body: { path: copy } });
     assert.equal(imported.status, 201);
@@ -385,7 +386,7 @@ describe("备份中心 HTTP", () => {
     assert.equal(codeOf(corrupt.json), ERROR_CODES.BACKUP_CORRUPT);
 
     const missingFile = await api(app, "POST", "/api/v1/backups/import", {
-      body: { path: join(external, "missing.nxcbackup") },
+      body: { path: join(external, "missing.zip") },
     });
     assert.equal(missingFile.status, 400);
     assert.equal(codeOf(missingFile.json), ERROR_CODES.BACKUP_CORRUPT);

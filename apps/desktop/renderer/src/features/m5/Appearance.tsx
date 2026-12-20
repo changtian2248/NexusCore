@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { APPEARANCE_ACCENTS, APPEARANCE_DENSITIES, SHORTCUT_HELP } from "./strings.js";
+import { fetchUiPreference, saveUiPreference } from "../../lib/ui-preferences.js";
 
 export type AccentPreference = (typeof APPEARANCE_ACCENTS)[number]["id"];
 export type DensityPreference = (typeof APPEARANCE_DENSITIES)[number]["id"];
@@ -54,6 +55,17 @@ export function useAppearance(): AppearancePreference & {
 } {
   const [preference, setPreference] = useState<AppearancePreference>(() => readPreference());
   useEffect(() => {
+    void fetchUiPreference<Record<string, unknown>>("appearance").then((value) => {
+      if (value !== undefined) {
+        setPreference({
+          accent: isAccent(value["accent"]) ? value["accent"] : DEFAULT_PREFERENCE.accent,
+          density: isDensity(value["density"]) ? value["density"] : DEFAULT_PREFERENCE.density,
+          reduceMotion: typeof value["reduceMotion"] === "boolean" ? value["reduceMotion"] : false,
+        });
+      }
+    });
+  }, []);
+  useEffect(() => {
     applyPreference(preference);
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preference));
@@ -61,11 +73,18 @@ export function useAppearance(): AppearancePreference & {
       // 隐私模式或存储配额限制不应影响界面使用。
     }
   }, [preference]);
+  const update = (patch: Partial<AppearancePreference>): void => {
+    setPreference((current) => {
+      const next = { ...current, ...patch };
+      saveUiPreference("appearance", next);
+      return next;
+    });
+  };
   return {
     ...preference,
-    setAccent: (accent) => setPreference((current) => ({ ...current, accent })),
-    setDensity: (density) => setPreference((current) => ({ ...current, density })),
-    setReduceMotion: (reduceMotion) => setPreference((current) => ({ ...current, reduceMotion })),
+    setAccent: (accent) => update({ accent }),
+    setDensity: (density) => update({ density }),
+    setReduceMotion: (reduceMotion) => update({ reduceMotion }),
   };
 }
 

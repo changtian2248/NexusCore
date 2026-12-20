@@ -2198,11 +2198,17 @@ export class Store {
     type: string;
     data_json: string;
   }): void {
+    // C19 幂等：同一包恢复两次时间线不翻倍。事件没有业务主键，
+    // 按 (session, turn, ts, type, data) 判重——真事件同刻同内容重复
+    // 发生的概率低到可以接受，翻倍的时间线不能接受。
     this.db
       .prepare(
-        "INSERT INTO events (session_id, turn_id, ts, type, data_json) VALUES (?, ?, ?, ?, ?)",
+        `INSERT INTO events (session_id, turn_id, ts, type, data_json)
+         SELECT ?, ?, ?, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM events WHERE session_id=? AND turn_id IS ? AND ts=? AND type=? AND data_json=?)`,
       )
-      .run(row.session_id, row.turn_id, row.ts, row.type, row.data_json);
+      .run(row.session_id, row.turn_id, row.ts, row.type, row.data_json,
+           row.session_id, row.turn_id, row.ts, row.type, row.data_json);
   }
 
   countEventsAfter(afterSeq: number, sessionId?: string): number {

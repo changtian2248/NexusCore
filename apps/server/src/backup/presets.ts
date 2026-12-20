@@ -28,8 +28,10 @@ export const BUILTIN_PRESETS: Record<
     categories: ["settings", "prompts", "skills", "memory"],
   },
   full: {
-    label: "完整备份（含密钥）",
-    categories: ["settings", "prompts", "skills", "memory", "plugins", "secrets"],
+    // C18：名字和内容对齐。整库（团队使命记忆账本）+ 各家设置 + 技能记忆
+    // + API Key，才配叫无损换机迁移。口径还待青柠最终点头，界面和清单都写了。
+    label: "无损换机迁移（整库 + 各家设置 + 密钥）",
+    categories: ["settings", "prompts", "skills", "memory", "plugins", "secrets", "database"],
   },
 };
 

@@ -38,6 +38,9 @@ interface RestoreTargetState {
   readonly creating: boolean;
   readonly preview: RestorePreview | null;
   readonly error: string | null;
+  readonly fingerprint: string;
+  readonly acknowledge: boolean;
+  readonly strategy: "replace" | "merge" | "";
 }
 
 function isActiveJob(job: BackupJob): boolean {
@@ -408,6 +411,9 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       creating: false,
       preview: null,
       error: null,
+      fingerprint: "",
+      acknowledge: false,
+      strategy: "",
     });
   };
 
@@ -421,7 +427,11 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
     if (target.loading || target.creating) return;
     patchRestore(backup.id, { loading: true, error: null });
     try {
-      const body = target.password.length > 0 ? { password: target.password } : {};
+      const body = {
+        ...(target.password.length > 0 ? { password: target.password } : {}),
+        ...(target.fingerprint.trim().length > 0 ? { trust_signer_fingerprint: target.fingerprint.trim() } : {}),
+        ...(target.acknowledge ? { acknowledge_unverified: true } : {}),
+      };
       const preview = await m5Api.previewRestore(backup.id, body);
       if (!mountedRef.current) return;
       patchRestore(backup.id, { loading: false, preview, error: null });
@@ -436,10 +446,13 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
     if (!window.confirm(`${BACKUP_RESTORE_CONFIRM_PREFIX}（${backup.id}）？`)) return;
     patchRestore(backup.id, { creating: true, error: null });
     try {
-      const body =
-        target.password.length > 0
-          ? { password: target.password, confirm: true }
-          : { confirm: true };
+      const body = {
+        confirm: true,
+        ...(target.password.length > 0 ? { password: target.password } : {}),
+        ...(target.fingerprint.trim().length > 0 ? { trust_signer_fingerprint: target.fingerprint.trim() } : {}),
+        ...(target.acknowledge ? { acknowledge_unverified: true } : {}),
+        ...(target.strategy !== "" ? { strategy: target.strategy } : {}),
+      };
       const job = await m5Api.createRestore(backup.id, body);
       if (!mountedRef.current) return;
       setRestoreTarget(null);
@@ -952,6 +965,27 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                       {target.creating ? "正在创建恢复任务…" : "确认恢复"}
                     </button>
                   </div>
+                  <div className="m5-form-row">
+                    <label className="m5-field m5-grow">
+                      <span className="m5-field-label">签名者指纹（换机恢复时核对源机器指纹后填，平时留空）</span>
+                      <input className="m5-input m5-mono" value={target.fingerprint} placeholder="xxxx-xxxx-xxxx-xxxx"
+                        onChange={(event) => patchRestore(backup.id, { fingerprint: event.target.value })} />
+                    </label>
+                    <label className="m5-field">
+                      <span className="m5-field-label">数据库策略</span>
+                      <select className="m5-input" value={target.strategy}
+                        onChange={(event) => patchRestore(backup.id, { strategy: event.target.value as RestoreTargetState["strategy"] })}>
+                        <option value="">默认（整库包替换，其余合并）</option>
+                        <option value="replace">替换</option>
+                        <option value="merge">合并</option>
+                      </select>
+                    </label>
+                    <label className="m5-field">
+                      <span className="m5-field-label">我知道风险（旧包/未验签隔离预览）</span>
+                      <input type="checkbox" checked={target.acknowledge}
+                        onChange={(event) => patchRestore(backup.id, { acknowledge: event.target.checked })} />
+                    </label>
+                  </div>
                   <ErrorLine message={target.error} />
                   {target.preview !== null && (
                     <div className="m5-preview">
@@ -1038,6 +1072,34 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
                           </ul>
                         </div>
                       )}
+                      {target.preview.signature !== undefined && (
+                        <p className="m5-text">
+                          签名：{target.preview.signature.status}
+                          {target.preview.signature.fingerprint !== null ? ` · 指纹 ${target.preview.signature.fingerprint}` : ""}
+                          {target.preview.signature.reason !== null ? ` · ${target.preview.signature.reason}` : ""}
+                          {target.preview.restore_plan !== undefined
+                            ? ` · 新文件 ${target.preview.restore_plan.files_new}、覆盖 ${target.preview.restore_plan.files_overwrite}、跳过 ${target.preview.restore_plan.files_skipped.length}、API Key ${target.preview.restore_plan.credentials} 把`
+                            : ""}
+                          {(target.preview.database ?? []).map((d) => ` · ${d.kind} ${d.tables} 张表/${d.rows} 行`).join("")}
+                        </p>
+                      )}
+                      {(target.preview.relogin_required ?? []).length > 0 && (
+                        <p className="m5-text">需要重新登录：{[...new Set((target.preview.relogin_required ?? []).map((r) => r.harness_id))].join("、")}（OAuth 登录态不进包）</p>
+                      )}
+                      {(target.preview.redacted_secrets ?? []).length > 0 && (
+                        <p className="m5-text">已遮盖的秘密 {(target.preview.redacted_secrets ?? []).length} 处：{(target.preview.redacted_secrets ?? []).slice(0, 5).map((r) => `${r.path} 的 ${r.locator}`).join("；")}</p>
+                      )}
+                      {(target.preview.restore_plan?.files_skipped ?? []).length > 0 && (
+                        <div>
+                          <span className="m5-field-label">会跳过的项</span>
+                          <ul className="m5-bullet-list">
+                            {(target.preview.restore_plan?.files_skipped ?? []).slice(0, 10).map((item) => (
+                              <li key={item.path}><span className="m5-mono">{item.path}</span>：{item.reason}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {target.preview.migration_note !== undefined && <p className="m5-muted">{target.preview.migration_note}</p>}
                       {target.preview.warnings.length > 0 && (
                         <div>
                           <span className="m5-field-label">警告</span>
@@ -1060,7 +1122,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       {/* ───────────── 导入备份 ───────────── */}
       <div className="m5-section-head">
         <h4 className="m5-section-title">导入备份</h4>
-        <span className="m5-muted">从本机路径导入 .nxcbackup 归档</span>
+        <span className="m5-muted">从本机路径导入 .zip 备份（旧 .nxcbackup 只读兼容）</span>
       </div>
       <form className="m5-subcard" onSubmit={(event) => void handleImport(event)}>
         <div className="m5-form-row">

@@ -5,14 +5,15 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import type { SessionRow, TurnRow } from "../src/db.js";
 import { Store } from "../src/db.js";
-import { collectBackup, splitSecretLines, stripSecretJson, type CollectResult } from "../src/backup/collect.js";
+import { collectBackup, type CollectResult } from "../src/backup/collect.js";
+import { SecretScanner } from "../src/backup/secret-content.js";
 
 function skipped(result: CollectResult): { harness_id: string; category: string; reason: string }[] {
   return result.manifest["skipped"] as { harness_id: string; category: string; reason: string }[];
 }
 
 function excluded(result: CollectResult): { harness_id: string; path: string }[] {
-  return result.manifest["secrets_excluded"] as { harness_id: string; path: string }[];
+  return result.manifest["redacted_secrets"] as { harness_id: string; path: string }[];
 }
 
 function summary(result: CollectResult): { harness_id: string; sessions: number; turns: number; events: number; bytes: number }[] {
@@ -89,29 +90,36 @@ function hasSecret(files: { data: Buffer }[]): boolean {
   return files.some((file) => file.data.toString("utf8").includes(SECRET));
 }
 
-describe("密钥剥离", () => {
-  it("stripSecretJson 递归剥离并记录路径", () => {
-    const { clean, removed } = stripSecretJson({
-      model: "grok",
-      apiKey: SECRET,
-      nested: { token: "t", list: [{ password: "p", ok: 1 }] },
-      authorization: "bearer",
-    });
-    assert.deepEqual(clean, { model: "grok", nested: { list: [{ ok: 1 }] } });
-    assert.deepEqual(removed.sort(), ["apiKey", "authorization", "nested.list[0].password", "nested.token"].sort());
+describe("内容扫描", () => {
+  it("结构道认单独的 key、嵌套和数组，形态道认藏在普通字符串里的钥匙", () => {
+    const scanner = new SecretScanner(false);
+    const clean = scanner.scanJsonValue("x.json", {
+      model: "grok", key: SECRET, nested: { token: SECRET, list: [{ password: SECRET, ok: 1 }] },
+      note: `工具输出里漏的 ${SECRET}`, keyboard: "us", input_tokens: 123456,
+    }) as Record<string, unknown>;
     assert.equal(JSON.stringify(clean).includes(SECRET), false);
+    assert.equal(clean["keyboard"], "us");
+    assert.equal(clean["input_tokens"], 123456);
+    assert.ok(scanner.findings.length >= 4);
   });
 
-  it("splitSecretLines 移走密钥行，保留注释和普通行", () => {
-    const yaml = splitSecretLines(`# head\nmodel: grok\napiKey: ${SECRET}\n`);
-    assert.equal(yaml.clean.includes(SECRET), false);
-    assert.equal(yaml.clean.includes("model: grok"), true);
-    assert.equal(yaml.clean.includes("# head"), true);
-    assert.equal(yaml.secret?.includes(SECRET), true);
-    const toml = splitSecretLines(`token = "${SECRET}"\nname = "ok"\n`);
-    assert.equal(toml.clean.includes(SECRET), false);
-    assert.equal(toml.clean.includes('name = "ok"'), true);
-    assert.equal(toml.secret?.includes("token"), true);
+  it("TOML 内联表、YAML、env 都扫，注释和普通行留下", () => {
+    const scanner = new SecretScanner(false);
+    const toml = scanner.scanText("c.toml", `provider = { key = "${SECRET}", model = "gpt" }\nname = "ok"\n`);
+    assert.equal(toml.includes(SECRET), false);
+    assert.ok(toml.includes('model = "gpt"'));
+    const yaml = scanner.scanText("c.yaml", `# head\nmodel: grok\napiKey: ${SECRET}\n`);
+    assert.equal(yaml.includes(SECRET), false);
+    assert.ok(yaml.includes("# head"));
+  });
+
+  it("坏 JSON 整份当秘密：无密码不入包，含密钥抽进秘密清单", () => {
+    const bad = Buffer.from(`{ "apiKey": "${SECRET}", `);
+    assert.equal(new SecretScanner(false).scanFile("x.json", bad, "json"), null);
+    const including = new SecretScanner(true);
+    const marker = including.scanFile("x.json", bad, "json")!.toString("utf8");
+    assert.ok(marker.startsWith("__NEXUSCORE_SECRET_"));
+    assert.ok(Object.values(including.substitutions)[0]!.includes(SECRET));
   });
 });
 
@@ -129,15 +137,15 @@ describe("采集", () => {
     assert.equal(result.files.some((file) => file.path.startsWith("payload/secrets/")), false);
     assert.equal(hasSecret(result.files), false);
     assert.ok(excluded(result).some((item) => item.path.includes("providers.json")));
-    assert.ok(excluded(result).some((item) => item.path === "app_kv/provider_api_key"));
-    const yaml = text(result.files, "payload/harness/mcode/settings/config.yaml");
+    assert.ok(excluded(result).length > 0);
+    const yaml = text(result.files, "payload/external/mcode/.minimax/config.yaml");
     assert.equal(yaml.includes(SECRET), false);
     assert.equal(yaml.includes("model: m2"), true);
-    const toml = text(result.files, "payload/harness/codex/settings/config.toml");
+    const toml = text(result.files, "payload/external/codex/.codex/config.toml");
     assert.equal(toml.includes(SECRET), false);
-    assert.equal(text(result.files, "payload/harness/codex/prompts/a.md").includes("prompt body"), true);
+    assert.equal(text(result.files, "payload/external/codex/.codex/prompts/a.md").includes("prompt body"), true);
     assert.equal(result.files.some((file) => file.path.includes("/skills/") || file.path.includes("/memory/")), false);
-    const plugins = JSON.parse(text(result.files, "payload/harness/dsh/plugins/manifest.json")) as {
+    const plugins = JSON.parse(text(result.files, "payload/dsh-plugins/manifest.json")) as {
       slot_id: string;
       profiles: { profile: string; plugins: { name: string; version: string }[] }[];
     }[];
@@ -148,7 +156,7 @@ describe("采集", () => {
       { name: "dev-plugin", version: "0.1.0" },
     ]);
     assert.equal(result.dsh_plugins[0]?.slot_id, "slot-a");
-    assert.equal(text(result.files, "payload/harness/dsh/plugins/slot-a/headless/cordis.patch.yml").includes(SECRET), false);
+    assert.equal(text(result.files, "payload/dsh-plugins/slot-a/headless/cordis.patch.yml").includes(SECRET), false);
     const kv = text(result.files, "payload/app_settings/kv.json");
     assert.equal(kv.includes("onboarding.dismissed"), true);
     assert.equal(kv.includes(SECRET), false);
@@ -167,9 +175,9 @@ describe("采集", () => {
       preset: resolvePreset({ preset: "standard" }, []),
       include_sessions: false,
     });
-    assert.equal(text(result.files, "payload/harness/mcode/skills/demo/SKILL.md").includes("skill body"), true);
-    assert.equal(text(result.files, "payload/harness/mcode/memory/note.md").includes("memory body"), true);
-    assert.equal(text(result.files, "payload/harness/codex/prompts/a.md").includes("prompt body"), true);
+    assert.equal(text(result.files, "payload/external/mcode/.minimax/skills/demo/SKILL.md").includes("skill body"), true);
+    assert.equal(text(result.files, "payload/external/mcode/.minimax/memory/note.md").includes("memory body"), true);
+    assert.equal(text(result.files, "payload/external/codex/.codex/prompts/a.md").includes("prompt body"), true);
     assert.equal(hasSecret(result.files), false);
     assert.equal(result.files.some((file) => file.path.startsWith("payload/secrets/")), false);
     assert.ok(skipped(result).some((item) => item.harness_id === "cc-haha" && item.category === "skills"));
@@ -177,7 +185,7 @@ describe("采集", () => {
     fx.store.close();
   });
 
-  it("预设 3 把剥离出的密钥和凭据文件写入 secrets", async () => {
+  it("无损包：秘密进加密清单，OAuth 不进包，整库在", async () => {
     const fx = fixture();
     const result = await collectBackup({
       ...fx,
@@ -189,10 +197,15 @@ describe("采集", () => {
     assert.equal(result.manifest.requires_password, true);
     const secretFiles = result.files.filter((file) => file.path.startsWith("payload/secrets/"));
     assert.ok(secretFiles.some((file) => file.data.toString("utf8").includes(SECRET)));
-    assert.ok(result.files.some((file) => file.path === "payload/secrets/cc-haha/grok-oauth.secrets.json"));
-    assert.ok(result.files.some((file) => file.path === "payload/secrets/mcode/auth.secrets.json"));
-    assert.equal(text(result.files, "payload/harness/cc-haha/settings/providers.json").includes(SECRET), false);
-    assert.ok(excluded(result).length > 0);
+    // OAuth 登录态永远不进包，只记要重新登录。
+    assert.equal(result.files.some((file) => /grok-oauth|auth\.json|\.credentials/.test(file.path)), false);
+    const relogin = result.manifest["relogin_required"] as { harness_id: string }[];
+    assert.ok(relogin.some((r) => r.harness_id === "cc-haha"));
+    assert.ok(relogin.some((r) => r.harness_id === "claude-code"));
+    // 无损包带整库。
+    assert.ok(result.files.some((file) => file.path === "payload/database/nexuscore.json"));
+    assert.equal(text(result.files, "payload/external/cc-haha/.claude/cc-haha/providers.json").includes(SECRET), false);
+    assert.ok((result.manifest["secret_locations"] as unknown[]).length > 0);
     fx.store.close();
   });
 
@@ -260,7 +273,7 @@ describe("采集", () => {
       preset: resolvePreset({ preset: "standard" }, []),
       include_sessions: false,
     });
-    assert.ok(skipped(result).some((item) => item.reason === "文件/目录不存在"));
+    assert.ok(skipped(result).some((item) => item.reason.includes("不存在")));
     assert.ok(Array.isArray(result.files));
     db.close();
   });
