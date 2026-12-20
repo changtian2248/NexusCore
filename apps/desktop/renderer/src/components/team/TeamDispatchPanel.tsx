@@ -55,6 +55,7 @@ export function TeamDispatchPanel({
   const [isolationMode, setIsolationMode] = useState<IsolationMode>("auto");
   const [autoDefault, setAutoDefault] = useState(false);
   const [autoMerge, setAutoMerge] = useState(false);
+  const [noIsolationAck, setNoIsolationAck] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // ---- 推荐 ----
@@ -116,6 +117,7 @@ export function TeamDispatchPanel({
         isolation_mode: isolationMode,
         default_auto_dispatch: autoDefault,
         auto_merge: autoMerge,
+        ...(isolationMode === "shared" ? { no_isolation_ack: noIsolationAck } : {}),
       });
       setStrategy(policy.strategy);
       setIsolationMode(policy.isolation_mode);
@@ -301,6 +303,18 @@ export function TeamDispatchPanel({
           </label>
         </div>
 
+        {isolationMode === "shared" && (
+          <label className="m4-check team-error-text">
+            <input type="checkbox" checked={noIsolationAck}
+              disabled={readOnly || saving || policyLoading}
+              onChange={(e) => setNoIsolationAck(e.target.checked)}
+              data-testid="m4-policy-shared-ack" />
+            <span>我知道 shared 是没有隔离：所有成员直接写主工作区，并行写入会互相覆盖。</span>
+          </label>
+        )}
+        <p className="form-note">
+          自动合并关着时，验收过的任务会停下来等你在审批收件箱里批合并，下游不会提前开工。
+        </p>
         {readOnly && (
           <p className="form-note" data-testid="m4-policy-readonly">
             {copy.policy.readOnlyHint}
@@ -311,7 +325,7 @@ export function TeamDispatchPanel({
           <button
             type="submit"
             className="btn btn-primary btn-sm"
-            disabled={readOnly || saving || policyLoading}
+            disabled={readOnly || saving || policyLoading || (isolationMode === "shared" && !noIsolationAck)}
             data-testid="m4-policy-save"
           >
             {saving ? copy.policy.saving : copy.policy.save}

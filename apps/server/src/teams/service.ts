@@ -3,6 +3,7 @@
 // 本单不含任务、消息/信箱、暂停恢复、worker。
 // 本单（04c）追加：消息发送/收件箱/repair、团队与成员生命周期。
 import { randomUUID } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   ERROR_CODES,
@@ -34,6 +35,7 @@ import {
   type TeamStatus,
   type TeamTask,
   type TeamTaskStatus,
+  type AcceptanceCheck,
   type TurnError,
 } from "@nexuscore/contracts";
 import type {
@@ -67,6 +69,7 @@ import {
   writeDelivery,
   type MailboxFile,
 } from "./mailbox.js";
+import { buildAndStoreHandoff } from "./handoff.js";
 
 /** SessionRuntime 的结构子集（测试可传真实 SessionRuntime）。 */
 export interface TeamSessionPort {
@@ -99,6 +102,25 @@ export interface TeamServiceOptions {
   instances?: TeamInstancePort;
   /** 预算服务建在 teams 之后，用延迟引用；暂停/归档释放没启动的预留靠它。 */
   budget?: () => { releaseReservation(id: string): void } | null;
+  /** B6：隔离服务也建在 teams 之后；审批里批合并靠延迟引用真合并。 */
+  isolation?: () => {
+    mergeIsolation(teamId: string, taskId: string, body: { isolation_id?: string }): Promise<unknown>;
+    mainWorkspaceOf(teamId: string): string | null;
+  } | null;
+}
+
+/** 项目目录必须是真存在的目录。写错路径当场拒，别等任务启动才发现。 */
+export function assertWorkspaceDir(path: string | null | undefined): string | null {
+  if (path === null || path === undefined || path.trim() === "") return null;
+  const value = path.trim();
+  if (!existsSync(value) || !statSync(value).isDirectory()) {
+    throw new HttpError(
+      ERROR_CODES.VALIDATION_INVALID_REQUEST,
+      `项目目录不存在或不是目录：${value}`,
+      "给一个这台机器上真实存在的目录",
+    );
+  }
+  return value;
 }
 
 export function teamView(row: TeamRow): Team {
@@ -114,6 +136,7 @@ export function teamView(row: TeamRow): Team {
     discussion_turns_used: row.discussion_turns_used ?? 0,
     broadcast_cooldown_seconds: row.broadcast_cooldown_seconds ?? 0,
     closeout: (parseJsonOrNull(row.closeout_json ?? null) as Record<string, unknown> | null) ?? null,
+    workspace_path: row.workspace_path ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -148,6 +171,7 @@ export function memberView(row: TeamMemberRow): TeamMember {
     status: row.status as TeamMemberStatus,
     session_id: row.session_id,
     instance_id: row.instance_id ?? null,
+    workspace_path: row.workspace_path ?? null,
     removed_at: row.removed_at ?? null,
     last_seen_at: row.last_seen_at ?? null,
     last_error: lastError === null ? null : (lastError as TurnError),
@@ -186,6 +210,13 @@ export function taskView(row: TeamTaskRow): TeamTask {
     dispatch: parseDispatchRecord(row.dispatch_json),
     status_reason: row.status_reason ?? null,
     result: (parseJsonOrNull(row.result_json ?? null) as Record<string, unknown> | null) ?? null,
+    task_kind: row.task_kind === "exploration" ? "exploration" : "work",
+    acceptance_checks: (parseJsonOrNull(row.acceptance_checks_json ?? null) as AcceptanceCheck[] | null) ?? [],
+    acceptance_commands_approved: (row.acceptance_commands_approved ?? 1) === 1,
+    include_dirty_workspace: (row.include_dirty_workspace ?? 0) === 1,
+    rework_count: row.rework_count ?? 0,
+    gate: (parseJsonOrNull(row.gate_json ?? null) as Record<string, unknown> | null) ?? null,
+    handoff_id: row.handoff_id ?? null,
   };
 }
 
@@ -256,6 +287,8 @@ export function attemptView(row: TeamAttemptRow): TeamAttempt {
     created_at: row.created_at,
     started_at: row.started_at,
     ended_at: row.ended_at,
+    isolation_id: row.isolation_id ?? null,
+    acceptance: (parseJsonOrNull(row.acceptance_json ?? null) as Record<string, unknown> | null) ?? null,
   };
 }
 
@@ -318,6 +351,7 @@ export class TeamService {
   private readonly creatingParents = new Set<string>();
   private readonly instances: TeamInstancePort | null;
   private readonly budgetRef: () => { releaseReservation(id: string): void } | null;
+  private readonly isolationRef: NonNullable<TeamServiceOptions["isolation"]>;
 
   constructor(options: TeamServiceOptions) {
     this.store = options.store;
@@ -327,6 +361,7 @@ export class TeamService {
     this.newId = options.newId ?? (() => randomUUID());
     this.instances = options.instances ?? null;
     this.budgetRef = options.budget ?? (() => null);
+    this.isolationRef = options.isolation ?? (() => null);
   }
 
   /** 这个团队是不是使命的团队（系统通知走不走消息轮次，看这个）。 */
@@ -524,6 +559,11 @@ export class TeamService {
       // 等 B11 拍，这里不偷偷改；普通团队的父会话保持 user_chat，
       // 作用域绑定器认得「lead 且会话=父会话」不把它抬成成员。
       const missionId = parent.mission_id ?? null;
+      // B6：项目目录默认继承父会话，明写就用明写的。两边都没有就是
+      // 没选项目——记 null，文件任务会被隔离拦下并说清，不装有保护。
+      const teamWorkspace = body.workspace_path !== undefined
+        ? assertWorkspaceDir(body.workspace_path)
+        : (parent.workspace_path ?? null);
       const teamId = this.newId();
       const now = this.now();
       const built: Array<{ session: SessionView; instanceId: string | null }> = [];
@@ -531,7 +571,7 @@ export class TeamService {
         const item = await this.createMemberSession(
           spec,
           `${body.name} · ${spec.name}`,
-          parent.workspace_path ?? null,
+          assertWorkspaceDir(spec.workspace_path) ?? teamWorkspace,
           missionId !== null ? { missionId, kind: "mission_member" } : { kind: "team_member" },
         );
         createdSessionIds.push(item.session.id);
@@ -550,6 +590,7 @@ export class TeamService {
         discussion_turns_used: 0,
         broadcast_cooldown_seconds: 0,
         closeout_json: null,
+        workspace_path: teamWorkspace,
         created_at: now,
         updated_at: now,
       };
@@ -571,6 +612,7 @@ export class TeamService {
         session_id: parent.id,
         last_error_json: null,
         instance_id: this.instances?.instanceForSession(parent.id) ?? null,
+        workspace_path: assertWorkspaceDir(body.lead.workspace_path),
         removed_at: null,
         last_seen_at: now,
         created_at: now,
@@ -597,6 +639,7 @@ export class TeamService {
             session_id: session.id,
             last_error_json: null,
             instance_id: instanceId,
+            workspace_path: assertWorkspaceDir(spec.workspace_path),
             removed_at: null,
             last_seen_at: null,
             created_at: now,
@@ -700,7 +743,7 @@ export class TeamService {
     const { session, instanceId } = await this.createMemberSession(
       spec,
       `${team.name} · ${spec.name}`,
-      parent?.workspace_path ?? null,
+      assertWorkspaceDir(spec.workspace_path) ?? team.workspace_path ?? parent?.workspace_path ?? null,
       missionId !== null ? { missionId, kind: "mission_member" } : { kind: "team_member" },
     );
 
@@ -723,6 +766,7 @@ export class TeamService {
         session_id: session.id,
         last_error_json: null,
         instance_id: instanceId,
+        workspace_path: assertWorkspaceDir(spec.workspace_path),
         removed_at: null,
         last_seen_at: null,
         created_at: now,
@@ -816,6 +860,9 @@ export class TeamService {
     if (patch.writable_scope !== undefined) {
       const scope = normalizeScope(patch.writable_scope);
       columns.writable_scope_json = scope === null ? null : JSON.stringify(scope);
+    }
+    if (patch.workspace_path !== undefined) {
+      columns.workspace_path = assertWorkspaceDir(patch.workspace_path);
     }
 
     columns.updated_at = this.now();
@@ -976,11 +1023,62 @@ export class TeamService {
     }
   }
 
+
+  /**
+   * B7：验收命令谁批准。命令是任意执行面，所以分三路——主人面写下的
+   * 直接生效并记住；项目里以前批准记住的，模型再提也不用重复问；
+   * 模型提的新命令进审批收件箱，批了任务才启动。文件/产物检查不是
+   * 执行面，不用批。
+   */
+  private acceptanceApproval(
+    teamId: string,
+    checks: AcceptanceCheck[],
+    source: "user" | "model",
+  ): { approved: boolean; unapprovedCommands: string[] } {
+    const commands = checks.filter((c) => c.kind === "command").map((c) => (c as { command: string }).command);
+    if (commands.length === 0) return { approved: true, unapprovedCommands: [] };
+    const workspace = this.isolationRef()?.mainWorkspaceOf(teamId)
+      ?? this.store.getTeam(teamId)?.workspace_path ?? null;
+    if (source === "user") {
+      if (workspace) this.rememberAcceptanceCommands(workspace, checks, "user");
+      return { approved: true, unapprovedCommands: [] };
+    }
+    if (!workspace) return { approved: false, unapprovedCommands: commands };
+    const known = new Set(
+      (this.store.db.prepare("SELECT command FROM workspace_acceptance_commands WHERE workspace_path = ?")
+        .all(workspace) as unknown as Array<{ command: string }>).map((r) => r.command),
+    );
+    const unapproved = commands.filter((c) => !known.has(c));
+    return { approved: unapproved.length === 0, unapprovedCommands: unapproved };
+  }
+
+  rememberAcceptanceCommands(workspace: string, checks: AcceptanceCheck[], by: string): void {
+    for (const check of checks) {
+      if (check.kind !== "command") continue;
+      this.store.db.prepare(
+        `INSERT INTO workspace_acceptance_commands (workspace_path, command, label, approved_by, last_used_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_path, command) DO UPDATE SET last_used_at = excluded.last_used_at`,
+      ).run(workspace, check.command, check.label ?? null, by, this.now(), this.now());
+    }
+  }
+
+  /** 项目记住的常用验收命令（界面和 lead 都能看，提议时优先用这些）。 */
+  listAcceptanceCommands(teamId: string): Array<Record<string, unknown>> {
+    this.requireTeam(teamId);
+    const workspace = this.isolationRef()?.mainWorkspaceOf(teamId)
+      ?? this.store.getTeam(teamId)?.workspace_path ?? null;
+    if (!workspace) return [];
+    return this.store.db
+      .prepare("SELECT workspace_path, command, label, approved_by, last_used_at, created_at FROM workspace_acceptance_commands WHERE workspace_path = ? ORDER BY last_used_at DESC")
+      .all(workspace) as unknown as Array<Record<string, unknown>>;
+  }
+
   /** 新建任务（04b）：依赖规整 + 环检测 + 初始状态推导。 */
   createTask(
     teamId: string,
     body: CreateTeamTaskBody,
-    opts: { createdByMemberId?: string | null } = {},
+    opts: { createdByMemberId?: string | null; checksSource?: "user" | "model" } = {},
   ): TeamTask {
     const team = this.requireTeam(teamId);
     if (team.status === "archived" || team.status === "completed") {
@@ -1012,6 +1110,7 @@ export class TeamService {
 
     const scope = normalizeScope(body.writable_scope);
     const artifacts = normalizeArtifacts(body.artifacts);
+    const acceptance = this.acceptanceApproval(teamId, body.acceptance_checks ?? [], opts.checksSource ?? "user");
 
     // M4：未显式传 auto_dispatch 时取团队策略默认值。
     const policyAuto = this.store.getTeamPolicy(teamId)?.default_auto_dispatch === 1;
@@ -1038,6 +1137,12 @@ export class TeamService {
       started_at: null,
       ended_at: null,
       auto_dispatch: autoDispatch ? 1 : 0,
+      task_kind: body.task_kind ?? "work",
+      acceptance_checks_json: JSON.stringify(body.acceptance_checks ?? []),
+      acceptance_commands_approved: acceptance.approved ? 1 : 0,
+      include_dirty_workspace: body.include_dirty_workspace === true ? 1 : 0,
+      rework_count: 0,
+      gate_pending: 0,
     };
     const failure = computeFailureBlocked([
       ...existing.map(taskView),
@@ -1047,6 +1152,13 @@ export class TeamService {
     this.store.insertTeamTask(row);
     const view = taskView(this.store.getTeamTask(taskId) ?? row);
     this.emitEvent(teamId, "task.created", { task: view });
+    if (!acceptance.approved) {
+      // 模型提的新验收命令：任务先建好但不启动，用户在收件箱里看
+      // 清楚要跑什么再批。批了就记住，这个项目以后不用重复问。
+      this.requestApproval(teamId, "acceptance_checks", opts.createdByMemberId ?? null,
+        { task_id: taskId, commands: acceptance.unapprovedCommands },
+        `任务「${body.title}」的验收要在隔离区真跑这些命令：${acceptance.unapprovedCommands.map((c) => `\`${c}\``).join("、")}。批准后任务才启动，命令会记进这个项目的常用验收。`);
+    }
     return view;
   }
 
@@ -1066,7 +1178,8 @@ export class TeamService {
       oldStatus === "running" &&
       (patch.assignee_member_id !== undefined ||
         patch.depends_on !== undefined ||
-        patch.writable_scope !== undefined)
+        patch.writable_scope !== undefined ||
+        patch.acceptance_checks !== undefined)
     ) {
       throw invalidTeamState(
         "任务正在运行，负责人、依赖和可写范围不能中途改",
@@ -1130,6 +1243,15 @@ export class TeamService {
     }
     if (patch.auto_dispatch !== undefined) {
       columns.auto_dispatch = patch.auto_dispatch ? 1 : 0;
+    }
+    if (patch.task_kind !== undefined) columns.task_kind = patch.task_kind;
+    if (patch.include_dirty_workspace !== undefined) {
+      columns.include_dirty_workspace = patch.include_dirty_workspace ? 1 : 0;
+    }
+    if (patch.acceptance_checks !== undefined) {
+      // 主人面改验收：命令就是用户写下的，直接生效并记住。
+      columns.acceptance_checks_json = JSON.stringify(patch.acceptance_checks);
+      columns.acceptance_commands_approved = this.acceptanceApproval(teamId, patch.acceptance_checks, "user").approved ? 1 : 0;
     }
 
     columns.updated_at = now;
@@ -1797,6 +1919,7 @@ export class TeamService {
         ? { broadcast_cooldown_seconds: patch.broadcast_cooldown_seconds }
         : {}),
       ...(patch.release_discussion === true ? { discussion_turns_used: 0 } : {}),
+      ...(patch.workspace_path !== undefined ? { workspace_path: assertWorkspaceDir(patch.workspace_path) } : {}),
       updated_at: now,
     });
     const view = teamView(this.requireTeam(teamId));
@@ -1831,6 +1954,17 @@ export class TeamService {
       if (task.status !== "review") {
         throw invalidTeamState("failed 任务不能直接接受", "重试、改派或放弃");
       }
+      // B6/B7：隔离区里还有没合并的变更时，「接受」不能绕过合并——
+      // 那样任务 succeeded 了、下游解锁了，文件却不在主工作区。
+      const unmerged = this.store.listTaskIsolations(taskId)
+        .filter((r) => ["active", "prepared", "conflict"].includes(r.status))
+        .filter((r) => r.mode === "worktree" || r.mode === "copy");
+      if (unmerged.length > 0) {
+        throw invalidTeamState(
+          "这个任务的隔离区还有没合并的变更，不能直接接受",
+          "批准合并（冲突先收拾主工作区），或裁决重试让成员修，或放弃",
+        );
+      }
       moved = this.transitionTask(teamId, taskId, "succeeded", {
         ended_at: now,
         status_reason: body.note ?? "裁决接受现有结果",
@@ -1856,6 +1990,7 @@ export class TeamService {
         attempt_count: consumed,
         max_attempts: Math.max(task.max_attempts, consumed + (body.extra_attempts ?? 1)),
         ended_at: null,
+        gate_pending: 0,
         status_reason: body.note ?? (body.action === "reassign" ? "裁决改派" : "裁决重试"),
       });
     }
@@ -1866,9 +2001,11 @@ export class TeamService {
   }
 
   /**
-   * 结构化提交结果。running 时只记结果（隔离冲突还要由 worker 收尾判
-   * review，成员不能自己宣布合并成功）；waiting/ready 时直接完成并
-   * 解锁下游、通知 lead——讨论完再交付走的就是这条。
+   * B7 结构化提交：只记结论并挂「等验收」，成员不能自己宣布完成。
+   * 以前 waiting/ready 时提交直接 succeeded 并解锁下游，程序连文件
+   * 都没看一眼。现在 worker 的验收门在这一轮结束后真跑检查、核对
+   * 范围、处理合并，过了才完成；没过带真输出返工，越界/空结果进
+   * review。running 和 waiting 走同一道门，不再有后门。
    */
   submitResult(
     teamId: string,
@@ -1879,45 +2016,45 @@ export class TeamService {
       artifacts?: TeamArtifact[];
       evidence?: string[];
       open_questions?: string[];
+      next_steps?: string[];
+      constraints?: string[];
       submittedByMemberId: string;
     },
-  ): { task: TeamTask; completed: boolean } {
+  ): { task: TeamTask; completed: boolean; gate_pending: boolean; note: string } {
     this.requireMutableTeam(teamId);
     const task = this.requireTask(teamId, taskId);
+    if (!["running", "waiting", "ready", "review"].includes(task.status)) {
+      throw invalidTeamState(`任务当前为 ${task.status}，不能提交结果`, "看任务状态");
+    }
     const result = {
       summary: input.summary,
       details: input.details ?? null,
       artifacts: normalizeArtifacts(input.artifacts),
       evidence: input.evidence ?? [],
       open_questions: input.open_questions ?? [],
+      next_steps: input.next_steps ?? [],
+      constraints: input.constraints ?? [],
       submitted_by_member_id: input.submittedByMemberId,
       submitted_at: this.now(),
     };
-    const artifacts = result.artifacts.length > 0 ? result.artifacts : taskView(task).artifacts;
-    const extra = {
+    this.store.updateTeamTask(taskId, {
       result_json: JSON.stringify(result),
       result_summary: input.summary.slice(0, 2000),
-      artifacts_json: JSON.stringify(artifacts),
-    };
-    if (task.status === "running") {
-      this.store.updateTeamTask(taskId, { ...extra, updated_at: this.now() });
-      const view = taskView(this.store.getTeamTask(taskId) ?? task);
-      this.emitEvent(teamId, "task.submitted", { task: view });
-      return { task: view, completed: false };
-    }
-    if (task.status !== "waiting" && task.status !== "ready" && task.status !== "review") {
-      throw invalidTeamState(`任务当前为 ${task.status}，不能提交结果`, "看任务状态");
-    }
-    const moved = this.transitionTask(teamId, taskId, "succeeded", {
-      ...extra,
-      ended_at: this.now(),
-      status_reason: null,
+      // 产物以程序回填为准（验收时合并），成员声明的先留在 result 里。
+      gate_pending: 1,
+      updated_at: this.now(),
     });
-    if (moved === null) throw invalidTeamState("任务状态刚被别人改了", "刷新后重试");
-    const view = taskView(moved);
+    const view = taskView(this.store.getTeamTask(taskId) ?? task);
     this.emitEvent(teamId, "task.submitted", { task: view });
-    this.notifyTaskDone(teamId, moved);
-    return { task: view, completed: true };
+    const checks = view.acceptance_checks ?? [];
+    return {
+      task: view,
+      completed: false,
+      gate_pending: true,
+      note: checks.length > 0
+        ? `收到了，但还不算完成：这一轮结束后程序会在隔离区真跑 ${checks.length} 条验收检查并核对变更范围。过了才合并/解锁下游，没过会带着真输出打回来返工。`
+        : "收到了，但还不算完成：这一轮结束后程序会核对变更范围和结论（这个任务没定义命令检查，所以是轻门）。过了才解锁下游。",
+    };
   }
 
   /** 任务终态通知 lead（B5 通知通道；使命团队等 B12 周期回流）。 */
@@ -1939,6 +2076,10 @@ export class TeamService {
       teamId,
       `任务「${task.title}」（${who}）已${task.status === "succeeded" ? "完成" : task.status}。` +
         (task.result_summary ? `结果：${task.result_summary.slice(0, 1500)}` : "") +
+        ((parseJsonOrNull(task.gate_json ?? null) as { reason?: string } | null)?.reason
+          ? ` 程序验收：${(parseJsonOrNull(task.gate_json ?? null) as { reason: string }).reason}。`
+          : "") +
+        (task.status === "review" && task.status_reason ? ` 卡在：${task.status_reason}。` : "") +
         (open.length === 0
           ? " 所有任务都到终态了：汇总给用户，或者用 nexus_team_complete_team 收尾。"
           : ` 还剩 ${open.length} 个没到终态：${open.map((t) => `「${t.title}」${t.status}`).join("、")}。`),
@@ -2066,6 +2207,13 @@ export class TeamService {
           updated_at: this.now(),
         });
         transferred.push(id);
+        // B6：换人走同一个交接信封。新人（可能换了执行器）开工时
+        // 提示词里带它，不用靠摘要猜上一手干到哪。
+        const envelope = buildAndStoreHandoff({
+          store: this.store, teamId, task: this.store.getTeamTask(id) ?? task,
+          reason: "member_replaced", fromMemberId: memberId, toMemberId: member.id, now: this.now,
+        });
+        this.emitEvent(teamId, "handoff.created", { task_id: id, handoff_id: envelope.id, reason: envelope.reason });
         const latest = this.store.getTeamTask(id) ?? task;
         this.emitEvent(teamId, "task.updated", { task: taskView(latest) });
       }
@@ -2156,6 +2304,27 @@ export class TeamService {
         this.sendMessage(teamId, { from_member_id: requester, kind: "dm", to_member_id: member.id, body: payload.brief }, { fromTool: true });
       }
       result = { member: member as unknown as Record<string, unknown>, brief_sent: Boolean(payload.brief && requester) };
+    }
+    if (approve && row["kind"] === "acceptance_checks") {
+      const payload = parseJsonOrNull(row["payload_json"] as string) as { task_id: string };
+      const task = this.store.getTeamTask(payload.task_id);
+      if (task !== undefined) {
+        this.store.updateTeamTask(task.id, { acceptance_commands_approved: 1, status_reason: null, updated_at: this.now() });
+        const workspace = this.isolationRef()?.mainWorkspaceOf(teamId) ?? this.store.getTeam(teamId)?.workspace_path ?? null;
+        const checks = (parseJsonOrNull(task.acceptance_checks_json ?? null) as AcceptanceCheck[] | null) ?? [];
+        if (workspace) this.rememberAcceptanceCommands(workspace, checks, "approval");
+        result = { task_id: task.id, approved_commands: checks.filter((c) => c.kind === "command").length };
+      }
+    }
+    if (approve && row["kind"] === "merge_isolation") {
+      const payload = parseJsonOrNull(row["payload_json"] as string) as { task_id: string; isolation_id?: string };
+      const isolation = this.isolationRef();
+      if (isolation === null) throw invalidTeamState("隔离服务没接线，合并批不了", "这是服务端装配问题");
+      // 真合并。冲突会在这里抛出来给用户看，审批保持 pending——
+      // 收拾好主工作区再批一次就行，不用重新走流程。
+      const merged = await isolation.mergeIsolation(teamId, payload.task_id,
+        payload.isolation_id ? { isolation_id: payload.isolation_id } : {});
+      result = { merged: merged as Record<string, unknown> };
     }
     const resolvedAt = this.now();
     this.store.transaction(() => {

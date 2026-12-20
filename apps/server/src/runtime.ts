@@ -162,6 +162,26 @@ export interface InternalSessionOrigin {
   allowNotConfigured?: boolean;
 }
 
+
+/**
+ * B6-4：事件落库有界。工具输出能有几 MB，以前整段进 SQLite，
+ * 一次 cat 大文件就把事件表撑爆，界面翻页也跟着慢。单个字符串
+ * 留头尾各一半并标明原长——判案够用，原文在执行器自己的会话里。
+ */
+export const EVENT_STRING_CAP = 65_536;
+export function capEventData(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") {
+    if (value.length <= EVENT_STRING_CAP) return value;
+    const half = Math.floor(EVENT_STRING_CAP / 2);
+    return `${value.slice(0, half)}\n…（NexusCore 截断了中间 ${value.length - EVENT_STRING_CAP} 个字符，原文共 ${value.length} 字符，在执行器原生会话里）…\n${value.slice(-half)}`;
+  }
+  if (depth > 6 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.slice(0, 500).map((v) => capEventData(v, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, capEventData(v, depth + 1)]),
+  );
+}
+
 export class SessionRuntime {
   readonly breakers: CircuitBreakers;
   private readonly live = new Map<string, LiveTurn>();
@@ -1191,7 +1211,7 @@ export class SessionRuntime {
       turn_id: turnId,
       ts,
       type,
-      data_json: JSON.stringify(data),
+      data_json: JSON.stringify(capEventData(data)),
     });
     const event: NexusEvent = {
       seq: row.seq,

@@ -66,6 +66,8 @@ export function TeamCreatePanel({
     return sessions[0]?.id ?? "";
   });
   const [leadName, setLeadName] = useState("lead");
+  const [workspacePath, setWorkspacePath] = useState("");
+  const parentWorkspace = sessions.find((x) => x.id === parentSessionId)?.workspace_path ?? null;
   // B5：lead 就是父会话本人，执行器只能跟着父会话走，界面不给选。
   const leadHarnessId = sessions.find((s) => s.id === parentSessionId)?.harness ?? "";
   const [rows, setRows] = useState<readonly MemberRow[]>(() => [newRow("row-0", defaultHarness)]);
@@ -136,6 +138,7 @@ export function TeamCreatePanel({
         name: name.trim(),
         parent_session_id: parentSessionId,
         lead: { name: leadName.trim(), harness_id: leadHarnessId },
+        ...(workspacePath.trim() ? { workspace_path: workspacePath.trim() } : {}),
         members: rows.map((row) => ({
           name: row.name.trim(), harness_id: row.harnessId,
           ...(row.model.trim() ? { model: row.model.trim() } : {}),
@@ -230,6 +233,19 @@ export function TeamCreatePanel({
                   <ChevronDownIcon size={14} className="select-chevron" />
                 </span>
               )}
+            </label>
+
+            <label className="field field-full">
+              <span className="field-label">项目目录</span>
+              <input className="text-input" value={workspacePath}
+                onChange={(e) => setWorkspacePath(e.target.value)} disabled={submitting}
+                placeholder={parentWorkspace ?? "这台机器上的真实目录"}
+                data-testid="team-create-workspace" />
+              <span className="form-note">
+                {parentWorkspace
+                  ? `留空就继承父会话的 ${parentWorkspace}。成员各在自己的 worktree 或副本里干活。`
+                  : "父会话没选项目目录。留空的话团队只能做纯讨论，声明了文件工作的任务会被拦下——不会假装有隔离。"}
+              </span>
             </label>
 
             <label className="field">

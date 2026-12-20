@@ -224,6 +224,9 @@ export {
   adjudicateTeamTaskBodySchema,
   completeTeamBodySchema,
   replaceTeamMemberBodySchema,
+  acceptanceCheckSchema,
+  TEAM_TASK_KINDS,
+  patchHandoffBodySchema,
 } from "./team.js";
 export type {
   TeamStatus,
@@ -254,6 +257,9 @@ export type {
   AdjudicateTeamTaskBody,
   CompleteTeamBody,
   ReplaceTeamMemberBody,
+  AcceptanceCheck,
+  TeamTaskKind,
+  PatchHandoffBody,
 } from "./team.js";
 
 export { SERVER_OWNED_EVENT_TYPES } from "./adapter.js";

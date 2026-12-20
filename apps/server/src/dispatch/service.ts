@@ -129,6 +129,15 @@ export class DispatchService {
   /** 合并式更新团队策略；未传字段保留，weights 传 null 表示清空。 */
   patchPolicy(teamId: string, body: PatchTeamPolicyBody): TeamPolicy {
     this.requireTeam(teamId);
+    // B6：shared 是所有人直接写主工作区、没有隔离。选它必须明着
+    // 确认，不许一个下拉框误触就把 worktree 保护关了。
+    if (body.isolation_mode === "shared" && body.no_isolation_ack !== true) {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        "shared 表示没有隔离：所有成员直接写主工作区，并行写入会互相覆盖",
+        "确认要这样就带上 no_isolation_ack: true",
+      );
+    }
     const existing = this.store.getTeamPolicy(teamId);
     let weightsJson: string | null = existing ? existing.weights_json : null;
     if (body.weights !== undefined) {

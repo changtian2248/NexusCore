@@ -95,6 +95,7 @@ export interface TeamRow {
   discussion_turns_used?: number;
   broadcast_cooldown_seconds?: number;
   closeout_json?: string | null;
+  workspace_path?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -117,6 +118,7 @@ export interface TeamMemberRow {
   instance_id?: string | null;
   removed_at?: string | null;
   last_seen_at?: string | null;
+  workspace_path?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -147,6 +149,14 @@ export interface TeamTaskRow {
   dispatch_json?: string | null;
   status_reason?: string | null;
   result_json?: string | null;
+  task_kind?: string;
+  acceptance_checks_json?: string | null;
+  acceptance_commands_approved?: number;
+  include_dirty_workspace?: number;
+  rework_count?: number;
+  gate_json?: string | null;
+  gate_pending?: number;
+  handoff_id?: string | null;
 }
 
 export interface TeamAttemptRow {
@@ -168,6 +178,7 @@ export interface TeamAttemptRow {
   isolation_id?: string | null;
   /** M4：关联的预算预留记录。 */
   reservation_id?: string | null;
+  acceptance_json?: string | null;
 }
 
 export interface TeamMessageRow {
@@ -292,6 +303,12 @@ export interface TaskIsolationRow {
   status: string;
   conflict_files_json: string;
   merge_error: string | null;
+  baseline_json?: string | null;
+  effective_scope_json?: string | null;
+  changed_files_json?: string | null;
+  conflict_detail_json?: string | null;
+  merge_commit_sha?: string | null;
+  include_dirty?: number;
   created_at: string;
   updated_at: string;
 }
@@ -1644,6 +1661,72 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON session_native_replacements(session_id, created_at);
     `,
   },
+  {
+    // B6/B7：项目目录与基线、生效范围、变更/冲突双方版本、合并提交；
+    // 任务分型与程序验收（检查、命令批准、返工账、待验收标记）；
+    // 验收运行账本（本地命令不花 token，成本记时长不伪造用量）；
+    // 交接信封一等表；项目常用验收命令（批准过才记住）。
+    version: 15,
+    sql: `
+      ALTER TABLE teams ADD COLUMN workspace_path TEXT;
+      ALTER TABLE team_members ADD COLUMN workspace_path TEXT;
+      ALTER TABLE team_tasks ADD COLUMN task_kind TEXT NOT NULL DEFAULT 'work';
+      ALTER TABLE team_tasks ADD COLUMN acceptance_checks_json TEXT;
+      ALTER TABLE team_tasks ADD COLUMN acceptance_commands_approved INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE team_tasks ADD COLUMN include_dirty_workspace INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN rework_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN gate_json TEXT;
+      ALTER TABLE team_tasks ADD COLUMN gate_pending INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN handoff_id TEXT;
+      ALTER TABLE team_attempts ADD COLUMN acceptance_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN baseline_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN effective_scope_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN changed_files_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN conflict_detail_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN merge_commit_sha TEXT;
+      ALTER TABLE task_isolations ADD COLUMN include_dirty INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE task_acceptance_runs (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        attempt_id TEXT,
+        isolation_id TEXT,
+        check_kind TEXT NOT NULL,
+        label TEXT NOT NULL,
+        command TEXT,
+        path TEXT,
+        status TEXT NOT NULL,
+        exit_code INTEGER,
+        output_tail TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX task_acceptance_runs_task_idx ON task_acceptance_runs(task_id, created_at);
+      CREATE TABLE team_handoffs (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        task_id TEXT,
+        attempt_id TEXT,
+        reason TEXT NOT NULL,
+        from_member_id TEXT,
+        to_member_id TEXT,
+        envelope_json TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX team_handoffs_task_idx ON team_handoffs(task_id, created_at);
+      CREATE TABLE workspace_acceptance_commands (
+        workspace_path TEXT NOT NULL,
+        command TEXT NOT NULL,
+        label TEXT,
+        approved_by TEXT NOT NULL,
+        last_used_at TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (workspace_path, command)
+      );
+    `,
+  },
 ];
 
 export class Store {
@@ -2308,6 +2391,11 @@ export class Store {
       ...row,
       auto_dispatch: row.auto_dispatch ?? 0,
       dispatch_json: row.dispatch_json ?? null,
+      task_kind: row.task_kind ?? "work",
+      acceptance_commands_approved: row.acceptance_commands_approved ?? 1,
+      include_dirty_workspace: row.include_dirty_workspace ?? 0,
+      rework_count: row.rework_count ?? 0,
+      gate_pending: row.gate_pending ?? 0,
     });
   }
 
@@ -2784,7 +2872,7 @@ export class Store {
   // ── M4：并发写入隔离 ──
 
   insertTaskIsolation(row: TaskIsolationRow): void {
-    insertRow(this.db, "task_isolations", TASK_ISOLATION_COLUMNS, row);
+    insertRow(this.db, "task_isolations", TASK_ISOLATION_COLUMNS, { ...row, include_dirty: row.include_dirty ?? 0 });
   }
 
   getTaskIsolation(id: string): TaskIsolationRow | undefined {
@@ -3689,6 +3777,7 @@ const TEAM_COLUMNS = [
   "discussion_turns_used",
   "broadcast_cooldown_seconds",
   "closeout_json",
+  "workspace_path",
   "created_at",
   "updated_at",
 ] as const;
@@ -3711,6 +3800,7 @@ const TEAM_MEMBER_COLUMNS = [
   "instance_id",
   "removed_at",
   "last_seen_at",
+  "workspace_path",
   "created_at",
   "updated_at",
 ] as const;
@@ -3740,6 +3830,14 @@ const TEAM_TASK_COLUMNS = [
   "dispatch_json",
   "status_reason",
   "result_json",
+  "task_kind",
+  "acceptance_checks_json",
+  "acceptance_commands_approved",
+  "include_dirty_workspace",
+  "rework_count",
+  "gate_json",
+  "gate_pending",
+  "handoff_id",
 ] as const;
 
 const TEAM_ATTEMPT_COLUMNS = [
@@ -3760,6 +3858,7 @@ const TEAM_ATTEMPT_COLUMNS = [
   // M4 新增列。
   "isolation_id",
   "reservation_id",
+  "acceptance_json",
 ] as const;
 
 const TEAM_MESSAGE_COLUMNS = [
@@ -3809,6 +3908,7 @@ const TEAM_PATCH_COLUMNS = new Set([
   "discussion_turns_used",
   "broadcast_cooldown_seconds",
   "closeout_json",
+  "workspace_path",
   "updated_at",
 ]);
 const TEAM_MEMBER_PATCH_COLUMNS = columnSet(TEAM_MEMBER_COLUMNS, [
@@ -3916,6 +4016,12 @@ const TASK_ISOLATION_COLUMNS = [
   "status",
   "conflict_files_json",
   "merge_error",
+  "baseline_json",
+  "effective_scope_json",
+  "changed_files_json",
+  "conflict_detail_json",
+  "merge_commit_sha",
+  "include_dirty",
   "created_at",
   "updated_at",
 ] as const;

@@ -2,6 +2,7 @@
 // 规格：docs/TEAM_RUNTIME_SPEC.md §3.1（任务状态）、§3.3（执行尝试与重试）。
 import { ERROR_CODES, type TeamArtifact, type TeamTask, type TeamTaskStatus } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
+import { normalizeScopeEntries } from "../isolation/scope.js";
 
 function invalidTask(message: string, hint?: string): HttpError {
   return new HttpError(ERROR_CODES.TEAM_INVALID_TASK, message, hint);
@@ -154,7 +155,8 @@ export const TASK_TRANSITIONS: Readonly<Record<TeamTaskStatus, readonly TeamTask
   waiting: ["ready", "running", "succeeded", "review", "failed", "cancelled"],
   paused: ["running", "ready", "cancelled"],
   review: ["succeeded", "failed", "ready", "blocked", "cancelled"],
-  succeeded: [],
+  // B6：合并回滚是唯一能把 succeeded 拉回 review 的事，别的路径到不了这条边。
+  succeeded: ["review"],
   failed: ["ready", "blocked", "cancelled"],
   cancelled: [],
 };
@@ -250,20 +252,8 @@ export function canRetry(task: Pick<TeamTask, "attempt_count" | "max_attempts">)
 
 /** 8. 规整：可写范围与产物。 */
 export function normalizeScope(input: readonly string[] | null | undefined): string[] | null {
-  if (input === null || input === undefined) {
-    return null;
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of input) {
-    const v = raw.trim();
-    if (v === "" || seen.has(v)) {
-      continue;
-    }
-    seen.add(v);
-    out.push(v);
-  }
-  return out;
+  // B6：范围条目当场校验（绝对路径和 .. 不收），空数组保留——那是只读，不是没限定。
+  return normalizeScopeEntries(input);
 }
 
 export function normalizeArtifacts(input: readonly TeamArtifact[] | undefined): TeamArtifact[] {

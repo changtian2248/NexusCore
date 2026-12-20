@@ -560,6 +560,9 @@ export interface NexusApi {
     taskId: string,
     body?: { isolation_id?: string },
   ): Promise<{ isolation: TaskIsolation; rolled_back_files: string[] }>;
+  getTaskDiff(teamId: string, taskId: string): Promise<Record<string, unknown>>;
+  listTaskAcceptance(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>>;
+  listTaskHandoffs(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>>;
 }
 
 export interface CreateApiOptions {
@@ -1038,6 +1041,23 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
         { method: "POST", body: body ?? {} },
       );
       return readRollbackResult(raw);
+    },
+    async getTaskDiff(teamId: string, taskId: string): Promise<Record<string, unknown>> {
+      return (await request(
+        `/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/diff`,
+      )) as Record<string, unknown>;
+    },
+    async listTaskAcceptance(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>> {
+      const raw = (await request(
+        `/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/acceptance`,
+      )) as { runs?: Array<Record<string, unknown>> };
+      return raw.runs ?? [];
+    },
+    async listTaskHandoffs(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>> {
+      const raw = (await request(
+        `/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/handoffs`,
+      )) as { handoffs?: Array<Record<string, unknown>> };
+      return raw.handoffs ?? [];
     },
   };
 }

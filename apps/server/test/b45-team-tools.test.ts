@@ -122,17 +122,17 @@ describe("B5 招牌剧本：lead 自己组队，B 问 A，A 问 lead，B 交付"
         return "队组好了，三个任务带依赖";
       }
       if (t.includes("你负责保管暗号")) return "记下了，不主动说"; // 决定不回
-      if (t.includes("任务 id：") && t.includes("阿丙先做准备")) {
+      if (t.includes("任务 id：") && t.includes("标题：准备")) {
         const id = /任务 id：([^\s]+)/.exec(t)![1];
         await call("nexus_team.submit_result", { task_id: id, summary: "准备好了" });
         return "准备完成";
       }
-      if (t.includes("检查暗号任务")) {
+      if (t.includes("标题：收尾检查")) {
         const id = /任务 id：([^\s]+)/.exec(t)![1];
         await call("nexus_team.submit_result", { task_id: id, summary: "检查通过" });
         return "检查完成";
       }
-      if (t.includes("暗号只在阿甲那儿") && t.includes("任务 id：")) {
+      if (t.includes("标题：报暗号") && t.includes("任务 id：")) {
         await call("nexus_team.send_message", { to: "阿甲", body: "阿甲，暗号是什么？我的任务要用。" });
         await call("nexus_team.wait_for_reply", { task_id: taskB, waiting_for: "阿甲的暗号" });
         return "问出去了，等回复";

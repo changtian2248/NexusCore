@@ -382,7 +382,7 @@ export class SettingsService {
       source: overrideSource("timeout_ms"),
       source_label: overrides.timeout_ms === null ? "未设" : overrideSource("timeout_ms") === "instance" ? "实例" : "供应商",
       applies: "next_run",
-      note: overrides.timeout_ms === null ? "没设就用各家自己的默认（多数不设总时限）。" : "整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。",
+      note: overrides.timeout_ms === null ? "没设也有界：公共运行时默认四小时，Codex 和 Hermes 还留着各自三十分钟的更紧上限，设了就听你设的。" : "整轮上限，公共运行时真强制；等你审批的时间不算超时。适配器是进程不是 HTTP 请求，所以它不是单次请求超时。",
     });
     push({
       key: "retries", label: "重试次数", value: overrides.retries === null ? null : String(overrides.retries),
