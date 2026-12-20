@@ -499,9 +499,7 @@ export interface SessionAttribution {
  * 照样进使命池。归属以库为准，不信调用方自报的「我不属于任何使命」。
  */
 export function attributionOfSession(store: Store, sessionId: string): SessionAttribution {
-  const member = store.db
-    .prepare("SELECT id, team_id, role FROM team_members WHERE session_id = ?")
-    .get(sessionId) as { id: string; team_id: string; role: string } | undefined;
+  const member = store.currentTeamMemberForSession(sessionId);
   const session = store.getSession(sessionId);
   let missionId = session?.mission_id ?? null;
   if (missionId === null && member !== undefined) {

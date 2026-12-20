@@ -410,6 +410,7 @@ export const zhCN = {
       profiles: "画像",
       // ---- M4-FE-02b 追加 ----
       budget: "预算",
+      control: "裁决与收尾",
     },
     status: {
       team: {
@@ -433,6 +434,7 @@ export const zhCN = {
         blocked: "被阻塞",
         ready: "就绪",
         running: "执行中",
+        waiting: "等队友回复",
         paused: "已暂停",
         review: "待验收",
         succeeded: "成功",
@@ -451,6 +453,7 @@ export const zhCN = {
       },
       delivery: {
         pending: "待投递",
+        claimed: "已认领",
         delivered: "已投递",
         quarantined: "已隔离",
       },

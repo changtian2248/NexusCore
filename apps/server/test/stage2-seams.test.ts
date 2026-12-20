@@ -102,16 +102,18 @@ describe("迁移重排：三条旧库升级路径", () => {
     }
     // A7：旧库也没有审批收件箱（v12；A9 收据诊断占 v11），不拆掉重跑迁移会撞表已存在。
     store.db.exec("DROP TABLE approval_items; DROP TABLE approval_session_grants;");
-    if (shape === "v7") store.db.exec("DELETE FROM schema_migrations WHERE version >= 8;");
-    else store.db.exec("DELETE FROM schema_migrations WHERE version >= 9;");
+    // 只回退拆掉过的记录；v13 的列还在库里，记录也留着（迁移器按缺号补跑）。
+    // v13 本身的旧库路径在下面单独一条真回退重跑。
+    if (shape === "v7") store.db.exec("DELETE FROM schema_migrations WHERE version IN (8,9,10,11,12);");
+    else store.db.exec("DELETE FROM schema_migrations WHERE version IN (9,10,11,12);");
     store.close();
     return dir;
   }
   for (const shape of ["v7", "b8", "c7-8"] as const) {
-    it(`${shape} 升到 12：账本、kind、作用域、诊断、审批收件箱齐全，旧数据还在`, () => {
+    it(`${shape} 升到 13：账本、kind、作用域、诊断、审批、团队齐全，旧数据还在`, () => {
       const store = new Store(oldDb(shape));
       const versions = (store.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[]).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       const tables = new Set((store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
       assert.ok(tables.has("usage_receipts") && tables.has("budget_increase_requests"));
       assert.ok(tables.has("approval_items") && tables.has("approval_session_grants"));
@@ -123,6 +125,49 @@ describe("迁移重排：三条旧库升级路径", () => {
       store.close();
     });
   }
+
+  it("v12 脏库升 v13：同父会话两支活动团队留最新、其余归档，列和表齐全", () => {
+    const dir = mkdtempSync(join(tmpdir(), "nexuscore-v13-"));
+    roots.push(dir);
+    const store = new Store(dir);
+    // 真回退 v13：删索引/表/列和记录，再种下旧代码能写出来的脏数据。
+    store.db.exec(`
+      DROP INDEX teams_one_active_parent_idx;
+      DROP TABLE team_approvals; DROP TABLE session_native_replacements;
+      ALTER TABLE teams DROP COLUMN max_members;
+      ALTER TABLE teams DROP COLUMN discussion_turn_budget;
+      ALTER TABLE teams DROP COLUMN discussion_turns_used;
+      ALTER TABLE teams DROP COLUMN broadcast_cooldown_seconds;
+      ALTER TABLE teams DROP COLUMN closeout_json;
+      ALTER TABLE team_members DROP COLUMN instance_id;
+      ALTER TABLE team_members DROP COLUMN removed_at;
+      ALTER TABLE team_members DROP COLUMN last_seen_at;
+      ALTER TABLE team_tasks DROP COLUMN status_reason;
+      ALTER TABLE team_tasks DROP COLUMN result_json;
+      ALTER TABLE team_messages DROP COLUMN sender_kind;
+      ALTER TABLE team_deliveries DROP COLUMN claimed_at;
+      ALTER TABLE team_deliveries DROP COLUMN acknowledged_at;
+      ALTER TABLE sessions DROP COLUMN pending_handoff;
+      DELETE FROM schema_migrations WHERE version = 13;
+      INSERT INTO teams (id,name,parent_session_id,status,lead_member_id,max_messages,created_at,updated_at) VALUES
+        ('t-old','旧队','s-p','active',NULL,200,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z'),
+        ('t-new','新队','s-p','paused',NULL,200,'2026-01-02T00:00:00.000Z','2026-01-02T00:00:00.000Z'),
+        ('t-other','别家','s-q','active',NULL,200,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z');
+    `);
+    store.close();
+    const upgraded = new Store(dir);
+    assert.equal(upgraded.getTeam("t-old")?.status, "archived");
+    assert.equal(upgraded.getTeam("t-new")?.status, "paused");
+    assert.equal(upgraded.getTeam("t-other")?.status, "active");
+    assert.equal(upgraded.getTeam("t-new")?.discussion_turn_budget, 40);
+    const tables = new Set((upgraded.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
+    assert.ok(tables.has("team_approvals") && tables.has("session_native_replacements"));
+    // 约束真生效：同父会话再插活动团队被数据库拒。
+    assert.throws(() => upgraded.db.exec(
+      "INSERT INTO teams (id,name,parent_session_id,status,lead_member_id,max_messages,created_at,updated_at) VALUES ('t-dup','撞','s-p','active',NULL,200,'2026-01-03T00:00:00.000Z','2026-01-03T00:00:00.000Z')",
+    ));
+    upgraded.close();
+  });
 });
 
 describe("接缝 1/2：真清单注入 + 契约工具定义", () => {

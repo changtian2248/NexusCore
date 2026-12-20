@@ -59,7 +59,11 @@ const str = (description: string) => ({ type: "string", description });
  * 构造，桥不能逼着改构造顺序。记忆服务不在时记忆工具如实报错，
  * 不假装写成功了。
  */
-export function builtinRegistry(deps: { memory: () => MemoryService | null }): ToolRegistry {
+export function builtinRegistry(deps: {
+  memory: () => MemoryService | null;
+  /** B5：团队工具（app 装配时给，延迟引用 teams 服务）。 */
+  teamTools?: () => ToolDefinition[];
+}): ToolRegistry {
   const registry = new ToolRegistry();
 
   registry.register({
@@ -126,6 +130,9 @@ export function builtinRegistry(deps: { memory: () => MemoryService | null }): T
         });
       },
     });
+  }
+  for (const definition of deps.teamTools?.() ?? []) {
+    registry.register(definition);
   }
   return registry;
 }

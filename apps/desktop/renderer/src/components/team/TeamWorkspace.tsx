@@ -12,6 +12,7 @@ import { TeamMembersPanel } from "./TeamMembersPanel.js";
 import { TeamMessagesPanel } from "./TeamMessagesPanel.js";
 import { TeamProfilesPanel } from "./TeamProfilesPanel.js";
 import { TeamTasksPanel } from "./TeamTasksPanel.js";
+import { TeamControlPanel } from "./TeamControlPanel.js";
 
 /**
  * 团队工作区外壳（M3-FE-02a）：头部（名称 / 状态 / 负责人 / 摘要 / 团队级操作）+ 标签页。
@@ -19,7 +20,7 @@ import { TeamTasksPanel } from "./TeamTasksPanel.js";
  * **M3-FE-02b 会把这里的占位面板替换成真实面板**（标签页按钮与 testid 保持不变）。
  */
 
-type TabKey = "members" | "tasks" | "messages" | "events" | "dispatch" | "profiles" | "budget";
+type TabKey = "members" | "tasks" | "messages" | "events" | "dispatch" | "profiles" | "budget" | "control";
 
 const TABS: readonly TabKey[] = [
   "members",
@@ -29,6 +30,7 @@ const TABS: readonly TabKey[] = [
   "dispatch",
   "profiles",
   "budget",
+  "control",
 ];
 
 export interface TeamWorkspaceProps {
@@ -251,6 +253,8 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
           detail={detail}
           notify={(input) => nexus.pushToast(input)}
         />
+      ) : tab === "control" ? (
+        <TeamControlPanel teamId={teamId} detail={detail} applyAction={applyAction} />
       ) : (
         <TeamEventsPanel events={workspace.events} onRefresh={workspace.refresh} />
       )}

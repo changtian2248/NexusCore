@@ -45,6 +45,8 @@ import { ProfileService, type ProfileWiringOptions } from "./profiles/service.js
 import { AdapterRegistry } from "./registry.js";
 import { SessionRuntime } from "./runtime.js";
 import { TeamService } from "./teams/service.js";
+import { teamToolDefinitions } from "./teams/tools.js";
+import type { BudgetService as BudgetServiceType } from "./budget/service.js";
 import { TeamWorker, type TeamWorkerOptions } from "./teams/worker.js";
 import { UiPackService } from "./ui-packs/service.js";
 import { CredentialService, type CredentialServiceOptions } from "./credentials/service.js";
@@ -217,11 +219,16 @@ async function createAppInner(
   let memoryRef: MemoryService | null = null;
   let binderRef: SessionScopeBinder | null = null;
   let freshEyesRef: FreshEyesService | null = null;
+  let teamsRef: TeamService | null = null;
+  let teamBudgetRef: BudgetServiceType | null = null;
   // A8：工具桥用记忆服务的延迟引用（runtime 先于 MemoryService 构造）。
   // 接缝3：required 工具过 B 线唯一闸的真判定（preview 同一池链同一本账）。
   const toolBridge = new ToolBridgeService(store, {
     dataDir: config.dataDir,
     memory: () => memoryRef,
+    // B5：团队工具注册进桥，required 的照样先过唯一闸 preview。
+    teamTools: () =>
+      teamToolDefinitions({ store, teams: () => teamsRef, instances: () => providers }),
     budgetGate: ledgerBudgetGate(budgetGate),
   });
   identity.attachToolBridge(toolBridge);
@@ -322,8 +329,11 @@ async function createAppInner(
     store,
     dataDir: config.dataDir,
     runtime,
+    instances: providers,
+    budget: () => teamBudgetRef,
     ...(options?.teams?.service ?? {}),
   });
+  teamsRef = teams;
   const profiles = new ProfileService({ store, ...(options?.m4?.profiles ?? {}) });
   const dispatch = new DispatchService({
     store,
@@ -339,6 +349,7 @@ async function createAppInner(
     gate: budgetGate,
     ...(options?.m4?.budget ?? {}),
   });
+  teamBudgetRef = budget;
   const isolation = new IsolationService({
     store,
     dataDir: config.dataDir,

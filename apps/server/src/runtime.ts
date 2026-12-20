@@ -30,6 +30,7 @@ import { ApprovalService } from "./approvals/service.js";
 import { isFullAccessChoice, resolvePermission } from "./approvals/permissions.js";
 import { nativeRequestFromPrompt, promptReplyOf } from "./approvals/prompt.js";
 import { validateSelection } from "./settings/selection.js";
+import { buildNativeReplacementHandoff } from "./session-handoff.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -434,6 +435,22 @@ export class SessionRuntime {
     if (patch.harness_profile !== undefined) next.harness_profile = patch.harness_profile;
 
     this.store.updateSession(id, next);
+    // B4：成员会话不是没锁的门。用户直接改成员会话的模型/槽位/权限，
+    // 写回当前成员行——派单读的和执行读的必须是同一份。工作区不回写
+    // 成员行（隔离会临时切它），成员行本来也没这个字段。
+    const member = this.store.currentTeamMemberForSession(id);
+    if (member !== undefined) {
+      const fresh = this.requireSession(id);
+      this.store.updateTeamMember(member.id, {
+        harness_id: fresh.harness,
+        harness_slot: fresh.harness_slot,
+        harness_profile: fresh.harness_profile,
+        model: fresh.model,
+        effort: fresh.effort,
+        permission_mode: fresh.permission_mode,
+        updated_at: new Date().toISOString(),
+      });
+    }
     this.emitSession(id);
     return this.getSession(id);
   }
@@ -448,8 +465,35 @@ export class SessionRuntime {
     id: string,
     text: string,
     context: ModelCallContext = {},
+    opts: { turnId?: string } = {},
   ): Promise<{ turn_id: string; user_item_id: string; session: SessionView; budget_receipt_id: string }> {
     const row = this.requireSession(id);
+    // B4：团队暂停/归档后成员会话不许照常跑。lead 例外——它就是父会话
+    // 本人，团队暂停了用户照样要跟它聊天商量。worker 只处理 active
+    // 团队，所以这里拦的主要是用户/API 的直接介入。
+    if (context.entry === undefined || context.entry === "interactive") {
+      const member = this.store.currentTeamMemberForSession(id);
+      if (member !== undefined && member.role !== "lead" && member.team_status !== "active") {
+        throw new HttpError(
+          ERROR_CODES.TEAM_INVALID_STATE,
+          `团队「${member.team_name}」当前是 ${member.team_status}，成员会话不能单独开跑`,
+          "先恢复团队，或者去父会话跟 lead 说",
+        );
+      }
+      if (member === undefined && (row.kind === "team_member" || row.kind === "mission_member")) {
+        // 团队已归档/完成或成员被移除的旧成员会话：看历史可以，开新轮不行。
+        const anyMember = this.store.db
+          .prepare("SELECT m.role FROM team_members m WHERE m.session_id = ? LIMIT 1")
+          .get(id) as { role: string } | undefined;
+        if (anyMember !== undefined && anyMember.role !== "lead" && row.mission_id == null) {
+          throw new HttpError(
+            ERROR_CODES.TEAM_INVALID_STATE,
+            "这个成员的团队已经结束或成员已被移除，会话只供查看",
+            "去父会话继续，或者建新团队",
+          );
+        }
+      }
+    }
     if (row.status === "running" || this.live.has(id) || this.posting.has(id)) {
       throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在运行", "等本轮结束或取消后再发");
     }
@@ -525,7 +569,7 @@ export class SessionRuntime {
       const receiptId = admission.receipt.id;
       admittedReceiptId = receiptId;
       const now = new Date().toISOString();
-      const turnId = randomUUID();
+      const turnId = opts.turnId ?? randomUUID();
       const userItemId = `${turnId}:user:0`;
       const ordinal = this.store.nextOrdinal(id);
 
@@ -671,11 +715,22 @@ export class SessionRuntime {
       if (scanNote) {
         this.emit(id, turnId, "adapter.warning", { code: "SECRET_SCAN", message: scanNote });
       }
+      // B4：原生续接失败的交接投这一次。存的 user_text 保持原样，
+      // 只有执行器看到的文本前面多一份交接。
+      const handoff = fresh.pending_handoff ?? null;
+      if (handoff !== null) {
+        this.store.updateSession(id, { pending_handoff: null });
+        this.store.db
+          .prepare(
+            "UPDATE session_native_replacements SET delivered_at = ? WHERE session_id = ? AND delivered_at IS NULL",
+          )
+          .run(new Date().toISOString(), id);
+      }
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
         ordinal,
-        text,
+        text: handoff === null ? text : `${handoff}\n\n---\n\n${text}`,
         harness_session_id: fresh.harness_session_id,
         // 实例层算好的模型优先（mcode 要 slug/model，cc-haha 不能落到写死的 grok）。
         model: prepared?.context.model ?? fresh.model,
@@ -828,8 +883,19 @@ export class SessionRuntime {
       if (previous !== null && previous !== harnessSessionId) {
         this.emit(sessionId, turnId, "adapter.warning", {
           code: "NATIVE_SESSION_REPLACED",
-          message: `原生续接失败，执行器新建了会话（旧 ${previous} → 新 ${harnessSessionId}），此前的原生上下文没有带过来`,
+          message: `原生续接失败，执行器新建了会话（旧 ${previous} → 新 ${harnessSessionId}），此前的原生上下文没有带过来；下一轮会带结构化交接，但那不是完整恢复`,
         });
+        // B4：降级落表 + 排一份结构化交接给下一轮。警告事件会被刷走，
+        // 表和 pending_handoff 不会。
+        const handoff = buildNativeReplacementHandoff(this.store, sessionId, previous, harnessSessionId);
+        this.store.db
+          .prepare(
+            `INSERT INTO session_native_replacements
+               (id, session_id, turn_id, previous_native_id, new_native_id, handoff_text, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(randomUUID(), sessionId, turnId, previous, harnessSessionId, handoff, now);
+        this.store.updateSession(sessionId, { pending_handoff: handoff });
       }
       this.store.updateSession(sessionId, {
         harness_session_id: harnessSessionId,

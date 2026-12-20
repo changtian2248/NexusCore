@@ -155,12 +155,14 @@ describe("TASK_TRANSITIONS / canTransition / assertTransition", () => {
   const expected: Record<TeamTaskStatus, TeamTaskStatus[]> = {
     pending: ["blocked", "ready", "cancelled"],
     blocked: ["ready", "cancelled"],
-    ready: ["running", "blocked", "cancelled"],
-    running: ["succeeded", "failed", "review", "ready", "cancelled"],
+    ready: ["running", "blocked", "waiting", "cancelled", "succeeded"],
+    running: ["succeeded", "failed", "review", "ready", "waiting", "cancelled"],
+    waiting: ["ready", "running", "succeeded", "review", "failed", "cancelled"],
     paused: ["running", "ready", "cancelled"],
-    review: ["succeeded", "failed", "ready", "cancelled"],
+    review: ["succeeded", "failed", "ready", "blocked", "cancelled"],
     succeeded: [],
-    failed: [],
+    // B4：failed 不是死胡同，裁决能送回 ready/blocked 或放弃。
+    failed: ["ready", "blocked", "cancelled"],
     cancelled: [],
   };
 
@@ -183,7 +185,7 @@ describe("TASK_TRANSITIONS / canTransition / assertTransition", () => {
     }
     assert.equal(canTransition("running", "ready"), true);
     assert.equal(canTransition("blocked", "running"), false);
-    for (const terminal of ["succeeded", "failed", "cancelled"] as TeamTaskStatus[]) {
+    for (const terminal of ["succeeded", "cancelled"] as TeamTaskStatus[]) {
       for (const to of all) {
         assert.equal(canTransition(terminal, to), false);
       }

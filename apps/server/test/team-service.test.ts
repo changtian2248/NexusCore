@@ -91,8 +91,13 @@ describe("TeamService 04a", () => {
       assert.equal(m.harness_id, "mock");
       const session = runtime.getSession(m.session_id);
       assert.equal(session.harness, "mock");
-      assert.ok(session.title.includes("攻坚队"), `标题应含团队名: ${session.title}`);
-      assert.ok(session.title.includes(m.name), `标题应含成员名: ${session.title}`);
+      if (m.role === "lead") {
+        // B5：lead 就是父会话本人，不另开会话。
+        assert.equal(m.session_id, parent);
+      } else {
+        assert.ok(session.title.includes("攻坚队"), `标题应含团队名: ${session.title}`);
+        assert.ok(session.title.includes(m.name), `标题应含成员名: ${session.title}`);
+      }
     }
     assert.equal(store.listTeamMembers(team.id).length, 3);
     store.close();
@@ -207,7 +212,8 @@ describe("TeamService 04a", () => {
         service.createTeam({
           name: "dsh队",
           parent_session_id: parent,
-          lead: { name: "lead", harness_id: "dsh" },
+          lead: { name: "lead", harness_id: "mock" },
+          members: [{ name: "甲", harness_id: "dsh" }],
         }),
       ERROR_CODES.HARNESS_NOT_INSTALLED,
     );
@@ -216,7 +222,8 @@ describe("TeamService 04a", () => {
         service.createTeam({
           name: "ghost队",
           parent_session_id: parent,
-          lead: { name: "lead", harness_id: "ghost" },
+          lead: { name: "lead", harness_id: "mock" },
+          members: [{ name: "甲", harness_id: "ghost" }],
         }),
       ERROR_CODES.HARNESS_NOT_FOUND,
     );
@@ -392,8 +399,10 @@ describe("TeamService 并发与失败清理", () => {
     const teamId = (fulfilled[0] as PromiseFulfilledResult<{ team: { id: string } }>).value.team.id;
     const members = store.listTeamMembers(teamId);
     assert.equal(members.length, 3);
-    // 只有父会话 + 唯一团队的成员会话，失败请求不留孤儿。
-    assert.equal(runtime.listSessions().length, 1 + members.length);
+    // 普通列表只有父会话（成员不刷屏）；全量是父会话 + 两个成员会话，
+    // 失败请求不留孤儿。
+    assert.equal(runtime.listSessions().length, 1);
+    assert.equal(runtime.listAllSessions().length, members.length);
     store.close();
   });
 

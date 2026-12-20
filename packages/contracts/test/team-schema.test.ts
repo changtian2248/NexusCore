@@ -25,11 +25,11 @@ const memberSpec = { name: "lead", harness_id: "mock" };
 
 describe("team contracts", () => {
   it("freezes the team constant sets", () => {
-    assert.equal(TEAM_EVENT_TYPES.length, 27);
+    assert.equal(TEAM_EVENT_TYPES.length, 39);
     assert.ok(TEAM_EVENT_TYPES.includes("team.budget"));
     assert.ok(TEAM_EVENT_TYPES.includes("isolation.merged"));
     assert.ok(TEAM_EVENT_TYPES.includes("mailbox.repaired"));
-    for (const status of ["review", "blocked", "cancelled"]) {
+    for (const status of ["review", "blocked", "cancelled", "waiting"]) {
       assert.ok(TEAM_TASK_STATUSES.includes(status as never));
     }
     for (const status of ["waiting_approval", "waiting_message", "unavailable"]) {

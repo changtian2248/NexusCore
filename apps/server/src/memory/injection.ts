@@ -92,6 +92,24 @@ function toolsLabel(tools: NexusMemoryTool[], options: InjectionOptions | undefi
     : names;
 }
 
+/**
+ * B5：团队工具的日常路径说明。只在通道真注册了团队工具时出现；
+ * 没接通的执行器明说降级，不让模型口头答应组队。
+ */
+function teamToolsNote(options: InjectionOptions | undefined): string {
+  if (options?.channelTools === undefined) return "";
+  const has = (options.channelTools ?? []).some((t) => t.startsWith("nexus_team."));
+  if (!has) {
+    return "\n\n[团队工具不可用] 你的执行器还没接通 NexusCore 工具桥，这轮你组不了队也发不了团队消息。用户要组队时如实说，别口头答应。";
+  }
+  return [
+    "",
+    "",
+    "[NexusCore 团队] 你有 nexus_team_* 工具。用户给的目标值得分工时：先提方案（成员、任务依赖、大概成本），用户没反对就自己建队——你就是 lead（这个会话本人），成员是能互发消息讨论的持久会话，不是一次性子代理。简单活别组队。",
+    "成员干活时你保持可沟通：系统会把任务终态和成员消息投给你，你不用轮询。消息只有用 nexus_team_send_message 写才算数，普通回复文本不会转发给任何人。全部做完先汇总给用户，再收尾。",
+  ].join("\n");
+}
+
 function clampTokens(maxTokens: number | undefined): number {
   const raw = maxTokens ?? DEFAULT_MAX_TOKENS;
   if (!Number.isFinite(raw)) return DEFAULT_MAX_TOKENS;
@@ -160,7 +178,7 @@ export function buildInjection(
     const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replaceAll(
       "{{SCOPES}}",
       scopeIds === "" ? "（无授权记忆作用域）" : scopeIds,
-    ).replaceAll("{{TOOLS}}", toolsLabel(tools, options));
+    ).replaceAll("{{TOOLS}}", toolsLabel(tools, options)) + teamToolsNote(options);
     return memoryInjectionSchema.parse({
       session_id: sessionId,
       scopes: [],
@@ -222,6 +240,7 @@ export function buildInjection(
     "{{TOOLS}}",
     toolsLabel(tools, options),
   );
+  instruction += teamToolsNote(options);
   if (readOnly) {
     instruction +=
       "\n[本次不生成 · 只读模式] 本次会话只允许读取与检索记忆：不给写入工具，回合后也不自动提取，服务端会拒绝写入和遗忘。";

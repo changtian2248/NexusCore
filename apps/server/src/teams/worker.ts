@@ -24,8 +24,8 @@ import type { IsolationService } from "../isolation/service.js";
 import type { ModelCallContext } from "../budget/gate.js";
 import { usageTotalTokens, type BudgetService } from "../budget/service.js";
 import { HttpError } from "../errors.js";
-import { canRetry, computeUnblocked, pickNextReadyTask } from "./board.js";
-import { quarantineDelivery, readDelivery, type MailboxFile } from "./mailbox.js";
+import { consumedAttempts, pickNextReadyTask } from "./board.js";
+import { readDelivery } from "./mailbox.js";
 import {
   deliveryView,
   memberView,
@@ -40,6 +40,7 @@ export interface TeamWorkerRuntime extends TeamSessionPort {
     id: string,
     text: string,
     context?: ModelCallContext,
+    opts?: { turnId?: string },
   ): Promise<{ turn_id: string; user_item_id: string; session: SessionView }>;
 }
 
@@ -63,8 +64,6 @@ export interface TeamWorkerOptions {
   deliveryBatchLimit?: number;
   intervalMs?: number;
 }
-
-type TaskPatch = Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at">>;
 
 /** 不可重试的错误码集合；其它（含 EXEC_FAILED / SESSION_BUSY / TEAM_TIMEOUT）一律可重试。 */
 /**
@@ -133,6 +132,19 @@ export class TeamWorker {
   private readonly deliveryBatchLimit: number;
   private readonly intervalMs: number;
   private ticking = false;
+  /** 讨论刹车事件去重：同一个用量只喊一次，别每 tick 刷事件流。 */
+  private readonly discussionBlockedNoted = new Map<string, number>();
+
+  /** B4-6：worker 的异常要看得见。整层 catch {} 吞掉，用户只看到任务不动。 */
+  private noteWorkerError(teamId: string, phase: string, error: unknown, extra: Record<string, unknown> = {}): void {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[team-worker] ${phase} team=${teamId}: ${message}`);
+    try {
+      this.service.emitEvent(teamId, "worker.error", { phase, message, ...extra });
+    } catch {
+      // 事件都写不进去时至少日志里有。
+    }
+  }
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(options: TeamWorkerOptions) {
@@ -212,58 +224,39 @@ export class TeamWorker {
     this.service.emitEvent(teamId, "member.status", { member: memberView(latest), from, to: "failed" });
   }
 
-  /** running 任务落到终态/回退态，并发 task.status 事件。 */
+  /**
+   * 任务迁移全走 service 的状态机+条件 UPDATE。以前这里查旧快照的
+   * status 再无条件写，合并那几秒里取消的任务会被迟到收尾复活。
+   */
   private moveTask(
     teamId: string,
     task: TeamTaskRow,
     next: "ready" | "failed" | "review" | "succeeded",
-    extra?: { result_summary?: string | null },
-  ): void {
-    if (task.status !== "running") return;
+    extra?: { result_summary?: string | null; status_reason?: string | null },
+  ): TeamTaskRow | null {
     const now = this.now();
-    const patch: TaskPatch = {
-      status: next,
-      updated_at: now,
+    const moved = this.service.transitionTask(teamId, task.id, next, {
       ended_at: next === "ready" || next === "review" ? null : now,
-    };
-    if (extra?.result_summary !== undefined) patch.result_summary = extra.result_summary;
-    this.store.updateTeamTask(task.id, patch);
-    const latest = this.store.getTeamTask(task.id) ?? task;
-    this.service.emitEvent(teamId, "task.status", {
-      task: taskView(latest),
-      from: "running",
-      to: next,
-    });
-    // 任务成功 → 解锁依赖它的 blocked 任务（finalizeTurn 与 recover 共用本路径）。
-    if (next === "succeeded") this.unblockDependents(teamId);
-  }
-
-  /**
-   * 依赖任务变为 succeeded 后，把依赖它的 blocked 任务重算为 ready（其他状态不动），
-   * 并逐个发 task.status（from: blocked → to: ready）。规格：docs/TEAM_RUNTIME_SPEC.md。
-   */
-  private unblockDependents(teamId: string): void {
-    const tasks = this.store.listTeamTasks(teamId).map(taskView);
-    const ids = computeUnblocked(tasks);
-    for (const id of ids) {
-      const row = this.store.getTeamTask(id);
-      if (row === undefined || row.status !== "blocked") continue;
-      const now = this.now();
-      this.store.updateTeamTask(id, { status: "ready", updated_at: now });
-      const latest = this.store.getTeamTask(id) ?? row;
-      this.service.emitEvent(teamId, "task.status", {
-        task: taskView(latest),
-        from: "blocked",
-        to: "ready",
-      });
+      ...(extra?.result_summary !== undefined ? { result_summary: extra.result_summary } : {}),
+      ...(extra?.status_reason !== undefined ? { status_reason: extra.status_reason } : {}),
+    }, { from: ["running"] });
+    if (moved !== null && (next === "succeeded" || next === "review")) {
+      this.service.notifyTaskDone(teamId, moved);
     }
+    return moved;
   }
 
-  /** 失败/中断后任务去向：可重试且未用尽 → ready，否则 failed。 */
+  /** 失败后任务去向：可重试且真 attempt 没用尽 → ready，否则 failed。 */
   private requeueTask(teamId: string, task: TeamTaskRow | undefined, retryable = true): void {
-    if (task === undefined || task.status !== "running") return;
-    const next = retryable && canRetry(task) ? "ready" : "failed";
-    this.moveTask(teamId, task, next);
+    if (task === undefined) return;
+    const fresh = this.store.getTeamTask(task.id) ?? task;
+    if (fresh.status !== "running") return;
+    const consumed = consumedAttempts(this.store.listTeamAttempts(fresh.id));
+    const next = retryable && consumed < fresh.max_attempts ? "ready" : "failed";
+    this.moveTask(teamId, fresh, next, {
+      status_reason: next === "failed" ? "尝试用尽或错误不可重试，等裁决" : null,
+    });
+    this.store.updateTeamTask(fresh.id, { attempt_count: consumed });
   }
 
   private backoffElapsed(latest: TeamAttemptRow | undefined): boolean {
@@ -281,6 +274,25 @@ export class TeamWorker {
   recover(): void {
     for (const team of this.store.listTeams()) {
       const teamId = team.id;
+      // B4-1：投递先认领（带计划好的 turn id）再发。崩在「轮次建好、
+      // 还没标 delivered」之间时，turn 行就是证据：有 turn = 真投过，
+      // 不重复投；没 turn = 没发出去，回 pending。
+      for (const d of this.store.listTeamDeliveries(teamId, { status: "claimed" })) {
+        const turn = d.delivered_turn_id ? this.store.getTurn(d.delivered_turn_id) : undefined;
+        if (turn !== undefined) {
+          this.store.transitionTeamDelivery(d.id, ["claimed"], {
+            status: "delivered",
+            delivered_at: d.claimed_at ?? this.now(),
+            acknowledged_at: turn.status === "succeeded" ? (turn.ended_at ?? this.now()) : null,
+          });
+        } else {
+          this.store.transitionTeamDelivery(d.id, ["claimed"], {
+            status: "pending",
+            claimed_at: null,
+            delivered_turn_id: null,
+          });
+        }
+      }
       const active = this.store.listTeamAttemptsByStatus(teamId, ["queued", "starting", "running"]);
       for (const attempt of active) {
         const task = this.store.getTeamTask(attempt.task_id);
@@ -322,15 +334,30 @@ export class TeamWorker {
           this.requeueTask(teamId, task, isRetryableError(error.code));
           continue;
         }
-        if (turn.status === "interrupted" || turn.status === "cancelled") {
-          const patch: { status: string; ended_at: string; error_json?: string | null } = {
-            status: turn.status,
-            ended_at: this.now(),
-          };
-          if (turn.status === "interrupted") patch.error_json = turn.error_json;
-          this.store.updateTeamAttempt(attempt.id, patch);
-          this.emitAttemptStatus(teamId, attempt, turn.status);
+        if (turn.status === "cancelled") {
+          this.store.updateTeamAttempt(attempt.id, { status: "cancelled", ended_at: this.now() });
+          this.emitAttemptStatus(teamId, attempt, "cancelled");
           this.requeueTask(teamId, task);
+          continue;
+        }
+        if (turn.status === "interrupted") {
+          // B4：崩溃时正在跑的任务不自动重跑。副作用做没做完不知道，
+          // 进 review 带上最后事件，用户/lead 看过隔离区再裁决。
+          this.store.updateTeamAttempt(attempt.id, {
+            status: "unknown",
+            error_json: turn.error_json,
+            ended_at: this.now(),
+          });
+          this.emitAttemptStatus(teamId, attempt, "unknown");
+          if (task !== undefined) {
+            const last = this.store.lastEventForSession(turn.session_id);
+            this.moveTask(teamId, task, "review", {
+              status_reason:
+                `服务崩溃/重启时任务正在跑，结果未知（attempt ${attempt.attempt_no}` +
+                `${attempt.isolation_id ? `，隔离区 ${attempt.isolation_id}` : ""}` +
+                `${last ? `，最后事件 ${last.type} @ ${last.ts}` : ""}）。确认隔离区 diff 后再裁决重跑。`,
+            });
+          }
           continue;
         }
         // unknown / 仍 running：结果不可信，任务转人工复核，不自动重试。
@@ -354,7 +381,9 @@ export class TeamWorker {
       );
       for (const task of this.store.listTeamTasks(teamId)) {
         if (task.status === "running" && !stillActive.has(task.id)) {
-          this.requeueTask(teamId, task);
+          this.moveTask(teamId, task, "review", {
+            status_reason: "重启后任务标着 running 却没有活动 attempt，结果未知，等裁决",
+          });
         }
       }
     }
@@ -371,8 +400,8 @@ export class TeamWorker {
         if (team.status !== "active") continue;
         try {
           await this.processTeam(team);
-        } catch {
-          // 单个团队出错不拖垮整个 tick。
+        } catch (error) {
+          this.noteWorkerError(team.id, "processTeam", error);
         }
       }
     } finally {
@@ -388,6 +417,26 @@ export class TeamWorker {
     );
     const skipMembers = new Set<string>();
 
+    // B4 失联检测：会话没了的成员标 unavailable 并喊出来，别让任务
+    // 永远等一个不存在的人。lead 是父会话，父会话没了团队也该知道。
+    for (const member of this.store.listTeamMembers(teamId)) {
+      if (member.removed_at || member.status === "unavailable" || member.status === "stopped") continue;
+      if (this.store.getSession(member.session_id) === undefined) {
+        this.setMemberStatus(teamId, member, "unavailable");
+        this.service.emitEvent(teamId, "member.lost", {
+          member_id: member.id,
+          reason: "成员会话已不存在",
+        });
+        if (member.role !== "lead") {
+          this.service.notifyLead(
+            teamId,
+            `成员「${member.name}」的会话不存在了，已标 unavailable。它的任务需要改派或替换成员。`,
+            `system:member-lost-${member.id}`,
+          );
+        }
+      }
+    }
+
     // 1. 收尾成员轮次（超时检查 / finalize）。
     for (const member of this.store.listTeamMembers(teamId)) {
       if (member.status !== "running") continue;
@@ -402,8 +451,8 @@ export class TeamWorker {
           continue;
         }
         await this.finalizeTurn(team, member, turn);
-      } catch {
-        // 单个成员出错继续处理下一个。
+      } catch (error) {
+        this.noteWorkerError(teamId, "finalize", error, { member_id: member.id });
       }
     }
 
@@ -412,8 +461,8 @@ export class TeamWorker {
       if (skipMembers.has(member.id)) continue;
       try {
         await this.deliverInbox(team, member, pendingSnapshot);
-      } catch {
-        // 单个成员出错继续。
+      } catch (error) {
+        this.noteWorkerError(teamId, "deliverInbox", error, { member_id: member.id });
       }
     }
 
@@ -425,8 +474,8 @@ export class TeamWorker {
         }
         try {
           await this.dispatchService.assignTask(teamId, task.id);
-        } catch {
-          // 单个任务派单失败不影响团队，下 tick 重试。
+        } catch (error) {
+          this.noteWorkerError(teamId, "dispatch", error, { task_id: task.id });
         }
       }
     }
@@ -436,8 +485,8 @@ export class TeamWorker {
       if (skipMembers.has(member.id)) continue;
       try {
         await this.startTask(team, member);
-      } catch {
-        // 单个成员出错继续。
+      } catch (error) {
+        this.noteWorkerError(teamId, "startTask", error, { member_id: member.id });
       }
     }
   }
@@ -460,9 +509,9 @@ export class TeamWorker {
     const now = this.now();
     const nowMs = Date.parse(now);
     const elapsed = nowMs - Date.parse(turn.started_at);
-    const head = this.store.headSeq();
-    const rows = this.store.listEvents(Math.max(0, head - 50), 50, member.session_id);
-    const lastRow = rows.length > 0 ? rows[rows.length - 1] : undefined;
+    // B4-2：按本会话查最后事件。以前翻全局最近 50 条，别的会话刷屏
+    // 就把本会话的输出挤出去，正常任务被误杀成无输出超时。
+    const lastRow = this.store.lastEventForSession(member.session_id);
     const lastTs = lastRow === undefined ? turn.started_at : lastRow.ts;
     const silent = nowMs - Date.parse(lastTs);
     const overMax = elapsed > this.maxAttemptMs;
@@ -547,9 +596,21 @@ export class TeamWorker {
         this.emitAttemptStatus(teamId, attempt, "succeeded");
         // M4 隔离：合并成功 → succeeded；冲突 → review 等用户处理。
         const conflict = await this.finalizeIsolation(attempt.isolation_id, "succeeded", task?.title ?? null);
-        if (task !== undefined) {
-          this.moveTask(teamId, task, conflict ? "review" : "succeeded", {
-            result_summary: text.slice(0, 2000),
+        const freshTask = task === undefined ? undefined : this.store.getTeamTask(task.id);
+        if (freshTask !== undefined && freshTask.status === "waiting") {
+          // B5：成员把问题发出去等回复了。这一轮结束不等于任务完成——
+          // 以前这里无条件判成功，讨论根本长不出来。隔离先按检查点
+          // 合并（继续干活的隔离语义归 B6，半截记在文档里）。
+          if (conflict) {
+            this.service.transitionTask(teamId, freshTask.id, "review", {
+              status_reason: "等回复期间隔离合并冲突，先处理冲突",
+            }, { from: ["waiting"] });
+          }
+        } else if (freshTask !== undefined) {
+          this.moveTask(teamId, freshTask, conflict ? "review" : "succeeded", {
+            // 成员结构化提交过的，别拿整轮文本盖掉它。
+            ...(freshTask.result_json ? {} : { result_summary: text.slice(0, 2000) }),
+            status_reason: conflict ? "隔离合并冲突，等裁决" : null,
           });
         }
       } else if (turn.status === "failed") {
@@ -585,51 +646,68 @@ export class TeamWorker {
       return;
     }
 
-    // 消息驱动：只对非 lead 成员、且触发消息里存在非自动回复的消息时才自动回复。
+    // B5：消息轮次到此为止，worker 不再代发任何东西。
+    //
+    // 以前这里把成员整轮文本截 20000 字塞回去当「自动回复」，自动回复
+    // 永不触发回复、lead 还被排除在外——讨论一跳就熄火（B5-1/2/3）。
+    // 现在成员想说什么自己用 nexus_team_send_message 写，选收件人、
+    // 决定不回、中途提问、找第三个人都行；lead 和成员完全一样。
+    // 没接通工具桥的执行器这轮就只是看完了消息，提示词里明说了降级，
+    // 不让模型口头答应。
     const deliveries = this.store
       .listTeamDeliveries(teamId, { recipientMemberId: member.id })
-      .filter((d) => d.delivered_turn_id === turn.id);
-    if (deliveries.length > 0 && turn.status === "succeeded" && member.role !== "lead") {
-      const messages = deliveries
-        .map((d) => this.store.getTeamMessage(d.message_id))
-        .filter((m): m is TeamMessageRow => m !== undefined);
-      const hasHumanTrigger = messages.some((m) => m.auto_reply === 0);
-      if (hasHumanTrigger) {
-        const senders = [...new Set(messages.map((m) => m.from_member_id))];
-        const target = senders.length === 1 ? (senders[0] as string) : team.lead_member_id;
-        if (target !== null && target !== member.id) {
-          const body = this.resultTextOf(turn.id, member.session_id).trim().slice(0, 20_000);
-          if (body !== "") {
-            const last = messages[messages.length - 1] as TeamMessageRow;
-            try {
-              this.service.sendAutoReply(teamId, {
-                from_member_id: member.id,
-                to_member_id: target,
-                body,
-                in_reply_to_message_id: last.id,
-              });
-            } catch (error) {
-              if (
-                error instanceof HttpError &&
-                error.code === ERROR_CODES.TEAM_LIMIT_EXCEEDED
-              ) {
-                this.service.emitEvent(teamId, "team.limit", {
-                  reason: "max_messages",
-                  member_id: member.id,
-                });
-              }
-              // 其它错误（团队状态等）忽略。
-            }
-          }
-        }
+      .filter((d) => d.delivered_turn_id === turn.id && d.status === "delivered");
+    for (const d of deliveries) {
+      if (turn.status === "succeeded") {
+        // 确认：模型真看完这一轮了，游标这才往前走。
+        this.store.updateTeamDelivery(d.id, { acknowledged_at: this.now() });
+      } else {
+        // 轮次失败/被取消：消息可能根本没被看到，回 pending 重投
+        // （至少一次 + 投递 id 幂等，S1 §18.3）。讨论轮次预算是刹车，
+        // 不会无限重投。
+        this.store.transitionTeamDelivery(d.id, ["delivered"], {
+          status: "pending",
+          claimed_at: null,
+          delivered_at: null,
+          delivered_turn_id: null,
+        });
       }
     }
-    // 消息轮次的账由闸事前预留、runtime 核销（没计量也按预留额 unknown，
-    // B2-3）。这里不再补记——补记正是旧世界一轮两笔的来源。
+    // 消息轮次的账由闸事前预留、runtime 核销。这里不再补记。
+    this.store.updateTeamMember(member.id, { last_seen_at: this.now() });
     this.setMemberStatus(teamId, this.store.getTeamMember(member.id) ?? member, "idle");
   }
 
-  /** 收件箱投递：校验文件 → 拼提示词 → postMessage → 标记 delivered / running。 */
+  /** 团队名单（提示词共用）：名字、角色、id，模型发消息不用猜。 */
+  private rosterLines(teamId: string, selfId: string): string[] {
+    return this.store
+      .listTeamMembers(teamId)
+      .filter((m) => !m.removed_at)
+      .map(
+        (m) =>
+          `- ${m.name}（${m.role === "lead" ? "lead，就是和用户聊天的那个主会话" : "成员"}，member_id=${m.id}${m.id === selfId ? "，就是你" : ""}，${m.status}）`,
+      );
+  }
+
+  private toolGuidance(): string {
+    return [
+      "团队工具（如果你这轮的工具清单里有 nexus_team_*）：消息只有你自己用 nexus_team_send_message 写才算数，",
+      "你这一轮的普通回复文本不会被转发给任何人。你可以私信任何成员（包括 lead）、广播、决定不回、",
+      "或者中途找第三个人。任务做完了用 nexus_team_submit_result 交结构化结果；缺信息就先发消息问，",
+      "再用 nexus_team_wait_for_reply 把任务挂起等回复，别硬编一个答案。",
+      "如果清单里没有这些工具，说明你的执行器还没接通 NexusCore 工具桥：明说你这轮调不了团队工具，",
+      "不要口头答应已经发了消息或交了任务。",
+    ].join("");
+  }
+
+  /**
+   * 收件箱投递（B4/B5）：数据库为准 → 认领 → 发 → delivered。
+   *
+   * 文件被改坏甚至被篡改成合 schema 的假消息，模型看到的发送者和
+   * 正文都是数据库版本；投影顺手修好。认领带计划好的 turn id，
+   * 崩溃窗口靠 turn 行对账，不重复投。讨论轮次预算到点就停在这里
+   * 并喊用户，消息留 pending，人工放行后继续——防环和防死两个方向。
+   */
   private async deliverInbox(
     team: TeamRow,
     member: TeamMemberRow,
@@ -637,7 +715,7 @@ export class TeamWorker {
   ): Promise<void> {
     const teamId = team.id;
     const fresh = this.store.getTeamMember(member.id) ?? member;
-    if (fresh.status !== "idle") return;
+    if (fresh.status !== "idle" || fresh.removed_at) return;
     if (this.sessionRunning(fresh.session_id)) return;
 
     const pending = this.store
@@ -646,49 +724,130 @@ export class TeamWorker {
       .slice(0, this.deliveryBatchLimit);
     if (pending.length === 0) return;
 
-    const collected: Array<{ row: TeamDeliveryRow; payload: MailboxFile }> = [];
+    const liveTeam = this.store.getTeam(teamId) ?? team;
+    const used = liveTeam.discussion_turns_used ?? 0;
+    const budget = liveTeam.discussion_turn_budget ?? 40;
+    if (used >= budget) {
+      if (this.discussionBlockedNoted.get(teamId) !== used) {
+        this.discussionBlockedNoted.set(teamId, used);
+        this.service.emitEvent(teamId, "discussion.blocked", {
+          reason: "discussion_turn_budget",
+          discussion_turns_used: used,
+          discussion_turn_budget: budget,
+          pending_deliveries: this.store.listTeamDeliveries(teamId, { status: "pending" }).length,
+          hint: "讨论轮次到上限，消息留着没丢。在团队设置里放行或调大 discussion_turn_budget。",
+        });
+        this.service.emitEvent(teamId, "team.limit", { reason: "discussion_turn_budget" });
+      }
+      return;
+    }
+
+    const collected: Array<{ row: TeamDeliveryRow; message: TeamMessageRow }> = [];
     for (const row of pending) {
-      const res = readDelivery(this.dataDir, teamId, fresh.id, row.file_rel);
-      if (!res.ok) {
-        quarantineDelivery(this.dataDir, teamId, fresh.id, row.file_rel);
-        this.store.updateTeamDelivery(row.id, { status: "quarantined", validation_error: res.error });
-        const latest = this.store.getTeamDelivery(row.id) ?? row;
-        this.service.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
+      const message = this.store.getTeamMessage(row.message_id);
+      if (message === undefined) {
+        this.store.transitionTeamDelivery(row.id, ["pending"], {
+          status: "quarantined",
+          validation_error: "数据库里没有对应的消息行",
+        });
         this.service.emitEvent(teamId, "mailbox.quarantined", {
           member_id: fresh.id,
           delivery_id: row.id,
-          error: res.error,
+          error: "数据库里没有对应的消息行",
         });
         continue;
       }
-      collected.push({ row, payload: res.payload });
+      // 核对投影：不一致就据数据库重写，模型永远看数据库版本。
+      const onDisk = readDelivery(this.dataDir, teamId, fresh.id, row.file_rel);
+      if (
+        !onDisk.ok ||
+        onDisk.payload.body !== message.body ||
+        onDisk.payload.from_member_id !== message.from_member_id ||
+        onDisk.payload.message_id !== message.id
+      ) {
+        this.service.writeMailboxProjection(row, message);
+      }
+      collected.push({ row, message });
     }
     if (collected.length === 0) return;
 
-    const lines = collected.map(({ payload }) => {
-      const sender = this.store.getTeamMember(payload.from_member_id);
-      const name = sender === undefined ? payload.from_member_id : sender.name;
-      const kind = payload.kind === "broadcast" ? "广播" : "私信";
-      return `[#${payload.seq} 来自 ${name}（${kind}）] ${payload.body}`;
+    const lines = collected.map(({ row, message }) => {
+      const senderKind = message.sender_kind ?? "member";
+      const sender = this.store.getTeamMember(message.from_member_id);
+      const name =
+        senderKind === "system"
+          ? "NexusCore 系统"
+          : senderKind === "user"
+            ? "用户"
+            : sender === undefined
+              ? message.from_member_id
+              : `${sender.name}${sender.role === "lead" ? "（lead）" : ""} member_id=${sender.id}`;
+      const kind = message.kind === "broadcast" ? "广播" : "私信";
+      return `[#${row.seq} 来自 ${name}（${kind}，message_id=${message.id}）] ${message.body}`;
     });
+    const myWaiting = this.store
+      .listTeamTasks(teamId)
+      .filter((t) => t.assignee_member_id === fresh.id && (t.status === "waiting" || t.status === "ready"));
     const prompt = [
-      `你所在团队「${team.name}」收到新消息（按时间顺序，共 ${collected.length} 条）：`,
+      `你所在团队「${team.name}」有新消息（按时间顺序，共 ${collected.length} 条）。你是 ${fresh.name}${fresh.role === "lead" ? "（lead）" : ""}。`,
+      "团队名单：",
+      ...this.rosterLines(teamId, fresh.id),
+      ...(myWaiting.length > 0
+        ? [
+            "你手上没做完的任务：",
+            ...myWaiting.map(
+              (t) => `- 「${t.title}」task_id=${t.id}，${t.status}${t.status_reason ? `，${t.status_reason}` : ""}`,
+            ),
+          ]
+        : []),
+      "",
       ...lines,
-      "请基于以上消息处理；如需回应，请直接给出回复内容。",
+      "",
+      this.toolGuidance(),
+      "处理完这些消息：该回的用工具回，该继续任务的继续并提交结果，没事就简短收尾，别为了礼貌再发一轮。",
     ].join("\n");
+
+    // 先认领再发：turn id 现在就定好写进投递行。
+    const plannedTurnId = this.newId();
+    const claimed: TeamDeliveryRow[] = [];
+    for (const { row } of collected) {
+      if (
+        this.store.transitionTeamDelivery(row.id, ["pending"], {
+          status: "claimed",
+          claimed_at: this.now(),
+          delivered_turn_id: plannedTurnId,
+        })
+      ) {
+        claimed.push(row);
+      }
+    }
+    if (claimed.length === 0) return;
+    const unclaim = (): void => {
+      for (const row of claimed) {
+        this.store.transitionTeamDelivery(row.id, ["claimed"], {
+          status: "pending",
+          claimed_at: null,
+          delivered_turn_id: null,
+        });
+      }
+    };
+    this.store.updateTeam(teamId, { discussion_turns_used: used + 1, updated_at: this.now() });
 
     let posted: { turn_id: string };
     try {
-      // B3：团队消息也过闸。剩余额度 1 时广播不再全员开跑。
-      posted = await this.runtime.postMessage(fresh.session_id, prompt, {
-        entry: "team_message",
-        teamId,
-        memberId: fresh.id,
-      });
+      posted = await this.runtime.postMessage(
+        fresh.session_id,
+        prompt,
+        { entry: "team_message", teamId, memberId: fresh.id },
+        { turnId: plannedTurnId },
+      );
     } catch (error) {
+      unclaim();
+      this.store.updateTeam(teamId, {
+        discussion_turns_used: Math.max(0, (this.store.getTeam(teamId)?.discussion_turns_used ?? 1) - 1),
+        updated_at: this.now(),
+      });
       if (error instanceof HttpError && error.code === ERROR_CODES.BUDGET_EXCEEDED) {
-        // 投递保持 pending 并把阻塞原因发出来；预算追加或窗口重置后
-        // 下一轮 tick 自然继续，不丢消息也不硬跑。
         this.service.emitEvent(teamId, "team.budget", {
           reason: "hard_limit",
           member_id: fresh.id,
@@ -703,35 +862,35 @@ export class TeamWorker {
         error instanceof HttpError &&
         (error.code === ERROR_CODES.SESSION_BUSY || error.code === ERROR_CODES.SESSION_NOT_FOUND)
       ) {
-        // 保持 pending，下一轮再试。
         return;
       }
       this.failMember(teamId, fresh, toTurnError(error));
       return;
     }
 
-    // postMessage 返回后复核：await 期间可能被暂停/归档，deliveries 保持 pending 待重投。
-    const liveTeam = this.store.getTeam(teamId);
     const liveMember = this.store.getTeamMember(fresh.id);
-    if (liveTeam?.status !== "active" || liveMember?.status !== "idle") {
+    if (this.store.getTeam(teamId)?.status !== "active" || liveMember?.status !== "idle") {
+      // await 期间被暂停/归档：取消轮次，投递回 pending 待重投。
       try {
         await this.runtime.cancel(fresh.session_id);
       } catch {
         // 忽略。
       }
+      unclaim();
       return;
     }
 
     const now = this.now();
-    for (const item of collected) {
-      this.store.updateTeamDelivery(item.row.id, {
+    for (const row of claimed) {
+      this.store.transitionTeamDelivery(row.id, ["claimed"], {
         status: "delivered",
         delivered_at: now,
         delivered_turn_id: posted.turn_id,
       });
-      const latest = this.store.getTeamDelivery(item.row.id) ?? item.row;
+      const latest = this.store.getTeamDelivery(row.id) ?? row;
       this.service.emitEvent(teamId, "delivery.updated", { delivery: deliveryView(latest) });
     }
+    this.store.updateTeamMember(fresh.id, { last_seen_at: now });
     this.setMemberStatus(teamId, this.store.getTeamMember(fresh.id) ?? fresh, "running");
   }
 
@@ -746,9 +905,9 @@ export class TeamWorker {
 
     const task = pickNextReadyTask(this.store.listTeamTasks(teamId).map(taskView), fresh.id);
     if (task === null) return;
-    if (!canRetry(task)) return;
-
     const attempts = this.store.listTeamAttempts(task.id);
+    // 暂停打断不吃 attempt：上限按真正吃掉的尝试算。
+    if (consumedAttempts(attempts) >= task.max_attempts) return;
     const latest = attempts.length > 0 ? attempts[attempts.length - 1] : undefined;
     if (!this.backoffElapsed(latest)) return;
 
@@ -870,12 +1029,20 @@ export class TeamWorker {
       reservation_id: reservationId,
       isolation_id: isolationId,
     });
-    this.store.updateTeamTask(task.id, {
+    const started = this.store.transitionTeamTask(task.id, ["ready"], {
       status: "running",
-      attempt_count: attemptNo,
+      attempt_count: consumedAttempts(attempts) + 1,
       started_at: taskRow?.started_at ?? now,
+      status_reason: null,
       updated_at: now,
     });
+    if (!started) {
+      // 准备隔离/预算期间任务被取消或改走了：收掉 attempt 和预留，别硬跑。
+      this.store.updateTeamAttempt(attemptId, { status: "cancelled", ended_at: this.now() });
+      if (reservationId !== null) this.budgetService?.releaseReservation(reservationId);
+      await this.finalizeIsolation(isolationId, "cancelled", task.title);
+      return;
+    }
     this.service.emitEvent(teamId, "attempt.created", {
       attempt_id: attemptId,
       task_id: task.id,
@@ -892,13 +1059,24 @@ export class TeamWorker {
     }
 
     const scope = task.writable_scope;
+    const depLines = task.depends_on.flatMap((depId) => {
+      const dep = this.store.getTeamTask(depId);
+      if (dep === undefined) return [];
+      return [
+        `- 前置「${dep.title}」已${dep.status}${dep.result_summary ? `，结果：${dep.result_summary.slice(0, 1200)}` : ""}`,
+      ];
+    });
     const promptLines = [
-      `你被指派了团队「${team.name}」的任务（第 ${attemptNo}/${task.max_attempts} 次尝试）：`,
+      `你被指派了团队「${team.name}」的任务（第 ${attemptNo} 次尝试，你是 ${fresh.name}）：`,
       `标题：${task.title}`,
       `描述：${task.description}`,
       `验收标准：${task.acceptance ?? "（未填写）"}`,
       `可写范围：${scope && scope.length > 0 ? scope.join(", ") : "（未限定）"}`,
       `任务 id：${task.id}`,
+      "团队名单：",
+      ...this.rosterLines(teamId, fresh.id),
+      ...(depLines.length > 0 ? ["前置任务的结论（不用蒙着眼接力）：", ...depLines] : []),
+      this.toolGuidance(),
     ];
     // 重试/交接：带上一次的成员、状态与结果/错误摘要；首次尝试保持原 prompt。
     if (attempts.length > 0 && latest !== undefined) {
@@ -909,10 +1087,15 @@ export class TeamWorker {
           : parseTurnError(latest.error_json).message.slice(0, 400) || "（无）";
       promptLines.push(
         `上次尝试：成员 ${prevMemberName} / 状态 ${latest.status} / ${latest.status === "succeeded" ? "结果摘要" : "错误"}：${summary}`,
-        "说明：这是新的独立会话，不共享上次的原生上下文；请结合工作区现有产物与任务说明继续。",
+        // B4-4：同成员重试就是同一个原生会话，别谎称独立会话。
+        latest.member_id === fresh.id
+          ? "说明：上次也是你干的，这是你自己的原生会话续上，你记得上次干到哪。别重做已经完成的部分。"
+          : "说明：上次是别的成员，你没有它的原生上下文；请结合上面的摘要、工作区现有产物与任务说明继续，拿不准就发消息问它。",
       );
     }
-    promptLines.push("完成后请给出清晰的最终总结。");
+    promptLines.push(
+      "做完用 nexus_team_submit_result 交结果（有工具的话），再简短总结。缺关键信息不要编：发消息问知道的人，然后 nexus_team_wait_for_reply 挂起任务。",
+    );
     const prompt = promptLines.join("\n");
 
     let posted: { turn_id: string };
