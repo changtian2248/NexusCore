@@ -258,7 +258,7 @@ describe("CATALOG", () => {
     assert.equal(catalogEntry("cc-haha")?.source?.kind, "manual");
     assert.match(resolveLocalized(catalogEntry("cc-haha")?.manualHint ?? null, "zh-CN") ?? "", /不自动下载/);
     assert.match(resolveLocalized(catalogEntry("antigravity")?.manualHint ?? null, "zh-CN") ?? "", /antigravity\.google\.com\/appeal/);
-    assert.match(resolveLocalized(catalogEntry("hermes")?.manualHint ?? null, "zh-CN") ?? "", /harness\/hermes\/config\.json/);
+    assert.match(resolveLocalized(catalogEntry("hermes")?.manualHint ?? null, "zh-CN") ?? "", /复扫/);
     assert.equal(catalogEntry("mcode")?.hasConfig, true);
     assert.equal(catalogEntry("nope"), undefined);
   });

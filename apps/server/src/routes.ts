@@ -7,6 +7,8 @@ import {
   createRestoreBodySchema,
   createSessionBodySchema,
   deleteSlotBodySchema,
+  manualPathBodySchema,
+  slotLockBodySchema,
   eventsQuerySchema,
   approvalBatchDecideBodySchema,
   approvalDecideBodySchema,
@@ -1124,8 +1126,13 @@ function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): vo
 
   app.post("/api/v1/install/jobs", async (request, reply) => {
     const body = parseBody(createInstallJobBodySchema, request.body);
-    const input = { harness: body.harness, version: body.version };
-    const job = await install.createJob(body.slot_id === undefined ? input : { ...input, slot_id: body.slot_id });
+    const job = await install.createJob({
+      harness: body.harness,
+      version: body.version,
+      ...(body.slot_id === undefined ? {} : { slot_id: body.slot_id }),
+      ...(body.allow_incompatible === undefined ? {} : { allow_incompatible: body.allow_incompatible }),
+      ...(body.allow_unusable === undefined ? {} : { allow_unusable: body.allow_unusable }),
+    });
     return reply.status(202).send({ job });
   });
 
@@ -1151,6 +1158,29 @@ function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): vo
     }
     return { slots: install.listSlots(harness) };
   });
+
+  // A10/A11：环境诊断、复扫、手选路径、更新雷达、版本锁定。
+  // 复扫就是重新探测一遍（探测本来就不缓存），装完官方版点它就能看到。
+  app.get("/api/v1/install/diagnostics", async (request) =>
+    install.diagnostics(request.socket?.localPort ?? null),
+  );
+
+  app.post("/api/v1/install/rescan", async () => install.overview());
+
+  app.post("/api/v1/install/manual-path", async (request) => {
+    const body = parseBody(manualPathBodySchema, request.body);
+    return install.manualPath(body);
+  });
+
+  app.get("/api/v1/install/updates", async () => ({ updates: await install.updates() }));
+
+  app.post<{ Params: { harness: string; id: string } }>(
+    "/api/v1/slots/:harness/:id/lock",
+    async (request) => {
+      const body = parseBody(slotLockBodySchema, request.body);
+      return install.lockSlot(request.params.harness, request.params.id, body.locked);
+    },
+  );
 
   app.delete<{ Params: { harness: string; id: string } }>(
     "/api/v1/slots/:harness/:id",

@@ -131,7 +131,7 @@ describe("dsh describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "unknown");
     assert.equal(descriptor.availability, "not_installed");
-    assert.equal(descriptor.unavailable_reason, `尚未配置 DSH 槽位（${join(dir.data, "harness", "dsh", "slots.json")}）`);
+    assert.match(descriptor.unavailable_reason ?? "", /一键装一个槽位/);
     assert.equal(descriptor.capabilities.slots, true);
     assert.deepEqual(descriptor.models, []);
   });
@@ -495,7 +495,7 @@ describe("dsh integration", () => {
     );
     const dsh = harnesses.find((item) => item.id === "dsh")!;
     assert.equal(dsh.availability, "not_installed");
-    assert.match(dsh.unavailable_reason ?? "", /slots\.json/);
+    assert.match(dsh.unavailable_reason ?? "", /DSH|槽位/);
   });
 });
 

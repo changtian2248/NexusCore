@@ -136,10 +136,7 @@ describe("mcode describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.equal(
-      descriptor.unavailable_reason,
-      `未找到 @minimax-ai/code；可在 ${join(dir.data, "harness", "mcode", "config.json")} 配置 root`,
-    );
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 MiniMax Code/);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.slots, true);
     assert.deepEqual(descriptor.capabilities.permission_modes, ["smart", "full", "off"]);
@@ -499,7 +496,7 @@ describe("mcode integration", () => {
     );
     const mcode = harnesses.find((item) => item.id === "mcode")!;
     assert.equal(mcode.availability, "not_installed");
-    assert.match(mcode.unavailable_reason ?? "", /config\.json/);
+    assert.match(mcode.unavailable_reason ?? "", /MiniMax/);
   });
 });
 

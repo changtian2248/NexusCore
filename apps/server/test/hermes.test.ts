@@ -123,8 +123,8 @@ describe("hermes describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.match(descriptor.unavailable_reason ?? "", /harness[\\/]hermes[\\/]config\.json/);
-    assert.match(descriptor.unavailable_reason ?? "", /"root"/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Hermes/);
+    assert.equal(/\{/.test(descriptor.unavailable_reason ?? ""), false); // A10：不再把 JSON 结构甩给用户
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.resume, true);
@@ -181,7 +181,7 @@ describe("hermes describe", () => {
     const adapter = new HermesAdapter({ dataDir: dir.data, env: { PATH: "" } });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, false);
-    assert.match(descriptor.unavailable_reason ?? "", /python\.exe/);
+    assert.match(descriptor.unavailable_reason ?? "", /python/);
   });
 });
 
@@ -557,7 +557,7 @@ describe("hermes through the app", () => {
     const hermes = harnesses.find((item) => item.id === "hermes")!;
     assert.equal(hermes.availability, "not_installed");
     assert.equal(hermes.version, null);
-    assert.match(hermes.unavailable_reason ?? "", /config\.json/);
+    assert.match(hermes.unavailable_reason ?? "", /Hermes/);
   });
 });
 

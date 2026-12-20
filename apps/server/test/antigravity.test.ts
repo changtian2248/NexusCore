@@ -121,7 +121,7 @@ describe("antigravity describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.availability, "not_installed");
     assert.equal(descriptor.auth_state, "missing");
-    assert.match(descriptor.unavailable_reason ?? "", /agy\.exe/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Antigravity/);
     assert.equal(descriptor.models.length, 0);
     assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
     assert.deepEqual(descriptor.capabilities.efforts, ["none", "low", "medium", "high", "xhigh", "max"]);

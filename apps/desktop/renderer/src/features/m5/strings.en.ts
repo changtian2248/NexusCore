@@ -59,6 +59,7 @@ export const m5En = {
     slot: "Managed slot",
     global_npm: "Global npm",
     path: "PATH",
+    default_location: "Official default location",
     none: "Not detected",
   },
   INSTALLABLE_LABELS: {

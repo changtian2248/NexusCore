@@ -94,7 +94,7 @@ describe("claude-code describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.match(descriptor.unavailable_reason ?? "", /claude\.exe/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Claude Code/);
     assert.match(descriptor.unavailable_reason ?? "", /config\.json/);
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
@@ -145,6 +145,7 @@ describe("claude-code describe", () => {
       homeDir: dir.home,
       dataDir: dir.data,
       envPath: [decoy, dir.bin].join(delimiter),
+      platform: "win32", // A10：.cmd 是 Windows 形态，Linux 上不该认它
     });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
@@ -155,6 +156,7 @@ describe("claude-code describe", () => {
       homeDir: dir.home,
       dataDir: dir.data,
       envPath: decoy,
+      platform: "win32",
     });
     const missed = await onlyDecoy.describe();
     assert.equal(missed.installed, false);

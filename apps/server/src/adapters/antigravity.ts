@@ -37,6 +37,8 @@ import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
+import { detectionEnv, executableNames, findNamedExecutable, findOnPath, isExecutableFile } from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
 
 const MESSAGE_LIMIT = 500;
 const PRINT_TIMEOUT = "840s";
@@ -69,8 +71,10 @@ export interface AntigravityOptions {
   dataDir?: string;
   /** 拼默认 exe 时用的 home。默认 os.homedir()。 */
   homeDir?: string;
-  /** 覆盖默认的 %LOCALAPPDATA%\agy\bin\agy.exe。 */
+  /** 直接指定入口，跳过探测。测试用。 */
   exePath?: string;
+  envPath?: string;
+  env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   spawnImpl?: SpawnImpl;
 }
@@ -145,6 +149,7 @@ export class AntigravityAdapter implements HarnessAdapter {
   private readonly spawnImpl: SpawnImpl;
   private readonly homeDir: string;
   private readonly exePath: string | undefined;
+  private readonly detectEnv: NodeJS.ProcessEnv;
   private readonly dataDirOf: () => string;
 
   constructor(options: AntigravityOptions = {}) {
@@ -152,6 +157,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.homeDir = options.homeDir ?? homedir();
     this.exePath = options.exePath;
+    this.detectEnv = detectionEnv(options.env, options.envPath);
     const injected = options.dataDir;
     this.dataDirOf =
       injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
@@ -159,16 +165,24 @@ export class AntigravityAdapter implements HarnessAdapter {
 
   async describe(): Promise<HarnessDescriptor> {
     const config = this.loadConfig();
-    const exe = this.resolveExe(config);
-    const installed = fileStat(exe)?.isFile() === true;
+    const resolved = this.resolveExe(config);
+    const installed = resolved !== null;
     const base = {
       id: "antigravity",
       name: "antigravity",
       description: DESCRIPTION(),
       capabilities: CAPABILITIES,
       models: [] as HarnessDescriptor["models"],
+      // agy 是单二进制，附近没有版本文件；探测不执行程序，所以版本未知。
       version: null,
       installed,
+      detection: resolved?.detection ?? {
+        source: "none" as const,
+        path: null,
+        version_source: null,
+        reason: this.notFoundReason(),
+        executable: null,
+      },
     };
     if (config.blocked) {
       return {
@@ -185,7 +199,7 @@ export class AntigravityAdapter implements HarnessAdapter {
         auth_state: "missing",
         install_state: "not_installed",
         availability: "not_installed",
-        unavailable_reason: localized(loc(`未找到 agy.exe；可在 ${this.configPath()} 配置 exe`, `agy.exe wasn't found; you can configure the exe in ${this.configPath()}`)),
+        unavailable_reason: this.notFoundReason(),
       };
     }
     // BUG-A1-1：exe 在那儿只证明装了。登录/403 探测不到，就老实报
@@ -195,7 +209,8 @@ export class AntigravityAdapter implements HarnessAdapter {
       auth_state: "unknown",
       install_state: "installed_unconfigured",
       availability: "not_configured",
-      unavailable_reason: localized(loc("已找到 agy 可执行文件，但登录状态探测不到（可能未登录或账号受限）；真实调用未验证", "The agy executable is there, but the login state can't be probed (you may not be logged in, or the account may be restricted); real calls are unverified")),
+      unavailable_reason:
+        localized(loc("已找到 agy，但登录状态探测不到（可能未登录或账号受限），版本也读不到（单二进制没版本文件）。这家没有隔离方式，它用自己的全局目录，NexusCore 管不着；真实调用未验证", "agy is there, but the sign-in state can't be probed (you may not be signed in, or the account may be restricted) and the version can't be read either (a single binary has no version file). This one has no isolation story — it uses its own global directory and NexusCore can't manage that. Real calls are unverified")),
     };
   }
 
@@ -253,12 +268,47 @@ export class AntigravityAdapter implements HarnessAdapter {
     };
   }
 
-  /** 注入 exePath > config.exe > %LOCALAPPDATA%\agy\bin\agy.exe。只拼路径，不执行。 */
-  private resolveExe(config: Config): string {
-    if (this.exePath !== undefined && this.exePath !== "") return this.exePath;
-    if (config.exe !== null) return config.exe;
-    const local = process.env["LOCALAPPDATA"] ?? join(this.homeDir, "AppData", "Local");
-    return join(local, "agy", "bin", "agy.exe");
+  private notFoundReason(): string {
+    const names = executableNames("agy", this.platform).join(" / ");
+    return localized(loc(`没找到 Antigravity（PATH 上没有可执行的 ${names}，官方默认位置也没有）。按安装中心的引导装官方版，装完点复扫；已经装在别处就手选可执行文件`, `Antigravity wasn't found (no executable ${names} on PATH, and nothing in the official default locations). Install the official version from the install center's guide and rescan, or pick the executable by hand if it lives somewhere else`));
+  }
+
+  /**
+   * A10：显式配置 → PATH → 官方默认位置。Windows 是
+   * %LOCALAPPDATA%\agy\bin\agy.exe；Linux/macOS 官方脚本默认落
+   * ~/.local/bin/agy（A2 用 --dir 隔离装过，单二进制形态确认过）。
+   * 以前 Linux 上也拼 AppData 路径，装了也报「未找到 agy.exe」。
+   */
+  private resolveExe(config: Config): { exe: string; detection: HarnessDetection } | null {
+    const wrap = (exe: string, source: HarnessDetection["source"], reason: string) => ({
+      exe,
+      detection: {
+        source,
+        path: exe,
+        version_source: null,
+        reason: localized(loc(`${reason}；单二进制没有版本文件，版本未知`, `${reason}; a single binary has no version file, so the version is unknown`)),
+        executable: isExecutableFile(exe, this.platform),
+      },
+    });
+    if (this.exePath !== undefined && this.exePath !== "") {
+      return fileStat(this.exePath)?.isFile() === true ? wrap(this.exePath, "config", localized(loc("用显式指定的入口", "Using the explicitly configured entry point"))) : null;
+    }
+    if (config.exe !== null) {
+      return fileStat(config.exe)?.isFile() === true ? wrap(config.exe, "config", localized(loc("用你在安装中心选的路径", "Using the path you picked in the install center"))) : null;
+    }
+    const onPath = findOnPath(["agy"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) return wrap(onPath, "path", localized(loc("在 PATH 上找到可执行的 agy", "Found an executable agy on PATH")));
+    if (this.platform === "win32") {
+      const local = this.detectEnv["LOCALAPPDATA"] ?? join(this.homeDir, "AppData", "Local");
+      const exe = join(local, "agy", "bin", "agy.exe");
+      if (fileStat(exe)?.isFile() === true) return wrap(exe, "default_location", localized(loc("在官方默认位置 %LOCALAPPDATA%\\agy\\bin 找到 agy.exe", "Found agy.exe in the official default location %LOCALAPPDATA%\\agy\\bin")));
+      return null;
+    }
+    for (const dir of [join(this.homeDir, ".local", "bin"), join(this.homeDir, ".agy", "bin")]) {
+      const found = findNamedExecutable(dir, "agy", this.platform);
+      if (found) return wrap(found, "default_location", localized(loc(`在官方默认位置 ${dir} 找到 agy`, `Found agy in the official default location ${dir}`)));
+    }
+    return null;
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -268,14 +318,15 @@ export class AntigravityAdapter implements HarnessAdapter {
     if (config.blocked) {
       throw new NxcError(ERROR_CODES.HARNESS_BLOCKED, config.blockedReason ?? DEFAULT_BLOCKED_REASON(), APPEAL());
     }
-    const exe = this.resolveExe(config);
-    if (fileStat(exe)?.isFile() !== true) {
+    const resolvedExe = this.resolveExe(config);
+    if (resolvedExe === null) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        localized(loc(`未找到 agy.exe；可在 ${this.configPath()} 配置 exe`, `agy.exe wasn't found; you can configure the exe in ${this.configPath()}`)),
-        localized(loc("安装 agy 或在 config.json 填写 exe", "Install agy, or set the exe in config.json")),
+        this.notFoundReason(),
+        localized(loc("按安装中心引导装官方版后复扫，或手选可执行文件", "Install the official version from the install center's guide and rescan, or pick the executable by hand")),
       );
     }
+    const exe = resolvedExe.exe;
     // A7：预设映射优先于配置文件里的旧默认。
     const mode = (input.permission ? input.permission.native_mode : input.permission_mode) ?? config.mode ?? "accept-edits";
     if (!PERMISSION_MODES.includes(mode)) {

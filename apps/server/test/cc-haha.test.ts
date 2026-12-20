@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -30,6 +30,7 @@ function scratch(): { home: string; data: string; ccHome: string; work: string }
 function touch(path: string, body = "x"): void {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, body);
+  chmodSync(path, 0o755); // A10：sidecar/入口要有可执行位
 }
 
 function input(over: Partial<AdapterRunInput> = {}): AdapterRunInput {
@@ -105,7 +106,7 @@ describe("cc-haha describe", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, false);
     assert.equal(descriptor.availability, "not_installed");
-    assert.equal(descriptor.unavailable_reason, "未找到 cc-haha sidecar 或 cc-haha.cmd");
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 cc-haha/);
   });
 
   it("reports not_configured when the exe exists but no login file does", async () => {
@@ -123,7 +124,7 @@ describe("cc-haha describe", () => {
     const dir = scratch();
     touch(join(dir.home, ".local", "bin", "cc-haha.cmd"));
     touch(join(dir.home, ".claude", "cc-haha", "providers.json"), "{}");
-    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data });
+    const adapter = new CcHahaAdapter({ homeDir: dir.home, ccHome: dir.ccHome, dataDir: dir.data, platform: "win32", envPath: "" });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.availability, "unverified");
@@ -275,7 +276,8 @@ describe("cc-haha argv", () => {
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      platform: "linux",
+      platform: "win32", // A10：.cmd shim 是 Windows 形态
+      envPath: "",
       spawnImpl: rec.spawn,
     });
     await collect(adapter.run(input({ workspace_path: dir.data, model: "grok-4.7" })).events);

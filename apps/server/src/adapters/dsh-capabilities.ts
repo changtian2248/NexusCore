@@ -124,7 +124,12 @@ export function detectDshCapabilities(rootDir: string): DshCapabilities {
     const headlessDir = findHeadlessDir(rootDir);
     if (headlessDir === null) return { ...EMPTY_CAPABILITIES };
     const libDir = join(headlessDir, "lib");
-    const startup = readText(join(libDir, "startup.js")) ?? "";
+    const startupText = readText(join(libDir, "startup.js"));
+    // A10：startup.js 缺失时以前照样报 detected:true 且全部旗为 false，
+    // 好槽位会被误判成「不支持 --json」直接跳过。读不到旗表就老实报
+    // 没读到，调用方按版本号保守推断。
+    if (startupText === null) return { ...EMPTY_CAPABILITIES, headlessDir };
+    const startup = startupText;
     const files = listJs(libDir);
     // 事件字面量扫整个 lib：`error` 写在 index.js / startup.js，其余在 json-stream-*.js。
     const scanned = files.map((file) => readText(file) ?? "").join("\n");

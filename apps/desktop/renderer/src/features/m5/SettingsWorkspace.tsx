@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { ThemeState } from "../../lib/theme.js";
 import { M5_SETTINGS_TABS, type M5ToastFn } from "./logic.js";
 
-type WorkspaceTabId = (typeof M5_SETTINGS_TABS)[number]["id"] | "ui-pack";
+type WorkspaceTabId = (typeof M5_SETTINGS_TABS)[number]["id"] | "ui-pack" | "diagnostics";
 import { UiPackCenter } from "../packs/UiPackCenter.js";
 import { AppearanceSettings } from "./Appearance.js";
 import { AboutPanel } from "./panels/AboutPanel.js";
@@ -11,6 +11,7 @@ import { BudgetPanel } from "./panels/BudgetPanel.js";
 import { ExecutorsPanel } from "./panels/ExecutorsPanel.js";
 import { ProfilesPanel } from "./panels/ProfilesPanel.js";
 import { SlotsPanel } from "./panels/SlotsPanel.js";
+import { DiagnosticsPanel } from "./panels/DiagnosticsPanel.js";
 import { useAppearance } from "./Appearance.js";
 import { AccountsPanel, DefaultsPanel } from "./panels/AccountsPanel.js";
 import { InstancesPanel } from "./panels/InstancesPanel.js";
@@ -88,6 +89,7 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
   const refreshCurrent = (): void => setRefreshNonce((value) => value + 1);
   const tabs: readonly { readonly id: WorkspaceTabId; readonly label: string }[] = [
     ...M5_SETTINGS_TABS,
+    { id: "diagnostics", label: sc.diagnosticsTab },
     { id: "ui-pack", label: sc.uiPackTab },
   ];
   return (
@@ -135,6 +137,7 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
         {tab === "profiles" && <ProfilesPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "budget" && <BudgetPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "backup" && <BackupPanel refreshNonce={refreshNonce} onToast={onToast} />}
+        {tab === "diagnostics" && <DiagnosticsPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "about" && <AboutPanel />}
         {tab === "ui-pack" && <><section className="m5-panel" aria-label={sc.uiPackTab}><div className="m5-panel-head"><div><h3 className="m5-panel-title">{sc.uiPackTab}</h3><p className="m5-hint">{sc.uiPackHint}</p></div></div><UiPackCenter /></section><AppearanceSettings appearance={appearance} theme={theme} /><SystemInfoCard connectionLabel={connectionLabel} /></>}
       </div>

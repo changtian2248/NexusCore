@@ -29,6 +29,14 @@ import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 import {
+  classifyHomePath,
+  detectionEnv,
+  findNpmGlobalPackage,
+  findOnPath,
+  versionNearExecutable,
+} from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
+import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
   NxcError,
@@ -77,17 +85,24 @@ export interface McodeOptions {
    * 两者皆无时沿用用户默认（不设置环境变量）。
    */
   isolatedDataDir?: string;
+  envPath?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface Entry {
   version: string;
   cli: string;
+  home: string | null;
+  detection: HarnessDetection;
+  /** cli 是 JS 入口（用 Node 起）还是 PATH 上的可执行入口（直接起）。 */
+  viaNode: boolean;
 }
 
 interface Config {
   root: string | null;
   dataDir: string | null;
   omitModelFlag: boolean;
+  allowExternalHome: boolean;
 }
 
 interface RunState {
@@ -143,9 +158,11 @@ export class McodeAdapter implements HarnessAdapter {
   private readonly homeDir: string;
   private readonly dataDirOf: () => string;
   private readonly isolatedDataDir: string | undefined;
+  private readonly detectEnv: NodeJS.ProcessEnv;
 
   constructor(options: McodeOptions = {}) {
     this.isolatedDataDir = options.isolatedDataDir;
+    this.detectEnv = detectionEnv(options.env, options.envPath);
     this.platform = options.platform ?? osPlatform();
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.nodePath = options.nodePath ?? process.execPath;
@@ -177,7 +194,28 @@ export class McodeAdapter implements HarnessAdapter {
         auth_state: "missing",
         install_state: "not_installed",
         availability: "not_installed",
-        unavailable_reason: localized(loc(`未找到 @minimax-ai/code；可在 ${this.configPath()} 配置 root`, `@minimax-ai/code wasn't found; you can configure root in ${this.configPath()}`)),
+        unavailable_reason:
+          localized(loc("没找到 MiniMax Code（PATH 上没有 mcode，npm 全局里也没有 @minimax-ai/code）。在安装中心一键装一个槽位，或者手选已有的安装目录", "MiniMax Code wasn't found (no mcode on PATH, and no @minimax-ai/code in the npm global install). One-click install a slot in the install center, or pick an existing install directory by hand")),
+        detection: {
+          source: "none",
+          path: null,
+          version_source: null,
+          reason: localized(loc("受管槽位、PATH、npm 全局都找过了", "Managed slots, PATH and the npm global install were all checked")),
+          executable: null,
+        },
+      };
+    }
+    const problem = this.dataDirProblem(config);
+    if (problem !== null) {
+      return {
+        ...base,
+        installed: true,
+        version: entry.version === "" ? null : entry.version,
+        detection: { ...entry.detection, external_home: true },
+        auth_state: "blocked",
+        install_state: "blocked",
+        availability: "blocked",
+        unavailable_reason: problem,
       };
     }
     const loggedIn = this.hasLogin(this.mcodeDataDir(config));
@@ -185,7 +223,8 @@ export class McodeAdapter implements HarnessAdapter {
     return {
       ...base,
       installed: true,
-      version: entry.version,
+      version: entry.version === "" ? null : entry.version,
+      detection: { ...entry.detection, external_home: this.externalHome(config) },
       auth_state: loggedIn ? "configured" : "missing",
       install_state: loggedIn ? "configured" : "installed_unconfigured",
       availability: loggedIn ? "unverified" : "not_configured",
@@ -232,7 +271,7 @@ export class McodeAdapter implements HarnessAdapter {
 
   /** 只读 config.json。缺失或非法时按全缺省处理。 */
   private loadConfig(): Config {
-    const fallback: Config = { root: null, dataDir: null, omitModelFlag: false };
+    const fallback: Config = { root: null, dataDir: null, omitModelFlag: false, allowExternalHome: false };
     let parsed: unknown;
     try {
       parsed = JSON.parse(readFileSync(this.configPath(), "utf8")) as unknown;
@@ -245,41 +284,69 @@ export class McodeAdapter implements HarnessAdapter {
       root: typeof record["root"] === "string" && record["root"] !== "" ? record["root"] : null,
       dataDir: typeof record["data_dir"] === "string" && record["data_dir"] !== "" ? record["data_dir"] : null,
       omitModelFlag: record["omit_model_flag"] === true,
+      allowExternalHome: record["allow_external_home"] === true,
     };
   }
 
   /**
-   * 解析顺序：root 指定（root/node_modules 或 root 直接是包）→ 第一个可用托管槽位 → Windows 全局 npm 探测。
-   * 全程只读 package.json，不执行进程。
+   * A10：显式 root → 受管槽位 → PATH → npm 全局。以前全局探测限 win32，
+   * Ubuntu 上 npm 全局装好的 mcode 也报未安装。全程只读 package.json。
    */
   private resolveEntry(root: string | null): Entry | null {
-    const candidates: string[] = [];
     if (root !== null) {
-      candidates.push(join(root, "node_modules", PACKAGE_NAME, "package.json"));
-      candidates.push(join(root, "package.json"));
-    }
-    for (const pkgPath of candidates) {
-      const entry = this.readEntry(pkgPath);
-      if (entry) return entry;
+      for (const pkgPath of [join(root, "node_modules", PACKAGE_NAME, "package.json"), join(root, "package.json")]) {
+        const entry = this.readEntry(pkgPath, "config", localized(loc("用你在安装中心选的安装目录", "Using the install directory you picked in the install center")));
+        if (entry) return entry;
+      }
+      return null;
     }
     for (const record of readSlots(this.dataDirOf(), "mcode")) {
       const entry = this.slotEntry(record);
       if (entry) return entry;
     }
-    if (root === null && this.platform === "win32") {
-      const appData = process.env["APPDATA"];
-      if (appData) {
-        const entry = this.readEntry(join(appData, "npm", "node_modules", PACKAGE_NAME, "package.json"));
+    const onPath = findOnPath(["mcode"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) {
+      const near = versionNearExecutable(onPath, PACKAGE_NAME);
+      if (near) {
+        const entry = this.readEntry(near.source, "path", localized(loc("在 PATH 上找到 mcode，入口从它的包里取", "Found mcode on PATH; the entry point comes from its package")));
         if (entry) return entry;
       }
+      return {
+        version: "",
+        cli: onPath,
+        home: null,
+        viaNode: false,
+        detection: {
+          source: "path",
+          path: onPath,
+          version_source: null,
+          reason: localized(loc("在 PATH 上找到可执行的 mcode；附近没有 package.json，版本未知", "Found an executable mcode on PATH; there's no package.json nearby, so the version is unknown")),
+          executable: true,
+        },
+      };
     }
+    const pkgDir = findNpmGlobalPackage(PACKAGE_NAME, this.detectEnv, this.platform);
+    if (pkgDir) return this.readEntry(join(pkgDir, "package.json"), "global_npm", localized(loc("在 npm 全局安装里找到 @minimax-ai/code", "Found @minimax-ai/code in the npm global install")));
     return null;
   }
 
   /** 槽位里的包不完整（缺 package.json / 版本 / bin 入口）时返回 null。 */
   private slotEntry(record: SlotRecord): Entry | null {
     const pkg = checkNpmPackage(record.root, PACKAGE_NAME);
-    return pkg ? { version: pkg.version, cli: pkg.binPath } : null;
+    if (!pkg) return null;
+    return {
+      version: pkg.version,
+      cli: pkg.binPath,
+      home: record.home,
+      viaNode: true,
+      detection: {
+        source: "slot",
+        path: pkg.binPath,
+        version_source: join(record.root, "node_modules", "@minimax-ai", "code", "package.json"),
+        reason: localized(loc(`用受管槽位 ${record.id}（${pkg.version}）`, `Using managed slot ${record.id} (${pkg.version})`)),
+        executable: null,
+      },
+    };
   }
 
   /** 会话指定 harness_slot 时只用该槽位；否则沿用默认解析顺序。 */
@@ -305,7 +372,7 @@ export class McodeAdapter implements HarnessAdapter {
     return entry;
   }
 
-  private readEntry(pkgPath: string): Entry | null {
+  private readEntry(pkgPath: string, source: HarnessDetection["source"] = "config", reason = localized(loc("用显式配置的安装目录", "Using the explicitly configured install directory"))): Entry | null {
     let pkg: Record<string, unknown>;
     try {
       const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as unknown;
@@ -322,7 +389,13 @@ export class McodeAdapter implements HarnessAdapter {
     const pkgDir = join(pkgPath, "..");
     const cli = isAbsolute(rel) ? rel : join(pkgDir, rel);
     if (fileStat(cli)?.isFile() !== true) return null;
-    return { version, cli };
+    return {
+      version,
+      cli,
+      home: null,
+      viaNode: true,
+      detection: { source, path: cli, version_source: pkgPath, reason, executable: null },
+    };
   }
 
   /** 仅在 root 有效时探测。只看文件存在与键名，绝不读出凭据值。 */
@@ -332,8 +405,27 @@ export class McodeAdapter implements HarnessAdapter {
     return config.dataDir ?? this.isolatedDataDir ?? join(this.homeDir, ".minimax");
   }
 
+  /**
+   * S1A-6：显式 data_dir 指回 ~/.minimax 这类真实目录时默认拒绝。
+   * 以前它优先级最高且不校验，NexusCore 会和用户自己的 mcode 抢同一份
+   * 会话。用户显式同意（allow_external_home）才放行，界面持续标注。
+   */
+  private dataDirProblem(config: Config): string | null {
+    if (config.dataDir === null || config.allowExternalHome) return null;
+    const verdict = classifyHomePath(config.dataDir, this.dataDirOf(), this.homeDir);
+    return verdict.kind === "protected"
+      ? localized(loc(`配置的数据目录${verdict.detail}，NexusCore 默认不碰真实目录。换一个托管目录，或者在安装中心明确同意共用`, `The configured data directory${verdict.detail}; NexusCore doesn't touch real directories by default. Switch to a managed directory, or explicitly agree to share it in the install center`))
+      : null;
+  }
+
+  private externalHome(config: Config): boolean {
+    if (config.dataDir === null) return false;
+    return classifyHomePath(config.dataDir, this.dataDirOf(), this.homeDir).kind !== "managed";
+  }
+
   /** 生效数据目录：显式 data_dir 优先于隔离默认；两者皆无 = 旧行为（不设置 env）。 */
   private effectiveDataDir(config: Config): string | null {
+    if (this.dataDirProblem(config) !== null) return this.isolatedDataDir ?? null;
     return config.dataDir ?? this.isolatedDataDir ?? null;
   }
 
@@ -363,9 +455,13 @@ export class McodeAdapter implements HarnessAdapter {
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        localized(loc("未找到 @minimax-ai/code，或一键安装 mcode 槽位", "@minimax-ai/code wasn't found; one-click install an mcode slot instead")),
-        localized(loc(`在 ${this.configPath()} 配置 root`, `Configure root in ${this.configPath()}`)),
+        localized(loc("没找到 MiniMax Code（PATH、npm 全局、受管槽位都没有）", "MiniMax Code wasn't found (not on PATH, in the npm global install, or in managed slots)")),
+        localized(loc("在安装中心一键安装 mcode 槽位，或手选安装目录", "One-click install an mcode slot in the install center, or pick the install directory by hand")),
       );
+    }
+    const problem = this.dataDirProblem(config);
+    if (problem !== null && !input.instance_run?.home_path) {
+      throw new NxcError(ERROR_CODES.HARNESS_BLOCKED, problem, localized(loc("在安装中心改数据目录，或明确同意共用真实目录", "Change the data directory in the install center, or explicitly agree to share the real one")));
     }
     // A7：预设映射优先（只读/逐动作问在 runtime 就被拒绝了，这家
     // 表达不了）；裸调用没给时 smart 是它自己的默认判断，不是只读。
@@ -391,7 +487,7 @@ export class McodeAdapter implements HarnessAdapter {
     }
     // A2 证实 --model 是 exec 的正式选项；omit_model_flag 逃生门留着兼容旧配置。
     const args = [
-      entry.cli,
+      ...(entry.viaNode ? [entry.cli] : []),
       "exec",
       "--input",
       "-",
@@ -415,9 +511,9 @@ export class McodeAdapter implements HarnessAdapter {
       mkdirSync(this.isolatedDataDir, { recursive: true });
     }
     try {
-      child = this.spawnImpl(this.nodePath, args, childSpawnOptions(this.platform, {
+      child = this.spawnImpl(entry.viaNode ? this.nodePath : entry.cli, args, childSpawnOptions(this.platform, {
         cwd,
-        env: this.runEnv(config, input),
+        env: this.runEnv(config, input, input.harness_slot ? entry.home : null),
         stdio: ["pipe", "pipe", "pipe"],
       }));
     } catch (error) {
@@ -725,10 +821,11 @@ export class McodeAdapter implements HarnessAdapter {
   }
 
   /** 仅当配置了 data_dir 或设置了受管隔离目录时才隔离 MINIMAX_DATA_DIR，否则沿用用户默认。不注入任何密钥。 */
-  private runEnv(config: Config, input?: AdapterRunInput): NodeJS.ProcessEnv {
+  private runEnv(config: Config, input?: AdapterRunInput, slotHome?: string | null): NodeJS.ProcessEnv {
     // A4：白名单组装。实例 home 优先——受管 config.yaml（含本轮物化的
     // 凭据）就在那里，MINIMAX_DATA_DIR 指过去供应商才算真生效。
-    const effective = input?.instance_run?.home_path ?? this.effectiveDataDir(config);
+    const effective = input?.instance_run?.home_path ?? slotHome ?? this.effectiveDataDir(config);
+    if (slotHome && !input?.instance_run?.home_path) mkdirSync(slotHome, { recursive: true });
     return assembleChildEnv({
       injected: {
         ...(input?.instance_run?.env ?? {}),

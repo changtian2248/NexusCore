@@ -1,7 +1,7 @@
 import type { SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
@@ -39,6 +39,17 @@ import {
   writeStdin,
 } from "./common/process.js";
 import { classifiedError, clip, redact } from "./common/errors.js";
+import {
+  detectionEnv,
+  executableNames,
+  findNamedExecutable,
+  findNpmGlobalPackage,
+  findOnPath,
+  isExecutableFile,
+  packageVersion,
+  versionNearExecutable,
+} from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
 import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { loc } from "@nexuscore/contracts";
@@ -66,8 +77,10 @@ export interface ClaudeCodeOptions {
   dataDir?: string;
   /** 用户 home，只用来 stat `~/.claude/.credentials.json`。默认 os.homedir()。 */
   homeDir?: string;
-  /** 注入 PATH（分隔符与当前平台一致），只用于探测 claude.exe / claude.cmd。 */
+  /** 注入 PATH（分隔符与宿主一致）。给了它就同时隔离探测环境，不漏宿主的全局安装。 */
   envPath?: string;
+  /** 探测环境（NPM_CONFIG_PREFIX / APPDATA 等）。测试注入。 */
+  env?: NodeJS.ProcessEnv;
   /** 直接指定入口，跳过 config.json 与 PATH 扫描。测试用。 */
   exePath?: string;
   platform?: NodeJS.Platform;
@@ -79,6 +92,14 @@ export interface ClaudeCodeOptions {
    * spawn 时注入 CLAUDE_CONFIG_DIR，不再读写用户 ~/.claude。
    */
   isolatedConfigDir?: string;
+}
+
+interface ResolvedClaude {
+  exe: string;
+  version: string | null;
+  /** 受管槽位自己的 home；非槽位来源为 null。 */
+  home: string | null;
+  detection: HarnessDetection;
 }
 
 interface RunState {
@@ -135,22 +156,6 @@ function numberOrNull(value: unknown): number | null {
 }
 
 
-/** 目录里找严格文件名 claude + 扩展名。cc-haha.cmd / claude-haha.cmd 不是它。 */
-function findNamed(dir: string, names: readonly string[]): string | null {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return null;
-  }
-  const wanted = new Set(names.map((name) => name.toLowerCase()));
-  for (const entry of entries) {
-    if (!wanted.has(entry.toLowerCase())) continue;
-    const full = join(dir, entry);
-    if (fileStat(full)?.isFile() === true) return full;
-  }
-  return null;
-}
 
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly id = "claude-code";
@@ -163,6 +168,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private readonly spawnImpl: SpawnImpl;
   private readonly exePath: string | undefined;
   private readonly envPath: string | undefined;
+  private readonly env: NodeJS.ProcessEnv | undefined;
   private readonly dataDirOf: () => string;
   private readonly nodePath: string;
   private readonly isolatedConfigDir: string | undefined;
@@ -174,6 +180,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.exePath = options.exePath;
     this.envPath = options.envPath;
+    this.env = options.env;
     this.nodePath = options.nodePath ?? process.execPath;
     const injected = options.dataDir;
     this.dataDirOf =
@@ -202,7 +209,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let reason: string | null = null;
     if (!installed) {
       availability = "not_installed";
-      reason = localized(loc(`未找到 claude-code（claude.exe / claude.cmd）；可在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 配置 exe`, `claude-code wasn't found (claude.exe / claude.cmd); you can configure the exe in ${join(this.dataDirOf(), "harness", "claude-code", "config.json")}`));
+      reason = this.notFoundReason();
     } else if (!configured) {
       availability = "not_configured";
       reason =
@@ -223,7 +230,19 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       unavailable_reason: reason,
       capabilities: CAPABILITIES,
       models: [],
+      detection: resolved?.detection ?? {
+        source: "none",
+        path: null,
+        version_source: null,
+        reason: this.notFoundReason(),
+        executable: null,
+      },
     };
+  }
+
+  private notFoundReason(): string {
+    const names = executableNames("claude", this.platform).join(" / ");
+    return localized(loc(`没找到 Claude Code（PATH 上没有可执行的 ${names}，npm 全局和官方默认位置也没有）。在安装中心一键装一个槽位，或者手选已有的可执行文件；高级方式是在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 里写 exe`, `Claude Code wasn't found (no executable ${names} on PATH, and nothing in the npm global install or the official default locations). One-click install a slot in the install center, or pick an existing executable by hand; the advanced route is setting exe in ${join(this.dataDirOf(), "harness", "claude-code", "config.json")}`));
   }
 
   run(input: AdapterRunInput): AdapterRun {
@@ -255,16 +274,46 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     };
   }
 
-  /** 槽位里的 npm 包：bin 入口（通常是 JS）必须真实存在，否则视为包不完整。 */
-  private slotInstall(record: SlotRecord): { exe: string; version: string } | null {
+  /** 槽位里的 npm 包：bin 入口必须真实存在，否则视为包不完整。 */
+  private slotInstall(record: SlotRecord): ResolvedClaude | null {
     const pkg = checkNpmPackage(record.root, CLAUDE_PKG);
-    return pkg ? { exe: pkg.binPath, version: pkg.version } : null;
+    if (!pkg) return null;
+    return {
+      exe: pkg.binPath,
+      version: pkg.version,
+      home: record.home,
+      detection: {
+        source: "slot",
+        path: pkg.binPath,
+        version_source: join(record.root, "node_modules", "@anthropic-ai", "claude-code", "package.json"),
+        reason: localized(loc(`用受管槽位 ${record.id}（${pkg.version}）`, `Using managed slot ${record.id} (${pkg.version})`)),
+        executable: /\.(?:c|m)?js$/i.test(pkg.binPath) ? null : isExecutableFile(pkg.binPath, this.platform),
+      },
+    };
+  }
+
+  private foundExe(exe: string, source: HarnessDetection["source"], reason: string): ResolvedClaude {
+    const near = versionNearExecutable(exe, CLAUDE_PKG);
+    return {
+      exe,
+      version: near?.version ?? null,
+      home: null,
+      detection: {
+        source,
+        path: exe,
+        version_source: near?.source ?? null,
+        reason: near ? reason : localized(loc(`${reason}；附近没有 package.json，版本未知（探测不执行程序）`, `${reason}; there's no package.json nearby, so the version is unknown (detection doesn't run programs)`)),
+        executable: isExecutableFile(exe, this.platform),
+      },
+    };
   }
 
   /**
-   * 槽位优先：指定 slotId 时只用该槽位；未指定时 exePath → config.json → 第一个可用槽位 → PATH。
+   * A10 探测顺序：会话指定槽位时只用该槽位；否则显式配置 → 第一个可用
+   * 受管槽位 → PATH → npm 全局 → 官方默认位置（~/.local/bin）。显式配置
+   * 写错不悄悄回退——用户指名要的那份没了，换一份跑是骗他。
    */
-  private resolveInstall(slotId: string | null): { exe: string; version: string | null } | null {
+  private resolveInstall(slotId: string | null): ResolvedClaude | null {
     if (slotId !== null && slotId !== "") {
       const record = readSlots(this.dataDirOf(), "claude-code").find((item) => item.id === slotId);
       if (record === undefined) {
@@ -285,21 +334,47 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       return install;
     }
     if (this.exePath !== undefined) {
-      return fileStat(this.exePath)?.isFile() === true ? { exe: this.exePath, version: null } : null;
+      return fileStat(this.exePath)?.isFile() === true
+        ? this.foundExe(this.exePath, "config", localized(loc("用显式指定的入口", "Using the explicitly configured entry point")))
+        : null;
     }
     const configured = this.readConfigExe();
     if (configured !== null) {
-      return fileStat(configured)?.isFile() === true ? { exe: configured, version: null } : null;
+      return fileStat(configured)?.isFile() === true
+        ? this.foundExe(configured, "config", localized(loc("用你在安装中心选的路径", "Using the path you picked in the install center")))
+        : null;
     }
     for (const record of readSlots(this.dataDirOf(), "claude-code")) {
       const install = this.slotInstall(record);
       if (install !== null) return install;
     }
-    const pathValue = this.envPath ?? process.env["PATH"] ?? "";
-    for (const dir of pathValue.split(delimiter)) {
-      if (dir.trim() === "") continue;
-      const found = findNamed(dir, ["claude.exe", "claude.cmd"]);
-      if (found) return { exe: found, version: null };
+    const env = detectionEnv(this.env, this.envPath);
+    const onPath = findOnPath(["claude"], env["PATH"] ?? "", this.platform);
+    if (onPath) return this.foundExe(onPath, "path", localized(loc("在 PATH 上找到可执行的 claude", "Found an executable claude on PATH")));
+    const pkgDir = findNpmGlobalPackage(CLAUDE_PKG, env, this.platform);
+    if (pkgDir) {
+      const pkg = checkNpmPackage(join(pkgDir, "..", "..", ".."), CLAUDE_PKG);
+      // checkNpmPackage 要的是 node_modules 的父目录；作用域包往上三层。
+      const version = packageVersion(pkgDir, CLAUDE_PKG);
+      if (pkg && version) {
+        return {
+          exe: pkg.binPath,
+          version: version.version,
+          home: null,
+          detection: {
+            source: "global_npm",
+            path: pkg.binPath,
+            version_source: version.source,
+            reason: localized(loc("在 npm 全局安装里找到 @anthropic-ai/claude-code（PATH 上没有 claude，多半是全局 bin 没进 PATH）", "Found @anthropic-ai/claude-code in the npm global install (claude isn't on PATH, probably because the global bin never made it there)")),
+            executable: /\.(?:c|m)?js$/i.test(pkg.binPath) ? null : isExecutableFile(pkg.binPath, this.platform),
+          },
+        };
+      }
+    }
+    // 官方安装脚本的默认落点（Linux/macOS ~/.local/bin/claude）。
+    if (this.platform !== "win32") {
+      const local = findNamedExecutable(join(this.homeDir, ".local", "bin"), "claude", this.platform);
+      if (local) return this.foundExe(local, "default_location", localized(loc("在官方默认位置 ~/.local/bin 找到 claude", "Found claude in the official default location ~/.local/bin")));
     }
     return null;
   }
@@ -325,8 +400,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (!resolved) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        localized(loc(`未找到 claude-code（claude.exe / claude.cmd）；可在 ${join(this.dataDirOf(), "harness", "claude-code", "config.json")} 配置 exe`, `claude-code wasn't found (claude.exe / claude.cmd); you can configure the exe in ${join(this.dataDirOf(), "harness", "claude-code", "config.json")}`)),
-        localized(loc("安装 claude-code 或在配置里填写 exe 路径", "Install claude-code, or set the exe path in the configuration")),
+        this.notFoundReason(),
+        localized(loc("在安装中心一键安装，或手选已有的可执行文件", "One-click install it in the install center, or pick an existing executable by hand")),
       );
     }
 
@@ -362,10 +437,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       state.settingsFile = resolve(writeRestrictedTemp(this.dataDirOf(), "settings.json", settingsContent));
     }
     const logical = this.logicalArgs(input, state.systemPromptFile, state.settingsFile);
-    const launched = this.launchSpec(exe, logical, input);
+    // A11：会话指名槽位又没实例 home 时，用槽位自己的 home——以前换槽位
+    // 只换二进制、数据还共用一个隔离目录，版本间会话格式不兼容时直接炸。
+    // 默认解析到槽位时仍用共用隔离目录，免得已有的登录态一夜消失。
+    const slotHome = input.harness_slot ? resolved.home : null;
+    const launched = this.launchSpec(exe, logical, input, slotHome);
 
     // D-042/A4：受管目录必须在 spawn 前就绪（实例 home 优先）。
-    const configDir = input.instance_run?.home_path ?? this.isolatedConfigDir;
+    const configDir = input.instance_run?.home_path ?? slotHome ?? this.isolatedConfigDir;
     if (configDir !== undefined && configDir !== null) mkdirSync(configDir, { recursive: true });
 
     let child: SpawnedProcess;
@@ -596,8 +675,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
    * A4：白名单组装。以前没设隔离目录时原样返回 process.env，服务端的
    * 令牌和别家的 Key 全递给模型——那条「既有断言不变」保的是 bug。
    */
-  private spawnEnv(input?: AdapterRunInput): NodeJS.ProcessEnv {
-    const configDir = input?.instance_run?.home_path ?? this.isolatedConfigDir;
+  private spawnEnv(input?: AdapterRunInput, slotHome?: string | null): NodeJS.ProcessEnv {
+    const configDir = input?.instance_run?.home_path ?? slotHome ?? this.isolatedConfigDir;
     return assembleChildEnv({
       injected: {
         ...(input?.instance_run?.env ?? {}),
@@ -618,9 +697,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     exe: string,
     logical: string[],
     input?: AdapterRunInput,
+    slotHome?: string | null,
   ): { command: string; args: string[]; options: (cwd: string) => SpawnOptions } {
     const base = (cwd: string): SpawnOptions =>
-      childSpawnOptions(this.platform, { cwd, env: this.spawnEnv(input), stdio: ["pipe", "pipe", "pipe"] });
+      childSpawnOptions(this.platform, { cwd, env: this.spawnEnv(input, slotHome), stdio: ["pipe", "pipe", "pipe"] });
     if (!isCmdShim(exe)) {
       // 槽位的 npm 包 bin 多是 JS 入口，直接用 node 起，不走 cmd。
       if (/\.(?:c|m)?js$/i.test(exe)) {

@@ -260,6 +260,27 @@ try {
   Write-Step ("bundling node {0} from {1}" -f $nodeVersion, $NodeExe)
   Copy-FileStrict -Source $NodeExe -Destination (Join-Path $resourcesDir 'node\node.exe') -Label 'node.exe'
 
+  # A11: npm must ship with the bundle. The install engine runs npm and the
+  # target machine has no Node of its own, so a node-only bundle makes
+  # one-click install fail on every clean machine. Official Windows layout
+  # puts npm in node_modules\npm next to node.exe; the server looks there.
+  $nodeDir = Split-Path -Parent $NodeExe
+  $npmSource = $null
+  foreach ($candidate in @((Join-Path $nodeDir 'node_modules\npm'), (Join-Path $nodeDir '..\lib\node_modules\npm'))) {
+    if (Test-Path -LiteralPath (Join-Path $candidate 'bin\npm-cli.js') -PathType Leaf) { $npmSource = $candidate; break }
+  }
+  if ($null -eq $npmSource) {
+    Stop-Build ("npm not found next to node.exe ({0}). Install official Node.js (it bundles npm); a node-only runtime cannot ship." -f $NodeExe)
+  }
+  $npmDest = Join-Path $resourcesDir 'node\node_modules\npm'
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $npmDest) | Out-Null
+  Copy-Item -LiteralPath $npmSource -Destination $npmDest -Recurse -Force
+  Write-Step ("bundling npm from {0}" -f $npmSource)
+  # Build assertion: node + npm present, and the bundled Node satisfies the
+  # engines intersection of the known harnesses (major >= 24 is not enough).
+  & $NodeExe (Join-Path $repoRoot 'scripts\package\check-bundled-runtime.mjs') (Join-Path $resourcesDir 'node') 'node.exe'
+  if ($LASTEXITCODE -ne 0) { Stop-Build "bundled runtime check failed (see above)" }
+
   # 3.5 Tauri shell -> NexusCore.exe
   Copy-FileStrict -Source $tauriExeSource -Destination (Join-Path $stagingDir 'NexusCore.exe') -Label 'Tauri shell (.dispatch\cargo-target\release\nexuscore-desktop.exe)'
 

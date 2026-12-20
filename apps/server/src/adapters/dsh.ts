@@ -39,6 +39,7 @@ import { fakeChild } from "./common/fake.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
+import { classifyHomePath, detectionEnv, findNpmGlobalPackage, findOnPath, packageVersion } from "./common/detect.js";
 
 const MESSAGE_LIMIT = 500;
 // A2 实测：plan-mode 没注册，全集只有这三个。
@@ -100,6 +101,9 @@ export interface DshOptions {
   spawnImpl?: SpawnImpl;
   /** 启动 dsh 的 node。默认 process.execPath。 */
   nodePath?: string;
+  homeDir?: string;
+  envPath?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface Slot {
@@ -110,6 +114,7 @@ interface Slot {
   version: string;
   bin: string;
   capabilities: DshCapabilities;
+  externalHome: boolean;
 }
 
 interface RunState {
@@ -260,11 +265,16 @@ export class DshAdapter implements HarnessAdapter {
   private readonly spawnImpl: SpawnImpl;
   private readonly nodePath: string;
   private readonly dataDirOf: () => string;
+  private readonly homeDir: string;
+  private readonly detectEnv: NodeJS.ProcessEnv;
+  private rejectedSlots: string[] = [];
 
   constructor(options: DshOptions = {}) {
     this.platform = options.platform ?? osPlatform();
     this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.nodePath = options.nodePath ?? process.execPath;
+    this.homeDir = options.homeDir ?? homedir();
+    this.detectEnv = detectionEnv(options.env, options.envPath);
     const injected = options.dataDir;
     this.dataDirOf =
       injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
@@ -300,9 +310,56 @@ export class DshAdapter implements HarnessAdapter {
         ? localized(loc("已登记可用槽位，但槽位里的凭据/登录状态探测不到；真实调用未验证", "Usable slots are registered, but the credential and login state inside them can't be probed; real calls are unverified"))
         : skipped.length > 0
           ? localized(loc(`已配置的 DSH 槽位都不支持 --json 无头事件流（${this.slotsPath()}）`, `None of the configured DSH slots supports the --json headless event stream (${this.slotsPath()})`))
-          : localized(loc(`尚未配置 DSH 槽位（${this.slotsPath()}）`, `No DSH slot is configured yet (${this.slotsPath()})`)),
+          : this.globalHint().reason,
       capabilities: { ...BASE_CAPABILITIES, permission_modes: permission },
       models: [],
+      detection: first
+        ? {
+            source: "slot",
+            path: first.bin,
+            version_source: join(first.root, "node_modules", "@deepseek-ai", "dsh", "package.json"),
+            reason: localized(loc(`用受管槽位 ${first.id}（${first.version}），能力按包内特征识别${this.rejectedSlots.length ? `；另有槽位被拒：${this.rejectedSlots.join("；")}` : ""}`, `Using managed slot ${first.id} (${first.version}), with capabilities read from the package itself${this.rejectedSlots.length ? `; other slots were rejected: ${this.rejectedSlots.join("; ")}` : ""}`)),
+            executable: null,
+            external_home: first.externalHome,
+          }
+        : this.globalHint(),
+    };
+  }
+
+  /**
+   * A10：没有槽位时也去 PATH 和 npm 全局看一眼。DSH 必须走槽位（每槽
+   * 独立 home 和 profile），全局那份不能直接跑，但发现它就该告诉用户
+   * 「在安装中心把它登记成槽位」，而不是装作这台机器上什么都没有。
+   */
+  private globalHint(): NonNullable<HarnessDescriptor["detection"]> {
+    const rejected = this.rejectedSlots.length ? localized(loc(`槽位被拒：${this.rejectedSlots.join("；")}。`, `Slots rejected: ${this.rejectedSlots.join("; ")}. `)) : "";
+    const pkgDir = findNpmGlobalPackage("@deepseek-ai/dsh", this.detectEnv, this.platform);
+    if (pkgDir) {
+      const version = packageVersion(pkgDir, "@deepseek-ai/dsh");
+      return {
+        source: "global_npm",
+        path: pkgDir,
+        version_source: version?.source ?? null,
+        reason: localized(loc(`${rejected}在 npm 全局找到 @deepseek-ai/dsh${version ? `@${version.version}` : ""}，但 DSH 要按槽位跑（每槽独立 home）。在安装中心手选这个目录就能登记成槽位，或者一键装一个新槽位`, `${rejected}Found @deepseek-ai/dsh${version ? `@${version.version}` : ""} in the npm global install, but DSH runs per slot (each slot gets its own home). Pick this directory in the install center to register it as a slot, or one-click install a new one`)),
+        executable: null,
+      };
+    }
+    const onPath = findOnPath(["dsh"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) {
+      return {
+        source: "path",
+        path: onPath,
+        version_source: null,
+        reason: localized(loc(`${rejected}PATH 上有 dsh 入口，但 DSH 要按槽位跑。在安装中心手选它的安装目录登记成槽位，或者一键装新槽位`, `${rejected}There's a dsh entry point on PATH, but DSH runs per slot. Pick its install directory in the install center to register it as a slot, or one-click install a new one`)),
+        executable: true,
+      };
+    }
+    return {
+      source: "none",
+      path: null,
+      version_source: null,
+      reason: localized(loc(`${rejected}受管槽位、PATH、npm 全局都没有 DSH。在安装中心一键装一个槽位`, `${rejected}No DSH in managed slots, on PATH, or in the npm global install. One-click install a slot in the install center`)),
+      executable: null,
     };
   }
 
@@ -413,6 +470,7 @@ export class DshAdapter implements HarnessAdapter {
 
   /** 只读 slots.json 与 package.json。坏槽位跳过，文件缺失或 JSON 非法视为未配置。 */
   private loadSlots(): Slot[] {
+    this.rejectedSlots = [];
     let raw: string;
     try {
       raw = readFileSync(this.slotsPath(), "utf8");
@@ -442,6 +500,13 @@ export class DshAdapter implements HarnessAdapter {
     const root = typeof record["root"] === "string" ? record["root"] : "";
     const dshHome = typeof record["dsh_home"] === "string" ? record["dsh_home"] : "";
     if (id === "" || root === "" || dshHome === "") return null;
+    // S1A-6：手写槽位表把 dsh_home 指回 ~/.dsh 以前不校验。默认拒绝，
+    // 槽位记录显式带 allow_external_home 才放行并持续标注外部目录。
+    const homeVerdict = classifyHomePath(dshHome, this.dataDirOf(), this.homeDir);
+    if (homeVerdict.kind === "protected" && record["allow_external_home"] !== true) {
+      this.rejectedSlots.push(localized(loc(`${id} 的数据目录${homeVerdict.detail}，默认不碰真实目录`, `${id}'s data directory${homeVerdict.detail}; NexusCore doesn't touch real directories by default`)));
+      return null;
+    }
     const defaultProfile =
       typeof record["default_profile"] === "string" && record["default_profile"] !== ""
         ? record["default_profile"]
@@ -466,7 +531,7 @@ export class DshAdapter implements HarnessAdapter {
     const pkgDir = join(pkgPath, "..");
     const bin = isAbsolute(rel) ? rel : join(pkgDir, rel);
     if (fileStat(bin)?.isFile() !== true) return null;
-    return { id, root, dshHome, defaultProfile, version, bin, capabilities: detectDshCapabilities(root) };
+    return { id, root, dshHome, defaultProfile, version, bin, capabilities: detectDshCapabilities(root), externalHome: homeVerdict.kind !== "managed" };
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {

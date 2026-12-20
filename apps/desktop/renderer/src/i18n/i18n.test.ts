@@ -28,6 +28,7 @@ import "../features/m5/panels/AboutPanel.strings.js";
 import "../features/m5/panels/AccountsPanel.strings.js";
 import "../features/m5/panels/BackupPanel.strings.js";
 import "../features/m5/panels/BudgetPanel.strings.js";
+import "../features/m5/panels/DiagnosticsPanel.strings.js";
 import "../features/m5/panels/ExecutorsPanel.strings.js";
 import "../features/m5/panels/InstanceSections.strings.js";
 import "../features/m5/panels/InstancesPanel.strings.js";
