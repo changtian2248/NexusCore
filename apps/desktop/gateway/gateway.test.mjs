@@ -647,10 +647,11 @@ test("7. 静态 HEAD 无 body、非 GET/HEAD 返回 405、未知路径与目录 
 });
 
 test("8. 真实 renderer/dist：/ 跳转 host.html、哈希资源 immut 缓存、无目录列表", async (t) => {
-  if (!fs.existsSync(path.join(REAL_RENDERER_DIST, "host.html"))) {
-    t.skip("apps/desktop/renderer/dist 尚未构建");
-    return;
-  }
+  // pretest 会先构建 renderer；dist 还缺说明构建接线断了，必须红，不许 skip 藏起来。
+  assert.ok(
+    fs.existsSync(path.join(REAL_RENDERER_DIST, "host.html")),
+    "apps/desktop/renderer/dist/host.html 不存在：gateway pretest 应先构建 @nexuscore/renderer",
+  );
   const dataDir = path.join(makeTempDir(t), "data");
   const gw = await startGateway({ dataDir, rendererDir: REAL_RENDERER_DIST, log: () => {} });
   t.after(() => gw.close());

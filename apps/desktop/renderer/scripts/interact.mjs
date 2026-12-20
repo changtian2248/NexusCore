@@ -6,7 +6,7 @@
  *   node apps/desktop/renderer/scripts/interact.mjs
  *
  * 技术路线：
- *  - 临时数据目录 + 现有 apps/server/dist/main.js（非默认端口）+ Vite dev（5173）+ 无头 Edge/Chrome；
+ *  - 临时数据目录 + 现有 apps/server/dist/main.js（非默认端口）+ Vite dev（默认 5173，NEXUSCORE_VITE_PORT 可换）+ 无头 Edge/Chrome；
  *  - 通过 Chrome DevTools Protocol（Node 26 内置 fetch + 全局 WebSocket）驱动真实页面：
  *    Runtime.evaluate / Input.insertText / Input.dispatchKeyEvent / Page.navigate / Page.reload；
  *  - 绝不写 ~/.nexuscore；绝不向 cc-haha 会话发送消息（cc-haha 仅做草稿选择/切换验证，发送只用 mock）。
@@ -21,18 +21,29 @@
  *  7) 主题切换并在刷新后保持；Toast 可关闭；mock 指令 chips 可插入输入框；
  *  8) 停后端 → 断线 / 离线提示 → Toast 关闭 → 重启后端自动恢复；
  *  9) 若当前存在支持 slots/profiles 的可用执行器，则额外验证槽位 / Profile 的创建与 PATCH。
+ * 状态（D17）：平台代码已换共享 helper（_e2e-helpers.mjs），但还没在 Linux/CI 上真跑过，
+ *  仍按「手动脚本」算，不计入自动化覆盖；真跑绿了再进 CI。见 docs/CI.md。
  */
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  findBrowser,
+  headlessBrowserArgs,
+  killTree,
+  processGroupOptions,
+  spawnVite,
+  vitePortFromEnv,
+} from "./_e2e-helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const SERVER_ENTRY = path.join(ROOT, "apps", "server", "dist", "main.js");
-const VITE_URL = "http://localhost:5173";
+const VITE_PORT = vitePortFromEnv();
+const VITE_URL = `http://127.0.0.1:${VITE_PORT}`;
 const HOME_NEXUSCORE = path.join(os.homedir(), ".nexuscore");
 const START_BACKEND_PORT = Number(process.env["NEXUSCORE_INTERACT_BACKEND_PORT"] ?? "43128");
 const START_CDP_PORT = Number(process.env["NEXUSCORE_INTERACT_CDP_PORT"] ?? "43220");
@@ -60,10 +71,6 @@ function info(message) {
   console.log(`  [INFO] ${message}`);
 }
 
-function killTree(child) {
-  if (!child || child.exitCode !== null || child.pid === undefined) return;
-  spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-}
 
 async function isPortFree(port) {
   return new Promise((resolve) => {
@@ -101,6 +108,7 @@ function startBackend(dataDir, port) {
       NEXUSCORE_PORT: String(port),
     },
     stdio: ["ignore", "pipe", "pipe"],
+    ...processGroupOptions(),
   });
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
@@ -129,11 +137,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
 
 function startVite(dataDir) {
   const logs = [];
-  const child = spawn("cmd", ["/c", "pnpm", "--filter", "@nexuscore/renderer", "dev"], {
-    cwd: ROOT,
-    env: { ...process.env, NEXUSCORE_DATA_DIR: dataDir },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawnVite(ROOT, dataDir, VITE_PORT);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (chunk) => logs.push(String(chunk).trimEnd()));
@@ -250,27 +254,13 @@ async function waitForSessionEvent(sessionId, predicate, label, timeoutMs = 1200
   );
 }
 
-function findBrowser() {
-  const override = process.env["NEXUSCORE_INTERACT_BROWSER"] ?? process.env["NEXUSCORE_SMOKE_BROWSER"];
-  const candidates = [
-    override,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    path.join(process.env["LOCALAPPDATA"] ?? "", "Google", "Chrome", "Application", "chrome.exe"),
-  ].filter((item) => typeof item === "string" && item.length > 0);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
 
 function startBrowser(browserPath, profileDir, cdpPort) {
   return spawn(
     browserPath,
     [
       "--headless=new",
+      ...headlessBrowserArgs(),
       "--disable-gpu",
       "--no-first-run",
       "--no-default-browser-check",
@@ -284,7 +274,7 @@ function startBrowser(browserPath, profileDir, cdpPort) {
       "--remote-allow-origins=*",
       "about:blank",
     ],
-    { stdio: "ignore", windowsHide: true },
+    { stdio: "ignore", windowsHide: true, ...processGroupOptions() },
   );
 }
 
@@ -690,8 +680,8 @@ async function main() {
     if (browserPath === null) {
       throw new Error("未找到 Edge / Chrome 可执行文件，无法运行真实浏览器交互测试");
     }
-    if (!(await isPortFree(5173))) {
-      throw new Error("端口 5173 已被占用，无法启动 Vite dev（strictPort）");
+    if (!(await isPortFree(VITE_PORT))) {
+      throw new Error("Vite 端口已被占用，无法启动 Vite dev（strictPort；可用 NEXUSCORE_VITE_PORT 换一个）");
     }
     backendPort = await findFreePort(START_BACKEND_PORT);
     cdpPort = await findFreePort(START_CDP_PORT);
@@ -1546,7 +1536,7 @@ async function main() {
   );
   check("临时数据目录已清理", !fs.existsSync(dataDir));
   check("浏览器用户目录已清理", !fs.existsSync(profileDir));
-  check("Vite 5173 已释放", await waitPortFree(5173));
+  check("Vite 端口已释放", await waitPortFree(VITE_PORT));
   check("后端端口已释放", backendPort !== null ? await waitPortFree(backendPort) : true, `port=${backendPort}`);
   check("浏览器 CDP 端口已释放", cdpPort !== null ? await waitPortFree(cdpPort) : true, `port=${cdpPort}`);
 

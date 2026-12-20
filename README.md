@@ -12,11 +12,16 @@
 
 ```bash
 pnpm install
+pnpm check        # 一条命令全检查：类型检查 + 四套测试（含组件与 gateway）+ 构建
+pnpm smoke        # 跨平台冒烟（真实后端 + Vite 代理 + 离线兜底）
 pnpm typecheck    # 全仓类型检查
 pnpm test         # 全仓测试（离线，可重复）
 pnpm build        # 编译
 pnpm dev          # 启动服务端
 ```
+
+干净副本（无 dist）直接 `pnpm check` 就行，前置构建都接好了。CI 在 push/PR 上
+用同一条命令跑 Linux + Windows 两个 runner；分支保护还没开，详见 `docs/CI.md`。
 
 只动服务端：`pnpm --filter @nexuscore/server <脚本>`。
 

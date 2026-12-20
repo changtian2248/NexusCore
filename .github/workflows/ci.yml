@@ -1,0 +1,63 @@
+# NexusCore CI 门禁（D17）
+#
+# 之前只有两个只构建的 workflow（手动 / tag 触发），所以 server 在 Linux 上
+# 红着、7 条组件测试从没跑过、gateway 13 条不在 workspace 里，都没人看见。
+# 这个 workflow 在 push 和 PR 上跑完整检查，Linux 和 Windows 都跑：
+# taskkill 那个红灯就是平台差异，只跑一边等于没跑。
+#
+# 红了不许合并靠分支保护，不靠这个文件自觉——分支保护要在 GitHub 仓库设置里
+# 真打开（需要的 check 名字和步骤见 docs/CI.md），写 workflow 不等于有门禁。
+name: CI 门禁
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支/PR 只保留最新一次，旧的直接取消，别烧 runner。
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: 门禁 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      # 一边红了也要看另一边：平台差异正是要抓的东西。
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (12.26.0, matches packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 一条命令，和本地 pnpm check 完全一致：typecheck -> 四套测试
+      # （contracts / server / renderer 含 .tsx 组件 / gateway）-> 构建。
+      # 干净 checkout 没有任何 dist，这一步同时验收「干净副本能跑」。
+      - name: Typecheck + 全部测试 + 构建
+        run: pnpm check
+
+      # 真进程冒烟：server dist + Vite 代理 + 离线兜底。两个 runner 都预装
+      # Chrome，浏览器渲染校验在这里会真跑（本地没浏览器时明确 SKIP）。
+      - name: 跨平台 smoke
+        run: pnpm smoke

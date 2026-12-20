@@ -55,6 +55,10 @@ jobs:
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
+      # D17：红代码不许打成安装包。门禁和 ci.yml / 本地 pnpm check 同一入口。
+      - name: CI 门禁（typecheck + 全部测试 + 构建）
+        run: pnpm check
+
       # 脚本内部执行 pnpm 构建、pnpm deploy、cargo build（在线）、dpkg-deb --build 与可选 AppImage。
       - name: Build Linux packages (.deb, optional AppImage)
         run: bash scripts/package/build-linux.sh
