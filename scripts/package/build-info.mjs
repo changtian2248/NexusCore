@@ -44,6 +44,12 @@ function workspaceFingerprint() {
   const diff = run("git", ["diff", "HEAD"]) ?? "";
   const untracked = run("git", ["ls-files", "--others", "--exclude-standard"]) ?? "";
   const dirty = diff !== "" || untracked !== "";
+  if (dirty) {
+    // 说清脏在哪，不然 CI 里 dirty=true 只能靠猜（第一跑就是这样）。
+    const changed = run("git", ["diff", "--name-only", "HEAD"]) ?? "";
+    const names = [...changed.split("\n"), ...untracked.split("\n")].filter(Boolean);
+    console.log(`[build-info] workspace is dirty: ${names.slice(0, 20).join(", ")}${names.length > 20 ? ` (+${names.length - 20} more)` : ""}`);
+  }
   const fingerprint = createHash("sha256")
     .update(commit).update("\0").update(diff).update("\0").update(untracked)
     .digest("hex");
