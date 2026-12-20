@@ -95,22 +95,33 @@ a4-run-chain 5 秒），临时诊断 workflow 已删。
 （turn.completed 可能在挂监听前就递完了）修成先查已收；三个改动
 没分开验，所以别写成「已证明只有 exit 竞态一个原因」。带修复的
 诊断复跑全绿：原样合跑两次加并发八轮，26 步全绿（run
-50677355138）。主 CI 的最终双绿仍要看修复推上主线后那一轮。
+50677355138）。修复推上主线后主 CI 双绿（94001f6，run
+50677966538：Ubuntu 4 分 57 秒、Windows 13 分 10 秒，两边 28 步全绿，
+两条 smoke 都含真浏览器）。
 
-### 分支保护还没开（阻塞，如实说）
+### 分支保护已开并验收过（2026-12-21）
 
-workflow 只是「会亮红灯」，「红了不许合并」要仓库管理员在 GitHub 设置里开，
-D17 没有仓库写权限，这一步没做、也没法在这里声称做了。要开的是：
+workflow 只是「会亮红灯」，「红了不许合并」靠 GitHub 的分支保护。
+D17 时没仓库写权限，一直拖到 CI 真双绿之后才开，顺序没反。
 
-1. Settings → Branches → 对默认分支加 ruleset / branch protection；
-2. Require status checks to pass before merging，勾上这两个 check
-   （名字和 ci.yml 的 job 名一字不差，workflow 先推上去跑过一次才会出现在列表里）：
-   - `门禁 (ubuntu-22.04)`
-   - `门禁 (windows-latest)`
-3. Require branches to be up to date before merging 建议一起开；
-4. 验收方式：开一个故意带红测试的 PR，确认两个 check 红且合并按钮被挡，再关掉它。
+`main` 现在的保护（GitHub API 读回确认）：
 
-在第 4 步真做完之前，任何文档都不许写「CI 门禁已生效」。
+- 必需 check 两个，名字和 ci.yml 的 job 名一字不差：
+  `门禁 (ubuntu-22.04)`、`门禁 (windows-latest)`；
+- Require branches to be up to date（strict）开着；
+- 管理员也受约束（enforce_admins），不然青柠自己就是管理员，
+  这道门对唯一会合并的人等于没装；禁止 force push 和删分支；
+- 没开必需 review：单人仓库开它只会把人卡死，要多人协作了再说。
+
+验收真做了：从双绿的 94001f6 拉临时分支，加一条故意失败的
+contracts 测试，开 PR #1 进 main。PR 的 CI（run 50679466235）两边
+都只有 contracts 那一步红、其余全绿，两个必需 check 都 failure，
+PR 的 mergeable_state 是 blocked——没冲突，纯粹被门禁挡住。验收后
+PR 已关（没合并）、临时分支和诊断分支都删了，main 还停在 a2261c4。
+
+要知道的副作用：以后把 nexuscore-real-product 合进 main，必须走 PR
+且两个 check 绿、分支跟 main 同步，直接 push main 会被拒。真要绕过，
+只能在仓库设置里先关保护，那应该是青柠自己拍板的事。
 
 ## 各套测试管什么（别只报总数）
 
