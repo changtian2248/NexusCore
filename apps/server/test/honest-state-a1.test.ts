@@ -23,6 +23,7 @@ import { McodeAdapter } from "../src/adapters/mcode.js";
 import { MockAdapter } from "../src/adapters/mock.js";
 import { createApp, type AppHandle } from "../src/app.js";
 import { applyHonestState } from "../src/honest-state.js";
+import { RuntimeMemoryModelRunner } from "../src/memory/model-runner.js";
 
 const TOKEN = "test-token";
 const roots: string[] = [];
@@ -282,6 +283,23 @@ describe("A1 mock 退出生产默认", () => {
     } finally {
       await b.app.close();
     }
+  });
+
+  it("记忆自动化没借到任何执行器就报错，服务内部不再有 mock 兜底", async () => {
+    // 合并清理的回归：A1 当时靠 app.ts 的空字符串哨兵占住旧兜底，C9 合并后
+    // 兜底本身删了。runtime 一被碰就炸，证明没配置时连会话都不会建。
+    const runner = new RuntimeMemoryModelRunner({
+      runtime: new Proxy({}, { get: () => { throw new Error("不该碰 runtime"); } }) as never,
+      store: new Proxy({}, { get: () => { throw new Error("不该碰 store"); } }) as never,
+    });
+    await assert.rejects(
+      () => runner.run({
+        kind: "dream", systemPrompt: "s", userPrompt: "u", missionId: null,
+        agentId: null, cycleId: null, harnessId: null, model: null,
+        jobId: "job-1", scopeId: "scope-1",
+      }),
+      /未配置执行器/,
+    );
   });
 
   it("显式指定 mock 仍可演练，用量来源标 simulated（BUG-A1-3 源头）", async () => {

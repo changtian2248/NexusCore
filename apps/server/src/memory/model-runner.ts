@@ -6,6 +6,7 @@
  * 会话标题前缀 `NexusMemory ` 供 runtime 注入 provider 识别为自动化内部会话（不注入记忆模板，避免递归）。
  */
 import type { Store, TurnRow } from "../db.js";
+import { executorNotConfiguredError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
 
 /** 记忆模型请求（自动提取 / AutoDream 整理共用）。 */
@@ -95,7 +96,7 @@ export function parseTurnUsage(raw: string | null): {
   return { usageTokens: null, usageSource: "unknown" };
 }
 
-/** 基于 SessionRuntime 的默认记忆模型运行器（默认 harness 为 mock，不会误调真实 harness）。 */
+/** 基于 SessionRuntime 的默认记忆模型运行器（没有默认执行器：没配置就老实报错，不静默跑 mock）。 */
 export class RuntimeMemoryModelRunner implements MemoryModelRunner {
   private readonly runtime: SessionRuntime;
   private readonly store: Store;
@@ -112,7 +113,8 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
   }
 
   async run(req: MemoryModelRequest): Promise<MemoryModelResult> {
-    const harness = req.harnessId ?? this.defaultHarness ?? "mock";
+    const harness = req.harnessId || this.defaultHarness || null;
+    if (harness === null) throw executorNotConfiguredError("记忆自动化");
     const label = req.kind === "extract" ? "自动提取" : "AutoDream 整理";
     const session = await this.runtime.createSession(
       { harness, title: `NexusMemory ${label} ${req.jobId}`, model: req.model },

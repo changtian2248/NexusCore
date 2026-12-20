@@ -52,7 +52,8 @@ export interface MemoryAutomationServiceOptions {
   leaseMs?: number;
   extractReserveTokens?: number;
   dreamReserveTokens?: number;
-  defaultHarness?: string;
+  /** 没配置就是 null。任务还能用设置里的执行器或来源会话/使命主控的执行器，全没有就失败得明明白白。 */
+  defaultHarness?: string | null;
   turnTimeoutMs?: number;
   pollIntervalMs?: number;
 }
@@ -246,7 +247,7 @@ export class MemoryAutomationService {
   private readonly newId: () => string;
   private readonly leaseOwner: string;
   private readonly leaseMs: number;
-  private readonly defaultHarness: string;
+  private readonly defaultHarness: string | null;
   /** 服务内防重入（并发 tick 直接返回）。 */
   private ticking = false;
 
@@ -261,7 +262,7 @@ export class MemoryAutomationService {
     this.newId = options.newId ?? (() => randomUUID());
     this.leaseOwner = options.leaseOwner ?? `pid:${process.pid}:${randomUUID()}`;
     this.leaseMs = options.leaseMs ?? 30_000;
-    this.defaultHarness = options.defaultHarness ?? "mock";
+    this.defaultHarness = options.defaultHarness || null;
     const initial: Partial<MemoryAutomationSettings> = {};
     if (options.extractReserveTokens !== undefined) {
       initial.extract_reserve_tokens = options.extractReserveTokens;

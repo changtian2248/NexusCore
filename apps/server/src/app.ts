@@ -38,7 +38,6 @@ import { FreshEyesService, type FreshEyesWiringOptions } from "./missions/fresh-
 import { NotificationService } from "./notifications/service.js";
 import { ProfileService, type ProfileWiringOptions } from "./profiles/service.js";
 import { AdapterRegistry } from "./registry.js";
-import { executorNotConfiguredError } from "./errors.js";
 import { SessionRuntime } from "./runtime.js";
 import { TeamService } from "./teams/service.js";
 import { TeamWorker, type TeamWorkerOptions } from "./teams/worker.js";
@@ -326,9 +325,9 @@ async function createAppInner(
     ...(options?.nxm?.freshEyes ?? {}),
   });
   freshEyesRef = freshEyes;
-  // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker。A1：没配置执行器时 runner 直接
-  // 报「未配置执行器」。记忆服务内部仍有旧的 mock 兜底，所以这里显式传空字符串
-  // 占住默认值，再由包装层拦下——不动记忆服务本身（C9 在改那片）。
+  // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker。没有默认执行器：配置里没给、
+  // 任务也借不到来源会话或使命主控的执行器时，runner 直接报「未配置执行器」。
+  // （A1 当时用空字符串哨兵占服务内部的旧 mock 兜底，C9 合并后兜底本身删了，哨兵一并退场。）
   const {
     startWorker: automationStartWorker,
     intervalMs: automationIntervalMs,
@@ -342,15 +341,7 @@ async function createAppInner(
     store,
     ...(memoryHarness !== null ? { defaultHarness: memoryHarness } : {}),
   });
-  const automationRunner: MemoryModelRunner = automationRunnerOption ?? {
-    run: async (req) => {
-      const harness = req.harnessId ?? memoryHarness;
-      if (harness === null || harness === "") {
-        throw executorNotConfiguredError("记忆自动化");
-      }
-      return innerAutomationRunner.run({ ...req, harnessId: harness });
-    },
-  };
+  const automationRunner: MemoryModelRunner = automationRunnerOption ?? innerAutomationRunner;
   const memoryAutomation = new MemoryAutomationService({
     store,
     memory,
@@ -358,8 +349,8 @@ async function createAppInner(
     missions,
     runner: automationRunner,
     ...automationServiceOptions,
-    // 放在展开之后：没配置时用空字符串占住服务内部旧的 mock 兜底。
-    defaultHarness: memoryHarness ?? "",
+    // 放在展开之后：env 兜底也算数；null 就是没配置，别让展开里的旧值盖回来。
+    defaultHarness: memoryHarness,
   });
   // 启动恢复：租约过期的记忆任务回 pending/failed，同步 dream run。
   memoryAutomation.recover();

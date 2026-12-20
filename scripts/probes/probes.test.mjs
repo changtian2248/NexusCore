@@ -186,9 +186,20 @@ test("守卫：同大小改内容靠哈希抓（mtime 骗不过）", () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("守卫：符号链接改向抓得到；guarded() 包住一段工作", async () => {
+test("守卫：符号链接改向抓得到；guarded() 包住一段工作", async (t) => {
   const root = fixture();
-  symlinkSync(join(root, "auth.json"), join(root, "link"));
+  try {
+    symlinkSync(join(root, "auth.json"), join(root, "link"));
+  } catch (e) {
+    // Windows 没开开发者模式时建符号链接要管理员权限——这是测试机器的能力问题，
+    // 不是守卫的。明确 skip 并写清原因，别让 CI 在那边假红，也别静默吞。
+    if (process.platform === "win32" && (e.code === "EPERM" || e.code === "EACCES")) {
+      t.skip(`win32 无符号链接权限（${e.code}），这条只在能建链接的机器上验`);
+      rmSync(root, { recursive: true, force: true });
+      return;
+    }
+    throw e;
+  }
   const { result, guard } = await guarded([root], async () => {
     rmSync(join(root, "link"));
     symlinkSync(join(root, "sub"), join(root, "link"));

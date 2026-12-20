@@ -424,8 +424,9 @@ async function main() {
     );
     const usageEvent = turn1Events.find((e) => e.type === "usage");
     check(
-      "usage 事件字段齐全（含 null 语义）",
-      usageEvent?.data.usage.input_tokens > 0 && usageEvent?.data.usage.output_tokens > 0 && usageEvent?.data.usage.source === "provider" && usageEvent?.data.usage.final === true,
+      // A1 后 mock 的用量来源必须是 simulated——模拟数字不许冒充供应商回的。
+      "usage 事件字段齐全，用量来源老实标 simulated",
+      usageEvent?.data.usage.input_tokens > 0 && usageEvent?.data.usage.output_tokens > 0 && usageEvent?.data.usage.source === "simulated" && usageEvent?.data.usage.final === true,
       JSON.stringify(usageEvent?.data.usage),
     );
 

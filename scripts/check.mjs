@@ -3,7 +3,9 @@
 //
 // 步骤和 CI 门禁 workflow 一一对应：typecheck -> 全部测试 -> 构建。
 // 「全部测试」是四套：contracts、server、renderer（含 .tsx 组件测试）、
-// gateway（pretest 先构建 renderer，它的第 8 条验真实 renderer/dist）。
+// gateway（pretest 先构建 renderer，它的第 8 条验真实 renderer/dist），
+// 外加 scripts/probes 的录制器/快照守卫测试（A2 的，假进程离线跑；它不在
+// workspace 包里，pnpm -r test 够不着，不单独接进来就又是一套没人跑的测试）。
 // 任一步红就停并以非零退出，不攒着往下跑假装没事。
 //
 // 顺序为什么串行：contracts 的 dist 是 server/renderer 的类型来源，
@@ -19,6 +21,7 @@ const withSmoke = process.argv.includes("--smoke");
 const steps = [
   ["类型检查（contracts / server / renderer / gateway）", "pnpm typecheck"],
   ["全部测试（contracts / server / renderer 含组件 / gateway）", "pnpm test"],
+  ["探针录制器与快照守卫测试（scripts/probes，假进程离线）", "node --test scripts/probes/probes.test.mjs"],
   ["构建（contracts / server / renderer / gateway）", "pnpm build"],
 ];
 if (withSmoke) steps.push(["跨平台 smoke（真实后端 + Vite 代理 + 离线兜底）", "pnpm smoke"]);
