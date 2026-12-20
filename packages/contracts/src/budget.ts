@@ -164,12 +164,12 @@ export const USAGE_SEMANTICS: Record<string, UsageSemantics> = {
     note: "同 claude-code 形状；适配器自己已经把分量和写进 total，口径函数会复核，来源仍是 provider 分量。",
   },
   codex: {
-    event_mode: "step_totals",
+    event_mode: "cumulative_snapshots",
     input_includes_cache: true,
     output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "pending_real_call",
-    note: "thread/tokenUsage/updated 只取 last 还标 final（任务书 B2 现状）。last 是一次模型请求的量，多步轮次取最后一条必然少算；先按去重求和处理，A19 真测拿到 total 字段语义后改成累计。",
+    note: "A9：适配器拿 tokenUsage.total（线程累计）减轮次基线，发本轮累计快照，取最新不求和。total/last 的字段语义还没真调用验过，A19 对不上就改声明。",
   },
   dsh: {
     event_mode: "steps_then_final",

@@ -1,9 +1,8 @@
-import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
@@ -16,13 +15,25 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  finalizeRun,
+  killTree,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  writeStdin,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 500;
-const STDERR_LIMIT = 300;
-const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access", "plan-mode"];
+// A2 实测：plan-mode 没注册，全集只有这三个。
+const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"];
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -85,28 +96,6 @@ const BASE_CAPABILITIES = {
   profiles: true,
   efforts: [] as string[],
 };
-
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
 
 function fileStat(path: string): Stats | null {
   try {
@@ -174,80 +163,9 @@ const SURVEYED_VERSIONS = new Set([
   "0.3.0-alpha.1", "0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4",
 ]);
 
-function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
 
 /** 把「有新数据」收成一个可等待的门，避免漏掉 await 之前发生的事件。 */
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
 
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
 
 function emptyUsage(): UsageAcc {
   return {
@@ -303,7 +221,7 @@ export class DshAdapter implements HarnessAdapter {
 
   constructor(options: DshOptions = {}) {
     this.platform = options.platform ?? osPlatform();
-    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.nodePath = options.nodePath ?? process.execPath;
     const injected = options.dataDir;
     this.dataDirOf =
@@ -500,52 +418,34 @@ export class DshAdapter implements HarnessAdapter {
 
     let child: SpawnedProcess;
     try {
-      child = this.spawnImpl(this.nodePath, args, {
+      child = this.spawnImpl(this.nodePath, args, childSpawnOptions(this.platform, {
         cwd,
         env: assembleChildEnv({
           injected: { ...(input.instance_run?.env ?? {}), DSH_HOME: slot.dshHome },
         }),
         stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      });
+      }));
     } catch (error) {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    this.writePrompt(child, input.text);
+    writeStdin(child, `${input.text}\n`);
 
-    const gate = new Gate();
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    const stopOnAbort = (): Promise<never> => abortWait;
-    const rawTail: string[] = [];
-    let stderr = "";
     let sawSession: string | null = input.harness_session_id;
     let sawFinal = false;
-    let finalReason: string | null = null;
+    let finalError: { code: string | null; message: string } | null = null;
     let textN = 0;
     let reasoningN = 0;
     let toolN = 0;
     let sawText = false;
     const usageAcc = emptyUsage();
     let usageStepN = 0;
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let stdoutDone = false;
-    let exited = false;
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const lines = new LineBuffer();
     const queue: AdapterEvent[] = [];
-    const pending: string[] = [];
     let failure: NxcError | null = null;
 
-    const noteRaw = (line: string): void => {
-      const clipped = line.length > RAW_LINE_LIMIT ? line.slice(0, RAW_LINE_LIMIT) : line;
-      rawTail.push(clipped);
-      if (rawTail.length > RAW_TAIL) rawTail.shift();
-    };
+    const diagnostics = new RunDiagnostics();
+    const noteRaw = (line: string): void => diagnostics.invalid(line);
 
     const pushSession = (id: string): void => {
       if (id === "" || id === sawSession) return;
@@ -602,6 +502,7 @@ export class DshAdapter implements HarnessAdapter {
         if (typeof record["sessionId"] === "string") pushSession(record["sessionId"]);
         return;
       }
+      if (record["truncated"] === true) diagnostics.truncated(`${type} 超过 8 KiB 被上游截断`);
       if (type === "thinking") {
         if (typeof record["text"] !== "string") return;
         queue.push({
@@ -646,6 +547,11 @@ export class DshAdapter implements HarnessAdapter {
         return;
       }
       if (type === "status") {
+        if (record["phase"] === "turn_end") {
+          const reason = asRecord(record["reason"]);
+          const err = asRecord(reason?.["error"]);
+          if (err) finalError = { code: typeof err["code"] === "string" ? err["code"] : null, message: String(err["message"] ?? "") };
+        }
         if (record["phase"] === "step_end") {
           const raw = asRecord(record["usage"]);
           if (raw) {
@@ -667,7 +573,17 @@ export class DshAdapter implements HarnessAdapter {
       }
       if (type === "final") {
         sawFinal = true;
-        finalReason = typeof record["reason"] === "string" ? record["reason"] : null;
+        // A2 实测：reason 是 {kind:"error",error:{code,message}}，旧代码
+        // 当字符串读永远是 null；0.1.7 的 final 没 reason，靠 turn_end 那份。
+        const reason = asRecord(record["reason"]);
+        const err = asRecord(reason?.["error"]);
+        if (err) finalError = { code: typeof err["code"] === "string" ? err["code"] : null, message: String(err["message"] ?? "") };
+        if (finalError && (reason?.["kind"] === "error" || err)) {
+          failure = classifiedError(
+            { harness: "dsh", exit_code: 1, stdout: trimmed, stderr: "", message: finalError.message, structured_code: finalError.code },
+            redact(clip(finalError.message || "dsh 轮次失败", MESSAGE_LIMIT)),
+          );
+        }
         if (typeof record["sessionId"] === "string") pushSession(record["sessionId"]);
         if (!sawText && typeof record["text"] === "string" && record["text"] !== "") {
           sawText = true;
@@ -681,85 +597,46 @@ export class DshAdapter implements HarnessAdapter {
       }
       if (type === "error") {
         const message = typeof record["message"] === "string" ? record["message"] : "dsh 返回错误";
-        failure = new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        failure = classifiedError(
+          { harness: "dsh", exit_code: 1, stdout: trimmed, stderr: "", message },
           redact(clip(message, MESSAGE_LIMIT)) || "dsh 返回错误",
-          "检查 DSH 配置、登录态与 profile",
         );
+        return;
       }
+      diagnostics.unknown(type, trimmed);
     };
 
-    stdout.setEncoding("utf8");
-    stderrStream.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      pending.push(...lines.push(chunk));
-      gate.open();
-    });
-    stdout.on("end", () => {
-      pending.push(...lines.flush());
-      stdoutDone = true;
-      gate.open();
-    });
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      stdoutDone = true;
-      gate.open();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      gate.open();
-    });
-
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
-
+    void abortWait.catch(() => undefined);
     try {
-      for (;;) {
-        while (pending.length > 0) {
-          if (state.aborted) throw abortError();
-          handleLine(pending.shift()!);
-          while (queue.length > 0) yield queue.shift()!;
-          if (failure) throw failure;
-        }
-        if (stdoutDone) break;
-        await Promise.race([gate.wait(), stopOnAbort()]);
-      }
-      while (queue.length > 0) yield queue.shift()!;
-      if (failure) throw failure;
-      if (state.aborted) throw abortError();
-
-      if (!exited) await Promise.race([gate.wait(), stopOnAbort()]);
-      if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (exitCode !== 0 || exitSignal !== null) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : String(exitCode ?? "null");
-        const reason = finalReason ?? "-";
-        const detail = tail === "" ? "" : `：${tail}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `dsh 退出码 ${codeText}（reason: ${reason}）${detail}`,
-          "检查 DSH 登录、模型配置与 profile",
-        );
-      }
-      if (!sawFinal) {
-        yield { type: "adapter.warning", data: { code: "dsh.no_final", message: "dsh 以退出码 0 结束，但没有 final 事件" } };
-      }
-    } catch (error) {
-      if (isAbort(error) || state.aborted) {
-        if (state.child) killTree(state.child, this.platform);
-        throw abortError();
-      }
-      throw error;
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "dsh",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+        },
+        (line) => {
+          handleLine(line);
+          const events = queue.splice(0);
+          return { events, fatal: failure };
+        },
+      );
+      const warning = diagnostics.warning("dsh");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "dsh",
+        outcome,
+        diagnostics,
+        sawTerminal: sawFinal && !finalError,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } finally {
       state.settled = true;
       state.finishAbort = null;
@@ -796,109 +673,21 @@ export class DshAdapter implements HarnessAdapter {
     }
   }
 
-  /** prompt 只走 stdin。写失败（EPIPE 等）忽略。 */
-  private writePrompt(child: SpawnedProcess, text: string): void {
-    const stdin = child.stdin;
-    if (!stdin) return;
-    const done = (): void => undefined;
-    stdin.on("error", done);
-    try {
-      stdin.write(`${text}\n`, "utf8", () => {
-        try {
-          stdin.end();
-        } catch {
-          // 进程可能已经关掉 stdin
-        }
-      });
-    } catch {
-      // EPIPE
-    }
-  }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 dsh 的 node 或入口文件",
-        "检查槽位的 node 与 lib/bin.js",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 dsh";
-    return new NxcError(
-      ERROR_CODES.HARNESS_EXEC_FAILED,
-      redact(clip(message, MESSAGE_LIMIT)),
-      "检查 DSH 槽位配置",
-    );
+    return spawnFailureFor("dsh", error, "检查 DSH 槽位与 node 路径");
   }
 }
 
-/** 测试用假子进程。stdout/stderr 按块推，exit 在流结束之后。 */
-export function fakeProcess(options: {
-  stdout?: string[];
-  stderr?: string[];
-  exitCode?: number;
-  /** 卡住：不结束 stdout，直到 kill。 */
-  hang?: boolean;
-  /** spawn 阶段直接失败。 */
-  spawnError?: NodeJS.ErrnoException;
-}): SpawnedProcess & { killed: boolean; stdinText: string } {
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
-  const emitter = new EventEmitter();
-  let stdinText = "";
-  const stdin = new Writable({
-    write(chunk, _encoding, callback) {
-      stdinText += String(chunk);
-      proc.stdinText = stdinText;
-      callback();
-    },
-  });
-  const proc: SpawnedProcess & { killed: boolean; stdinText: string } = {
-    stdout,
-    stderr,
-    stdin,
-    pid: 4242,
-    killed: false,
-    stdinText: "",
-    kill() {
-      proc.killed = true;
-      queueMicrotask(() => emitter.emit("exit", null, "SIGKILL"));
-      return true;
-    },
-    once(event: "error" | "exit", listener: (...args: never[]) => void) {
-      emitter.once(event, listener as (...args: unknown[]) => void);
-      return proc;
-    },
-  };
-  queueMicrotask(() => {
-    if (options.spawnError) {
-      emitter.emit("error", options.spawnError);
-      return;
-    }
-    for (const chunk of options.stderr ?? []) stderr.push(chunk);
-    stderr.push(null);
-    if (options.hang) return;
-    for (const chunk of options.stdout ?? []) stdout.push(chunk);
-    stdout.push(null);
-    queueMicrotask(() => emitter.emit("exit", options.exitCode ?? 0, null));
-  });
-  return proc;
+/** 测试用假子进程（A9 公共实现）。 */
+export function fakeProcess(options: Parameters<typeof fakeChild>[0]): ReturnType<typeof fakeChild> {
+  return fakeChild(options);
 }

@@ -252,6 +252,27 @@ export async function registerRoutes(
     runtime.harnessModels(request.params.id),
   );
 
+  // A9 断路器与预批准转移链。修好了登录不用等冷却，手动闭合；
+  // 转移链默认空，登记了才许转，没登记一律停下来等用户。
+  app.get("/api/v1/breakers", async () => ({
+    breakers: runtime.breakers.list(),
+    failover_chains: runtime.breakers.chains(),
+  }));
+  app.post<{ Params: { key: string } }>("/api/v1/breakers/:key/reset", async (request) => ({
+    reset: runtime.breakers.reset(decodeURIComponent(request.params.key)),
+  }));
+  app.put<{ Params: { instanceId: string } }>(
+    "/api/v1/breakers/failover-chains/:instanceId",
+    async (request) => {
+      const body = (request.body ?? {}) as { approved?: unknown };
+      const approved = Array.isArray(body.approved)
+        ? body.approved.filter((x): x is string => typeof x === "string")
+        : [];
+      runtime.breakers.setChain(request.params.instanceId, approved);
+      return { failover_chains: runtime.breakers.chains() };
+    },
+  );
+
   app.get("/api/v1/sessions", async (request) => {
     // 默认只含普通会话；include_mission=1/true 时带上使命内部会话。
     const includeMission = (request.query as Record<string, unknown>)["include_mission"];

@@ -1,11 +1,24 @@
-import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { yamlHasProviderApiKey } from "../providers/yaml-lite.js";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  finalizeRun,
+  killTree,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  writeStdin,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -19,10 +32,7 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 500;
-const STDERR_LIMIT = 300;
 const PERMISSION_MODES = ["smart", "full", "off"];
 const PACKAGE_NAME = "@minimax-ai/code";
 const DEFAULT_MODEL = "minimax/MiniMax-M3.1-Flash";
@@ -88,28 +98,6 @@ const CAPABILITIES = {
   permission_modes: [...PERMISSION_MODES],
 };
 
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
-
 function fileStat(path: string): Stats | null {
   try {
     return statSync(path);
@@ -128,80 +116,9 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
 
 /** 把「有新数据」收成一个可等待的门，避免漏掉 await 之前发生的事件。 */
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
 
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
 
 export class McodeAdapter implements HarnessAdapter {
   readonly id = "mcode";
@@ -217,7 +134,7 @@ export class McodeAdapter implements HarnessAdapter {
   constructor(options: McodeOptions = {}) {
     this.isolatedDataDir = options.isolatedDataDir;
     this.platform = options.platform ?? osPlatform();
-    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.nodePath = options.nodePath ?? process.execPath;
     this.homeDir = options.homeDir ?? homedir();
     const injected = options.dataDir;
@@ -446,7 +363,7 @@ export class McodeAdapter implements HarnessAdapter {
     }
 
     const cwd = this.resolveCwd(input);
-    // --model 是否被 exec 接受【待真测】：README 示例有，exec 校验白名单里没有字面量。omit_model_flag 可关掉。
+    // A2 证实 --model 是 exec 的正式选项；omit_model_flag 逃生门留着兼容旧配置。
     const args = [
       entry.cli,
       "exec",
@@ -471,47 +388,29 @@ export class McodeAdapter implements HarnessAdapter {
       mkdirSync(this.isolatedDataDir, { recursive: true });
     }
     try {
-      child = this.spawnImpl(this.nodePath, args, {
+      child = this.spawnImpl(this.nodePath, args, childSpawnOptions(this.platform, {
         cwd,
         env: this.runEnv(config, input),
         stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      });
+      }));
     } catch (error) {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    this.writePrompt(child, input.text);
+    writeStdin(child, `${JSON.stringify({ prompt: input.text })}\n`);
 
-    const gate = new Gate();
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    const stopOnAbort = (): Promise<never> => abortWait;
-    const rawTail: string[] = [];
-    let stderr = "";
     let sawSession: string | null = input.harness_session_id;
     let sawSuccess = false;
     let textN = 0;
     let reasoningN = 0;
     let toolN = 0;
     const toolSeen = new Set<string>();
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let stdoutDone = false;
-    let exited = false;
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const lines = new LineBuffer();
     const queue: AdapterEvent[] = [];
-    const pending: string[] = [];
     let failure: NxcError | null = null;
 
-    const noteRaw = (line: string): void => {
-      const clipped = line.length > RAW_LINE_LIMIT ? line.slice(0, RAW_LINE_LIMIT) : line;
-      rawTail.push(clipped);
-      if (rawTail.length > RAW_TAIL) rawTail.shift();
-    };
+    const diagnostics = new RunDiagnostics();
+    const noteRaw = (line: string): void => diagnostics.invalid(line);
 
     const pushSession = (id: string): void => {
       if (id === "" || id === sawSession) return;
@@ -519,11 +418,13 @@ export class McodeAdapter implements HarnessAdapter {
       queue.push({ type: "harness.session", data: { harness_session_id: id } });
     };
 
-    const fail = (message: string): void => {
-      failure = new NxcError(
-        ERROR_CODES.HARNESS_EXEC_FAILED,
+    const fail = (message: string, raw = "", error?: unknown): void => {
+      const rec = asRecord(error);
+      failure = classifiedError(
+        // 结构化终局的失败不能假装退出码 1：mcode 的 1 是未知选项，
+        // 拿额度不足去判用法错误就全错了。机器码在 error.code 里。
+        { harness: "mcode", exit_code: null, stdout: raw, stderr: "", message, structured_code: typeof rec?.["code"] === "string" ? rec["code"] : null },
         redact(clip(message, MESSAGE_LIMIT)) || "mcode 执行失败",
-        "检查 mcode 登录态、模型与额度",
       );
     };
 
@@ -689,7 +590,7 @@ export class McodeAdapter implements HarnessAdapter {
       }
       if (type === "turn.failed") {
         const message = errorText(record["error"]) || "mcode 回合失败";
-        fail(message);
+        fail(message, trimmed, record["error"]);
         return;
       }
       if (type === "exec.completed") {
@@ -707,7 +608,7 @@ export class McodeAdapter implements HarnessAdapter {
           return;
         }
         const detail = errorText(result["error"]) || (typeof result["output"] === "string" ? result["output"] : "");
-        fail(`mcode exec ${status || "unknown"}：${detail}`);
+        fail(`mcode exec ${status || "unknown"}：${detail}`, trimmed, result["error"]);
       }
       if (type === "model.replaced") {
         // B2：上游换了模型不许静默。v1 没有结构化事件（契约 v2 有），
@@ -728,76 +629,40 @@ export class McodeAdapter implements HarnessAdapter {
         }
         return;
       }
-      // turn.completed / exec.started / turn.started / 未知 type：忽略。
+      if (!["turn.completed", "exec.started", "turn.started"].includes(type)) diagnostics.unknown(type, trimmed);
     };
 
-    stdout.setEncoding("utf8");
-    stderrStream.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      pending.push(...lines.push(chunk));
-      gate.open();
-    });
-    stdout.on("end", () => {
-      pending.push(...lines.flush());
-      stdoutDone = true;
-      gate.open();
-    });
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      stdoutDone = true;
-      gate.open();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      gate.open();
-    });
-
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
-
+    void abortWait.catch(() => undefined);
     try {
-      for (;;) {
-        while (pending.length > 0) {
-          if (state.aborted) throw abortError();
-          handleLine(pending.shift()!);
-          while (queue.length > 0) yield queue.shift()!;
-          if (failure) throw failure;
-        }
-        if (stdoutDone) break;
-        await Promise.race([gate.wait(), stopOnAbort()]);
-      }
-      while (queue.length > 0) yield queue.shift()!;
-      if (failure) throw failure;
-      if (state.aborted) throw abortError();
-
-      if (!exited) await Promise.race([gate.wait(), stopOnAbort()]);
-      if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if ((exitCode !== 0 || exitSignal !== null) && !sawSuccess) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : String(exitCode ?? "null");
-        const detail = tail === "" ? "" : `：${tail}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `mcode 退出码 ${codeText}${detail}`,
-          "检查 mcode 登录态与供应商连接",
-        );
-      }
-    } catch (error) {
-      if (isAbort(error) || state.aborted) {
-        if (state.child) killTree(state.child, this.platform);
-        throw abortError();
-      }
-      throw error;
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "mcode",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+        },
+        (line) => {
+          handleLine(line);
+          const events = queue.splice(0);
+          return { events, fatal: failure };
+        },
+      );
+      const warning = diagnostics.warning("mcode");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "mcode",
+        outcome,
+        diagnostics,
+        sawTerminal: sawSuccess,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } finally {
       state.settled = true;
       state.finishAbort = null;
@@ -817,105 +682,21 @@ export class McodeAdapter implements HarnessAdapter {
     });
   }
 
-  /** stdin 写 `{ "prompt": text }`。写失败（EPIPE 等）忽略。 */
-  private writePrompt(child: SpawnedProcess, text: string): void {
-    const stdin = child.stdin;
-    if (!stdin) return;
-    const done = (): void => undefined;
-    stdin.on("error", done);
-    try {
-      stdin.write(`${JSON.stringify({ prompt: text })}\n`, "utf8", () => {
-        try {
-          stdin.end();
-        } catch {
-          // 进程可能已经关掉 stdin
-        }
-      });
-    } catch {
-      // EPIPE
-    }
-  }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 mcode 的 node 或 cli.js",
-        "检查 config.json 的 root 与 node",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 mcode";
-    return new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, redact(clip(message, MESSAGE_LIMIT)), "检查 mcode 配置");
+    return spawnFailureFor("mcode", error, "检查 mcode 槽位与 node 路径");
   }
 }
 
-/** 测试用假子进程。stdout/stderr 按块推，exit 在流结束之后。 */
-export function fakeProcess(options: {
-  stdout?: string[];
-  stderr?: string[];
-  exitCode?: number;
-  /** 卡住：不结束 stdout，直到 kill。 */
-  hang?: boolean;
-  /** spawn 阶段直接失败。 */
-  spawnError?: NodeJS.ErrnoException;
-}): SpawnedProcess & { killed: boolean; stdinText: string } {
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
-  const emitter = new EventEmitter();
-  let stdinText = "";
-  const stdin = new Writable({
-    write(chunk, _encoding, callback) {
-      stdinText += String(chunk);
-      proc.stdinText = stdinText;
-      callback();
-    },
-  });
-  const proc: SpawnedProcess & { killed: boolean; stdinText: string } = {
-    stdout,
-    stderr,
-    stdin,
-    pid: 4242,
-    killed: false,
-    stdinText: "",
-    kill() {
-      proc.killed = true;
-      queueMicrotask(() => emitter.emit("exit", null, "SIGKILL"));
-      return true;
-    },
-    once(event: "error" | "exit", listener: (...args: never[]) => void) {
-      emitter.once(event, listener as (...args: unknown[]) => void);
-      return proc;
-    },
-  };
-  queueMicrotask(() => {
-    if (options.spawnError) {
-      emitter.emit("error", options.spawnError);
-      return;
-    }
-    for (const chunk of options.stderr ?? []) stderr.push(chunk);
-    stderr.push(null);
-    if (options.hang) return;
-    for (const chunk of options.stdout ?? []) stdout.push(chunk);
-    stdout.push(null);
-    queueMicrotask(() => emitter.emit("exit", options.exitCode ?? 0, null));
-  });
-  return proc;
+/** 测试用假子进程（A9 公共实现）。 */
+export function fakeProcess(options: Parameters<typeof fakeChild>[0]): ReturnType<typeof fakeChild> {
+  return fakeChild(options);
 }

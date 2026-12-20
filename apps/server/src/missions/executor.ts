@@ -109,7 +109,8 @@ export function isUpstreamQuotaError(err: unknown): boolean {
   const record = err as { code?: unknown; message?: unknown };
   const code = typeof record.code === "string" ? record.code : "";
   const message = typeof record.message === "string" ? record.message : "";
-  if (code === ERROR_CODES.HARNESS_BLOCKED) return true;
+  // A9 分类后认码就行；旧的 EXEC_FAILED+消息匹配留给没分类的旧轮次。
+  if (code === ERROR_CODES.HARNESS_BLOCKED || code === ERROR_CODES.HARNESS_QUOTA_EXHAUSTED || code === ERROR_CODES.HARNESS_RATE_LIMITED) return true;
   if (code === ERROR_CODES.HARNESS_EXEC_FAILED && /quota|额度|limit|429/i.test(message)) {
     return true;
   }

@@ -249,14 +249,16 @@ describe("B2 用量口径", () => {
     assert.equal(acc.merged().total_tokens, 330);
   });
 
-  it("Codex 每步 last 去重求和，连续重推不双记", () => {
+  it("Codex 本轮累计快照取最新，重推和重放旧帧都不双记（A9）", () => {
+    // A9 后适配器拿 tokenUsage.total 减轮次基线，发的是本轮累计快照，
+    // 不再是每步 last。账本取最新；求和会把多步轮次记爆。
     const acc = new UsageAccumulator("codex");
-    const step1 = usage({ input_tokens: 1000, cache_read_tokens: 800, output_tokens: 100, reasoning_tokens: 60, total_tokens: 1100 });
-    acc.push(step1);
-    acc.push(step1); // tokenUsage/updated 重推
-    acc.push(usage({ input_tokens: 2000, cache_read_tokens: 1500, output_tokens: 200, reasoning_tokens: 90, total_tokens: 2200 }));
+    const snap1 = usage({ input_tokens: 1000, cache_read_tokens: 800, output_tokens: 100, reasoning_tokens: 60, total_tokens: 1100, final: false });
+    acc.push(snap1);
+    acc.push(snap1);
+    acc.push(usage({ input_tokens: 3000, cache_read_tokens: 2300, output_tokens: 300, reasoning_tokens: 150, total_tokens: 3300, final: false }));
+    acc.push(snap1); // 重放旧帧不许把账改小
     assert.equal(acc.merged().total_tokens, 3300);
-    assert.equal(acc.duplicateCount, 1);
   });
 
   it("Claude Code total 为 null 时按 Anthropic 口径推导并标 derived（B2-2）", () => {

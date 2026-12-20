@@ -58,6 +58,7 @@ export class CredentialService {
     this.backends = {
       linux_secret_service: new SecretServiceBackend({
         env,
+        platform,
         ...(options.runner !== undefined ? { runner: options.runner } : {}),
       }),
       windows_dpapi: new DpapiBackend(dataDir, {

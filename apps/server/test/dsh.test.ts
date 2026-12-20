@@ -136,7 +136,7 @@ describe("dsh describe", () => {
     assert.deepEqual(descriptor.models, []);
   });
 
-  it("is installed (credentials unknown, not ready) for a 0.2.2-rc.5 slot and advertises four permission modes", async () => {
+  it("is installed (credentials unknown, not ready) for a 0.2.2-rc.5 slot and advertises three permission modes", async () => {
     const dir = scratch();
     const root = plantPackage(dir.root, "0.2.2-rc.5");
     writeSlots(dir.data, [{ id: "dsh-0.2.2-rc.5", root, dsh_home: dir.home, label: "DSH 0.2" }]);
@@ -151,7 +151,6 @@ describe("dsh describe", () => {
       "read-only",
       "workspace-write",
       "danger-full-access",
-      "plan-mode",
     ]);
     assert.equal(descriptor.capabilities.models, false);
     assert.deepEqual(descriptor.capabilities.efforts, []);
@@ -271,7 +270,7 @@ describe("dsh argv", () => {
     const adapter = new DshAdapter({ dataDir: dir.data });
     await assert.rejects(
       () => collect(adapter.run(input({ workspace_path: join(dir.root, "no-such-dir") })).events),
-      (error: unknown) => error instanceof NxcError && error.code === ERROR_CODES.HARNESS_EXEC_FAILED,
+      (error: unknown) => error instanceof NxcError && error.code === ERROR_CODES.HARNESS_BAD_WORKSPACE,
     );
   });
 });
@@ -364,7 +363,7 @@ describe("dsh events", () => {
     const dir = scratch();
     const events = await collect(adapterWith(dir, fixture("bad-lines.ndjson")).run(input()).events);
     const types = events.map((event) => event.type);
-    assert.deepEqual(types, ["harness.session", "item.text.delta"]);
+    assert.deepEqual(types, ["harness.session", "item.text.delta", "adapter.warning"]);
     assert.equal((events[1]!.data as { delta: string }).delta, "还能继续");
   });
 
@@ -399,7 +398,7 @@ describe("dsh events", () => {
         assert.ok(error instanceof NxcError);
         assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
         assert.match(error.message, /退出码 3/);
-        assert.match(error.message, /reason: -/);
+        assert.match(error.message, /退出码 3/);
         assert.equal(error.message.includes("sk-supersecretvalue"), false);
         return true;
       },

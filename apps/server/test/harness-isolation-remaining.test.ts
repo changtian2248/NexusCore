@@ -102,7 +102,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     touch(exe, "exe");
     const isolatedDir = join(dir.data, "harness", "claude-code", "home");
 
-    const isolated = recordingSpawn({ stdout: [] });
+    const isolated = recordingSpawn({ stdout: ['{"type":"result","is_error":false,"result":"好"}\n'] });
     const isolatedAdapter = new ClaudeCodeAdapter({
       dataDir: dir.data,
       homeDir: dir.home,
@@ -113,7 +113,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     });
     await collect(isolatedAdapter.run(input({ workspace_path: dir.work })).events);
 
-    const plain = recordingSpawn({ stdout: [] });
+    const plain = recordingSpawn({ stdout: ['{"type":"result","is_error":false,"result":"好"}\n'] });
     const plainAdapter = new ClaudeCodeAdapter({
       dataDir: dir.data,
       homeDir: dir.home,
@@ -136,7 +136,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe, "exe");
-    const recorded = recordingSpawn({ stdout: [] });
+    const recorded = recordingSpawn({ stdout: ['{"type":"result","is_error":false,"result":"好"}\n'] });
     const adapter = new ClaudeCodeAdapter({
       dataDir: dir.data,
       homeDir: dir.home,

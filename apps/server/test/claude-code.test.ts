@@ -99,7 +99,7 @@ describe("claude-code describe", () => {
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.models, false);
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "max", "auto"]);
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]);
   });
 
   it("is ready when config.exe exists and credentials are non-empty", async () => {
@@ -179,7 +179,7 @@ describe("claude-code describe", () => {
 });
 
 describe("claude-code argv", () => {
-  it("passes a short prompt inline for an exe", async () => {
+  it("keeps even a short prompt out of argv", async () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe);
@@ -208,7 +208,6 @@ describe("claude-code argv", () => {
     assert.equal(call.verbatim, undefined);
     assert.deepEqual(call.args, [
       "-p",
-      "列一下",
       "--verbose",
       "--output-format",
       "stream-json",
@@ -225,7 +224,7 @@ describe("claude-code argv", () => {
     assert.equal(call.cwd, dir.work);
   });
 
-  it("routes a cmd shim through cmd.exe and an @ file, then deletes the file", async () => {
+  it("routes a cmd shim through cmd.exe with the prompt on stdin", async () => {
     const dir = scratch();
     const shim = join(dir.bin, "claude.cmd");
     touch(shim);
@@ -234,14 +233,7 @@ describe("claude-code argv", () => {
     process.env["ComSpec"] = join(dir.bin, "cmd.exe");
     const prompt = "原文不要进命令行";
     let captured = "";
-    const spawn: SpawnImpl = (command, args, options) => {
-      const line = String(args[3] ?? "");
-      const match = /@("?)([^"\s]+)/.exec(line);
-      if (match?.[2]) captured = match[2];
-      assert.equal(captured !== "" && existsSync(captured), true);
-      assert.equal(readFileSync(captured, "utf8"), prompt);
-      return inner.spawn(command, args, options);
-    };
+    const spawn: SpawnImpl = (command, args, options) => inner.spawn(command, args, options);
     try {
       const adapter = new ClaudeCodeAdapter({
         homeDir: dir.home,
@@ -261,13 +253,11 @@ describe("claude-code argv", () => {
     assert.equal(call.verbatim, true);
     const line = call.args[3]!;
     assert.equal(line.includes("原文不要进命令行"), false);
-    assert.match(line, /-p @/);
-    assert.match(line, /claude-code-/);
-    assert.match(line, /\.prompt\.txt/);
-    assert.equal(existsSync(captured), false);
+    // A2 实测 -p @文件 不展开，模型只收到路径字符串。不许再出现。
+    assert.equal(line.includes("@"), false);
   });
 
-  it("writes an overlong exe prompt to a file and deletes it", async () => {
+  it("sends an overlong exe prompt over stdin", async () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe);
@@ -282,12 +272,7 @@ describe("claude-code argv", () => {
     const text = "长".repeat(16_001);
     await collect(adapter.run(input({ text, workspace_path: dir.work })).events);
     const args = rec.calls[0]!.args;
-    const prompt = args[args.indexOf("-p") + 1]!;
-    assert.equal(prompt.startsWith("@"), true);
-    const file = prompt.slice(1);
-    assert.match(file, /claude-code-/);
-    assert.equal(file.endsWith(".prompt.txt"), true);
-    assert.equal(existsSync(file), false);
+    assert.equal(args.some((a) => a.startsWith("@")), false);
     assert.equal(args.includes(text), false);
   });
 
@@ -308,7 +293,7 @@ describe("claude-code argv", () => {
     const cases: Partial<AdapterRunInput>[] = [
       { model: "claude sonnet" },
       { model: "a&b" },
-      { effort: "xhigh" },
+      { effort: "auto" },
       { permission_mode: "yolo" },
       { harness_session_id: "id with space" },
       { harness_session_id: "../etc" },
@@ -358,6 +343,7 @@ describe("claude-code stream", () => {
         "item.tool_call",
         "item.tool_result",
         "usage",
+        "adapter.warning",
       ],
     );
     assert.equal(dataOf(events[0])["harness_session_id"], "sess-cc-1");
@@ -417,7 +403,7 @@ describe("claude-code stream", () => {
       })(),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_NOT_LOGGED_IN);
         assert.equal(error.message.includes("sk-"), false);
         assert.match(error.message, /Not logged in/);
         return true;

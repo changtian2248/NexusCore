@@ -36,6 +36,12 @@ export const turnErrorSchema = z.object({
   code: z.string(),
   message: z.string(),
   hint: z.string().nullable(),
+  // A9：分类和处置语义跟着轮次错误走，UI 和团队重试不用再猜码表。
+  // 旧轮次没有这几项，所以 optional，不回填造数。
+  error_class: z.string().nullable().optional(),
+  disposition: z.enum(["retry", "wait_reset", "user_action", "our_bug"]).nullable().optional(),
+  retryable: z.boolean().nullable().optional(),
+  retry_after_ms: z.number().int().nullable().optional(),
 });
 
 export type TurnError = z.infer<typeof turnErrorSchema>;

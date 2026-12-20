@@ -77,7 +77,7 @@ function input(over: Partial<AdapterRunInput> = {}): AdapterRunInput {
   };
 }
 
-const PERMISSIONS = ["read-only", "workspace-write", "danger-full-access", "plan-mode"];
+const PERMISSIONS = ["read-only", "workspace-write", "danger-full-access"];
 
 describe("detectDshCapabilities", () => {
   it("reads a K1 slot as json without permission flags", () => {

@@ -18,6 +18,8 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import { BudgetExceededError, BudgetGate, type ModelCallContext } from "./budget/gate.js";
+import { CircuitBreakers, type BreakerKey } from "./adapters/common/breaker.js";
+import { preRunSecretScan, secretScanWarning } from "./adapters/common/secret-scan.js";
 import { UsageAccumulator } from "./budget/usage.js";
 import type { SessionRow, Store, TurnRow } from "./db.js";
 import { HttpError, unavailableError } from "./errors.js";
@@ -56,6 +58,11 @@ type LiveTurn = {
   toolCalls: number;
   modelActual: string | null;
   budgetStopped: string | null;
+  /** A9：断路器键、诊断警告和注入构成，终态一起进收据。 */
+  breakerKey: BreakerKey;
+  startedAt: number;
+  warnings: { code: string; message: string }[];
+  injection: { delivery: string; tools: number; has_memory: boolean };
 };
 
 /** 没真调用到模型就失败的错误：预留释放，不按 unknown 保守记一笔假账。
@@ -64,6 +71,17 @@ const NO_CALL_ERROR_CODES = new Set<string>([
   ERROR_CODES.HARNESS_NOT_INSTALLED,
   ERROR_CODES.HARNESS_NOT_LOGGED_IN,
   ERROR_CODES.HARNESS_NOT_SUPPORTED,
+  // A9 分类后这些也分得清了：没真花到 token 就失败，释放预留，
+  // 别拿 unknown 保守记一笔假账（401/429 上游根本没生成）。
+  ERROR_CODES.HARNESS_AUTH_REJECTED,
+  ERROR_CODES.HARNESS_AUTH_EXPIRED,
+  ERROR_CODES.HARNESS_RATE_LIMITED,
+  ERROR_CODES.HARNESS_QUOTA_EXHAUSTED,
+  ERROR_CODES.HARNESS_MODEL_REVOKED,
+  ERROR_CODES.HARNESS_BAD_WORKSPACE,
+  ERROR_CODES.HARNESS_USAGE_ERROR,
+  ERROR_CODES.HARNESS_RUNTIME_BROKEN,
+  ERROR_CODES.HARNESS_CIRCUIT_OPEN,
 ]);
 
 const USAGE_KEYS = [
@@ -123,6 +141,7 @@ export interface InternalSessionOrigin {
 }
 
 export class SessionRuntime {
+  readonly breakers: CircuitBreakers;
   private readonly live = new Map<string, LiveTurn>();
   /** 正在做异步预检/启动预留的会话 id（postMessage 的 await 区间互斥）。 */
   private readonly posting = new Set<string>();
@@ -154,6 +173,7 @@ export class SessionRuntime {
   ) {
     // 没注入就自己建：闸不是可选配件，单测里裸建 runtime 也照样过闸。
     this.budgetGate = options?.budgetGate ?? new BudgetGate(store);
+    this.breakers = new CircuitBreakers(store);
   }
 
   readonly budgetGate: BudgetGate;
@@ -403,6 +423,22 @@ export class SessionRuntime {
       // 再过预算闸，备不出来就不占预留；过闸被拒时 finally 会 dispose
       // 已物化的凭据，两边都不漏。
       prepared = this.options?.instanceRuns?.prepare(id) ?? null;
+      // A9 断路器：这个实例/供应商在冷却就停派，原因和预计恢复直接
+      // 给出来。requireRunnable 已经过了不花钱的本地检查，冷却到点
+      // 后这一轮就是试探轮，成功闭合、失败重新冷却。
+      const breakerKey: BreakerKey = {
+        harness: fresh.harness,
+        instance_id: context.instanceId ?? prepared?.context.instance_id ?? null,
+        provider_id: context.providerId ?? prepared?.context.provider_id ?? null,
+      };
+      const open = fresh.harness === "mock" ? null : this.breakers.check(breakerKey);
+      if (open) {
+        throw new HttpError(
+          ERROR_CODES.HARNESS_CIRCUIT_OPEN,
+          `${fresh.harness} 这个实例在冷却（${open.last_class}，连续 ${open.consecutive_failures} 次）：${open.reason ?? ""}`,
+          `预计 ${open.recover_at ?? "稍后"} 自动探测恢复；认证类先去设置里重新登录或换 Key，修好了可以手动闭合断路器`,
+        );
+      }
       // 接缝4：这轮真跑的实例/供应商进闸，额度池才找得到；调用方明说的优先。
       const admission = this.budgetGate.admit(id, {
         ...context,
@@ -495,6 +531,14 @@ export class SessionRuntime {
         bridge !== undefined
           ? bridge.planInjection(fresh, rawInjection)
           : { injection: rawInjection, delivery: "full" as const, commit: () => undefined };
+      // A9 发送前秘密扫描的调用点：每条运行路径都过这一道（规则
+      // 完整版归 C5）。命中只提醒不硬拦——没有「拦下来问」的界面
+      // 之前，硬拦等于真想把 Key 交给 agent 时完全没路。
+      const scan = preRunSecretScan(text, fresh.workspace_path);
+      const scanNote = secretScanWarning(scan);
+      if (scanNote) {
+        this.emit(id, turnId, "adapter.warning", { code: "SECRET_SCAN", message: scanNote });
+      }
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
@@ -524,6 +568,14 @@ export class SessionRuntime {
         toolCalls: 0,
         modelActual: null,
         budgetStopped: null,
+        breakerKey,
+        startedAt: Date.now(),
+        warnings: scanNote ? [{ code: "SECRET_SCAN", message: scanNote }] : [],
+        injection: {
+          delivery: planned.delivery,
+          tools: channel?.handle.tools.length ?? 0,
+          has_memory: planned.injection !== null,
+        },
       });
       handedOff = true;
       const toDispose = prepared;
@@ -681,6 +733,11 @@ export class SessionRuntime {
       if (live !== undefined && live.turnId === turnId) live.toolCalls += 1;
     }
     if (event.type === "adapter.warning") {
+      const liveWarn = this.live.get(sessionId);
+      const warnData = event.data as { code?: string; message?: string };
+      if (liveWarn !== undefined && liveWarn.turnId === turnId && liveWarn.warnings.length < 20) {
+        liveWarn.warnings.push({ code: warnData.code ?? "?", message: (warnData.message ?? "").slice(0, 1200) });
+      }
       // mcode model.replaced 的 v1 载体（契约 v2 有结构化事件）：实际模型
       // 进收据，画像和预算不再记错 combo。
       const data = event.data as { code?: string; message?: string };
@@ -712,15 +769,33 @@ export class SessionRuntime {
     // 没真调用到模型（未登录之类）释放预留；调用了但没计量，按预留额
     // unknown 保守结算；部分计量按已有数结算并标 partial。
     if (live !== undefined) {
+      // A9：结局喂断路器（取消不算失败），诊断进收据——未知事件、
+      // 截断、降级、注入构成和耗时都不许无声。
+      if (status !== "cancelled" && live.breakerKey.harness !== "mock") {
+        this.breakers.record(live.breakerKey, {
+          ok: status === "succeeded",
+          error_code: error?.code ?? null,
+          error_class: error?.error_class ?? null,
+          message: error?.message ?? "",
+          retry_after_ms: error?.retry_after_ms ?? null,
+        });
+      }
+      const diagnostics = {
+        duration_ms: Date.now() - live.startedAt,
+        injection: live.injection,
+        warnings: live.warnings,
+        error_class: error?.error_class ?? null,
+      };
       const merged = live.usage.merged();
       if (!merged.seen && error !== null && NO_CALL_ERROR_CODES.has(error.code)) {
-        this.budgetGate.release(live.receiptId, `no_call:${error.code}`);
+        this.budgetGate.release(live.receiptId, `no_call:${error.code}`, diagnostics);
       } else {
         this.budgetGate.settle(live.receiptId, {
           merged,
           outcome: live.budgetStopped ? "budget_stopped" : status,
           toolCalls: live.toolCalls,
           modelActual: live.modelActual,
+          diagnostics,
         });
       }
     }
@@ -856,7 +931,16 @@ function isAbort(error: unknown): boolean {
 
 function toTurnError(error: unknown): TurnError {
   if (error instanceof NxcError) {
-    return { code: error.code, message: error.message, hint: error.hint };
+    const d = error.details;
+    return {
+      code: error.code,
+      message: error.message,
+      hint: error.hint,
+      error_class: typeof d["error_class"] === "string" ? d["error_class"] : null,
+      disposition: (typeof d["disposition"] === "string" ? d["disposition"] : null) as TurnError["disposition"],
+      retryable: typeof d["retryable"] === "boolean" ? d["retryable"] : null,
+      retry_after_ms: typeof d["retry_after_ms"] === "number" ? d["retry_after_ms"] : null,
+    };
   }
   return {
     code: ERROR_CODES.HARNESS_EXEC_FAILED,

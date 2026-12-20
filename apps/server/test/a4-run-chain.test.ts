@@ -167,11 +167,13 @@ describe("A4 链路：cc-haha 自定义供应商", () => {
       assert.equal(sent.status, 202, JSON.stringify(sent.json));
       const events = await waitForTurn(booted, sessionId);
       seen.push(JSON.stringify(events));
-      const text = events
-        .map((event) => JSON.stringify(event.data))
+      // 直接拿 delta 原文。以前先 JSON.stringify 再正则拆，Windows
+      // 路径的反斜杠会被转义两层，比对永远对不上（CI 真挂过）。
+      const delta = events
+        .map((event) => (event.data as { delta?: string }).delta ?? "")
         .find((line) => line.includes("REPORT:"));
-      assert.ok(text !== undefined, `没拿到子进程报告：${JSON.stringify(events).slice(0, 600)}`);
-      const report = JSON.parse(/REPORT:(\{.*?\})"/.exec(text.replace(/\\"/g, '"'))![1]!) as Record<string, any>;
+      assert.ok(delta !== undefined, `没拿到子进程报告：${JSON.stringify(events).slice(0, 600)}`);
+      const report = JSON.parse(delta.slice(delta.indexOf("REPORT:") + "REPORT:".length)) as Record<string, any>;
       assert.equal(report["base_url"], BASE_URL);
       assert.equal(report["key_matches"], true);
       assert.equal(report["config_dir"], homePath);

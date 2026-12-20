@@ -359,6 +359,7 @@ export class BudgetGate {
       outcome?: string;
       toolCalls?: number | null;
       modelActual?: string | null;
+      diagnostics?: unknown;
     } = {},
   ): ReceiptRow | undefined {
     return this.store.transaction(() => {
@@ -396,6 +397,7 @@ export class BudgetGate {
         tool_calls: input.toolCalls ?? receipt.tool_calls,
         model_actual: input.modelActual ?? receipt.model_actual,
         outcome: input.outcome ?? receipt.outcome,
+        diagnostics_json: input.diagnostics === undefined ? receipt.diagnostics_json : JSON.stringify(input.diagnostics),
         updated_at: ts,
         settled_at: ts,
       });
@@ -405,21 +407,22 @@ export class BudgetGate {
   }
 
   /** 没真调用就取消/失败（未登录预检、会话忙之类）：释放预留，不计量。 */
-  release(receiptId: string, outcome = "released"): ReceiptRow | undefined {
+  release(receiptId: string, outcome = "released", diagnostics?: unknown): ReceiptRow | undefined {
     return this.store.transaction(() => {
       const receipt = getReceipt(this.store, receiptId);
       if (receipt === undefined || receipt.status !== "reserved") return receipt;
-      this.releaseInTransaction(receipt, outcome);
+      this.releaseInTransaction(receipt, outcome, diagnostics);
       return getReceipt(this.store, receiptId);
     });
   }
 
-  private releaseInTransaction(receipt: ReceiptRow, outcome: string): void {
+  private releaseInTransaction(receipt: ReceiptRow, outcome: string, diagnostics?: unknown): void {
     const ts = this.now();
     updateReceipt(this.store, receipt.id, {
       status: "released",
       settled_tokens: 0,
       outcome,
+      diagnostics_json: diagnostics === undefined ? receipt.diagnostics_json : JSON.stringify(diagnostics),
       updated_at: ts,
       settled_at: ts,
     });
@@ -827,6 +830,7 @@ export class BudgetGate {
       tool_calls: null,
       outcome: null,
       denial_json: null,
+      diagnostics_json: null,
       created_at: ts,
       updated_at: ts,
       settled_at: null,

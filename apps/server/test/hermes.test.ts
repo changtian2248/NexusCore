@@ -168,10 +168,10 @@ describe("hermes describe", () => {
     const adapter = new HermesAdapter({ dataDir: dir.data, env: {} });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.availability, "unverified");
-    assert.equal(descriptor.capabilities.streaming, false);
-    assert.equal(descriptor.capabilities.resume, false);
+    assert.equal(descriptor.capabilities.streaming, true);
+    assert.equal(descriptor.capabilities.resume, true);
     assert.equal(descriptor.capabilities.cancel, true);
-    assert.match(descriptor.description, /无流式/);
+    assert.match(descriptor.description, /stream-json/);
   });
 
   it("is not_installed when the python cannot be found", async () => {
@@ -268,7 +268,7 @@ describe("hermes gateway launch", () => {
     assert.equal(events.find((event) => event.type === "item.text.delta") && true, true);
   });
 
-  it("ignores unknown notifications", async () => {
+  it("counts unknown notifications in diagnostics instead of dropping them silently", async () => {
     const dir = scratch();
     installRuntime(dir);
     touch(join(dir.home, "config.yaml"), "x: 1\n");
@@ -278,7 +278,7 @@ describe("hermes gateway launch", () => {
     const events = await collect(adapter.run(input()).events);
     assert.deepEqual(
       events.map((event) => event.type),
-      ["harness.session", "item.text.delta"],
+      ["harness.session", "item.text.delta", "adapter.warning"],
     );
   });
 });
@@ -319,7 +319,7 @@ describe("hermes failures", () => {
     const adapter = new HermesAdapter({ dataDir: dir.data, platform: "linux", spawnImpl: () => proc });
     await assert.rejects(collect(adapter.run(input()).events), (error: unknown) => {
       assert.ok(error instanceof NxcError);
-      assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+      assert.equal(error.code, ERROR_CODES.HARNESS_QUOTA_EXHAUSTED);
       assert.match(error.message, /额度用完/);
       return true;
     });
@@ -449,42 +449,27 @@ describe("hermes cancel", () => {
 });
 
 describe("hermes chat channel", () => {
-  it("collects stdout into one text delta and does not resume", async () => {
+  it("parses the probed stream-json result and keeps the prompt in a restricted file", async () => {
     const dir = scratch();
     const python = installRuntime(dir);
     touch(join(dir.home, "config.yaml"), "x: 1\n");
     writeConfig(dir, { root: dir.runtime, home: dir.home, channel: "chat" });
-    const proc = fakeChat("查完了。\n");
+    // 形状来自 A2 实测（docs/evidence/a2-probes）：system/init 后接
+    // 带 session_id/exit_code/text/tokens/error 的 result。
+    const stdout =
+      JSON.stringify({ type: "system", subtype: "init", session_id: "h-1" }) + "\n" +
+      JSON.stringify({ type: "result", session_id: "h-1", exit_code: 0, text: "查完了。", tokens: { input: 10, output: 4, total: 14, cache_read: 2, cache_write: 0 }, error: null }) + "\n";
+    const proc = fakeChat(stdout);
     const { spawn, calls } = recordingSpawn(proc);
     const adapter = new HermesAdapter({ dataDir: dir.data, platform: "linux", spawnImpl: spawn });
     const events = await collect(adapter.run(input({ model: "m" })).events);
-    assert.deepEqual(calls[0]!.args.slice(0, 5), [join(dir.runtime, "entry.py"), "chat", "--oneshot", "-q", "你好"]);
-    assert.deepEqual(calls[0]!.args.slice(5), ["--model", "m"]);
+    assert.deepEqual(calls[0]!.args.slice(0, 4), [join(dir.runtime, "entry.py"), "chat", "--oneshot", "--query-file"]);
+    assert.equal(calls[0]!.args.includes("你好"), false);
+    assert.equal(calls[0]!.args[calls[0]!.args.indexOf("--format") + 1], "stream-json");
     assert.equal(calls[0]!.command, python);
     assert.equal(calls[0]!.env?.["HERMES_HOME"], dir.home);
-    assert.deepEqual(
-      events.map((event) => event.type),
-      ["item.text.delta"],
-    );
-    assert.deepEqual(dataOf(events[0]), { item_id: "turn-1:text:0", delta: "查完了。" });
-
-    let spawned = 0;
-    const refusing = new HermesAdapter({
-      dataDir: dir.data,
-      spawnImpl: () => {
-        spawned += 1;
-        throw new Error("不应启动");
-      },
-    });
-    await assert.rejects(
-      collect(refusing.run(input({ harness_session_id: "stored-9" })).events),
-      (error: unknown) => {
-        assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_NOT_SUPPORTED);
-        return true;
-      },
-    );
-    assert.equal(spawned, 0);
+    assert.deepEqual(events.map((event) => event.type), ["harness.session", "usage", "item.text.delta"]);
+    assert.deepEqual(dataOf(events[2]), { item_id: "turn-1:text:0", delta: "查完了。" });
   });
 
   it("redacts a non-zero chat exit", async () => {

@@ -153,7 +153,7 @@ describe("antigravity describe", () => {
 });
 
 describe("antigravity argv", () => {
-  it("puts every flag before -p, including model, effort, timeout and conversation", async () => {
+  it("keeps the prompt out of argv and sends it as stream-json on stdin", async () => {
     const dir = scratch();
     const { adapter, calls, exe } = adapterWith(dir, fixture("success.ndjson"));
     await collect(
@@ -171,14 +171,9 @@ describe("antigravity argv", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.command, exe);
     const args = calls[0]!.args;
-    const dashP = args.indexOf("-p");
-    assert.ok(dashP > 0);
-    assert.ok(args.indexOf("--model") < dashP);
-    assert.ok(args.indexOf("--effort") < dashP);
-    assert.ok(args.indexOf("--print-timeout") < dashP);
-    assert.ok(args.indexOf("--conversation") < dashP);
-    assert.ok(args.indexOf("--mode") < dashP);
-    assert.deepEqual(args.slice(dashP), ["-p", "你好"]);
+    assert.equal(args.includes("-p"), false);
+    assert.equal(args.includes("你好"), false);
+    assert.equal(args[args.indexOf("--input-format") + 1], "stream-json");
     assert.equal(args[args.indexOf("--print-timeout") + 1], "840s");
     assert.equal(args[args.indexOf("--mode") + 1], "plan");
     assert.equal(args[args.indexOf("--conversation") + 1], "conv-old");
@@ -205,15 +200,14 @@ describe("antigravity argv", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("rejects an overlong prompt without spawning", async () => {
+  it("accepts a long prompt over stdin instead of rejecting it", async () => {
     const dir = scratch();
-    const { adapter, calls } = adapterWith(dir, "");
-    await assert.rejects(
-      () => collect(adapter.run(input({ text: "x".repeat(16001), workspace_path: dir.work })).events),
-      (error: unknown) =>
-        error instanceof NxcError && error.code === ERROR_CODES.HARNESS_EXEC_FAILED && /16000/.test(error.message),
-    );
-    assert.equal(calls.length, 0);
+    const { adapter, calls, proc } = adapterWith(dir, fixture("success.ndjson"));
+    const text = "x".repeat(40000);
+    await collect(adapter.run(input({ text, workspace_path: dir.work })).events);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.args.some((a) => a.includes("xxxx")), false);
+    assert.equal((JSON.parse(proc.stdinText) as { message: { content: string } }).message.content, text);
   });
 
   it("refuses a blocked account without spawning", async () => {
@@ -294,7 +288,7 @@ describe("antigravity parse", () => {
         assert.equal(error.code, ERROR_CODES.HARNESS_BLOCKED);
         assert.match(error.message, /403/);
         assert.equal(error.message.includes(SECRET), false);
-        assert.match(error.hint ?? "", /antigravity\.google\.com\/appeal/);
+        assert.match(error.hint ?? "", /申诉|换账号/);
         return true;
       },
     );

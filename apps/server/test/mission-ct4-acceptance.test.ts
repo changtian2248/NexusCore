@@ -903,6 +903,9 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.equal(b.app.store.getMission(idA)!.status, "budget_blocked");
 
     // (b) 成功回合但不 yield usage：仍按预留额保守结算，source 保持 unknown。
+    // A9：(a) 的 BLOCKED 已经把 alpha 的断路器断开了，同一执行器在冷却
+    // 里会被停派。模拟用户修好账号后手动闭合，再跑 (b)。
+    for (const breaker of b.app.runtime.breakers.list()) b.app.runtime.breakers.reset(breaker.key);
     mode = "unknown";
     const idB = await createMission(b, "T17 未知用量保守预算");
     await startMission(b, idB);

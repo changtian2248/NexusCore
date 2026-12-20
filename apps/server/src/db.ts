@@ -1471,6 +1471,14 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX usage_receipts_memory_scope_idx ON usage_receipts(memory_scope_id, status);
     `,
   },
+  {
+    // A9：收据带诊断。未知事件、截断、降级、注入构成、耗时和错误类
+    // 都进这一列，查「这轮为什么怪」不用再去翻事件流猜。旧收据 null。
+    version: 11,
+    sql: `
+      ALTER TABLE usage_receipts ADD COLUMN diagnostics_json TEXT;
+    `,
+  },
 ];
 
 export class Store {

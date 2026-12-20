@@ -1,9 +1,8 @@
-import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { basename, join } from "node:path";
-import { Readable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
@@ -22,17 +21,28 @@ import {
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
 import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  finalizeRun,
+  killTree,
+  launchSpecFor,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  writeStdin,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 
 const SIDECAR_NAME = "claude-sidecar-x86_64-pc-windows-msvc.exe";
 const SHIM_NAME = "cc-haha.cmd";
-const PROMPT_INLINE_LIMIT = 16_000;
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const RESULT_MESSAGE_LIMIT = 500;
-const STDERR_LIMIT = 300;
 
 export interface SpawnedProcess {
+  stdin?: Writable | null;
   stdout: Readable | null;
   stderr: Readable | null;
   pid?: number | undefined;
@@ -67,7 +77,6 @@ export interface CcHahaOptions {
 
 interface RunState {
   child: SpawnedProcess | null;
-  promptFile: string | null;
   settingsFile: string | null;
   aborted: boolean;
   settled: boolean;
@@ -81,31 +90,11 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   models: true,
   slots: false,
   profiles: false,
-  permission_modes: ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"],
-  efforts: ["low", "medium", "high", "max", "auto"],
+  // A2 黑盒实测（v0.9.6 --help）：effort 没有 auto，传 auto 是硬错误
+  // 直接退出（官方只警告），手册那份列表过期了。
+  permission_modes: ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto"],
+  efforts: ["low", "medium", "high", "xhigh", "max", "ultracode"],
 };
-
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
 
 function fileStat(path: string): Stats | null {
   try {
@@ -137,80 +126,9 @@ function numberOrNull(value: unknown): number | null {
 }
 
 
-function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
 
 /** 把「有新数据」收成一个可等待的门，避免漏掉 await 之前发生的事件。 */
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
 
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
 
 export class CcHahaAdapter implements HarnessAdapter {
   readonly id = "cc-haha";
@@ -230,7 +148,7 @@ export class CcHahaAdapter implements HarnessAdapter {
     this.homeDir = options.homeDir ?? homedir();
     this.ccHome = options.ccHome ?? join(this.homeDir, ".local", "share", "cc-haha-cli");
     this.platform = options.platform ?? osPlatform();
-    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.isolatedConfigDir = options.isolatedConfigDir;
     const injected = options.dataDir;
     this.dataDirOf = injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
@@ -289,7 +207,6 @@ export class CcHahaAdapter implements HarnessAdapter {
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
-      promptFile: null,
       settingsFile: null,
       aborted: input.signal.aborted,
       settled: false,
@@ -342,7 +259,8 @@ export class CcHahaAdapter implements HarnessAdapter {
     const memoryText = this.memoryTextOf(input);
     // 受管注入文本放在用户消息之前，用 --- 分隔；无注入时 prompt 与旧行为逐字节一致。
     const promptText = memoryText === "" ? input.text : `${memoryText}\n\n---\n\n${input.text}`;
-    const prompt = this.placePrompt(promptText, state);
+    // A9：prompt 走 stdin。短的进 argv 进程列表能读到，长的以前靠
+    // @文件，而同族官方实测 @文件根本不展开。
     const settings = this.placeRunSettings(input, state);
     const settingsPath = settings.path;
 
@@ -353,7 +271,6 @@ export class CcHahaAdapter implements HarnessAdapter {
       ...launched.prefix,
       ...(input.harness_session_id ? ["--resume", input.harness_session_id] : []),
       "-p",
-      prompt,
       "--model",
       input.model ?? "grok-4.7",
       "--settings",
@@ -390,22 +307,30 @@ export class CcHahaAdapter implements HarnessAdapter {
     const isolated = input.instance_run?.home_path ?? this.isolatedConfigDir;
     if (isolated !== undefined && isolated !== null) mkdirSync(isolated, { recursive: true });
     try {
-      child = this.spawnImpl(launched.command, args, {
-        cwd,
-        env: assembleChildEnv({
-          injected: {
-            ...(input.instance_run?.env ?? {}),
-            ...(isolated ? { CLAUDE_CONFIG_DIR: isolated } : {}),
-          },
-        }),
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
+      // .cmd shim 一律经 cmd.exe /d /s /c（以前直接 spawn .cmd，
+      // Windows 上那条路根本起不来）；sidecar exe 直接起。
+      const spec = launchSpecFor({
+        exe: launched.command,
+        args,
+        platform: this.platform,
+        options: {
+          cwd,
+          env: assembleChildEnv({
+            injected: {
+              ...(input.instance_run?.env ?? {}),
+              ...(isolated ? { CLAUDE_CONFIG_DIR: isolated } : {}),
+            },
+          }),
+          stdio: ["pipe", "pipe", "pipe"],
+        },
       });
+      child = this.spawnImpl(spec.command, spec.args, spec.options);
     } catch (error) {
       this.cleanup(state);
       throw this.spawnFailure(error);
     }
     state.child = child;
+    writeStdin(child, promptText);
 
     // manifest 只在 spawn 成功之后写；写失败不拖垮本轮。
     if (settings.control || isolated !== undefined) {
@@ -416,34 +341,17 @@ export class CcHahaAdapter implements HarnessAdapter {
       }
     }
 
-    const gate = new Gate();
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    const stopOnAbort = (): Promise<never> => abortWait;
-    const rawTail: string[] = [];
-    let stderr = "";
     let sawSession: string | null = input.harness_session_id;
     let sawSuccessResult = false;
     let textN = 0;
     let reasoningN = 0;
     let toolN = 0;
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let stdoutDone = false;
-    let exited = false;
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const lines = new LineBuffer();
     const queue: AdapterEvent[] = [];
-    const pending: string[] = [];
     let failure: NxcError | null = null;
 
-    const noteRaw = (line: string): void => {
-      const clipped = line.length > RAW_LINE_LIMIT ? line.slice(0, RAW_LINE_LIMIT) : line;
-      rawTail.push(clipped);
-      if (rawTail.length > RAW_TAIL) rawTail.shift();
-    };
+    const diagnostics = new RunDiagnostics();
+    const noteRaw = (line: string): void => diagnostics.invalid(line);
 
     const pushSession = (id: string): void => {
       if (id === "" || id === sawSession) return;
@@ -470,7 +378,7 @@ export class CcHahaAdapter implements HarnessAdapter {
         nextText: () => textN++,
         nextReasoning: () => reasoningN++,
         nextTool: () => toolN++,
-      });
+      }, diagnostics, trimmed);
       if (produced.sessionId) pushSession(produced.sessionId);
       queue.push(...produced.events);
       if (produced.usage) queue.push({ type: "usage", data: { usage: produced.usage } });
@@ -478,72 +386,37 @@ export class CcHahaAdapter implements HarnessAdapter {
       if (produced.success) sawSuccessResult = true;
     };
 
-    stdout.setEncoding("utf8");
-    stderrStream.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      pending.push(...lines.push(chunk));
-      gate.open();
-    });
-    stdout.on("end", () => {
-      pending.push(...lines.flush());
-      stdoutDone = true;
-      gate.open();
-    });
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      stdoutDone = true;
-      gate.open();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      gate.open();
-    });
-
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
-
+    void abortWait.catch(() => undefined);
     try {
-      for (;;) {
-        while (pending.length > 0) {
-          if (state.aborted) throw abortError();
-          handleLine(pending.shift()!);
-          while (queue.length > 0) yield queue.shift()!;
-          if (failure) throw failure;
-        }
-        if (stdoutDone) break;
-        await Promise.race([gate.wait(), stopOnAbort()]);
-      }
-      while (queue.length > 0) yield queue.shift()!;
-      if (failure) throw failure;
-      if (state.aborted) throw abortError();
-
-      if (!exited) await Promise.race([gate.wait(), stopOnAbort()]);
-      if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (!sawSuccessResult && (exitCode !== 0 || exitSignal !== null)) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : `退出码 ${exitCode ?? "null"}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          tail === "" ? `cc-haha ${codeText}` : `cc-haha ${codeText}：${tail}`,
-          "检查 cc-haha 登录状态与供应商连接",
-        );
-      }
-    } catch (error) {
-      if (isAbort(error) || state.aborted) {
-        if (state.child) killTree(state.child, this.platform);
-        throw abortError();
-      }
-      throw error;
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "cc-haha",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+        },
+        (line) => {
+          handleLine(line);
+          const events = queue.splice(0);
+          return { events, fatal: failure };
+        },
+      );
+      const warning = diagnostics.warning("cc-haha");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "cc-haha",
+        outcome,
+        diagnostics,
+        sawTerminal: sawSuccessResult,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } finally {
       state.settled = true;
       state.finishAbort = null;
@@ -555,6 +428,8 @@ export class CcHahaAdapter implements HarnessAdapter {
     record: Record<string, unknown>,
     turnId: string,
     counters: { nextText: () => number; nextReasoning: () => number; nextTool: () => number },
+    diagnostics: RunDiagnostics,
+    rawLine: string,
   ): {
     events: AdapterEvent[];
     sessionId: string | null;
@@ -571,6 +446,21 @@ export class CcHahaAdapter implements HarnessAdapter {
 
     if (type === "system" && record["subtype"] === "init") {
       if (typeof record["session_id"] === "string") sessionId = record["session_id"];
+      return { events, sessionId, usage, fatal, success };
+    }
+    if (type === "system") {
+      // A2：401 在 api_retry 里，它同样会重试满。不可重试的状态第一条就杀。
+      if (record["subtype"] === "api_retry") {
+        const status = typeof record["error_status"] === "number" ? record["error_status"] : null;
+        if (status !== null && [400, 401, 403, 404].includes(status)) {
+          fatal = classifiedError(
+            { harness: "cc-haha", exit_code: null, stdout: rawLine, stderr: "", http_status: status },
+            `cc-haha 上游回了 HTTP ${status}，重试也不会变，已提前结束这一轮`,
+          );
+        } else diagnostics.degraded("上游重试中（api_retry）");
+        return { events, sessionId, usage, fatal, success };
+      }
+      if (record["subtype"] !== "status") diagnostics.unknown(`system/${String(record["subtype"] ?? "?")}`, rawLine);
       return { events, sessionId, usage, fatal, success };
     }
 
@@ -675,10 +565,9 @@ export class CcHahaAdapter implements HarnessAdapter {
       }
       if (record["is_error"] === true) {
         const text = typeof record["result"] === "string" ? record["result"] : "cc-haha 返回错误";
-        fatal = new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        fatal = classifiedError(
+          { harness: "cc-haha", exit_code: 1, stdout: rawLine, stderr: "", message: text },
           redact(clip(text, RESULT_MESSAGE_LIMIT)) || "cc-haha 返回错误",
-          "检查 cc-haha 是否已登录/供应商是否可用",
         );
       } else {
         success = true;
@@ -686,24 +575,16 @@ export class CcHahaAdapter implements HarnessAdapter {
       return { events, sessionId, usage, fatal, success };
     }
 
+    diagnostics.unknown(String(type), rawLine);
     return { events, sessionId, usage, fatal, success };
   }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   /** 受管注入文本：未传 memory_injection 时为空串（既有行为不变）。 */
@@ -751,12 +632,6 @@ export class CcHahaAdapter implements HarnessAdapter {
     };
   }
 
-  private placePrompt(promptText: string, state: RunState): string {
-    if (promptText.length <= PROMPT_INLINE_LIMIT) return promptText;
-    const file = writeRestrictedTemp(this.dataDirOf(), "prompt.md", promptText);
-    state.promptFile = file;
-    return `@${file}`;
-  }
 
   /**
    * 写一份一次性 settings 文件。
@@ -850,65 +725,16 @@ export class CcHahaAdapter implements HarnessAdapter {
   }
 
   private cleanup(state: RunState): void {
-    if (state.promptFile) removeTempFile(this.dataDirOf(), state.promptFile, "cc-haha prompt");
-    state.promptFile = null;
     if (state.settingsFile) removeTempFile(this.dataDirOf(), state.settingsFile, "cc-haha settings");
     state.settingsFile = null;
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 cc-haha 可执行文件",
-        "安装 cc-haha 后再试",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 cc-haha";
-    return new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, redact(clip(message, RESULT_MESSAGE_LIMIT)), "检查 cc-haha 是否已安装");
+    return spawnFailureFor("cc-haha", error, "检查 cc-haha 是否已安装");
   }
 }
 
-/** 测试用假子进程。stdout/stderr 按块推，exit 在流结束之后。 */
-export function fakeProcess(options: {
-  stdout?: string[];
-  stderr?: string[];
-  exitCode?: number;
-  /** 卡住：不结束 stdout，直到 kill。 */
-  hang?: boolean;
-  /** spawn 阶段直接失败。 */
-  spawnError?: NodeJS.ErrnoException;
-}): SpawnedProcess & { killed: boolean } {
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
-  const emitter = new EventEmitter();
-  const proc: SpawnedProcess & { killed: boolean } = {
-    stdout,
-    stderr,
-    pid: 4242,
-    killed: false,
-    kill() {
-      proc.killed = true;
-      queueMicrotask(() => emitter.emit("exit", null, "SIGKILL"));
-      return true;
-    },
-    once(event: "error" | "exit", listener: (...args: never[]) => void) {
-      emitter.once(event, listener as (...args: unknown[]) => void);
-      return proc;
-    },
-  };
-  queueMicrotask(() => {
-    if (options.spawnError) {
-      emitter.emit("error", options.spawnError);
-      return;
-    }
-    for (const chunk of options.stderr ?? []) stderr.push(chunk);
-    stderr.push(null);
-    if (options.hang) return;
-    for (const chunk of options.stdout ?? []) stdout.push(chunk);
-    stdout.push(null);
-    queueMicrotask(() => emitter.emit("exit", options.exitCode ?? 0, null));
-  });
-  return proc;
+/** 测试用假子进程（A9 公共实现）。 */
+export function fakeProcess(options: Parameters<typeof fakeChild>[0]): ReturnType<typeof fakeChild> {
+  return fakeChild(options);
 }

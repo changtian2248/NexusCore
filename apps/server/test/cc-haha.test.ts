@@ -96,7 +96,7 @@ describe("cc-haha describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.models[0]!.id, "grok-4.7");
     assert.equal(descriptor.capabilities.slots, false);
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "max", "auto"]);
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max", "ultracode"]);
   });
 
   it("reports not_installed when neither sidecar nor shim exists", async () => {
@@ -183,7 +183,6 @@ describe("cc-haha argv", () => {
       "--resume",
       "sess-9",
       "-p",
-      "列一下",
       "--model",
       "grok-4.7",
       "--effort",
@@ -249,7 +248,7 @@ describe("cc-haha argv", () => {
       () => collect(adapter.run(input({ workspace_path: dir.data })).events),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_RUNTIME_BROKEN);
         return true;
       },
     );
@@ -257,18 +256,13 @@ describe("cc-haha argv", () => {
     assert.equal(existsSync(seenPath), false);
   });
 
-  it("writes an overlong prompt to a file and deletes it afterwards", async () => {
+  it("sends an overlong prompt over stdin, never argv or an @ file", async () => {
     const dir = scratch();
     const rec = recordingSpawn(fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] }));
     const adapter = ready(dir, rec.spawn);
     const text = "长".repeat(16_001);
     await collect(adapter.run(input({ text, workspace_path: dir.data })).events);
-    const prompt = rec.calls[0]!.args[rec.calls[0]!.args.indexOf("-p") + 1]!;
-    assert.equal(prompt.startsWith("@"), true);
-    const file = prompt.slice(1);
-    assert.equal(file.includes(`cc-haha-`), true);
-    assert.equal(file.endsWith(".prompt.md"), true);
-    assert.throws(() => readFileSync(file));
+    assert.equal(rec.calls[0]!.args.some((a) => a.startsWith("@") || a.includes("长长")), false);
   });
 
   it("falls back to the shim without a cli prefix", async () => {
@@ -285,8 +279,11 @@ describe("cc-haha argv", () => {
       spawnImpl: rec.spawn,
     });
     await collect(adapter.run(input({ workspace_path: dir.data, model: "grok-4.7" })).events);
-    assert.equal(rec.calls[0]!.command, shim);
-    assert.deepEqual(rec.calls[0]!.args.slice(0, 4), ["-p", "你好", "--model", "grok-4.7"]);
+    // .cmd shim 直接 spawn 在 Windows 上起不来，必须经 cmd.exe。
+    assert.match(rec.calls[0]!.command, /cmd\.exe$/);
+    assert.deepEqual(rec.calls[0]!.args.slice(0, 3), ["/d", "/s", "/c"]);
+    assert.equal(rec.calls[0]!.args.join(" ").includes("你好"), false);
+    assert.equal(rec.calls[0]!.args.join(" ").includes(shim), true);
   });
 
   it("rejects a workspace path that is not a directory", async () => {
@@ -299,7 +296,7 @@ describe("cc-haha argv", () => {
       () => collect(adapter.run(input({ workspace_path: missing })).events),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_BAD_WORKSPACE);
         assert.match(error.message, /工作目录不存在/);
         return true;
       },
@@ -337,6 +334,7 @@ describe("cc-haha stream", () => {
         "item.tool_call",
         "item.tool_result",
         "usage",
+        "adapter.warning",
       ],
     );
     const session = dataOf(events[0]);
@@ -409,7 +407,7 @@ describe("cc-haha stream", () => {
       })(),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_NOT_LOGGED_IN);
         assert.equal(error.message.includes("sk-"), false);
         assert.match(error.message, /Not logged in/);
         return true;

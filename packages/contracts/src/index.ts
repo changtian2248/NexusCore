@@ -387,3 +387,5 @@ export * from "./ct6.js";
 export * from "./providers.js";
 // A6 追加：认证方式声明、登录状态机、已有原生配置导入。
 export * from "./harness-auth.js";
+// A9：错误分类枚举从草案转正（公共运行时和断路器真在用它）。
+export { HARNESS_ERROR_CLASSES, type HarnessErrorClass } from "./contract-v2.js";
