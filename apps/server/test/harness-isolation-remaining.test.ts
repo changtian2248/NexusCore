@@ -132,7 +132,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     assert.equal(isolated.calls[0]!.command, plain.calls[0]!.command);
   });
 
-  it("未传 isolatedConfigDir：spawn env 仍是 process.env 本身，describe 仍看 ~/.claude", async () => {
+  it("未传 isolatedConfigDir：env 走白名单（A4，不再是 process.env 本身），describe 仍看 ~/.claude", async () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe, "exe");

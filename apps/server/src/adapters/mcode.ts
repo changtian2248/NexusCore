@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { Readable, Writable } from "node:stream";
+import { yamlHasProviderApiKey } from "../providers/yaml-lite.js";
+import { assembleChildEnv } from "./child-env.js";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -24,7 +26,6 @@ const STDERR_LIMIT = 300;
 const PERMISSION_MODES = ["smart", "full", "off"];
 const PACKAGE_NAME = "@minimax-ai/code";
 const DEFAULT_MODEL = "minimax/MiniMax-M3.1-Flash";
-const API_KEY_KEY = /^[ \t]*apiKey:/m;
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -405,6 +406,11 @@ export class McodeAdapter implements HarnessAdapter {
     return config.dataDir ?? this.isolatedDataDir ?? null;
   }
 
+  /**
+   * BUG-A4-1：只认 provider.<slug>.options.apiKey 这个键存在且值非空。
+   * 原来一句正则扫任意位置，注释行、空值、别的段落里的 apiKey 全误报
+   * 已登录。扫描器只产出路径和布尔，值从头到尾没被取出来过。
+   */
   private hasLogin(dataDir: string | null): boolean {
     if (dataDir === null) return false;
     const auth = fileStat(join(dataDir, "auth.json"));
@@ -415,7 +421,7 @@ export class McodeAdapter implements HarnessAdapter {
     } catch {
       return false;
     }
-    return API_KEY_KEY.test(yaml);
+    return yamlHasProviderApiKey(yaml);
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -467,7 +473,7 @@ export class McodeAdapter implements HarnessAdapter {
     try {
       child = this.spawnImpl(this.nodePath, args, {
         cwd,
-        env: this.runEnv(config),
+        env: this.runEnv(config, input),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -780,11 +786,16 @@ export class McodeAdapter implements HarnessAdapter {
   }
 
   /** 仅当配置了 data_dir 或设置了受管隔离目录时才隔离 MINIMAX_DATA_DIR，否则沿用用户默认。不注入任何密钥。 */
-  private runEnv(config: Config): NodeJS.ProcessEnv {
-    const env = { ...process.env };
-    const effective = this.effectiveDataDir(config);
-    if (effective !== null) env["MINIMAX_DATA_DIR"] = effective;
-    return env;
+  private runEnv(config: Config, input?: AdapterRunInput): NodeJS.ProcessEnv {
+    // A4：白名单组装。实例 home 优先——受管 config.yaml（含本轮物化的
+    // 凭据）就在那里，MINIMAX_DATA_DIR 指过去供应商才算真生效。
+    const effective = input?.instance_run?.home_path ?? this.effectiveDataDir(config);
+    return assembleChildEnv({
+      injected: {
+        ...(input?.instance_run?.env ?? {}),
+        ...(effective !== null && effective !== undefined ? { MINIMAX_DATA_DIR: effective } : {}),
+      },
+    });
   }
 
   /** stdin 写 `{ "prompt": text }`。写失败（EPIPE 等）忽略。 */

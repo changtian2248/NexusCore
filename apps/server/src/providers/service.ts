@@ -1,0 +1,1719 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import {
+  ERROR_CODES,
+  HARNESS_PROVIDER_SUPPORT,
+  authMethodsFor,
+  officialSubscriptionProviderId,
+  type ChangeImpact,
+  type CreateInstanceBody,
+  type CreateProviderBody,
+  type DriftResolution,
+  type ExecutorInstanceView,
+  type InstanceHome,
+  type InstanceRunContext,
+  type ManagedConfigPlanView,
+  type PatchInstanceBody,
+  type PatchProviderBody,
+  type ProviderView,
+  type QuotaPoolSupply,
+  type QuotaPoolView,
+  type QuotaWindow,
+  type SubscriptionAccountView,
+} from "@nexuscore/contracts";
+import { declaredEnvProblem, proxyEnv } from "../adapters/child-env.js";
+import type { CredentialService } from "../credentials/service.js";
+import type { Store } from "../db.js";
+import { HttpError } from "../errors.js";
+import {
+  redactConfigText,
+  sha256,
+  unifiedDiff,
+  writeFilesWithRollback,
+  type FaultInjector,
+  type FileWrite,
+} from "./managed-config.js";
+import { effectiveModel, extractExternalChanges, generateNativeConfig, mcodeProviderSlug } from "./native-config.js";
+import { ensureProviderSchema } from "./schema.js";
+import { scanYamlKeys, yamlProblems } from "./yaml-lite.js";
+
+/**
+ * 供应商 / 实例 / 订阅账号 / 受管配置服务（A4）。
+ *
+ * 这一包的题眼是青柠那句「别让我分开去各个配」：供应商得是真对象，
+ * 保存之后真的传递到执行器。传递那一段在 `prepareSessionRun`——会话绑了
+ * 实例，轮次开始前这里把供应商、凭据、受管 home 组装成运行上下文交给
+ * 适配器，子进程收到的 env 和配置文件里查得到。服务层有 API 但模型
+ * 用不上，正是上一轮的病，这里不重犯。
+ *
+ * 没验过的注入路径明确拒绝（Hermes 的 argv 密钥、Codex 的自定义端点、
+ * dsh 的 patch），不悄悄忽略配置然后跑到官方端点上。
+ */
+
+export const CONFIG_HISTORY_KEEP = 30;
+
+/** 官方订阅种子。dsh/Hermes 没有订阅概念，不给它们编一个。 */
+const OFFICIAL_SUBSCRIPTIONS: { harness: string; name: string }[] = [
+  { harness: "codex", name: "ChatGPT 官方订阅" },
+  { harness: "claude-code", name: "Claude 官方订阅" },
+  { harness: "cc-haha", name: "cc-haha 自己的订阅" },
+  { harness: "mcode", name: "MiniMax 官方账号" },
+  { harness: "antigravity", name: "Google 账号" },
+];
+
+interface ProviderRow {
+  id: string;
+  name: string;
+  protocol: string;
+  base_url: string | null;
+  auth_type: string;
+  credential_ref: string | null;
+  models_json: string;
+  models_fetched_at: string | null;
+  default_model: string | null;
+  harness_scope_json: string;
+  request_overrides_json: string;
+  official: number;
+  official_harness: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface InstanceRow {
+  id: string;
+  name: string;
+  harness: string;
+  slot: string | null;
+  provider_id: string;
+  credential_ref: string | null;
+  profile: string | null;
+  defaults_json: string;
+  quota_pool_id: string | null;
+  subscription_account_id: string | null;
+  enabled: number;
+  home_json: string;
+  declared_env_json: string;
+  request_overrides_json: string;
+  origin: string;
+  created_at: string;
+  updated_at: string;
+}
+
+const EMPTY_OVERRIDES = { timeout_ms: null, retries: null, proxy: null };
+
+function definedOnly<T extends Record<string, unknown>>(value: T | undefined): { [K in keyof T]?: NonNullable<T[K]> | null } {
+  return Object.fromEntries(Object.entries(value ?? {}).filter(([, v]) => v !== undefined)) as never;
+}
+
+function parseJson<T>(text: string, fallback: T): T {
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+/** URL 校验。带用户名密码的一律拒绝——那等于把秘密写进数据库和日志。 */
+function checkUrl(raw: string | null | undefined, label: string): string | null {
+  if (raw === null || raw === undefined || raw.trim() === "") return null;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `${label} 不是合法 URL`, "形如 https://api.example.com/v1");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `${label} 只认 http/https`, null);
+  }
+  if (url.username !== "" || url.password !== "") {
+    throw new HttpError(
+      ERROR_CODES.PROVIDER_INVALID,
+      `${label} 里不能带用户名密码`,
+      "URL 会进数据库、日志和 diff。凭据请走凭据录入，代理需要认证的话现在还不支持，明说在这",
+    );
+  }
+  return raw.trim().replace(/\/+$/, "");
+}
+
+function checkDeclaredEnv(env: Record<string, string> | undefined): Record<string, string> {
+  for (const key of Object.keys(env ?? {})) {
+    const problem = declaredEnvProblem(key);
+    if (problem !== null) throw new HttpError(ERROR_CODES.PROVIDER_INVALID, problem, null);
+  }
+  return env ?? {};
+}
+
+export interface ProviderServiceOptions {
+  now?: () => string;
+  /** 测试接缝：往写入流水线里注入失败，验回滚是真的。 */
+  fault?: FaultInjector;
+}
+
+export interface PreparedInstanceRun {
+  context: InstanceRunContext;
+  /** 轮次结束必须调：mcode 的物化密钥靠它 scrub。 */
+  dispose(): void;
+}
+
+export class ProviderService {
+  private readonly store: Store;
+  private readonly dataDir: string;
+  private readonly credentials: CredentialService;
+  private readonly now: () => string;
+  private readonly fault: FaultInjector | undefined;
+  /** mcode 物化引用计数：同一实例并发轮次共用一份含密钥的配置，最后一个走时 scrub。 */
+  private readonly materialized = new Map<string, { count: number; path: string; original: string }>();
+
+  constructor(
+    store: Store,
+    dataDir: string,
+    credentials: CredentialService,
+    options: ProviderServiceOptions = {},
+  ) {
+    ensureProviderSchema(store);
+    this.store = store;
+    this.dataDir = dataDir;
+    this.credentials = credentials;
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.fault = options.fault;
+    this.seedOfficial();
+    this.scrubStaleMaterializedSecrets();
+  }
+
+  private seedOfficial(): void {
+    const now = this.now();
+    for (const seed of OFFICIAL_SUBSCRIPTIONS) {
+      this.store.db
+        .prepare(
+          `INSERT OR IGNORE INTO providers
+             (id, name, protocol, base_url, auth_type, credential_ref, models_json, default_model,
+              harness_scope_json, request_overrides_json, official, official_harness, created_at, updated_at)
+           VALUES (?, ?, 'official_subscription', NULL, 'oauth', NULL, '[]', NULL, ?, ?, 1, ?, ?, ?)`,
+        )
+        .run(
+          officialSubscriptionProviderId(seed.harness),
+          seed.name,
+          JSON.stringify([seed.harness]),
+          JSON.stringify(EMPTY_OVERRIDES),
+          seed.harness,
+          now,
+          now,
+        );
+    }
+  }
+
+  /* -------------------------------------------------------------- 供应商 */
+
+  listProviders(): ProviderView[] {
+    const rows = this.store.db
+      .prepare("SELECT * FROM providers ORDER BY official ASC, name ASC")
+      .all() as unknown as ProviderRow[];
+    return rows.map((row) => this.providerView(row));
+  }
+
+  getProvider(id: string): ProviderView {
+    const row = this.providerRow(id);
+    if (row === undefined) {
+      throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, `供应商不存在：${id}`, null);
+    }
+    return this.providerView(row);
+  }
+
+  createProvider(body: CreateProviderBody): ProviderView {
+    const baseUrl = checkUrl(body.base_url, "Base URL");
+    if (body.protocol === "local" && baseUrl === null) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "本地服务必须给 Base URL", "比如 http://127.0.0.1:11434/v1");
+    }
+    this.checkHarnessScope(body.harness_scope);
+    this.checkModels(body.models);
+    const authType = body.auth_type ?? (body.protocol === "local" ? "none" : "api_key");
+    if (authType === "none" && body.api_key !== undefined) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "无认证的供应商不收 API Key", "要么改认证类型，要么别填 Key");
+    }
+    // Key 先进凭据库：库锁着就当场失败，不留一个「建好了但没钥匙」的半成品。
+    const credential = body.api_key !== undefined ? this.credentials.create(body.api_key) : null;
+    const id = `prov_${randomUUID()}`;
+    const now = this.now();
+    try {
+      this.store.db
+        .prepare(
+          `INSERT INTO providers
+             (id, name, protocol, base_url, auth_type, credential_ref, models_json, models_fetched_at,
+              default_model, harness_scope_json, request_overrides_json, official, official_harness,
+              created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 0, NULL, ?, ?)`,
+        )
+        .run(
+          id,
+          body.name,
+          body.protocol,
+          baseUrl,
+          authType,
+          credential?.ref ?? null,
+          JSON.stringify(body.models ?? []),
+          body.default_model ?? null,
+          JSON.stringify(body.harness_scope ?? []),
+          JSON.stringify({
+            ...EMPTY_OVERRIDES,
+            ...definedOnly(body.request_overrides),
+            proxy: checkUrl(body.request_overrides?.proxy, "代理"),
+          }),
+          now,
+          now,
+        );
+    } catch (error) {
+      if (credential !== null) this.credentials.destroy(credential.ref);
+      throw error;
+    }
+    return this.getProvider(id);
+  }
+
+  /**
+   * 改供应商。整笔变更要么全成要么回滚：先预检漂移（有漂移就停在门口），
+   * 再写文件（失败自动还原），最后落数据库。数据库那步失败也把文件还原。
+   */
+  patchProvider(
+    id: string,
+    body: PatchProviderBody,
+  ): { provider: ProviderView; impact: ChangeImpact; pending_instances: string[] } {
+    const before = this.getProvider(id);
+    if (before.official) {
+      const allowed = new Set(["models", "models_fetched_at", "default_model", "name"]);
+      const illegal = Object.keys(body).filter((key) => !allowed.has(key) && key !== "apply_managed_config");
+      if (illegal.length > 0) {
+        throw new HttpError(
+          ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE,
+          "官方订阅不是自定义供应商",
+          `它的配置面是登录和模型目录，${illegal.join("、")} 不能改。要用 API Key 就新建一个供应商。`,
+        );
+      }
+    }
+    this.checkHarnessScope(body.harness_scope);
+    this.checkModels(body.models);
+    const after: ProviderView = {
+      ...before,
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.protocol !== undefined ? { protocol: body.protocol } : {}),
+      ...(body.base_url !== undefined ? { base_url: checkUrl(body.base_url, "Base URL") } : {}),
+      ...(body.auth_type !== undefined ? { auth_type: body.auth_type } : {}),
+      ...(body.models !== undefined ? { models: body.models } : {}),
+      ...(body.models_fetched_at !== undefined ? { models_fetched_at: body.models_fetched_at } : {}),
+      ...(body.default_model !== undefined ? { default_model: body.default_model } : {}),
+      ...(body.harness_scope !== undefined ? { harness_scope: body.harness_scope } : {}),
+      request_overrides: {
+        ...before.request_overrides,
+        ...definedOnly(body.request_overrides),
+        ...(body.request_overrides?.proxy !== undefined
+          ? { proxy: checkUrl(body.request_overrides.proxy, "代理") }
+          : {}),
+      },
+      updated_at: this.now(),
+    };
+    const instances = this.instancesOfProvider(id);
+    // 协议/范围改完还得让已有实例合法，不许改出悬空组合。
+    for (const instance of instances) this.assertProviderFits(instance.harness, after);
+
+    const apply = body.apply_managed_config ?? true;
+    const plans: { instance: ExecutorInstanceView; writes: FileWrite[]; files: { relative_path: string; content: string }[] }[] = [];
+    const pending: string[] = [];
+    for (const instance of instances) {
+      const generated = generateNativeConfig(instance, after, this.currentConfigFiles(instance));
+      if (generated.state !== "ready") continue;
+      if (!apply) {
+        pending.push(instance.id);
+        continue;
+      }
+      const drift = this.driftOf(instance, generated.files.map((file) => file.relative_path));
+      const drifted = drift.filter((file) => file.drift === "external_change" || file.drift === "missing");
+      if (drifted.length > 0) {
+        throw new HttpError(
+          ERROR_CODES.CONFIG_DRIFT,
+          `实例「${instance.name}」的受管配置被外部改过，供应商变更停在门口`,
+          "先去那个实例的受管配置里三选一（以外部为准/恢复受管/手动合并），或者这次变更关掉自动应用",
+          { instance_id: instance.id, files: drifted.map((file) => file.relative_path) },
+        );
+      }
+      plans.push({
+        instance,
+        writes: generated.files.map((file) => ({
+          path: join(instance.home_path!, file.relative_path),
+          content: file.content,
+          restricted: true,
+        })),
+        files: generated.files,
+      });
+    }
+
+    const snapshots = plans.flatMap((plan) =>
+      plan.writes.map((write) => ({
+        path: write.path,
+        content: existsSync(write.path) ? readFileSync(write.path, "utf8") : null,
+      })),
+    );
+    try {
+      writeFilesWithRollback(plans.flatMap((plan) => plan.writes), this.fault);
+      this.fault?.("provider-db");
+      this.store.transaction(() => {
+        this.writeProviderRow(after);
+        for (const plan of plans) this.recordApplied(plan.instance.id, plan.files, `供应商「${after.name}」变更`);
+      });
+    } catch (error) {
+      for (const snapshot of snapshots) {
+        try {
+          if (snapshot.content === null) rmSync(snapshot.path, { force: true });
+          else writeFileSync(snapshot.path, snapshot.content, { encoding: "utf8", mode: 0o600 });
+        } catch {
+          // 回滚尽力而为
+        }
+      }
+      throw error instanceof HttpError
+        ? error
+        : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, "供应商变更没写成，已经回滚", "配置和引用都保持变更前的样子");
+    }
+    return {
+      provider: this.getProvider(id),
+      impact: this.impactOfInstances(instances.map((instance) => instance.id), [
+        "改动对下一轮生效；正在跑的轮次用的是开始时锁定的配置。",
+        ...(pending.length > 0 ? [`${pending.length} 个实例的受管配置还没应用这次变更。`] : []),
+      ]),
+      pending_instances: pending,
+    };
+  }
+
+  deleteProvider(id: string): { deleted: string } {
+    const provider = this.getProvider(id);
+    if (provider.official) {
+      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, "官方订阅删不掉", "不用它就不建它的实例");
+    }
+    const instances = this.instancesOfProvider(id);
+    if (instances.length > 0) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_IN_USE,
+        `还有 ${instances.length} 个实例在用「${provider.name}」，不留悬空引用`,
+        "先把这些实例改到别的供应商或删掉，再删供应商",
+        { instances: instances.map((instance) => ({ id: instance.id, name: instance.name, harness: instance.harness })) },
+      );
+    }
+    this.store.db.prepare("DELETE FROM providers WHERE id = ?").run(id);
+    if (provider.credential_ref !== null) this.credentials.destroy(provider.credential_ref);
+    return { deleted: id };
+  }
+
+  providerImpact(id: string): ChangeImpact {
+    this.getProvider(id);
+    return this.impactOfInstances(
+      this.instancesOfProvider(id).map((instance) => instance.id),
+      ["保存前预览：下面这些实例、会话、团队、使命和排队任务都会受这次变更影响，生效时机是下一轮。"],
+    );
+  }
+
+  /** 供应商凭据的写入/替换/清除，带传播报告。 */
+  putProviderCredential(id: string, secret: string): { credential: NonNullable<ProviderView["credential"]>; impact: ChangeImpact; running_turns_keep_old_secret: number } {
+    const provider = this.getProvider(id);
+    if (provider.official) {
+      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, "官方订阅不收 API Key", "订阅走官方登录");
+    }
+    const credential =
+      provider.credential_ref === null
+        ? this.credentials.create(secret)
+        : this.credentials.replace(provider.credential_ref, secret);
+    if (provider.credential_ref === null) {
+      this.store.db.prepare("UPDATE providers SET credential_ref = ?, updated_at = ? WHERE id = ?").run(credential.ref, this.now(), id);
+    }
+    const impact = this.providerImpact(id);
+    return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  clearProviderCredential(id: string): { credential: NonNullable<ProviderView["credential"]>; impact: ChangeImpact; running_turns_keep_old_secret: number } {
+    const provider = this.getProvider(id);
+    if (provider.credential_ref === null) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "这个供应商本来就没设 Key", null);
+    }
+    const credential = this.credentials.clear(provider.credential_ref);
+    const impact = this.providerImpact(id);
+    return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  private providerRow(id: string): ProviderRow | undefined {
+    return this.store.db.prepare("SELECT * FROM providers WHERE id = ?").get(id) as ProviderRow | undefined;
+  }
+
+  private writeProviderRow(view: ProviderView): void {
+    this.store.db
+      .prepare(
+        `UPDATE providers SET name = ?, protocol = ?, base_url = ?, auth_type = ?, models_json = ?,
+           models_fetched_at = ?, default_model = ?, harness_scope_json = ?, request_overrides_json = ?,
+           updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        view.name,
+        view.protocol,
+        view.base_url,
+        view.auth_type,
+        JSON.stringify(view.models),
+        view.models_fetched_at,
+        view.default_model,
+        JSON.stringify(view.harness_scope),
+        JSON.stringify(view.request_overrides),
+        view.updated_at,
+        view.id,
+      );
+  }
+
+  private providerView(row: ProviderRow): ProviderView {
+    const count = this.store.db
+      .prepare("SELECT COUNT(*) AS n FROM executor_instances WHERE provider_id = ?")
+      .get(row.id) as { n: number };
+    return {
+      id: row.id,
+      name: row.name,
+      protocol: row.protocol as ProviderView["protocol"],
+      base_url: row.base_url,
+      auth_type: row.auth_type as ProviderView["auth_type"],
+      credential_ref: row.credential_ref,
+      credential: this.credentials.status(row.credential_ref),
+      models: parseJson(row.models_json, []),
+      models_fetched_at: row.models_fetched_at,
+      default_model: row.default_model,
+      harness_scope: parseJson(row.harness_scope_json, []),
+      request_overrides: { ...EMPTY_OVERRIDES, ...parseJson(row.request_overrides_json, {}) },
+      official: row.official === 1,
+      official_harness: row.official_harness,
+      instance_count: count.n,
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  private checkHarnessScope(scope: string[] | undefined): void {
+    for (const harness of scope ?? []) {
+      if (HARNESS_PROVIDER_SUPPORT[harness] === undefined) {
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `不认识的执行器：${harness}`, null);
+      }
+    }
+  }
+
+  private checkModels(models: ProviderView["models"] | undefined): void {
+    const seen = new Set<string>();
+    for (const model of models ?? []) {
+      if (seen.has(model.id)) {
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `模型目录里 ${model.id} 重复`, null);
+      }
+      seen.add(model.id);
+    }
+  }
+
+  /** 这家的实例能不能挂这个供应商。证据不足的组合在这里就拒，不等运行。 */
+  assertProviderFits(harness: string, provider: ProviderView): void {
+    const support = HARNESS_PROVIDER_SUPPORT[harness];
+    if (support === undefined) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `不认识的执行器：${harness}`, null);
+    }
+    if (provider.official) {
+      if (provider.official_harness !== harness) {
+        throw new HttpError(
+          ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
+          `「${provider.name}」是 ${provider.official_harness} 的官方订阅，挂不到 ${harness} 上`,
+          null,
+        );
+      }
+      return;
+    }
+    if (provider.harness_scope.length > 0 && !provider.harness_scope.includes(harness)) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
+        `供应商「${provider.name}」的适用范围里没有 ${harness}`,
+        "改供应商的适用范围，或者选别的供应商",
+      );
+    }
+    const protocol = provider.protocol === "local" ? "openai_compat" : provider.protocol;
+    if (!support.protocols.includes(protocol as (typeof support.protocols)[number])) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
+        `${harness} 不支持 ${provider.protocol} 供应商`,
+        support.custom_base_url.note,
+      );
+    }
+  }
+
+  /* ---------------------------------------------------------------- 实例 */
+
+  listInstances(): ExecutorInstanceView[] {
+    const rows = this.store.db
+      .prepare("SELECT * FROM executor_instances ORDER BY harness ASC, name ASC")
+      .all() as unknown as InstanceRow[];
+    return rows.map((row) => this.instanceView(row));
+  }
+
+  getInstance(id: string): ExecutorInstanceView {
+    const row = this.instanceRow(id);
+    if (row === undefined) throw new HttpError(ERROR_CODES.INSTANCE_NOT_FOUND, `实例不存在：${id}`, null);
+    return this.instanceView(row);
+  }
+
+  instancesOfProvider(providerId: string): ExecutorInstanceView[] {
+    const rows = this.store.db
+      .prepare("SELECT * FROM executor_instances WHERE provider_id = ? ORDER BY name ASC")
+      .all(providerId) as unknown as InstanceRow[];
+    return rows.map((row) => this.instanceView(row));
+  }
+
+  createInstance(body: CreateInstanceBody): ExecutorInstanceView {
+    const provider = this.getProvider(body.provider_id);
+    this.assertProviderFits(body.harness, provider);
+    this.checkInstanceRefs(body.harness, body.quota_pool_id, body.subscription_account_id);
+    this.checkHome(body.home, body.harness);
+    const declared = checkDeclaredEnv(body.declared_env);
+    const credential = body.api_key !== undefined ? this.credentials.create(body.api_key) : null;
+    const id = `inst_${randomUUID()}`;
+    const now = this.now();
+    try {
+      this.store.db
+        .prepare(
+          `INSERT INTO executor_instances
+             (id, name, harness, slot, provider_id, credential_ref, profile, defaults_json, quota_pool_id,
+              subscription_account_id, enabled, home_json, declared_env_json, request_overrides_json,
+              origin, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'user', ?, ?)`,
+        )
+        .run(
+          id,
+          body.name,
+          body.harness,
+          body.slot ?? null,
+          body.provider_id,
+          credential?.ref ?? null,
+          body.profile ?? null,
+          JSON.stringify({
+            model: body.defaults?.model ?? null,
+            effort: body.defaults?.effort ?? null,
+            permission_preset: body.defaults?.permission_preset ?? null,
+          }),
+          body.quota_pool_id ?? null,
+          body.subscription_account_id ?? null,
+          body.enabled === false ? 0 : 1,
+          JSON.stringify(body.home ?? { mode: "managed" }),
+          JSON.stringify(declared),
+          JSON.stringify({
+            ...EMPTY_OVERRIDES,
+            ...definedOnly(body.request_overrides),
+            proxy: checkUrl(body.request_overrides?.proxy, "代理"),
+          }),
+          now,
+          now,
+        );
+    } catch (error) {
+      if (credential !== null) this.credentials.destroy(credential.ref);
+      throw error;
+    }
+    const instance = this.getInstance(id);
+    if (instance.home_path !== null) mkdirSync(instance.home_path, { recursive: true, mode: 0o700 });
+    // 建完就把受管配置落下去，用户不用再点一次「应用」才算数。
+    // 阻塞/无配置文件的家 apply 会安静返回状态，不报错。
+    this.applyManagedConfig(id, { reason: "实例创建" });
+    return this.getInstance(id);
+  }
+
+  patchInstance(
+    id: string,
+    body: PatchInstanceBody,
+  ): { instance: ExecutorInstanceView; impact: ChangeImpact } {
+    const before = this.getInstance(id);
+    const provider = this.getProvider(body.provider_id ?? before.provider_id);
+    this.assertProviderFits(before.harness, provider);
+    this.checkInstanceRefs(
+      before.harness,
+      body.quota_pool_id === undefined ? before.quota_pool_id : body.quota_pool_id,
+      body.subscription_account_id === undefined
+        ? before.subscription_account_id
+        : body.subscription_account_id,
+    );
+    if (body.home !== undefined) this.checkHome(body.home, before.harness, id);
+    const declared = body.declared_env !== undefined ? checkDeclaredEnv(body.declared_env) : before.declared_env;
+    const after: ExecutorInstanceView = {
+      ...before,
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.slot !== undefined ? { slot: body.slot } : {}),
+      provider_id: provider.id,
+      ...(body.profile !== undefined ? { profile: body.profile } : {}),
+      defaults: { ...before.defaults, ...definedOnly(body.defaults) },
+      ...(body.quota_pool_id !== undefined ? { quota_pool_id: body.quota_pool_id } : {}),
+      ...(body.subscription_account_id !== undefined
+        ? { subscription_account_id: body.subscription_account_id }
+        : {}),
+      ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+      ...(body.home !== undefined ? { home: body.home } : {}),
+      declared_env: declared,
+      request_overrides: {
+        ...before.request_overrides,
+        ...definedOnly(body.request_overrides),
+        ...(body.request_overrides?.proxy !== undefined
+          ? { proxy: checkUrl(body.request_overrides.proxy, "代理") }
+          : {}),
+      },
+      updated_at: this.now(),
+    };
+    after.home_path = this.resolveHomePath(after.id, after.harness, after.home);
+
+    // 和供应商变更同一套原子性：漂移停门口、文件失败回滚、最后落库。
+    const apply = body.apply_managed_config ?? true;
+    const generated = generateNativeConfig(after, provider, this.currentConfigFiles(after));
+    let writes: FileWrite[] = [];
+    if (apply && generated.state === "ready" && after.home_path !== null) {
+      const drifted = this.driftOf(after, generated.files.map((f) => f.relative_path)).filter(
+        (file) => file.drift === "external_change" || file.drift === "missing",
+      );
+      if (drifted.length > 0) {
+        throw new HttpError(
+          ERROR_CODES.CONFIG_DRIFT,
+          `实例「${after.name}」的受管配置被外部改过`,
+          "先三选一处理漂移，或者这次变更关掉自动应用",
+          { instance_id: id, files: drifted.map((file) => file.relative_path) },
+        );
+      }
+      writes = generated.files.map((file) => ({
+        path: join(after.home_path!, file.relative_path),
+        content: file.content,
+        restricted: true,
+      }));
+    }
+    const snapshots = writes.map((write) => ({
+      path: write.path,
+      content: existsSync(write.path) ? readFileSync(write.path, "utf8") : null,
+    }));
+    try {
+      writeFilesWithRollback(writes, this.fault);
+      this.fault?.("instance-db");
+      this.store.transaction(() => {
+        this.writeInstanceRow(after);
+        if (writes.length > 0) this.recordApplied(id, generated.files, "实例变更");
+      });
+    } catch (error) {
+      for (const snapshot of snapshots) {
+        try {
+          if (snapshot.content === null) rmSync(snapshot.path, { force: true });
+          else writeFileSync(snapshot.path, snapshot.content, { encoding: "utf8", mode: 0o600 });
+        } catch {
+          // 尽力而为
+        }
+      }
+      throw error instanceof HttpError
+        ? error
+        : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, "实例变更没写成，已经回滚", null);
+    }
+    return {
+      instance: this.getInstance(id),
+      impact: this.impactOfInstances([id], [
+        body.provider_id !== undefined && body.provider_id !== before.provider_id
+          ? "换了供应商：已有原生会话下一轮会去新上游续聊，上下文缓存别指望还在；想干净就开新会话。"
+          : "改动对下一轮生效。",
+      ]),
+    };
+  }
+
+  cloneInstance(id: string, name: string, providerId?: string): ExecutorInstanceView {
+    const source = this.getInstance(id);
+    // 克隆是新 ID、新受管 home、不带凭据覆盖：原实例和它的账本不受影响，
+    // 共享 home 必须用户自己再显式选，克隆不悄悄继承。
+    return this.createInstance({
+      name,
+      harness: source.harness,
+      slot: source.slot,
+      provider_id: providerId ?? source.provider_id,
+      profile: source.profile,
+      defaults: source.defaults,
+      quota_pool_id: source.quota_pool_id,
+      subscription_account_id: source.subscription_account_id,
+      enabled: source.enabled,
+      home: { mode: "managed" },
+      declared_env: source.declared_env,
+      request_overrides: source.request_overrides,
+    });
+  }
+
+  deleteInstance(id: string): { deleted: string; home_retained: string | null } {
+    const instance = this.getInstance(id);
+    const sessions = this.store.db
+      .prepare(
+        `SELECT s.id, s.title FROM session_instance_bindings b JOIN sessions s ON s.id = b.session_id
+          WHERE b.instance_id = ?`,
+      )
+      .all(id) as unknown as { id: string; title: string }[];
+    if (sessions.length > 0) {
+      throw new HttpError(
+        ERROR_CODES.INSTANCE_IN_USE,
+        `还有 ${sessions.length} 个会话绑着「${instance.name}」`,
+        "先解绑或删掉这些会话。实例删了会话历史还在，但它就不知道该用谁跑下一轮了",
+        { sessions },
+      );
+    }
+    const shared = this.listInstances().filter(
+      (other) => other.home.mode === "shared_with" && other.home.instance_id === id,
+    );
+    if (shared.length > 0) {
+      throw new HttpError(
+        ERROR_CODES.INSTANCE_IN_USE,
+        `${shared.length} 个实例在共享它的 home`,
+        "先给它们换 home",
+        { instances: shared.map((other) => other.id) },
+      );
+    }
+    this.store.transaction(() => {
+      this.store.db.prepare("DELETE FROM executor_instances WHERE id = ?").run(id);
+      this.store.db.prepare("DELETE FROM managed_config_files WHERE instance_id = ?").run(id);
+      this.store.db.prepare("DELETE FROM managed_config_versions WHERE instance_id = ?").run(id);
+    });
+    if (instance.credential_ref !== null) this.credentials.destroy(instance.credential_ref);
+    // home 不删：里面有原生会话和登录态，删实例不等于删数据。
+    return { deleted: id, home_retained: instance.home_path };
+  }
+
+  putInstanceCredential(id: string, secret: string) {
+    const instance = this.getInstance(id);
+    const credential =
+      instance.credential_ref === null
+        ? this.credentials.create(secret)
+        : this.credentials.replace(instance.credential_ref, secret);
+    if (instance.credential_ref === null) {
+      this.store.db
+        .prepare("UPDATE executor_instances SET credential_ref = ?, updated_at = ? WHERE id = ?")
+        .run(credential.ref, this.now(), id);
+    }
+    const impact = this.impactOfInstances([id], ["新钥匙下一轮生效。"]);
+    return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  clearInstanceCredential(id: string) {
+    const instance = this.getInstance(id);
+    if (instance.credential_ref === null) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "这个实例没有自己的 Key，它用的是供应商那把", null);
+    }
+    const credential = this.credentials.clear(instance.credential_ref);
+    const impact = this.impactOfInstances([id], ["清除后这个实例下一轮会因为没钥匙被拒，不会悄悄退回供应商那把。"]);
+    return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  private instanceRow(id: string): InstanceRow | undefined {
+    return this.store.db.prepare("SELECT * FROM executor_instances WHERE id = ?").get(id) as
+      | InstanceRow
+      | undefined;
+  }
+
+  private writeInstanceRow(view: ExecutorInstanceView): void {
+    this.store.db
+      .prepare(
+        `UPDATE executor_instances SET name = ?, slot = ?, provider_id = ?, profile = ?, defaults_json = ?,
+           quota_pool_id = ?, subscription_account_id = ?, enabled = ?, home_json = ?, declared_env_json = ?,
+           request_overrides_json = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(
+        view.name,
+        view.slot,
+        view.provider_id,
+        view.profile,
+        JSON.stringify(view.defaults),
+        view.quota_pool_id,
+        view.subscription_account_id,
+        view.enabled ? 1 : 0,
+        JSON.stringify(view.home),
+        JSON.stringify(view.declared_env),
+        JSON.stringify(view.request_overrides),
+        view.updated_at,
+        view.id,
+      );
+  }
+
+  private instanceView(row: InstanceRow): ExecutorInstanceView {
+    const home = parseJson<InstanceHome>(row.home_json, { mode: "managed" });
+    return {
+      id: row.id,
+      name: row.name,
+      harness: row.harness,
+      slot: row.slot,
+      provider_id: row.provider_id,
+      credential_ref: row.credential_ref,
+      credential: this.credentials.status(row.credential_ref),
+      profile: row.profile,
+      defaults: { model: null, effort: null, permission_preset: null, ...parseJson(row.defaults_json, {}) },
+      quota_pool_id: row.quota_pool_id,
+      subscription_account_id: row.subscription_account_id,
+      enabled: row.enabled === 1,
+      home,
+      home_path: this.resolveHomePath(row.id, row.harness, home),
+      declared_env: parseJson(row.declared_env_json, {}),
+      request_overrides: { ...EMPTY_OVERRIDES, ...parseJson(row.request_overrides_json, {}) },
+      origin: row.origin as ExecutorInstanceView["origin"],
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+    };
+  }
+
+  /**
+   * 实例 home 解析。隔离不了的家回 null，不编一个假路径让 UI 以为隔离了：
+   * Hermes 的依赖绑在安装 home（A2 实测换 home 直接 ModuleNotFoundError），
+   * AG 的隔离方式没验过，dsh 的 home 由槽位决定。
+   */
+  resolveHomePath(id: string, harness: string, home: InstanceHome, depth = 0): string | null {
+    if (harness === "hermes" || harness === "antigravity" || harness === "dsh") return null;
+    if (home.mode === "external") return home.path;
+    if (home.mode === "shared_with") {
+      if (depth > 5) return null;
+      const target = this.instanceRow(home.instance_id);
+      if (target === undefined) return null;
+      return this.resolveHomePath(target.id, target.harness, parseJson(target.home_json, { mode: "managed" }), depth + 1);
+    }
+    return join(this.dataDir, "instances", id, "home");
+  }
+
+  private checkHome(home: InstanceHome | undefined, harness: string, selfId?: string): void {
+    if (home === undefined) return;
+    if (home.mode === "external" && !isAbsolute(home.path)) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "外部原生目录要给绝对路径", null);
+    }
+    if (home.mode === "shared_with") {
+      if (home.instance_id === selfId) {
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "实例不能共享自己的 home", null);
+      }
+      const target = this.getInstance(home.instance_id);
+      if (target.harness !== harness) {
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "只能共享同一家执行器的 home", null);
+      }
+    }
+  }
+
+  private checkInstanceRefs(
+    harness: string,
+    quotaPoolId: string | null | undefined,
+    accountId: string | null | undefined,
+  ): void {
+    if (quotaPoolId !== null && quotaPoolId !== undefined) this.getQuotaPool(quotaPoolId);
+    if (accountId !== null && accountId !== undefined) {
+      const account = this.getSubscriptionAccount(accountId);
+      if (account.harness !== harness) {
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `订阅账号是 ${account.harness} 的，挂不到 ${harness} 实例上`, null);
+      }
+    }
+  }
+
+  /* ---------------------------------------------------- 订阅账号与额度池 */
+
+  createQuotaPool(name: string, note: string | null): QuotaPoolView {
+    const id = `pool_${randomUUID()}`;
+    const now = this.now();
+    this.store.db
+      .prepare("INSERT INTO quota_pools (id, name, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+      .run(id, name, note, now, now);
+    return this.getQuotaPool(id);
+  }
+
+  listQuotaPools(): QuotaPoolView[] {
+    const rows = this.store.db.prepare("SELECT id FROM quota_pools ORDER BY name ASC").all() as unknown as { id: string }[];
+    return rows.map((row) => this.getQuotaPool(row.id));
+  }
+
+  getQuotaPool(id: string): QuotaPoolView {
+    const row = this.store.db.prepare("SELECT * FROM quota_pools WHERE id = ?").get(id) as
+      | { id: string; name: string; note: string | null; created_at: string; updated_at: string }
+      | undefined;
+    if (row === undefined) throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, `额度池不存在：${id}`, null);
+    const accounts = this.store.db
+      .prepare("SELECT id FROM subscription_accounts WHERE quota_pool_id = ?")
+      .all(id) as unknown as { id: string }[];
+    return {
+      ...row,
+      account_ids: accounts.map((account) => account.id),
+      instance_ids: this.poolInstanceIds(id, accounts.map((a) => a.id)),
+    };
+  }
+
+  deleteQuotaPool(id: string): { deleted: string } {
+    this.getQuotaPool(id);
+    this.store.transaction(() => {
+      this.store.db.prepare("UPDATE executor_instances SET quota_pool_id = NULL WHERE quota_pool_id = ?").run(id);
+      this.store.db.prepare("UPDATE subscription_accounts SET quota_pool_id = NULL WHERE quota_pool_id = ?").run(id);
+      this.store.db.prepare("DELETE FROM quota_pools WHERE id = ?").run(id);
+    });
+    return { deleted: id };
+  }
+
+  private poolInstanceIds(poolId: string, accountIds: string[]): string[] {
+    const direct = this.store.db
+      .prepare("SELECT id FROM executor_instances WHERE quota_pool_id = ?")
+      .all(poolId) as unknown as { id: string }[];
+    const ids = new Set(direct.map((row) => row.id));
+    for (const accountId of accountIds) {
+      const rows = this.store.db
+        .prepare("SELECT id FROM executor_instances WHERE subscription_account_id = ?")
+        .all(accountId) as unknown as { id: string }[];
+      rows.forEach((row) => ids.add(row.id));
+    }
+    return [...ids];
+  }
+
+  /**
+   * 给 B2/B3 的数据供给。账本语义不在这里：A4 只保证对象和供给是全的，
+   * 观测值带年龄，账本自己决定还值不值得信。
+   */
+  quotaPoolSupply(id: string): QuotaPoolSupply {
+    const pool = this.getQuotaPool(id);
+    const accounts = pool.account_ids.map((accountId) => this.getSubscriptionAccount(accountId));
+    const now = Date.parse(this.now());
+    return {
+      pool,
+      accounts,
+      instance_ids: pool.instance_ids,
+      windows: accounts.flatMap((account) =>
+        account.windows.map((window) => ({
+          account_id: account.id,
+          harness: account.harness,
+          window,
+          observed_age_seconds:
+            window.observed_at === null
+              ? null
+              : Math.max(0, Math.floor((now - Date.parse(window.observed_at)) / 1000)),
+        })),
+      ),
+      generated_at: this.now(),
+    };
+  }
+
+  /** 实例花的是哪个池（直接挂的优先，其次账号的池）。账本归集消耗时调这个。 */
+  quotaPoolForInstance(instanceId: string): string | null {
+    const instance = this.getInstance(instanceId);
+    if (instance.quota_pool_id !== null) return instance.quota_pool_id;
+    if (instance.subscription_account_id === null) return null;
+    return this.getSubscriptionAccount(instance.subscription_account_id).quota_pool_id;
+  }
+
+  createSubscriptionAccount(body: {
+    name: string;
+    harness: string;
+    account_hint?: string | null | undefined;
+    plan?: string | null | undefined;
+    quota_pool_id?: string | null | undefined;
+    windows?: QuotaWindow[] | undefined;
+  }): SubscriptionAccountView {
+    const providerId = officialSubscriptionProviderId(body.harness);
+    if (this.providerRow(providerId) === undefined) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        `${body.harness} 没有官方订阅，建不了订阅账号`,
+        "dsh 和 Hermes 是 API Key 的家，额度在供应商那边，不在这里编账号",
+      );
+    }
+    if (body.quota_pool_id !== null && body.quota_pool_id !== undefined) this.getQuotaPool(body.quota_pool_id);
+    const id = `acct_${randomUUID()}`;
+    const now = this.now();
+    this.store.db
+      .prepare(
+        `INSERT INTO subscription_accounts
+           (id, name, harness, provider_id, account_hint, plan, quota_pool_id, windows_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        body.name,
+        body.harness,
+        providerId,
+        body.account_hint ?? null,
+        body.plan ?? null,
+        body.quota_pool_id ?? null,
+        JSON.stringify(body.windows ?? []),
+        now,
+        now,
+      );
+    return this.getSubscriptionAccount(id);
+  }
+
+  listSubscriptionAccounts(): SubscriptionAccountView[] {
+    const rows = this.store.db.prepare("SELECT id FROM subscription_accounts ORDER BY harness, name").all() as unknown as { id: string }[];
+    return rows.map((row) => this.getSubscriptionAccount(row.id));
+  }
+
+  getSubscriptionAccount(id: string): SubscriptionAccountView {
+    const row = this.store.db.prepare("SELECT * FROM subscription_accounts WHERE id = ?").get(id) as
+      | {
+          id: string; name: string; harness: string; provider_id: string; account_hint: string | null;
+          plan: string | null; quota_pool_id: string | null; windows_json: string;
+          created_at: string; updated_at: string;
+        }
+      | undefined;
+    if (row === undefined) throw new HttpError(ERROR_CODES.PROVIDER_NOT_FOUND, `订阅账号不存在：${id}`, null);
+    const instances = this.store.db
+      .prepare("SELECT id FROM executor_instances WHERE subscription_account_id = ?")
+      .all(id) as unknown as { id: string }[];
+    const { windows_json, ...rest } = row;
+    return { ...rest, windows: parseJson(windows_json, []), instance_ids: instances.map((i) => i.id) };
+  }
+
+  patchSubscriptionAccount(id: string, body: Record<string, unknown>): SubscriptionAccountView {
+    const before = this.getSubscriptionAccount(id);
+    const after = { ...before, ...body, updated_at: this.now() } as SubscriptionAccountView;
+    if (after.quota_pool_id !== null) this.getQuotaPool(after.quota_pool_id);
+    this.store.db
+      .prepare(
+        `UPDATE subscription_accounts SET name = ?, account_hint = ?, plan = ?, quota_pool_id = ?,
+           windows_json = ?, updated_at = ? WHERE id = ?`,
+      )
+      .run(after.name, after.account_hint, after.plan, after.quota_pool_id, JSON.stringify(after.windows), after.updated_at, id);
+    return this.getSubscriptionAccount(id);
+  }
+
+  deleteSubscriptionAccount(id: string): { deleted: string } {
+    this.getSubscriptionAccount(id);
+    this.store.transaction(() => {
+      this.store.db.prepare("UPDATE executor_instances SET subscription_account_id = NULL WHERE subscription_account_id = ?").run(id);
+      this.store.db.prepare("DELETE FROM subscription_accounts WHERE id = ?").run(id);
+    });
+    return { deleted: id };
+  }
+
+  /* ------------------------------------------------------------ 影响预览 */
+
+  /**
+   * 一组实例牵动谁：会话、团队、使命、排队任务、正在跑的轮次。
+   * 团队靠成员会话和父会话两条边找，使命靠 sessions.mission_id。
+   * B/C 线的表形要是变了，这里是唯一要跟着改的地方。
+   */
+  impactOfInstances(instanceIds: string[], notes: string[] = []): ChangeImpact {
+    const instances = instanceIds
+      .map((id) => this.instanceRow(id))
+      .filter((row): row is InstanceRow => row !== undefined)
+      .map((row) => ({ id: row.id, name: row.name, harness: row.harness, enabled: row.enabled === 1 }));
+    if (instanceIds.length === 0) {
+      return { instances, sessions: [], teams: [], missions: [], queued_tasks: [], running_turns: 0, notes };
+    }
+    const marks = instanceIds.map(() => "?").join(", ");
+    const sessions = this.store.db
+      .prepare(
+        `SELECT s.id, s.title, s.status, s.harness_session_id, s.mission_id, b.instance_id
+           FROM session_instance_bindings b JOIN sessions s ON s.id = b.session_id
+          WHERE b.instance_id IN (${marks})`,
+      )
+      .all(...instanceIds) as unknown as {
+      id: string; title: string; status: string; harness_session_id: string | null;
+      mission_id: string | null; instance_id: string;
+    }[];
+    const sessionIds = sessions.map((session) => session.id);
+    const inSessions = sessionIds.length > 0 ? sessionIds.map(() => "?").join(", ") : "NULL";
+    const teams =
+      sessionIds.length === 0
+        ? []
+        : (this.store.db
+            .prepare(
+              `SELECT DISTINCT t.id, t.name, t.status FROM teams t
+                WHERE t.parent_session_id IN (${inSessions})
+                   OR t.id IN (SELECT team_id FROM team_members WHERE session_id IN (${inSessions}))`,
+            )
+            .all(...sessionIds, ...sessionIds) as unknown as { id: string; name: string; status: string }[]);
+    const missionIds = [...new Set(sessions.map((s) => s.mission_id).filter((v): v is string => v !== null))];
+    const missions =
+      missionIds.length === 0
+        ? []
+        : (this.store.db
+            .prepare(`SELECT id, title, status FROM missions WHERE id IN (${missionIds.map(() => "?").join(", ")})`)
+            .all(...missionIds) as unknown as { id: string; title: string; status: string }[]);
+    const queued =
+      teams.length === 0
+        ? []
+        : (this.store.db
+            .prepare(
+              `SELECT id, team_id, title, status FROM team_tasks
+                WHERE team_id IN (${teams.map(() => "?").join(", ")})
+                  AND status IN ('pending', 'blocked', 'ready', 'paused')`,
+            )
+            .all(...teams.map((team) => team.id)) as unknown as {
+            id: string; team_id: string; title: string; status: string;
+          }[]);
+    const running =
+      sessionIds.length === 0
+        ? { n: 0 }
+        : (this.store.db
+            .prepare(`SELECT COUNT(*) AS n FROM turns WHERE status = 'running' AND session_id IN (${inSessions})`)
+            .get(...sessionIds) as { n: number });
+    return {
+      instances,
+      sessions: sessions.map((session) => ({
+        id: session.id,
+        title: session.title,
+        instance_id: session.instance_id,
+        status: session.status,
+        has_native_session: session.harness_session_id !== null,
+        applies: "next_run" as const,
+      })),
+      teams,
+      missions,
+      queued_tasks: queued,
+      running_turns: running.n,
+      notes,
+    };
+  }
+
+  /* ------------------------------------------------------------ 受管配置 */
+
+  private currentConfigFiles(instance: ExecutorInstanceView): Record<string, string | null> {
+    const support = HARNESS_PROVIDER_SUPPORT[instance.harness];
+    const relative = support?.managed_config.relative_path;
+    if (relative === null || relative === undefined || instance.home_path === null) return {};
+    const path = join(instance.home_path, relative);
+    return { [relative]: existsSync(path) ? readFileSync(path, "utf8") : null };
+  }
+
+  private driftOf(
+    instance: ExecutorInstanceView,
+    relativePaths: string[],
+  ): { relative_path: string; drift: "none" | "external_change" | "missing" | "never_applied"; baseline_hash: string | null; current_hash: string | null; current: string | null }[] {
+    return relativePaths.map((relative) => {
+      const baseline = this.store.db
+        .prepare("SELECT baseline_hash FROM managed_config_files WHERE instance_id = ? AND relative_path = ?")
+        .get(instance.id, relative) as { baseline_hash: string } | undefined;
+      const path = instance.home_path === null ? null : join(instance.home_path, relative);
+      const current = path !== null && existsSync(path) ? readFileSync(path, "utf8") : null;
+      const currentHash = current === null ? null : sha256(current);
+      const drift =
+        baseline === undefined
+          ? ("never_applied" as const)
+          : current === null
+            ? ("missing" as const)
+            : currentHash === baseline.baseline_hash
+              ? ("none" as const)
+              : ("external_change" as const);
+      return {
+        relative_path: relative,
+        drift,
+        baseline_hash: baseline?.baseline_hash ?? null,
+        current_hash: currentHash,
+        current,
+      };
+    });
+  }
+
+  managedConfigPlan(instanceId: string): ManagedConfigPlanView {
+    const instance = this.getInstance(instanceId);
+    const provider = this.getProvider(instance.provider_id);
+    const generated = generateNativeConfig(instance, provider, this.currentConfigFiles(instance));
+    const support = HARNESS_PROVIDER_SUPPORT[instance.harness]!;
+    const drift = this.driftOf(instance, generated.files.map((file) => file.relative_path));
+    const files = generated.files.map((file, index) => {
+      const state = drift[index]!;
+      const diff = unifiedDiff(state.current, file.content, file.relative_path);
+      return {
+        relative_path: file.relative_path,
+        format: file.format,
+        drift: state.drift,
+        baseline_hash: state.baseline_hash,
+        current_hash: state.current_hash,
+        diff,
+        changed: diff !== "",
+        preserves_comments: support.managed_config.preserves_comments,
+        preserves_unknown_fields: support.managed_config.preserves_unknown_fields,
+        limitations: file.limitations,
+      };
+    });
+    const hasDrift = files.some((file) => file.drift === "external_change" || file.drift === "missing");
+    return {
+      instance_id: instanceId,
+      harness: instance.harness,
+      state: generated.state,
+      reason: generated.reason,
+      files,
+      impact: this.impactOfInstances([instanceId], ["受管配置下一轮生效，正在跑的轮次不受影响。"]),
+      drift_choices: hasDrift
+        ? [
+            {
+              id: "accept_external",
+              label: "以外部为准",
+              consequence: "文件现在的内容成为新基线，能确定的字段（模型、Base URL）同步回设置，其余留在文件里。",
+            },
+            {
+              id: "restore_managed",
+              label: "恢复受管",
+              consequence: "按设置里的值重新生成，外部改动被覆盖。覆盖前的内容进配置历史，能回滚。",
+            },
+            {
+              id: "manual_merge",
+              label: "手动合并",
+              consequence: "你给合并好的内容，服务端校验通过后写入并作为新基线。",
+            },
+          ]
+        : [],
+    };
+  }
+
+  /**
+   * 应用受管配置。有漂移又没给三选一就 409，绝不静默覆盖外部改动。
+   */
+  applyManagedConfig(
+    instanceId: string,
+    options: {
+      drift_resolution?: DriftResolution | undefined;
+      merged_files?: { relative_path: string; content: string }[] | undefined;
+      reason?: string;
+    } = {},
+  ): { state: string; reason: string | null; version: number | null; notes: string[] } {
+    const instance = this.getInstance(instanceId);
+    const provider = this.getProvider(instance.provider_id);
+    const generated = generateNativeConfig(instance, provider, this.currentConfigFiles(instance));
+    if (generated.state !== "ready" || instance.home_path === null) {
+      return { state: generated.state, reason: generated.reason, version: null, notes: [] };
+    }
+    const drift = this.driftOf(instance, generated.files.map((file) => file.relative_path));
+    const drifted = drift.filter((file) => file.drift === "external_change" || file.drift === "missing");
+    const notes: string[] = [];
+    let files = generated.files.map((file) => ({ relative_path: file.relative_path, content: file.content }));
+
+    if (drifted.length > 0) {
+      const resolution = options.drift_resolution;
+      if (resolution === undefined) {
+        throw new HttpError(
+          ERROR_CODES.CONFIG_DRIFT,
+          "受管配置被外部改过，先三选一",
+          "以外部为准 / 恢复受管 / 手动合并。NexusCore 不会替你选，也不会静默覆盖。",
+          { instance_id: instanceId, files: drifted.map((file) => ({ relative_path: file.relative_path, drift: file.drift })) },
+        );
+      }
+      if (resolution === "accept_external") {
+        files = generated.files.map((file, index) => {
+          const state = drift[index]!;
+          if (state.current === null) {
+            notes.push(`${file.relative_path} 在外部被删了，按设置重新生成`);
+            return { relative_path: file.relative_path, content: file.content };
+          }
+          const extracted = extractExternalChanges(instance.harness, file.relative_path, state.current);
+          notes.push(...extracted.notes);
+          if (extracted.model !== null) {
+            instance.defaults.model = extracted.model;
+          }
+          if (extracted.base_url !== null) {
+            if (provider.instance_count > 1) {
+              notes.push("Base URL 没同步回供应商：还有别的实例在用它，一个实例的外部改动不该悄悄改掉大家的");
+            } else {
+              provider.base_url = checkUrl(extracted.base_url, "Base URL");
+              this.writeProviderRow({ ...provider, updated_at: this.now() });
+            }
+          }
+          return { relative_path: file.relative_path, content: state.current };
+        });
+        this.writeInstanceRow({ ...instance, updated_at: this.now() });
+      } else if (resolution === "restore_managed") {
+        // 恢复 = 按设置重新生成，基底用上一版历史而不是被改过的文件，
+        // 不然外部加的未知字段会被「保留未知字段」原样带回来，恢复了个寂寞。
+        const last = this.latestHistory(instanceId);
+        const base: Record<string, string | null> = {};
+        for (const file of last?.files ?? []) base[file.relative_path] = file.content;
+        const restored = generateNativeConfig(instance, provider, base);
+        files = restored.files.map((file) => ({ relative_path: file.relative_path, content: file.content }));
+        notes.push("外部改动已进配置历史，想找回来可以回滚到上一版");
+        this.recordHistory(
+          instanceId,
+          drift.filter((f) => f.current !== null).map((f) => ({ relative_path: f.relative_path, content: f.current! })),
+          "漂移恢复前的外部内容",
+        );
+      } else {
+        const merged = new Map((options.merged_files ?? []).map((file) => [file.relative_path, file.content]));
+        files = generated.files.map((file) => {
+          const content = merged.get(file.relative_path);
+          if (content === undefined) {
+            throw new HttpError(ERROR_CODES.CONFIG_INVALID, `手动合并缺了 ${file.relative_path} 的内容`, null);
+          }
+          this.validateConfigContent(file.format, content);
+          return { relative_path: file.relative_path, content };
+        });
+        notes.push("手动合并的内容校验通过，成为新基线");
+      }
+    }
+
+    writeFilesWithRollback(
+      files.map((file) => ({ path: join(instance.home_path!, file.relative_path), content: file.content, restricted: true })),
+      this.fault,
+    );
+    const version = this.recordApplied(instanceId, files, options.reason ?? "手动应用");
+    return { state: "applied", reason: null, version, notes };
+  }
+
+  private validateConfigContent(format: "json" | "yaml", content: string): void {
+    if (format === "json") {
+      try {
+        JSON.parse(content);
+      } catch {
+        throw new HttpError(ERROR_CODES.CONFIG_INVALID, "合并后的内容不是合法 JSON", null);
+      }
+      return;
+    }
+    const problems = yamlProblems(content);
+    if (problems.length > 0) {
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "合并后的 YAML 没过校验", problems.join("；"));
+    }
+  }
+
+  private latestHistory(instanceId: string): { version: number; files: { relative_path: string; content: string }[] } | null {
+    const row = this.store.db
+      .prepare("SELECT version, files_json FROM managed_config_versions WHERE instance_id = ? ORDER BY version DESC LIMIT 1")
+      .get(instanceId) as { version: number; files_json: string } | undefined;
+    return row === undefined ? null : { version: row.version, files: parseJson(row.files_json, []) };
+  }
+
+  private recordHistory(
+    instanceId: string,
+    files: { relative_path: string; content: string }[],
+    reason: string,
+  ): number {
+    if (files.length === 0) return this.latestHistory(instanceId)?.version ?? 0;
+    const version = (this.latestHistory(instanceId)?.version ?? 0) + 1;
+    let redactions = false;
+    const stored = files.map((file) => {
+      const redacted = redactConfigText(file.content);
+      redactions ||= redacted.redacted;
+      return { relative_path: file.relative_path, content: redacted.text };
+    });
+    this.store.db
+      .prepare(
+        `INSERT INTO managed_config_versions (id, instance_id, version, reason, files_json, contains_redactions, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(`cfgv_${randomUUID()}`, instanceId, version, reason, JSON.stringify(stored), redactions ? 1 : 0, this.now());
+    // 保守默认保留 30 版（任务书拍板项的推荐默认）。
+    this.store.db
+      .prepare(
+        `DELETE FROM managed_config_versions WHERE instance_id = ? AND version NOT IN
+           (SELECT version FROM managed_config_versions WHERE instance_id = ? ORDER BY version DESC LIMIT ?)`,
+      )
+      .run(instanceId, instanceId, CONFIG_HISTORY_KEEP);
+    return version;
+  }
+
+  private recordApplied(
+    instanceId: string,
+    files: { relative_path: string; content: string }[],
+    reason: string,
+  ): number {
+    const version = this.recordHistory(instanceId, files, reason);
+    for (const file of files) {
+      this.store.db
+        .prepare(
+          `INSERT INTO managed_config_files (instance_id, relative_path, baseline_hash, version, applied_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(instance_id, relative_path) DO UPDATE SET
+             baseline_hash = excluded.baseline_hash, version = excluded.version, applied_at = excluded.applied_at`,
+        )
+        .run(instanceId, file.relative_path, sha256(file.content), version, this.now());
+    }
+    return version;
+  }
+
+  configHistory(instanceId: string) {
+    this.getInstance(instanceId);
+    const rows = this.store.db
+      .prepare("SELECT * FROM managed_config_versions WHERE instance_id = ? ORDER BY version DESC")
+      .all(instanceId) as unknown as {
+      id: string; instance_id: string; version: number; reason: string; files_json: string;
+      contains_redactions: number; created_at: string;
+    }[];
+    return rows.map((row) => ({
+      id: row.id,
+      instance_id: row.instance_id,
+      version: row.version,
+      reason: row.reason,
+      files: (parseJson(row.files_json, []) as { relative_path: string; content: string }[]).map((file) => ({
+        relative_path: file.relative_path,
+        hash: sha256(file.content),
+        bytes: Buffer.byteLength(file.content),
+      })),
+      contains_redactions: row.contains_redactions === 1,
+      created_at: row.created_at,
+    }));
+  }
+
+  rollbackConfig(instanceId: string, version?: number): { version: number; notes: string[] } {
+    const instance = this.getInstance(instanceId);
+    if (instance.home_path === null) {
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "这个实例没有受管 home", null);
+    }
+    const rows = this.store.db
+      .prepare("SELECT * FROM managed_config_versions WHERE instance_id = ? ORDER BY version DESC")
+      .all(instanceId) as unknown as { version: number; files_json: string; contains_redactions: number }[];
+    const target = version === undefined ? rows[1] : rows.find((row) => row.version === version);
+    if (target === undefined) {
+      throw new HttpError(ERROR_CODES.CONFIG_INVALID, "没有可以回滚的版本", "配置历史里至少要有两版，或者指定一个存在的版本号");
+    }
+    const files = parseJson(target.files_json, []) as { relative_path: string; content: string }[];
+    writeFilesWithRollback(
+      files.map((file) => ({ path: join(instance.home_path!, file.relative_path), content: file.content, restricted: true })),
+      this.fault,
+    );
+    const newVersion = this.recordApplied(instanceId, files, `回滚到第 ${target.version} 版`);
+    return {
+      version: newVersion,
+      notes: [
+        `已回滚到第 ${target.version} 版的内容，并记成新的一版（历史不改写）。`,
+        ...(target.contains_redactions === 1
+          ? ["这一版历史里有遮盖过的秘密字段；凭据本来就在轮次开始时重新注入，所以不影响运行。"]
+          : []),
+        "设置里的供应商/实例字段没有跟着回滚——回滚的是文件，下次应用配置会按设置重新生成。",
+      ],
+    };
+  }
+
+  /* ------------------------------------------------------ 会话绑定与运行 */
+
+  bindSession(sessionId: string, instanceId: string): { session_id: string; instance_id: string } {
+    const instance = this.getInstance(instanceId);
+    const session = this.store.db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) as
+      | { id: string; harness: string; harness_session_id: string | null; status: string }
+      | undefined;
+    if (session === undefined) throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, `会话不存在：${sessionId}`, null);
+    if (session.harness !== instance.harness) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        `会话是 ${session.harness} 的，实例「${instance.name}」是 ${instance.harness} 的`,
+        "先换执行器，或者直接用实例开新会话",
+      );
+    }
+    if (session.status === "running") {
+      throw new HttpError(ERROR_CODES.SESSION_BUSY, "会话正在跑，跑完再换实例", null);
+    }
+    const existing = this.instanceForSession(sessionId);
+    if (existing !== null && existing !== instanceId && session.harness_session_id !== null) {
+      throw new HttpError(
+        ERROR_CODES.SESSION_HARNESS_LOCKED,
+        "这个会话已经有原生会话了，不能直接换实例",
+        "原生 id 在另一个 home 里大概率不存在，硬换会串会话或报错。请用新实例开新会话，显式迁移（交接摘要）是后面的事。",
+      );
+    }
+    this.store.db
+      .prepare(
+        `INSERT INTO session_instance_bindings (session_id, instance_id, bound_at) VALUES (?, ?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET instance_id = excluded.instance_id, bound_at = excluded.bound_at`,
+      )
+      .run(sessionId, instanceId, this.now());
+    return { session_id: sessionId, instance_id: instanceId };
+  }
+
+  unbindSession(sessionId: string): { session_id: string; instance_id: null } {
+    this.store.db.prepare("DELETE FROM session_instance_bindings WHERE session_id = ?").run(sessionId);
+    return { session_id: sessionId, instance_id: null };
+  }
+
+  instanceForSession(sessionId: string): string | null {
+    const row = this.store.db
+      .prepare("SELECT instance_id FROM session_instance_bindings WHERE session_id = ?")
+      .get(sessionId) as { instance_id: string } | undefined;
+    return row?.instance_id ?? null;
+  }
+
+  /**
+   * 轮次开始前的运行准备：漂移闸、凭据解析、原生形态注入。
+   *
+   * 没绑实例的旧会话回 null，适配器走原来的路。绑了的会话在这里把
+   * 「保存的配置」变成「子进程真收到的东西」；做不到的注入当场报错，
+   * 不让轮次带着错的供应商跑出去。
+   */
+  prepareSessionRun(sessionId: string): PreparedInstanceRun | null {
+    const instanceId = this.instanceForSession(sessionId);
+    if (instanceId === null) return null;
+    const instance = this.getInstance(instanceId);
+    if (!instance.enabled) {
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_LOGGED_IN, `实例「${instance.name}」被禁用了`, "在设置里启用它，或者换个实例");
+    }
+    const provider = this.getProvider(instance.provider_id);
+    const support = HARNESS_PROVIDER_SUPPORT[instance.harness]!;
+    if (support.blocked_reason !== null && !provider.official) {
+      throw new HttpError(ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS, `${instance.harness} 的自定义供应商还没放行`, support.blocked_reason);
+    }
+
+    // 运行前漂移闸：用户在终端改过受管配置就停下来，不静默覆盖也不假装没看见。
+    const relative = support.managed_config.relative_path;
+    let configFiles: string[] = [];
+    if (!provider.official && relative !== null && instance.home_path !== null) {
+      const [state] = this.driftOf(instance, [relative]);
+      if (state!.drift === "external_change" || state!.drift === "missing") {
+        throw new HttpError(
+          ERROR_CODES.CONFIG_DRIFT,
+          `实例「${instance.name}」的受管配置被外部改过，这一轮先不跑`,
+          "去设置里三选一（以外部为准/恢复受管/手动合并）再发。NexusCore 不会静默覆盖你的改动，也不会假装它不存在。",
+          { instance_id: instanceId, relative_path: relative },
+        );
+      }
+      if (state!.drift === "never_applied") this.applyManagedConfig(instanceId, { reason: "首次运行前应用" });
+      configFiles = [join(instance.home_path, relative)];
+    }
+
+    const notes: string[] = [];
+    const overrides = {
+      timeout_ms: instance.request_overrides.timeout_ms ?? provider.request_overrides.timeout_ms,
+      retries: instance.request_overrides.retries ?? provider.request_overrides.retries,
+      proxy: instance.request_overrides.proxy ?? provider.request_overrides.proxy,
+    };
+    if (overrides.timeout_ms !== null || overrides.retries !== null) {
+      notes.push("超时/重试已保存，但适配器还没消费它们（A9 公共运行时接）；代理是真生效的。");
+    }
+    const env: Record<string, string> = { ...instance.declared_env, ...proxyEnv(overrides.proxy) };
+    const session = this.store.db.prepare("SELECT model FROM sessions WHERE id = ?").get(sessionId) as
+      | { model: string | null }
+      | undefined;
+    const model = session?.model ?? effectiveModel(instance, provider);
+    if (instance.harness === "cc-haha" && !provider.official && model === null) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        "这个 cc-haha 实例没选模型",
+        "适配器的写死默认是 grok-4.7，自定义供应商上多半不存在。请给供应商设默认模型或在会话里选一个。",
+      );
+    }
+    let dispose = (): void => undefined;
+
+    if (!provider.official) {
+      const ref = instance.credential_ref ?? provider.credential_ref;
+      // 库锁着时 resolve 抛 423，原样往上抛——「去解锁」和「没配 Key」是两回事。
+      const secret = provider.auth_type === "none" ? null : this.credentials.resolve(ref);
+      if (provider.auth_type !== "none" && secret === null) {
+        throw new HttpError(
+          ERROR_CODES.CREDENTIAL_NOT_SET,
+          `供应商「${provider.name}」还没有 API Key`,
+          "在设置里给供应商（或这个实例）录入 Key 再发",
+        );
+      }
+      switch (instance.harness) {
+        case "cc-haha":
+        case "claude-code": {
+          if (secret !== null) env["ANTHROPIC_API_KEY"] = secret;
+          if (provider.base_url !== null) env["ANTHROPIC_BASE_URL"] = provider.base_url;
+          if (model !== null) env["ANTHROPIC_MODEL"] = model;
+          break;
+        }
+        case "codex": {
+          if (provider.base_url !== null) {
+            throw new HttpError(
+              ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
+              "Codex 的自定义端点还没验通，这一轮不跑",
+              "A2 实测 OPENAI_BASE_URL 不被 app-server 吃。悄悄忽略它会让你以为在用中转、实际打官方，所以这里明确拒绝。先用官方端点的 Key 或订阅登录。",
+            );
+          }
+          if (secret !== null) env["CODEX_API_KEY"] = secret;
+          break;
+        }
+        case "dsh": {
+          if (provider.base_url !== null) {
+            throw new HttpError(
+              ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
+              "dsh 的自定义端点还没验通，这一轮不跑",
+              "模型和供应商走 cordis patch，写法待真实调用验证。现在只有 DEEPSEEK_API_KEY 这条。",
+            );
+          }
+          if (secret !== null) env["DEEPSEEK_API_KEY"] = secret;
+          notes.push("dsh 的模型由槽位 profile 决定，实例默认模型还没法传进去（patch 写法待验）。");
+          break;
+        }
+        case "mcode": {
+          if (secret !== null && instance.home_path !== null) {
+            dispose = this.materializeMcodeSecret(instance, provider, secret);
+          }
+          break;
+        }
+        default:
+          throw new HttpError(
+            ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
+            `${instance.harness} 的供应商注入还没实现`,
+            support.custom_base_url.note,
+          );
+      }
+    } else {
+      notes.push("官方订阅：NexusCore 不注入任何凭据，登录态由官方工具自己管。");
+      // spawn 前登录闸：Codex 无凭据照样建线程连 WebSocket 重试，agy 等 60 秒。
+      // 认证文件位置已知的家先 stat（只判存在），没登录就当场指路去设置里登录。
+      // cc-haha 的 grok OAuth 不在实例 home 里，AG 的文件位置没验过，这两家不拦。
+      if (instance.home_path !== null && instance.harness !== "cc-haha") {
+        const files = authMethodsFor(instance.harness).flatMap((method) => method.auth_files);
+        if (files.length > 0 && !files.some((file) => existsSync(join(instance.home_path!, file)))) {
+          throw new HttpError(
+            ERROR_CODES.HARNESS_NOT_LOGGED_IN,
+            `实例「${instance.name}」还没登录`,
+            "在设置里给这个实例点「官方登录」，或者导入你已有的原生配置",
+          );
+        }
+      }
+    }
+
+    return {
+      context: {
+        instance_id: instanceId,
+        provider_id: provider.id,
+        provider_protocol: provider.protocol,
+        home_path: instance.home_path,
+        env,
+        model:
+          instance.harness === "mcode" && model !== null && !provider.official && !model.includes("/")
+            ? `${mcodeProviderSlug(provider)}/${model}`
+            : model,
+        config_files: configFiles,
+        notes,
+      },
+      dispose,
+    };
+  }
+
+  /**
+   * mcode 原生形态要求 apiKey 在 config.yaml 里。持久文件里没有它：
+   * 轮次开始时以 0600 物化，轮次结束还原成无密钥版。并发轮次引用计数，
+   * 服务端崩溃留下的物化密钥在下次启动时 scrub。
+   */
+  private materializeMcodeSecret(
+    instance: ExecutorInstanceView,
+    provider: ProviderView,
+    secret: string,
+  ): () => void {
+    const existing = this.materialized.get(instance.id);
+    if (existing !== undefined) {
+      existing.count += 1;
+      return () => this.releaseMaterialized(instance.id);
+    }
+    const path = join(instance.home_path!, "config.yaml");
+    const original = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const generated = generateNativeConfig(instance, provider, { "config.yaml": original || null }, { apiKey: secret });
+    writeFilesWithRollback(
+      generated.files.map((file) => ({ path: join(instance.home_path!, file.relative_path), content: file.content, restricted: true })),
+    );
+    this.materialized.set(instance.id, { count: 1, path, original });
+    return () => this.releaseMaterialized(instance.id);
+  }
+
+  private releaseMaterialized(instanceId: string): void {
+    const entry = this.materialized.get(instanceId);
+    if (entry === undefined) return;
+    entry.count -= 1;
+    if (entry.count > 0) return;
+    this.materialized.delete(instanceId);
+    try {
+      writeFileSync(entry.path, entry.original, { encoding: "utf8", mode: 0o600 });
+    } catch {
+      console.warn(`[nexuscore] mcode 受管配置的密钥 scrub 失败：${entry.path}。请手动检查这个文件。`);
+    }
+  }
+
+  /**
+   * 启动时 scrub 崩溃留下的物化密钥：受管 slug 块里的 apiKey 行删掉。
+   * 用户自己在别的供应商块里写的 Key 不动——那是他的文件内容，
+   * 漂移检测会把它摆出来问，不该由启动代码悄悄删。
+   */
+  scrubStaleMaterializedSecrets(): number {
+    let scrubbed = 0;
+    for (const instance of this.listInstances()) {
+      if (instance.harness !== "mcode" || instance.home_path === null) continue;
+      const provider = this.providerRow(instance.provider_id);
+      if (provider === undefined || provider.official === 1) continue;
+      const path = join(instance.home_path, "config.yaml");
+      if (!existsSync(path)) continue;
+      const slug = mcodeProviderSlug(this.providerView(provider));
+      const text = readFileSync(path, "utf8");
+      const entries = scanYamlKeys(text).filter(
+        (entry) => entry.path.join(".") === `provider.${slug}.options.apiKey`,
+      );
+      if (entries.length === 0) continue;
+      const lines = text.split(/\r?\n/);
+      for (const entry of [...entries].reverse()) lines.splice(entry.line, 1);
+      writeFileSync(path, lines.join("\n"), { encoding: "utf8", mode: 0o600 });
+      scrubbed += 1;
+    }
+    return scrubbed;
+  }
+}

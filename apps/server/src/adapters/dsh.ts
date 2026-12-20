@@ -15,6 +15,7 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import { assembleChildEnv } from "./child-env.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
 
 const RAW_TAIL = 20;
@@ -501,7 +502,9 @@ export class DshAdapter implements HarnessAdapter {
     try {
       child = this.spawnImpl(this.nodePath, args, {
         cwd,
-        env: { ...process.env, DSH_HOME: slot.dshHome },
+        env: assembleChildEnv({
+          injected: { ...(input.instance_run?.env ?? {}), DSH_HOME: slot.dshHome },
+        }),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       });

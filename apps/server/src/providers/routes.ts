@@ -1,0 +1,218 @@
+import {
+  ERROR_CODES,
+  HARNESS_PROVIDER_SUPPORT,
+  PROVIDER_CONFIG_FIELDS,
+  SECRET_FIELD_DECLARATIONS,
+  applyManagedConfigBodySchema,
+  cloneInstanceBodySchema,
+  createInstanceBodySchema,
+  createProviderBodySchema,
+  createQuotaPoolBodySchema,
+  createSubscriptionAccountBodySchema,
+  patchInstanceBodySchema,
+  patchProviderBodySchema,
+  patchSubscriptionAccountBodySchema,
+  putCredentialBodySchema,
+  vaultPassphraseBodySchema,
+  bindSessionInstanceBodySchema,
+  createInstanceSessionBodySchema,
+  rollbackManagedConfigBodySchema,
+} from "@nexuscore/contracts";
+import type { FastifyInstance } from "fastify";
+import type { CredentialService } from "../credentials/service.js";
+import { HttpError } from "../errors.js";
+import type { SessionRuntime } from "../runtime.js";
+import type { ProviderService } from "./service.js";
+
+/**
+ * A4 的 API。放在功能目录里，http.ts 只加一行注册——并行四条线都在
+ * routes.ts 上加东西的话合并必撞。
+ *
+ * 鉴权靠 registerRoutes 先装的 /api/ 钩子（本文件在它之后注册，
+ * 和 /api/v1/runtime 同一个道理）。会话凭据在钩子那层就进不来，
+ * 这些全是 owner 端点。
+ *
+ * 请求体里可能有明文 Key，所以这里绝不记 body，校验错误也只回字段路径。
+ */
+
+function parseBody<T>(
+  schema: { safeParse: (body: unknown) => { success: true; data: T } | { success: false; error: { issues: { path: (string | number)[]; message: string }[] } } },
+  body: unknown,
+): T {
+  const parsed = schema.safeParse(body ?? {});
+  if (!parsed.success) {
+    throw new HttpError(
+      ERROR_CODES.VALIDATION_INVALID_REQUEST,
+      "请求体不合法",
+      parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("；"),
+    );
+  }
+  return parsed.data;
+}
+
+export function registerProviderRoutes(
+  app: FastifyInstance,
+  providers: ProviderService,
+  credentials: CredentialService,
+  runtime: SessionRuntime,
+): void {
+  /* 凭据库 */
+  app.get("/api/v1/credentials/vault", async () => credentials.state());
+  app.post("/api/v1/credentials/vault/initialize", async (request) =>
+    credentials.initialize(parseBody(vaultPassphraseBodySchema, request.body).passphrase),
+  );
+  app.post("/api/v1/credentials/vault/unlock", async (request) =>
+    credentials.unlock(parseBody(vaultPassphraseBodySchema, request.body).passphrase),
+  );
+  app.post("/api/v1/credentials/vault/lock", async () => credentials.lock());
+
+  /* 声明：设置页按它画表单、按它说清每家能配什么 */
+  app.get("/api/v1/provider-support", async () => ({
+    harnesses: Object.values(HARNESS_PROVIDER_SUPPORT),
+    config_fields: PROVIDER_CONFIG_FIELDS,
+    secret_fields: SECRET_FIELD_DECLARATIONS,
+  }));
+
+  /* 供应商 */
+  app.get("/api/v1/providers", async () => ({ providers: providers.listProviders() }));
+  app.post("/api/v1/providers", async (request, reply) => {
+    const provider = providers.createProvider(parseBody(createProviderBodySchema, request.body));
+    return reply.status(201).send({ provider });
+  });
+  app.get<{ Params: { id: string } }>("/api/v1/providers/:id", async (request) => ({
+    provider: providers.getProvider(request.params.id),
+  }));
+  app.get<{ Params: { id: string } }>("/api/v1/providers/:id/impact", async (request) => ({
+    impact: providers.providerImpact(request.params.id),
+  }));
+  app.patch<{ Params: { id: string } }>("/api/v1/providers/:id", async (request) =>
+    providers.patchProvider(request.params.id, parseBody(patchProviderBodySchema, request.body)),
+  );
+  app.delete<{ Params: { id: string } }>("/api/v1/providers/:id", async (request) =>
+    providers.deleteProvider(request.params.id),
+  );
+  app.put<{ Params: { id: string } }>("/api/v1/providers/:id/credential", async (request) =>
+    providers.putProviderCredential(
+      request.params.id,
+      parseBody(putCredentialBodySchema, request.body).secret,
+    ),
+  );
+  app.delete<{ Params: { id: string } }>("/api/v1/providers/:id/credential", async (request) =>
+    providers.clearProviderCredential(request.params.id),
+  );
+
+  /* 实例 */
+  app.get("/api/v1/instances", async () => ({ instances: providers.listInstances() }));
+  app.post("/api/v1/instances", async (request, reply) => {
+    const instance = providers.createInstance(parseBody(createInstanceBodySchema, request.body));
+    return reply.status(201).send({ instance });
+  });
+  app.get<{ Params: { id: string } }>("/api/v1/instances/:id", async (request) => ({
+    instance: providers.getInstance(request.params.id),
+  }));
+  app.patch<{ Params: { id: string } }>("/api/v1/instances/:id", async (request) =>
+    providers.patchInstance(request.params.id, parseBody(patchInstanceBodySchema, request.body)),
+  );
+  app.post<{ Params: { id: string } }>("/api/v1/instances/:id/clone", async (request, reply) => {
+    const body = parseBody(cloneInstanceBodySchema, request.body);
+    return reply.status(201).send({ instance: providers.cloneInstance(request.params.id, body.name, body.provider_id) });
+  });
+  app.delete<{ Params: { id: string } }>("/api/v1/instances/:id", async (request) =>
+    providers.deleteInstance(request.params.id),
+  );
+  app.put<{ Params: { id: string } }>("/api/v1/instances/:id/credential", async (request) =>
+    providers.putInstanceCredential(request.params.id, parseBody(putCredentialBodySchema, request.body).secret),
+  );
+  app.delete<{ Params: { id: string } }>("/api/v1/instances/:id/credential", async (request) =>
+    providers.clearInstanceCredential(request.params.id),
+  );
+  app.get<{ Params: { id: string } }>("/api/v1/instances/:id/impact", async (request) => ({
+    impact: providers.impactOfInstances([request.params.id]),
+  }));
+  app.get<{ Params: { id: string } }>("/api/v1/instances/:id/quota-pool", async (request) => {
+    const poolId = providers.quotaPoolForInstance(request.params.id);
+    return { instance_id: request.params.id, quota_pool_id: poolId, supply: poolId === null ? null : providers.quotaPoolSupply(poolId) };
+  });
+
+  /* 受管配置 */
+  app.get<{ Params: { id: string } }>("/api/v1/instances/:id/managed-config", async (request) =>
+    providers.managedConfigPlan(request.params.id),
+  );
+  app.post<{ Params: { id: string } }>("/api/v1/instances/:id/managed-config/apply", async (request) => {
+    const body = parseBody(applyManagedConfigBodySchema, request.body);
+    return providers.applyManagedConfig(request.params.id, body);
+  });
+  app.get<{ Params: { id: string } }>("/api/v1/instances/:id/managed-config/history", async (request) => ({
+    versions: providers.configHistory(request.params.id),
+  }));
+  app.post<{ Params: { id: string } }>("/api/v1/instances/:id/managed-config/rollback", async (request) => {
+    const body = parseBody(rollbackManagedConfigBodySchema, request.body);
+    return providers.rollbackConfig(request.params.id, body.version);
+  });
+
+  /* 用实例开会话 / 绑定 */
+  app.post<{ Params: { id: string } }>("/api/v1/instances/:id/sessions", async (request, reply) => {
+    const instance = providers.getInstance(request.params.id);
+    const body = parseBody(createInstanceSessionBodySchema, request.body);
+    const session = await runtime.createSession(
+      {
+        harness: instance.harness,
+        ...(body.title !== undefined ? { title: body.title } : {}),
+        // model 显式 null：适配器的写死默认（grok-4.7 之类）不该盖掉供应商的模型，
+        // 真正的模型在轮次开始时由实例层算。
+        model: body.model ?? null,
+        effort: body.effort ?? instance.defaults.effort,
+        permission_mode: body.permission_mode ?? instance.defaults.permission_preset,
+        workspace_path: body.workspace_path ?? null,
+        harness_slot: instance.slot,
+        harness_profile: instance.profile,
+      },
+      { allowNotConfigured: true },
+    );
+    providers.bindSession(session.id, instance.id);
+    return reply.status(201).send({ session, instance_id: instance.id });
+  });
+  app.put<{ Params: { id: string } }>("/api/v1/sessions/:id/instance", async (request) => {
+    const body = parseBody(bindSessionInstanceBodySchema, request.body);
+    return providers.bindSession(request.params.id, body.instance_id);
+  });
+  app.delete<{ Params: { id: string } }>("/api/v1/sessions/:id/instance", async (request) =>
+    providers.unbindSession(request.params.id),
+  );
+  app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/instance", async (request) => ({
+    session_id: request.params.id,
+    instance_id: providers.instanceForSession(request.params.id),
+  }));
+
+  /* 订阅账号与额度池 */
+  app.get("/api/v1/subscription-accounts", async () => ({ accounts: providers.listSubscriptionAccounts() }));
+  app.post("/api/v1/subscription-accounts", async (request, reply) => {
+    const account = providers.createSubscriptionAccount(
+      parseBody(createSubscriptionAccountBodySchema, request.body),
+    );
+    return reply.status(201).send({ account });
+  });
+  app.patch<{ Params: { id: string } }>("/api/v1/subscription-accounts/:id", async (request) => ({
+    account: providers.patchSubscriptionAccount(
+      request.params.id,
+      parseBody(patchSubscriptionAccountBodySchema, request.body) as Record<string, unknown>,
+    ),
+  }));
+  app.delete<{ Params: { id: string } }>("/api/v1/subscription-accounts/:id", async (request) =>
+    providers.deleteSubscriptionAccount(request.params.id),
+  );
+  app.get("/api/v1/quota-pools", async () => ({ pools: providers.listQuotaPools() }));
+  app.post("/api/v1/quota-pools", async (request, reply) => {
+    const body = parseBody(createQuotaPoolBodySchema, request.body);
+    return reply.status(201).send({ pool: providers.createQuotaPool(body.name, body.note ?? null) });
+  });
+  app.get<{ Params: { id: string } }>("/api/v1/quota-pools/:id", async (request) => ({
+    pool: providers.getQuotaPool(request.params.id),
+  }));
+  app.get<{ Params: { id: string } }>("/api/v1/quota-pools/:id/supply", async (request) =>
+    providers.quotaPoolSupply(request.params.id),
+  );
+  app.delete<{ Params: { id: string } }>("/api/v1/quota-pools/:id", async (request) =>
+    providers.deleteQuotaPool(request.params.id),
+  );
+}

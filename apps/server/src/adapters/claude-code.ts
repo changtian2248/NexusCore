@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -18,6 +17,8 @@ import {
 } from "@nexuscore/contracts";
 import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 import type { SpawnImpl, SpawnedProcess } from "./cc-haha.js";
+import { assembleChildEnv } from "./child-env.js";
+import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 
 const CLAUDE_PKG = "@anthropic-ai/claude-code";
 const PROMPT_INLINE_LIMIT = 16_000;
@@ -25,7 +26,6 @@ const RAW_TAIL = 20;
 const RAW_LINE_LIMIT = 500;
 const RESULT_MESSAGE_LIMIT = 500;
 const STDERR_LIMIT = 300;
-const UNLINK_RETRIES = 3;
 const MODEL_RE = /^[A-Za-z0-9._:/@+-]{1,128}$/;
 const SESSION_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -122,16 +122,6 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-function unlinkQuiet(path: string): void {
-  for (let attempt = 0; attempt < UNLINK_RETRIES; attempt += 1) {
-    try {
-      rmSync(path, { force: true });
-      return;
-    } catch {
-      // 重试后忽略。清理失败不能当成轮次失败。
-    }
-  }
-}
 
 function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
   const pid = child.pid;
@@ -418,12 +408,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const cwd = this.resolveCwd(input);
     const promptArg = this.placePrompt(input, exe, state);
     const logical = this.logicalArgs(input, promptArg);
-    const launched = this.launchSpec(exe, logical);
+    const launched = this.launchSpec(exe, logical, input);
 
-    // D-042：受管目录必须在 spawn 前就绪（未设置隔离时不做任何 mkdir）。
-    if (this.isolatedConfigDir !== undefined) {
-      mkdirSync(this.isolatedConfigDir, { recursive: true });
-    }
+    // D-042/A4：受管目录必须在 spawn 前就绪（实例 home 优先）。
+    const configDir = input.instance_run?.home_path ?? this.isolatedConfigDir;
+    if (configDir !== undefined && configDir !== null) mkdirSync(configDir, { recursive: true });
 
     let child: SpawnedProcess;
     try {
@@ -622,12 +611,17 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   }
 
   /**
-   * 未设置隔离目录时原样返回 process.env（既有断言不变）；
-   * 设置后只追加 CLAUDE_CONFIG_DIR，其余继承变量（PATH 等）保持。
+   * A4：白名单组装。以前没设隔离目录时原样返回 process.env，服务端的
+   * 令牌和别家的 Key 全递给模型——那条「既有断言不变」保的是 bug。
    */
-  private spawnEnv(): NodeJS.ProcessEnv {
-    if (this.isolatedConfigDir === undefined) return process.env;
-    return { ...process.env, CLAUDE_CONFIG_DIR: this.isolatedConfigDir };
+  private spawnEnv(input?: AdapterRunInput): NodeJS.ProcessEnv {
+    const configDir = input?.instance_run?.home_path ?? this.isolatedConfigDir;
+    return assembleChildEnv({
+      injected: {
+        ...(input?.instance_run?.env ?? {}),
+        ...(configDir ? { CLAUDE_CONFIG_DIR: configDir } : {}),
+      },
+    });
   }
 
   /**
@@ -637,10 +631,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private launchSpec(
     exe: string,
     logical: string[],
+    input?: AdapterRunInput,
   ): { command: string; args: string[]; options: (cwd: string) => SpawnOptions } {
     const base = (cwd: string): SpawnOptions => ({
       cwd,
-      env: this.spawnEnv(),
+      env: this.spawnEnv(input),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -840,16 +835,13 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
    */
   private placePrompt(input: AdapterRunInput, exe: string, state: RunState): string {
     if (!isCmdShim(exe) && input.text.length <= PROMPT_INLINE_LIMIT) return input.text;
-    const dir = join(this.dataDirOf(), "tmp");
-    mkdirSync(dir, { recursive: true });
-    const file = resolve(join(dir, `claude-code-${randomUUID()}.prompt.txt`));
-    writeFileSync(file, input.text, "utf8");
+    const file = resolve(writeRestrictedTemp(this.dataDirOf(), "claude-code-prompt.txt", input.text));
     state.promptFile = file;
     return `@${file}`;
   }
 
   private cleanup(state: RunState): void {
-    if (state.promptFile) unlinkQuiet(state.promptFile);
+    if (state.promptFile) removeTempFile(this.dataDirOf(), state.promptFile, "claude-code prompt");
     state.promptFile = null;
   }
 

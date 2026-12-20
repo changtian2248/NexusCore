@@ -15,6 +15,7 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import { assembleChildEnv } from "./child-env.js";
 
 const RAW_TAIL = 20;
 const RAW_LINE_LIMIT = 500;
@@ -510,20 +511,22 @@ export class HermesAdapter implements HarnessAdapter {
     return dir;
   }
 
-  private childEnv(home: string, root: string): NodeJS.ProcessEnv {
-    // entry.py 会 pop PYTHONPATH 再把 _internal 插到 sys.path[0]，所以两条都给。
-    const pythonPath = [join(root, "_internal"), root, this.env["PYTHONPATH"] ?? ""]
-      .filter((part) => part !== "")
-      .join(delimiter);
-    return {
-      ...this.env,
-      HERMES_HOME: home,
-      PYTHONPATH: pythonPath,
-      HERMES_NO_UPDATE_CHECK: "1",
-      PYTHONUTF8: "1",
-      PYTHONIOENCODING: "utf-8",
-      PYTHONUNBUFFERED: "1",
-    };
+  private childEnv(home: string, root: string, input?: AdapterRunInput): NodeJS.ProcessEnv {
+    // A4：白名单组装，服务端的 PYTHONPATH 也不再继承——那是注入开关，
+    // Hermes 需要的路径只有它自己安装根下的这两条。
+    const pythonPath = [join(root, "_internal"), root].join(delimiter);
+    return assembleChildEnv({
+      base: this.env,
+      injected: {
+        ...(input?.instance_run?.env ?? {}),
+        HERMES_HOME: home,
+        PYTHONPATH: pythonPath,
+        HERMES_NO_UPDATE_CHECK: "1",
+        PYTHONUTF8: "1",
+        PYTHONIOENCODING: "utf-8",
+        PYTHONUNBUFFERED: "1",
+      },
+    });
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -600,7 +603,7 @@ export class HermesAdapter implements HarnessAdapter {
       ["-m", "tui_gateway.entry"],
       {
         cwd,
-        env: this.childEnv(probe.home!, probe.root!),
+        env: this.childEnv(probe.home!, probe.root!, input),
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       },
@@ -975,7 +978,7 @@ export class HermesAdapter implements HarnessAdapter {
 
     const child = this.launch(probe.python!, args, {
       cwd,
-      env: this.childEnv(probe.home!, probe.root!),
+      env: this.childEnv(probe.home!, probe.root!, input),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     }, state);

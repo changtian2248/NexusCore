@@ -826,3 +826,21 @@ export const credentialPropagationSchema = z
     running_turns_keep_old_secret: z.number().int(),
   })
   .strict();
+
+export const createInstanceSessionBodySchema = z
+  .object({
+    title: z.string().optional(),
+    workspace_path: z.string().nullable().optional(),
+    model: z.string().nullable().optional(),
+    effort: z.string().nullable().optional(),
+    permission_mode: z.string().nullable().optional(),
+  })
+  .strict();
+
+export const bindSessionInstanceBodySchema = z
+  .object({ instance_id: z.string().min(1) })
+  .strict();
+
+export const rollbackManagedConfigBodySchema = z
+  .object({ version: z.number().int().positive().optional() })
+  .strict();
