@@ -319,6 +319,7 @@ export class ProviderService {
     const plans: { instance: ExecutorInstanceView; writes: FileWrite[]; files: { relative_path: string; content: string }[] }[] = [];
     const pending: string[] = [];
     for (const instance of instances) {
+      if (instance.home.mode === "shared_with") continue; // 共享 home 的配置归主人实例
       const generated = generateNativeConfig(instance, after, this.currentConfigFiles(instance));
       if (generated.state !== "ready") continue;
       if (!apply) {
@@ -473,6 +474,61 @@ export class ProviderService {
       );
   }
 
+  /**
+   * 显式拉取模型目录。只在用户点的时候发请求，绝不暗中探；
+   * 钥匙只进请求头，错误信息里没有钥匙也没有响应原文（上游可能回显）。
+   * 拉不到不挡手填——目录本来就能手填。
+   */
+  async fetchProviderModels(id: string): Promise<{ provider: ProviderView; fetched: number; note: string }> {
+    const provider = this.getProvider(id);
+    if (provider.official || provider.base_url === null) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "官方订阅和没填 Base URL 的供应商没有可拉的目录", "模型目录手填就行");
+    }
+    const url = `${provider.base_url.replace(/\/+$/, "")}/models`;
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (provider.credential_ref !== null && provider.credential?.set === true) {
+      const secret = this.credentials.resolve(provider.credential_ref);
+      if (secret === null) throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, "凭据引用在，但钥匙不在库里", "重新录入一次");
+      if (provider.protocol === "anthropic_compat") {
+        headers["x-api-key"] = secret;
+        headers["anthropic-version"] = "2023-06-01";
+      } else {
+        headers["authorization"] = `Bearer ${secret}`;
+      }
+    }
+    let response: Response;
+    try {
+      response = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    } catch {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, `连不上 ${url}`, "检查 Base URL 和代理；目录也可以手填");
+    }
+    if (!response.ok) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        `拉目录被上游拒了（HTTP ${response.status}）`,
+        response.status === 401 || response.status === 403 ? "多半是 Key 不对。目录也可以手填。" : "目录也可以手填",
+      );
+    }
+    const body = (await response.json().catch(() => null)) as { data?: { id?: unknown; display_name?: unknown }[] } | null;
+    const items = Array.isArray(body?.data) ? body.data : [];
+    const known = new Map(provider.models.map((m) => [m.id, m]));
+    const models = items
+      .filter((item): item is { id: string; display_name?: unknown } => typeof item.id === "string" && item.id !== "")
+      .map((item) => known.get(item.id) ?? {
+        id: item.id,
+        label: typeof item.display_name === "string" ? item.display_name : item.id,
+        source: "fetched" as const,
+        // 上游 /models 一般不给上下文和多模态，别编。
+        context_tokens: null, max_output_tokens: null, multimodal: null, efforts: [],
+      });
+    if (models.length === 0) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "上游回了，但目录里没有能认的模型", "手填吧");
+    }
+    this.store.db.prepare("UPDATE providers SET models_json = ?, models_fetched_at = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(models), this.now(), this.now(), id);
+    return { provider: this.getProvider(id), fetched: models.length, note: "上下文和多模态上游没给的留了空，手填过的条目没被覆盖。" };
+  }
+
   private providerView(row: ProviderRow): ProviderView {
     const count = this.store.db
       .prepare("SELECT COUNT(*) AS n FROM executor_instances WHERE provider_id = ?")
@@ -621,9 +677,9 @@ export class ProviderService {
     }
     const instance = this.getInstance(id);
     if (instance.home_path !== null) mkdirSync(instance.home_path, { recursive: true, mode: 0o700 });
-    // 建完就把受管配置落下去，用户不用再点一次「应用」才算数。
-    // 阻塞/无配置文件的家 apply 会安静返回状态，不报错。
-    this.applyManagedConfig(id, { reason: "实例创建" });
+    // 受管 home 建完就落配置。外部目录默认只读：不自动写用户的原生目录，
+    // 显式预览/应用（三选一）才动。共享 home 由主人实例管，客人绝不覆盖。
+    if (instance.home.mode === "managed") this.applyManagedConfig(id, { reason: "实例创建" });
     return this.getInstance(id);
   }
 
@@ -672,7 +728,7 @@ export class ProviderService {
     const apply = body.apply_managed_config ?? true;
     const generated = generateNativeConfig(after, provider, this.currentConfigFiles(after));
     let writes: FileWrite[] = [];
-    if (apply && generated.state === "ready" && after.home_path !== null) {
+    if (apply && after.home.mode !== "shared_with" && generated.state === "ready" && after.home_path !== null) {
       const drifted = this.driftOf(after, generated.files.map((f) => f.relative_path)).filter(
         (file) => file.drift === "external_change" || file.drift === "missing",
       );
@@ -1185,7 +1241,9 @@ export class ProviderService {
       const currentHash = current === null ? null : sha256(current);
       const drift =
         baseline === undefined
-          ? ("never_applied" as const)
+          ? current !== null && instance.home.mode !== "managed"
+            ? ("external_change" as const) // 外部/共享目录里已有的文件不是我们写的，按漂移问用户
+            : ("never_applied" as const)
           : current === null
             ? ("missing" as const)
             : currentHash === baseline.baseline_hash
@@ -1265,6 +1323,9 @@ export class ProviderService {
     } = {},
   ): { state: string; reason: string | null; version: number | null; notes: string[] } {
     const instance = this.getInstance(instanceId);
+    if (instance.home.mode === "shared_with") {
+      return { state: "shared_home", reason: "这个实例共享别的实例的 home，配置由主人实例管。去主人实例那里应用，或者给它自己的 home。", version: null, notes: [] };
+    }
     const provider = this.getProvider(instance.provider_id);
     const generated = generateNativeConfig(instance, provider, this.currentConfigFiles(instance));
     if (generated.state !== "ready" || instance.home_path === null) {
@@ -1273,6 +1334,7 @@ export class ProviderService {
     const drift = this.driftOf(instance, generated.files.map((file) => file.relative_path));
     const drifted = drift.filter((file) => file.drift === "external_change" || file.drift === "missing");
     const notes: string[] = [];
+    let dbUpdates: (() => void) | null = null;
     let files = generated.files.map((file) => ({ relative_path: file.relative_path, content: file.content }));
 
     if (drifted.length > 0) {
@@ -1302,12 +1364,14 @@ export class ProviderService {
               notes.push("Base URL 没同步回供应商：还有别的实例在用它，一个实例的外部改动不该悄悄改掉大家的");
             } else {
               provider.base_url = checkUrl(extracted.base_url, "Base URL");
-              this.writeProviderRow({ ...provider, updated_at: this.now() });
             }
           }
           return { relative_path: file.relative_path, content: state.current };
         });
-        this.writeInstanceRow({ ...instance, updated_at: this.now() });
+        dbUpdates = () => {
+          this.writeProviderRow({ ...provider, updated_at: this.now() });
+          this.writeInstanceRow({ ...instance, updated_at: this.now() });
+        };
       } else if (resolution === "restore_managed") {
         // 恢复 = 按设置重新生成，基底用上一版历史而不是被改过的文件，
         // 不然外部加的未知字段会被「保留未知字段」原样带回来，恢复了个寂寞。
@@ -1317,11 +1381,13 @@ export class ProviderService {
         const restored = generateNativeConfig(instance, provider, base);
         files = restored.files.map((file) => ({ relative_path: file.relative_path, content: file.content }));
         notes.push("外部改动已进配置历史，想找回来可以回滚到上一版");
-        this.recordHistory(
-          instanceId,
-          drift.filter((f) => f.current !== null).map((f) => ({ relative_path: f.relative_path, content: f.current! })),
-          "漂移恢复前的外部内容",
-        );
+        dbUpdates = () => {
+          this.recordHistory(
+            instanceId,
+            drift.filter((f) => f.current !== null).map((f) => ({ relative_path: f.relative_path, content: f.current! })),
+            "漂移恢复前的外部内容",
+          );
+        };
       } else {
         const merged = new Map((options.merged_files ?? []).map((file) => [file.relative_path, file.content]));
         files = generated.files.map((file) => {
@@ -1336,11 +1402,26 @@ export class ProviderService {
       }
     }
 
-    writeFilesWithRollback(
-      files.map((file) => ({ path: join(instance.home_path!, file.relative_path), content: file.content, restricted: true })),
-      this.fault,
-    );
-    const version = this.recordApplied(instanceId, files, options.reason ?? "手动应用");
+    // 全成或全回滚：文件先写，数据库更新和基线同一个事务，失败还原文件。
+    const writes = files.map((file) => ({ path: join(instance.home_path!, file.relative_path), content: file.content, restricted: true }));
+    const snapshots = writes.map((w) => ({ path: w.path, content: existsSync(w.path) ? readFileSync(w.path, "utf8") : null }));
+    let version: number;
+    try {
+      writeFilesWithRollback(writes, this.fault);
+      this.fault?.("config-db");
+      version = this.store.transaction(() => {
+        dbUpdates?.();
+        return this.recordApplied(instanceId, files, options.reason ?? "手动应用");
+      });
+    } catch (error) {
+      for (const snap of snapshots) {
+        try {
+          if (snap.content === null) rmSync(snap.path, { force: true });
+          else writeFileSync(snap.path, snap.content, { encoding: "utf8", mode: 0o600 });
+        } catch { /* 回滚尽力而为 */ }
+      }
+      throw error instanceof HttpError ? error : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, "受管配置没写成，已经回滚", null);
+    }
     return { state: "applied", reason: null, version, notes };
   }
 
@@ -1537,7 +1618,7 @@ export class ProviderService {
     // 运行前漂移闸：用户在终端改过受管配置就停下来，不静默覆盖也不假装没看见。
     const relative = support.managed_config.relative_path;
     let configFiles: string[] = [];
-    if (!provider.official && relative !== null && instance.home_path !== null) {
+    if (!provider.official && instance.home.mode !== "shared_with" && relative !== null && instance.home_path !== null) {
       const [state] = this.driftOf(instance, [relative]);
       if (state!.drift === "external_change" || state!.drift === "missing") {
         throw new HttpError(

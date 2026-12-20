@@ -368,7 +368,7 @@ export class SessionRuntime {
           turn_id: turnId,
           ordinal,
           harness: fresh.harness,
-          model: fresh.model,
+          model: prepared?.context.model ?? fresh.model,
           effort: fresh.effort,
           permission_mode: fresh.permission_mode,
         },

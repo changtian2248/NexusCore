@@ -36,7 +36,7 @@ import type { ProviderService } from "./service.js";
  * 请求体里可能有明文 Key，所以这里绝不记 body，校验错误也只回字段路径。
  */
 
-function parseBody<T>(
+export function parseBody<T>(
   schema: { safeParse: (body: unknown) => { success: true; data: T } | { success: false; error: { issues: { path: (string | number)[]; message: string }[] } } },
   body: unknown,
 ): T {
@@ -103,6 +103,9 @@ export function registerProviderRoutes(
       request.params.id,
       parseBody(credentialImportBodySchema, request.body).source,
     ),
+  );
+  app.post<{ Params: { id: string } }>("/api/v1/providers/:id/models/fetch", async (request) =>
+    providers.fetchProviderModels(request.params.id),
   );
   app.delete<{ Params: { id: string } }>("/api/v1/providers/:id/credential", async (request) =>
     providers.clearProviderCredential(request.params.id),

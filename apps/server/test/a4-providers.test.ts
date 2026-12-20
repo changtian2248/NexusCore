@@ -394,3 +394,68 @@ describe("环境白名单与临时文件", () => {
     assert.equal(yamlHasProviderApiKey("provider:\n  minimax:\n    options:\n      baseURL: https://x.invalid\n      apiKey: sk-fake-real-shape\n"), true);
   });
 });
+
+describe("模型目录显式拉取", () => {
+  it("本机假上游：钥匙只进请求头，手填条目不被覆盖", async () => {
+    const { createServer } = await import("node:http");
+    let seenAuth = "";
+    const server = createServer((req, res) => {
+      seenAuth = req.headers.authorization ?? "";
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ data: [{ id: "M3.1-flash" }, { id: "other-1", display_name: "Other" }] }));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const port = (server.address() as { port: number }).port;
+    try {
+      const { providers } = setup();
+      const provider = providers.createProvider({
+        name: "平台", protocol: "openai_compat", base_url: `http://127.0.0.1:${port}/v1`, api_key: FAKE_KEY,
+        models: [{ id: "M3.1-flash", label: "我手填的", source: "user_entered", context_tokens: 512000, max_output_tokens: null, multimodal: null, efforts: [] }],
+      });
+      const result = await providers.fetchProviderModels(provider.id);
+      assert.equal(seenAuth, `Bearer ${FAKE_KEY}`);
+      assert.equal(result.fetched, 2);
+      assert.equal(result.provider.models.find((m) => m.id === "M3.1-flash")!.label, "我手填的");
+      assert.equal(result.provider.models.find((m) => m.id === "other-1")!.context_tokens, null);
+      assert.ok(result.provider.models_fetched_at !== null);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+describe("外部目录与共享 home", () => {
+  it("外部原生目录建实例不自动写，显式应用要三选一", async () => {
+    const { dir, providers } = setup();
+    const { mkdirSync } = await import("node:fs");
+    const external = join(dir, "my-claude");
+    mkdirSync(external, { recursive: true });
+    const original = JSON.stringify({ model: "我自己的", mySetting: 1 }, null, 2);
+    writeFileSync(join(external, "settings.json"), original);
+    const provider = anthropicProvider(providers);
+    const instance = providers.createInstance({
+      name: "外部", harness: "cc-haha", provider_id: provider.id, home: { mode: "external", path: external },
+    });
+    assert.equal(readFileSync(join(external, "settings.json"), "utf8"), original, "建实例不许碰用户的目录");
+    assert.throws(() => providers.applyManagedConfig(instance.id), /三选一/);
+    const applied = providers.applyManagedConfig(instance.id, { drift_resolution: "accept_external" });
+    assert.equal(applied.state, "applied");
+    assert.equal(providers.getInstance(instance.id).defaults.model, "我自己的");
+  });
+
+  it("共享 home 的客人绝不覆盖主人的配置", () => {
+    const { providers } = setup();
+    const one = anthropicProvider(providers, "甲站");
+    const two = providers.createProvider({ name: "乙站", protocol: "anthropic_compat", base_url: "https://b.invalid/v1", api_key: FAKE_KEY, default_model: "model-b" });
+    const owner = providers.createInstance({ name: "主人", harness: "cc-haha", provider_id: one.id });
+    const before = readFileSync(join(owner.home_path!, "settings.json"), "utf8");
+    const guest = providers.createInstance({
+      name: "客人", harness: "cc-haha", provider_id: two.id, home: { mode: "shared_with", instance_id: owner.id },
+    });
+    assert.equal(readFileSync(join(owner.home_path!, "settings.json"), "utf8"), before);
+    assert.equal(providers.applyManagedConfig(guest.id).state, "shared_home");
+    // 改客人的供应商也不能把主人的文件改掉。
+    providers.patchProvider(two.id, { base_url: "https://b2.invalid/v1" });
+    assert.equal(readFileSync(join(owner.home_path!, "settings.json"), "utf8"), before);
+  });
+});
