@@ -69,7 +69,7 @@ export function writeRestrictedTemp(
   const dir = join(dataDir, "tmp");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   retryQueuedCleanups(dataDir, options);
-  const file = join(dir, `${name}-${randomUUID()}`);
+  const file = join(dir, `${randomUUID()}.${name}`); // 后缀留在末尾，工具可能按扩展名认文件
   writeFileSync(file, content, { encoding: "utf8", mode: 0o600 });
   try {
     chmodSync(file, 0o600);

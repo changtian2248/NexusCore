@@ -835,7 +835,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
    */
   private placePrompt(input: AdapterRunInput, exe: string, state: RunState): string {
     if (!isCmdShim(exe) && input.text.length <= PROMPT_INLINE_LIMIT) return input.text;
-    const file = resolve(writeRestrictedTemp(this.dataDirOf(), "claude-code-prompt.txt", input.text));
+    const file = resolve(writeRestrictedTemp(this.dataDirOf(), "prompt.txt", input.text));
     state.promptFile = file;
     return `@${file}`;
   }

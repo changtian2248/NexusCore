@@ -732,7 +732,7 @@ export class CcHahaAdapter implements HarnessAdapter {
 
   private placePrompt(promptText: string, state: RunState): string {
     if (promptText.length <= PROMPT_INLINE_LIMIT) return promptText;
-    const file = writeRestrictedTemp(this.dataDirOf(), "cc-haha-prompt.md", promptText);
+    const file = writeRestrictedTemp(this.dataDirOf(), "prompt.md", promptText);
     state.promptFile = file;
     return `@${file}`;
   }
@@ -784,7 +784,7 @@ export class CcHahaAdapter implements HarnessAdapter {
         payload["autoDreamEnabled"] = false;
       }
       const content = JSON.stringify(payload, null, 2);
-      const file = writeRestrictedTemp(this.dataDirOf(), "cc-haha-settings.json", content);
+      const file = writeRestrictedTemp(this.dataDirOf(), "settings.json", content);
       state.settingsFile = file;
       return { path: file, payloadHash: sha256Hex(content), control };
     }
@@ -815,7 +815,7 @@ export class CcHahaAdapter implements HarnessAdapter {
     const content = JSON.stringify(payload, null, 2);
     let file: string;
     try {
-      file = writeRestrictedTemp(this.dataDirOf(), "cc-haha-settings.json", content);
+      file = writeRestrictedTemp(this.dataDirOf(), "settings.json", content);
     } catch {
       // 不带原始异常全文，避免泄漏路径之外的任何信息。
       throw new NxcError(
