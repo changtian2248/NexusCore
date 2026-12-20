@@ -331,25 +331,34 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
     await b.app.close();
   });
 
-  it("8. 工具桥 session 身份：未授权 403 → read 授权 → write 授权", async () => {
+  it("8. 工具桥 session 身份：自己的作用域零手工授权可用，跨 scope 未授权 403 → 显式 read → write", async () => {
     const b = await boot();
     const session = await b.app.runtime.createSession({ harness: "mock", title: "会话甲" });
+    // C7 后用户作用域是自动绑的，拿它验「未授权」已经不成立了；
+    // 跨 scope 共享才是显式授权的地盘。
+    const other = b.app.memory.createScope(
+      { kind: "owner" },
+      { kind: "project", owner: "owner", name: "别人项目", access_policy: "granted" },
+    );
     // C1：身份来自服务端签发的会话凭据，自报头不再算数。
     const issued = await api(b, "POST", `/api/v1/sessions/${session.id}/credential`);
     assert.equal(issued.status, 201);
     const headers = { authorization: `Bearer ${issued.json.credential as string}` };
 
+    const own = await api(b, "POST", "/api/v1/memory/tools/nexus_memory.search", { scope_id: USER_SCOPE, query: "" }, headers);
+    assert.equal(own.status, 200, "普通会话零手工授权就该能搜自己的用户作用域");
+
     const denied = await api(
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.search",
-      { scope_id: USER_SCOPE, query: "" },
+      { scope_id: other.id, query: "" },
       headers,
     );
     assert.equal(denied.status, 403);
     assert.equal(errorCode(denied.json), ERROR_CODES.MEMORY_ACCESS_DENIED);
 
-    await api(b, "POST", `/api/v1/memory/scopes/${USER_SCOPE}/grants`, {
+    await api(b, "POST", `/api/v1/memory/scopes/${other.id}/grants`, {
       principal_kind: "session",
       principal_id: session.id,
       can_read: true,
@@ -359,7 +368,7 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.search",
-      { scope_id: USER_SCOPE, query: "" },
+      { scope_id: other.id, query: "" },
       headers,
     );
     assert.equal(allowed.status, 200);
@@ -368,13 +377,13 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.upsert",
-      entryBody(USER_SCOPE, { title: "会话写入" }),
+      entryBody(other.id, { title: "会话写入" }),
       headers,
     );
     assert.equal(writeDenied.status, 403);
     assert.equal(errorCode(writeDenied.json), ERROR_CODES.MEMORY_ACCESS_DENIED);
 
-    await api(b, "POST", `/api/v1/memory/scopes/${USER_SCOPE}/grants`, {
+    await api(b, "POST", `/api/v1/memory/scopes/${other.id}/grants`, {
       principal_kind: "session",
       principal_id: session.id,
       can_read: true,
@@ -384,7 +393,7 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.upsert",
-      entryBody(USER_SCOPE, { title: "会话写入" }),
+      entryBody(other.id, { title: "会话写入" }),
       headers,
     );
     assert.equal(writeOk.status, 200);

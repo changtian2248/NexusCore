@@ -14,6 +14,7 @@ export {
 export type { ErrorArea, ErrorCode, ErrorBody, ErrorEnvelope } from "./errors.js";
 
 export {
+  SESSION_KINDS,
   SESSION_STATUSES,
   sessionViewSchema,
   createSessionBodySchema,
@@ -21,6 +22,7 @@ export {
   postMessageBodySchema,
 } from "./session.js";
 export type {
+  SessionKind,
   SessionStatus,
   SessionView,
   CreateSessionBody,

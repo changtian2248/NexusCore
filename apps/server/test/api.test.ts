@@ -211,6 +211,7 @@ describe("session flow", () => {
     assert.ok(sessions.length >= 2);
     const expected = [
       "id",
+      "kind",
       "title",
       "harness",
       "harness_locked",

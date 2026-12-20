@@ -12,6 +12,7 @@ import {
   ERROR_CODES,
   MEMORY_ACCESS_ACTIONS,
   MEMORY_ACCESS_RESULTS,
+  MEMORY_TOOL_NEEDS,
   createMemoryScopeBodySchema,
   forgetEntryBodySchema,
   grantMemoryScopeBodySchema,
@@ -67,7 +68,10 @@ import {
   type PatchSessionMemorySettingsBody,
   type RespondMemoryRuleProposalBody,
   type SessionMemoryMode,
+  type MemoryToolStructuredResult,
+  type SessionMemoryBinding,
   type SessionMemorySettings,
+  type TrustedMemoryIdentity,
   type UpdateMemoryEntryBody,
   type UpsertEntryResult,
 } from "@nexuscore/contracts";
@@ -112,15 +116,17 @@ const INDEX_MAX_LINES = 200;
 /** 审计 detail 最大长度（不写正文）。 */
 const DETAIL_MAX = 200;
 
-/** C9：每个记忆工具要哪种许可。forget 单列，因为 no_read 能写但不能盲删。 */
-const TOOL_MEMORY_NEED: Record<string, { need: "read" | "write" | "forget"; action: MemoryAccessAction }> = {
-  "nexus_memory.index": { need: "read", action: "index" },
-  "nexus_memory.search": { need: "read", action: "search" },
-  "nexus_memory.read": { need: "read", action: "read" },
-  "nexus_memory.upsert": { need: "write", action: "upsert" },
-  "nexus_memory.forget": { need: "forget", action: "forget" },
-  "nexus_memory.propose_rule": { need: "write", action: "propose_rule" },
-};
+/**
+ * C9/C8：每个记忆工具要哪种许可。许可表在契约里（MEMORY_TOOL_NEEDS），
+ * 模板和工具桥读的是同一份；这里只补审计动作名。
+ */
+const TOOL_MEMORY_NEED: Record<string, { need: "read" | "write" | "forget"; action: MemoryAccessAction }> =
+  Object.fromEntries(
+    Object.entries(MEMORY_TOOL_NEEDS).map(([tool, need]) => [
+      tool,
+      { need, action: tool.slice("nexus_memory.".length) as MemoryAccessAction },
+    ]),
+  );
 
 /** 索引分组顺序（优先级）。 */
 const INDEX_TYPE_ORDER = ["user", "project", "feedback", "reference"] as const;
@@ -187,6 +193,8 @@ export class MemoryService {
   private readonly newId: () => string;
   private readonly defaultIndexMaxTokens: number;
   private tmpSeq = 0;
+  /** C7 作用域绑定器（app 接线时注入；纯服务层测试没它就只认已有 grant）。 */
+  private sessionBinder: ((sessionId: string) => SessionMemoryBinding | null) | null = null;
 
   constructor(options: MemoryServiceOptions) {
     this.store = options.store ?? new MemoryStore(options.dataDir);
@@ -197,6 +205,19 @@ export class MemoryService {
     this.defaultIndexMaxTokens = clampTokens(options.defaultIndexMaxTokens ?? DEFAULT_INDEX_MAX_TOKENS);
     mkdirSync(this.viewsDir, { recursive: true });
     this.ensureSeed();
+  }
+
+  /**
+   * C7：接上作用域绑定器。之后每次会话身份的记忆访问都先对账再判定，
+   * 所以新会话零手工授权就有作用域，成员关系变了也不用谁记得去收钥匙。
+   */
+  setSessionScopeBinder(binder: (sessionId: string) => SessionMemoryBinding | null): void {
+    this.sessionBinder = binder;
+  }
+
+  /** 一个会话当前的自动绑定（对账后）；没接绑定器或会话不存在为 null。 */
+  bindingForSession(sessionId: string): SessionMemoryBinding | null {
+    return this.sessionBinder?.(sessionId) ?? null;
   }
 
   /** 关闭底层存储。 */
@@ -214,7 +235,8 @@ export class MemoryService {
       kind: "user",
       owner: "owner",
       name: "用户",
-      access_policy: "shared",
+      // C7：种子作用域和别的作用域一样认 grant；grant 由绑定器对账时发。
+      access_policy: "granted",
       created_at: ts,
       updated_at: ts,
     });
@@ -314,6 +336,7 @@ export class MemoryService {
       can_read: Number(row.can_read) === 1,
       can_write: Number(row.can_write) === 1,
       can_forget: Number(row.can_forget) === 1,
+      origin: (row.origin ?? "explicit") as "auto" | "explicit",
       created_at: row.created_at,
     });
   }
@@ -366,8 +389,31 @@ export class MemoryService {
     need: "read" | "write" | "forget",
     action: MemoryAccessAction,
   ): MemoryScopeRow {
+    // C7：会话身份先对账绑定再谈别的。不存在的会话、内部会话（提取/
+    // 整理/审查员）当场拒绝，连作用域存不存在都不告诉它——模型拿着
+    // 自报的 scope_id 逐个试，试出来的只能是同一句拒绝。
+    if (actor.kind === "session" && this.sessionBinder !== null) {
+      const binding = this.sessionBinder(actor.id);
+      if (binding === null) {
+        this.recordAccess(actor, action, scopeId, null, "denied", "unknown_session");
+        throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "会话身份不认识，记忆访问被拒绝");
+      }
+      if (binding.kind === "internal") {
+        this.recordAccess(actor, action, scopeId, null, "denied", "internal_no_memory");
+        throw new HttpError(
+          ERROR_CODES.MEMORY_ACCESS_DENIED,
+          "内部会话（提取/整理/审查）没有记忆作用域",
+          "它要的上下文由服务端提供，不许自己去捞长期记忆",
+        );
+      }
+    }
     const scope = this.store.getMemoryScope(scopeId);
     if (scope === undefined) {
+      if (actor.kind === "session") {
+        // 和「存在但没绑上」给同一句拒绝，免得 404/403 变成探针。
+        this.recordAccess(actor, action, scopeId, null, "denied", "no_grant");
+        throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "无该记忆作用域的访问授权");
+      }
       this.recordAccess(actor, action, scopeId, null, "not_found", "scope_not_found");
       throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
     }
@@ -450,6 +496,10 @@ export class MemoryService {
       this.recordAccess(actor, "manage", null, null, "denied", "reviewer_no_memory");
       throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "审查员不可访问记忆", "独立审查为零记忆隔离");
     }
+    if (actor.kind === "session" && this.sessionBinder !== null) {
+      const binding = this.sessionBinder(actor.id);
+      if (binding === null || binding.kind === "internal") return [];
+    }
     const all = this.store.listMemoryScopes();
     if (actor.kind === "owner") return all.map((row) => this.scopeView(row));
     return all
@@ -525,6 +575,10 @@ export class MemoryService {
     return this.scopeView(inserted ?? row);
   }
 
+  /**
+   * 用户亲手发的授权（explicit）。跨 scope 共享只走这里，绑定器对账
+   * 永不碰它——包括用户亲手改成全拒的那种。
+   */
   grantScope(actor: MemoryActor, scopeId: string, rawBody: GrantMemoryScopeBody): MemoryScopeGrant {
     if (actor.kind !== "owner") {
       this.recordAccess(actor, "manage", scopeId, null, "denied", "non_owner");
@@ -545,6 +599,7 @@ export class MemoryService {
       can_read: body.can_read ? 1 : 0,
       can_write: body.can_write ? 1 : 0,
       can_forget: body.can_forget ? 1 : 0,
+      origin: "explicit",
       created_at: ts,
     });
     const grant = this.store.getScopeGrant(scopeId, body.principal_kind, body.principal_id);
@@ -552,6 +607,59 @@ export class MemoryService {
       throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆授权不存在: ${scopeId}`);
     }
     return this.grantView(grant);
+  }
+
+  /**
+   * 服务端自己发的授权（auto），给 provisioning 用。用户亲手改过的行
+   * （explicit）不覆盖——和绑定器对账同一条规矩。
+   */
+  grantScopeAuto(scopeId: string, rawBody: GrantMemoryScopeBody): void {
+    const body = grantMemoryScopeBodySchema.parse(rawBody);
+    if (this.store.getMemoryScope(scopeId) === undefined) {
+      throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+    }
+    const row = this.store.getScopeGrant(scopeId, body.principal_kind, body.principal_id);
+    if (row !== undefined && (row.origin ?? "explicit") !== "auto") return;
+    this.store.upsertScopeGrant({
+      id: row?.id ?? this.newId(),
+      scope_id: scopeId,
+      principal_kind: body.principal_kind,
+      principal_id: body.principal_id,
+      can_read: body.can_read ? 1 : 0,
+      can_write: body.can_write ? 1 : 0,
+      can_forget: body.can_forget ? 1 : 0,
+      origin: "auto",
+      created_at: row?.created_at ?? this.now(),
+    });
+  }
+
+  /**
+   * 用户撤销一条显式共享。auto 授权不许从这里删——它归绑定器对账，
+   * 删了下一轮还会回来；真不想让这个会话碰某个作用域，就亲手发一条
+   * 全拒的 explicit，绑定器会让位。
+   */
+  revokeScopeGrant(
+    actor: MemoryActor,
+    scopeId: string,
+    principalKind: string,
+    principalId: string,
+  ): { revoked: boolean } {
+    if (actor.kind !== "owner") {
+      this.recordAccess(actor, "manage", scopeId, null, "denied", "non_owner");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "仅所有者可管理记忆授权");
+    }
+    const row = this.store.getScopeGrant(scopeId, principalKind, principalId);
+    if (row === undefined) return { revoked: false };
+    if ((row.origin ?? "explicit") === "auto") {
+      throw new HttpError(
+        ERROR_CODES.MEMORY_CONFLICT,
+        "这是服务端按归属自动绑的授权，撤销了下一轮对账还会回来",
+        "真要挡住就发一条全拒的显式授权，或者改变归属本身（移出团队/换工作区）",
+      );
+    }
+    this.store.deleteScopeGrant(scopeId, principalKind, principalId);
+    this.recordAccess(actor, "manage", scopeId, null, "allowed", "revoke_explicit_grant");
+    return { revoked: true };
   }
 
   // ---------- 索引与 Markdown 视图 ----------
@@ -797,8 +905,24 @@ export class MemoryService {
       throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, "记忆条目不存在或已遗忘");
     }
     if (body.expected_revision !== Number(entry.revision)) {
+      // C8/T04：同一次更新重试（幂等键相同、且正是上次写出的那一版）
+      // 不是冲突，直接回报现状。工具桥断线重发不该让模型以为写失败了，
+      // 更不该把 revision 再顶一格。
+      if (
+        body.idempotency_key !== undefined &&
+        entry.idempotency_key === body.idempotency_key &&
+        body.expected_revision === Number(entry.revision) - 1
+      ) {
+        this.recordAccess(actor, "upsert", scopeId, entryId, "allowed", "idempotent_update");
+        return { entry: this.entryView(entry), created: false, revision: Number(entry.revision) };
+      }
       this.recordAccess(actor, "upsert", scopeId, entryId, "conflict", "revision_conflict");
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "记忆版本冲突", "重新读取后再提交");
+      throw new HttpError(
+        ERROR_CODES.MEMORY_CONFLICT,
+        "记忆版本冲突",
+        "条目已被别处更新；重新读取当前 revision，再决定怎么改",
+        { entry_id: entryId, current_revision: Number(entry.revision) },
+      );
     }
 
     const newTitle = body.title ?? entry.title;
@@ -831,7 +955,9 @@ export class MemoryService {
 
     const ts = this.now();
     const newRevision = Number(entry.revision) + 1;
-    this.store.updateMemoryEntry(entryId, {
+    // C8/T08：条件进 UPDATE 本身。上面的检查挡同进程的陈旧 revision，
+    // CAS 挡双进程在检查和写入之间插队——冲突必须可见，不许静默覆盖。
+    const written = this.store.updateMemoryEntryCas(entryId, body.expected_revision, {
       type: newType,
       title: newTitle,
       summary: newSummary,
@@ -848,6 +974,16 @@ export class MemoryService {
       idempotency_key: body.idempotency_key ?? entry.idempotency_key,
       updated_at: ts,
     });
+    if (!written) {
+      const current = this.store.getMemoryEntry(entryId);
+      this.recordAccess(actor, "upsert", scopeId, entryId, "conflict", "revision_conflict_cas");
+      throw new HttpError(
+        ERROR_CODES.MEMORY_CONFLICT,
+        "记忆版本冲突",
+        "条目刚被别处更新；重新读取当前 revision，再决定怎么改",
+        { entry_id: entryId, current_revision: current === undefined ? null : Number(current.revision) },
+      );
+    }
     this.store.insertMemoryRevision({
       id: this.newId(),
       entry_id: entryId,
@@ -888,20 +1024,26 @@ export class MemoryService {
     const query = memorySearchQuerySchema.parse(rawQuery);
     this.authorize(actor, scopeId, "read", "search");
     const status = query.status ?? "active";
+    const offset = query.offset ?? 0;
     const filter: { query?: string; type?: string; tag?: string; status?: string; limit: number; offset?: number } = {
       status,
       limit: query.limit,
-      offset: 0,
+      offset,
     };
     if (query.query !== undefined) filter.query = query.query;
     if (query.type !== undefined) filter.type = query.type;
     if (query.tag !== undefined) filter.tag = query.tag;
     const { rows, total } = this.store.searchMemoryEntries(scopeId, filter);
     this.recordAccess(actor, "search", scopeId, null, "allowed", null);
+    const hasMore = offset + rows.length < Number(total);
     return memorySearchResultSchema.parse({
       scope_id: scopeId,
       items: rows.map((row) => this.entryView(row)),
       total: Number(total),
+      offset,
+      limit: query.limit,
+      has_more: hasMore,
+      next_offset: hasMore ? offset + rows.length : null,
     });
   }
 
@@ -935,6 +1077,9 @@ export class MemoryService {
         entry_id: entryId,
         mode: "delete",
         tombstone: latest === undefined ? null : this.tombstoneView(latest),
+        scope_id: scopeId,
+        revision: Number(entry.revision),
+        forgotten: true,
       };
     }
 
@@ -951,12 +1096,36 @@ export class MemoryService {
     });
     this.recordAccess(actor, "forget", scopeId, entryId, "allowed", "archive");
     this.rebuildViews(scopeId);
-    return { entry_id: entryId, mode: "archive", tombstone: null };
+    return {
+      entry_id: entryId,
+      mode: "archive",
+      tombstone: null,
+      scope_id: scopeId,
+      revision: newRevision,
+      forgotten: true,
+    };
   }
 
   proposeRule(actor: MemoryActor, rawInput: MemoryToolProposeRuleInput): MemoryRuleProposal {
     const input = memoryToolProposeRuleInputSchema.parse(rawInput);
     this.authorize(actor, input.scope_id, "write", "propose_rule");
+    // C8：依据条目必须真在这个作用域里，不然提案就成了跨 scope 引用
+    // 私有条目 id 的后门；提案正文也过敏感筛查，规则里不该有密钥。
+    for (const id of input.source_entry_ids) {
+      const row = this.store.getMemoryEntry(id);
+      if (row === undefined || row.scope_id !== input.scope_id) {
+        this.recordAccess(actor, "propose_rule", input.scope_id, id, "denied", "source_out_of_scope");
+        throw new HttpError(
+          ERROR_CODES.MEMORY_ENTRY_NOT_FOUND,
+          "依据条目不在这个作用域里",
+          "source_entry_ids 只能引用同一作用域的条目",
+        );
+      }
+    }
+    if (scanSensitive([input.title, input.rationale, input.proposed_rule])) {
+      this.recordAccess(actor, "propose_rule", input.scope_id, null, "denied", "sensitive_content");
+      throw new HttpError(ERROR_CODES.MEMORY_SENSITIVE_CONTENT, "疑似凭据/敏感内容，已拒绝提案");
+    }
     const row: MemoryRulesProposalRow = {
       id: this.newId(),
       scope_id: input.scope_id,
@@ -1022,6 +1191,12 @@ export class MemoryService {
 
   /** 导出作用域全部条目（active + archived，按 store 排序）。 */
   exportScope(actor: MemoryActor, scopeId: string): MemoryExport {
+    // T09：导出是用户本人的事。会话就算绑着这个作用域，也只能按需
+    // 检索条目，不许把整个作用域打包带走。
+    if (actor.kind === "session" || actor.kind === "reviewer") {
+      this.recordAccess(actor, "export", scopeId, null, "denied", "export_owner_only");
+      throw new HttpError(ERROR_CODES.MEMORY_ACCESS_DENIED, "导出记忆只能由用户本人在记忆管理里做");
+    }
     const scope = this.authorize(actor, scopeId, "read", "export");
     const entries = this.store.listMemoryEntries(scopeId);
     return memoryExportSchema.parse({
@@ -1234,8 +1409,20 @@ export class MemoryService {
     }
   }
 
-  /** 统一记忆工具分发。C9：会话身份先过模式闸，再解析参数——拒绝理由要说清是模式不许，不是参数错。 */
-  invokeTool(actor: MemoryActor, tool: string, rawInput: unknown): unknown {
+  /**
+   * 统一记忆工具分发（C8 工具层语义，通道归 A8）。
+   *
+   * 强制全在服务端、每次现查：先对账绑定（authorize 里），再过隐私模式闸，
+   * 最后查 grant。模板里没列某个工具只是说明，模型真调过来照样被拒——
+   * 审计里「工具层完全没有强制」的 P0 就是缺这一整层。
+   * `source` 是可信身份带的回合信息，只进来源引用，不参与授权。
+   */
+  invokeTool(
+    actor: MemoryActor,
+    tool: string,
+    rawInput: unknown,
+    source?: { turnId?: string | null },
+  ): unknown {
     if (actor.kind === "session") {
       const need = TOOL_MEMORY_NEED[tool];
       if (need !== undefined) this.assertSessionMemoryAllowed(actor.id, need.need, need.action);
@@ -1249,7 +1436,7 @@ export class MemoryService {
       }
       case "nexus_memory.search": {
         const input = this.parseToolInput(memoryToolSearchInputSchema, rawInput);
-        const query: MemorySearchQuery = { query: input.query, limit: input.limit };
+        const query: MemorySearchQuery = { query: input.query, limit: input.limit, offset: input.offset };
         if (input.type !== undefined) query.type = input.type;
         if (input.tag !== undefined) query.tag = input.tag;
         if (input.status !== undefined) query.status = input.status;
@@ -1261,7 +1448,61 @@ export class MemoryService {
       }
       case "nexus_memory.upsert": {
         const input = this.parseToolInput(memoryToolUpsertInputSchema, rawInput);
-        return this.upsertEntry(actor, input);
+        // 来源由服务端补：模型给的 source_refs 是证据出处，会话/回合
+        // 引用不许它自己编（删会话时靠真引用找派生条目）。它自报的
+        // session:/turn: 引用一律剔掉，再写上真的。
+        const refs = (input.source_refs ?? []).filter(
+          (ref) => !ref.startsWith("session:") && !ref.startsWith("turn:"),
+        );
+        if (actor.kind === "session") {
+          refs.push(`session:${actor.id}`);
+          if (source?.turnId) refs.push(`turn:${source.turnId}`);
+        }
+        if (input.entry_id !== undefined) {
+          // 先过授权再碰条目行，别拿没绑上的作用域去读人家的来源引用。
+          this.authorize(actor, input.scope_id, "write", "upsert");
+          const patch: UpdateMemoryEntryBody = {
+            expected_revision: input.expected_revision!,
+            ...(input.type !== undefined ? { type: input.type } : {}),
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.summary !== undefined ? { summary: input.summary } : {}),
+            ...(input.body_md !== undefined ? { body_md: input.body_md } : {}),
+            ...(input.tags !== undefined ? { tags: input.tags } : {}),
+            // 更新时来源只增不减：旧证据还在，这次的会话引用补进去。
+            source_refs: [
+              ...new Set([
+                ...parseJsonArray(
+                  this.store.getMemoryEntry(input.entry_id)?.source_refs_json ?? "[]",
+                ),
+                ...refs,
+              ]),
+            ],
+            ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+            ...(input.expires_at !== undefined ? { expires_at: input.expires_at } : {}),
+            ...(input.experience !== undefined ? { experience: input.experience } : {}),
+            ...(input.idempotency_key !== undefined
+              ? { idempotency_key: input.idempotency_key }
+              : {}),
+            ...(input.change_reason !== undefined ? { change_reason: input.change_reason } : {}),
+          };
+          return this.updateEntry(actor, input.scope_id, input.entry_id, patch);
+        }
+        return this.upsertEntry(actor, {
+          scope_id: input.scope_id,
+          type: input.type!,
+          title: input.title!,
+          summary: input.summary ?? "",
+          body_md: input.body_md!,
+          tags: input.tags ?? [],
+          source_refs: refs,
+          ...(input.confidence !== undefined ? { confidence: input.confidence } : {}),
+          ...(input.expires_at !== undefined ? { expires_at: input.expires_at } : {}),
+          ...(input.experience !== undefined ? { experience: input.experience } : {}),
+          ...(input.idempotency_key !== undefined
+            ? { idempotency_key: input.idempotency_key }
+            : {}),
+          ...(input.change_reason !== undefined ? { change_reason: input.change_reason } : {}),
+        });
       }
       case "nexus_memory.forget": {
         const input = this.parseToolInput(memoryToolForgetInputSchema, rawInput);
@@ -1276,6 +1517,43 @@ export class MemoryService {
       }
       default:
         throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
+    }
+  }
+
+  /**
+   * A8 工具桥的正式入口：可信身份进来，结构化结果出去（S3 §8）。
+   *
+   * 身份里只有 session_id 参与授权（见 trustedMemoryIdentitySchema 的
+   * 说明）；作用域、隐私模式、成员关系全部现查。失败不抛异常——桥把
+   * {ok:false,error} 原样交给模型，模型看得见错误码和能不能重试，
+   * 就没借口口头答应「已记住」。
+   */
+  invokeToolForIdentity(
+    identity: TrustedMemoryIdentity,
+    tool: string,
+    rawInput: unknown,
+  ): MemoryToolStructuredResult {
+    try {
+      const result = this.invokeTool({ kind: "session", id: identity.session_id }, tool, rawInput, {
+        turnId: identity.turn_id ?? null,
+      });
+      return { ok: true, tool, result };
+    } catch (error) {
+      if (error instanceof HttpError) {
+        return {
+          ok: false,
+          tool,
+          error: {
+            code: error.code,
+            message: error.message,
+            hint: error.hint,
+            // 版本冲突重读后重试有意义；权限/隐私/敏感内容重试多少次都一样。
+            retryable: error.code === ERROR_CODES.MEMORY_CONFLICT,
+            ...(Object.keys(error.details).length > 0 ? { details: error.details } : {}),
+          },
+        };
+      }
+      throw error;
     }
   }
 }

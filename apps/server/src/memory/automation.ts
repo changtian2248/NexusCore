@@ -368,23 +368,32 @@ export class MemoryAutomationService {
     // C9：mode 和 extract_enabled 都看——「完全无记忆」没单独关提取也绝不入队。
     if (!this.memory.sessionExtractionAllowed(input.sessionId)) return null;
     if (this.store.findReviewRunByReviewerSession(input.sessionId) !== undefined) return null;
-    if (session.title.startsWith("NexusMemory ")) return null;
-    if (session.title.startsWith("使命主控 ")) return null;
+    // C7/S3-11：跳过判据看 kind 和归属，不看标题。用户把普通会话起名
+    // 「NexusMemory 笔记」照常提取；真正的提取/整理内部会话是 internal。
+    // 使命主控的周期计划自己直写使命记忆，再提取一遍只会重复花预算，
+    // 所以 lead 会话跳过——认的是 agent binding 的角色，不是标题。
+    const binding = this.memory.bindingForSession(input.sessionId);
+    if ((binding?.kind ?? session.kind ?? "user_chat") === "internal") return null;
+    if (binding?.scopes.some((scope) => scope.reason === "mission_lead")) return null;
 
     const idempotencyKey = `extract:turn:${input.turnId}`;
     const existing = this.memoryStore.findMemoryJobByIdempotencyKey(idempotencyKey);
     if (existing !== undefined) return this.jobView(existing);
 
-    const missionId = session.mission_id ?? null;
-    let scopeId = "scope_user_default";
-    if (missionId !== null) {
+    // C7：落点按绑定决定（使命>团队>项目>用户），不再「普通会话一律
+    // 用户作用域」。mission_id 跟着绑定走，预算预留因此自然进使命账——
+    // 以前使命成员 mission_id 是空的，提取既写错地方又不进使命预算。
+    // 后台提取的全局预算入账归 B2/B3，job 上已经带全 scope/mission/session。
+    const fresh = this.store.getSession(input.sessionId) ?? session;
+    const missionId = binding?.mission_id ?? fresh.mission_id ?? null;
+    let scopeId = binding?.extraction_scope_id ?? "scope_user_default";
+    if (binding === null && missionId !== null) {
       scopeId = `scope_mission_${missionId}`;
       const mission = this.store.getMission(missionId);
-      const title = mission?.title ?? missionId;
       this.memory.ensureScopeById(scopeId, {
         kind: "mission",
         owner: "owner",
-        name: clampScopeName(`使命：${title}`),
+        name: clampScopeName(`使命：${mission?.title ?? missionId}`),
         access_policy: "granted",
       });
     }

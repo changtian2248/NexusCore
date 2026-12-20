@@ -1,5 +1,8 @@
 import { z } from "zod";
 import type { MemoryInjection } from "./nxm/tools.js";
+import { SESSION_KINDS, type SessionKind } from "./session.js";
+
+export { SESSION_KINDS, type SessionKind };
 
 /**
  * 契约 v2 类型草案（A3，未冻结）。
@@ -265,13 +268,10 @@ export interface EffectiveConfigSnapshot {
  * 父会话 kind 保持 user_chat、归属里多一个 mission 引用和 lead 角色，
  * 上下文天然连续，不需要交接摘要。成员会话是独立会话。
  */
-export const SESSION_KINDS = [
-  "user_chat",
-  "team_member",
-  "mission_member",
-  "internal", // 提取/摘要等服务端内部轮次
-] as const;
-export type SessionKind = (typeof SESSION_KINDS)[number];
+// SESSION_KINDS / SessionKind 的唯一来源在 session.ts（C7 已落库的形状），
+// 这里只 import 再转出。草案和运行代码同名两份迟早漂移，第二阶段合并收掉。
+// 【接缝5·未定】上面「父会话 kind 保持 user_chat 兼 lead」和 C7 现行实现
+// （带 mission_id 的会话归 mission_member）还没对齐，B11 前拍板，见 runtime.ts。
 
 export const sessionIdentitySchema = z
   .object({

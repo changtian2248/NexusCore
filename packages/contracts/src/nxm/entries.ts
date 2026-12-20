@@ -157,6 +157,8 @@ export const memorySearchQuerySchema = z
     tag: z.string().optional(),
     status: z.enum(NXM_ENTRY_STATUSES).optional(),
     limit: z.coerce.number().int().min(1).max(50).default(10),
+    // C8：真分页。以前服务端把 offset 写死 0，超一页的条目模型永远翻不到。
+    offset: z.coerce.number().int().min(0).max(100000).optional(),
   })
   .strict();
 
@@ -166,8 +168,14 @@ export type MemorySearchQuery = z.infer<typeof memorySearchQuerySchema>;
 export const memorySearchResultSchema = z
   .object({
     scope_id: z.string(),
+    // 条目带 revision 和 source_refs，模型能拿着 revision 直接走 upsert 更新。
     items: z.array(nxmEntrySchema),
     total: z.number().int().min(0),
+    offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).optional(),
+    has_more: z.boolean().optional(),
+    /** 下一页的 offset；没下一页为 null。 */
+    next_offset: z.number().int().min(0).nullable().optional(),
   })
   .strict();
 

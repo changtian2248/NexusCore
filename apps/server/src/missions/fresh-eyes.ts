@@ -162,7 +162,8 @@ export class FreshEyesService {
           ? { workspace_path: parsed.workspace_path }
           : {}),
       },
-      { missionId },
+      // C7：审查员是 internal，零记忆作用域是字段保证的，不是标题猜的。
+      { missionId, kind: "internal" },
     );
 
     const reviewRunId = this.newId();

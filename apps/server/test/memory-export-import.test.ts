@@ -377,6 +377,11 @@ describe("CT5-BE-02 记忆导出/导入/规则提案/授权列表", () => {
     const b = await boot();
     try {
       const scopeId = await createScope(b, "规则提案作用域");
+      // C8：依据条目必须真在这个作用域里，编的 id 会被拒。
+      const evidence = b.app.memory.upsertEntry({ kind: "owner" }, {
+        scope_id: scopeId, type: "feedback", title: "依据", summary: "", body_md: "绕过服务层出过事",
+        tags: [], source_refs: [],
+      }).entry;
 
       // 提案一：经工具桥 propose_rule。
       const proposed = await api(b, "POST", "/api/v1/memory/tools/nexus_memory.propose_rule", {
@@ -385,7 +390,7 @@ describe("CT5-BE-02 记忆导出/导入/规则提案/授权列表", () => {
           title: "写路径唯一",
           rationale: "避免绕过服务层",
           proposed_rule: "记忆写路径只经 MemoryService",
-          source_entry_ids: ["entry-ref-1"],
+          source_entry_ids: [evidence.id],
         },
       });
       assert.equal(proposed.status, 200, JSON.stringify(proposed.json));
@@ -424,7 +429,7 @@ describe("CT5-BE-02 记忆导出/导入/规则提案/授权列表", () => {
       assert.ok(listed.proposals.some((item) => item.id === p1.id));
       const listedP1 = listed.proposals.find((item) => item.id === p1.id)!;
       assert.equal(listedP1.title, "写路径唯一");
-      assert.deepEqual(listedP1.source_entry_ids, ["entry-ref-1"]);
+      assert.deepEqual(listedP1.source_entry_ids, [evidence.id]);
 
       // 批准提案一。
       const approved = await api(b, "POST", `/api/v1/memory/rule-proposals/${p1.id as string}/respond`, {

@@ -12,6 +12,7 @@ import {
   type InstanceRunContext,
   type MemoryInjection,
   type NexusEvent,
+  type SessionKind,
   type SessionView,
   type TurnError,
   type Usage,
@@ -102,7 +103,16 @@ function toView(row: SessionRow, lastSeq: number): SessionView {
     updated_at: row.updated_at,
     last_seq: lastSeq,
     mission_id: row.mission_id ?? null,
+    kind: (row.kind ?? "user_chat") as SessionKind,
   };
+}
+
+/** 服务端内部建会话时能写的归属。公开 HTTP 创建体没有这些字段。 */
+export interface InternalSessionOrigin {
+  missionId?: string;
+  kind?: SessionKind;
+  /** A4/B：内部路径（自动化借用未配置执行器时）跳过 runnable 预检，失败留给真调用报错。 */
+  allowNotConfigured?: boolean;
 }
 
 export class SessionRuntime {
@@ -127,6 +137,8 @@ export class SessionRuntime {
         prepare: (sessionId: string) => { context: InstanceRunContext; dispose(): void } | null;
       };
       budgetGate?: BudgetGate;
+      /** C7：会话一落库就绑记忆作用域，别等第一次注入才有钥匙。 */
+      onSessionCreated?: (session: SessionRow) => void;
     },
   ) {
     // 没注入就自己建：闸不是可选配件，单测里裸建 runtime 也照样过闸。
@@ -211,12 +223,13 @@ export class SessionRuntime {
   }
 
   /**
-   * 创建会话。`internal.missionId` 仅供使命内部调用（CT1+），
-   * 公开 HTTP 创建体不含 mission_id。
+   * 创建会话。`internal` 仅供服务端内部调用（使命/团队/自动化/审查），
+   * 公开 HTTP 创建体不含 mission_id 和 kind——用户建的永远是 user_chat，
+   * 起什么标题都一样。
    */
   async createSession(
     input: CreateSessionInput,
-    internal?: { missionId?: string; allowNotConfigured?: boolean },
+    internal?: InternalSessionOrigin,
   ): Promise<SessionView> {
     const entry = this.requireAdapter(input.harness);
     const descriptor = await this.requireRunnable(entry, internal?.allowNotConfigured === true);
@@ -238,8 +251,22 @@ export class SessionRuntime {
       created_at: now,
       updated_at: now,
       mission_id: internal?.missionId ?? null,
+      // 【接缝5·未定，B11 前再定】带 missionId 又没明说 kind 的会话这里归
+      // mission_member。这和契约 v2 草案（contract-v2.ts 身份节）「父会话
+      // 主模型就是 lead 本人，kind 保持 user_chat + mission 引用 + lead 角色」
+      // 有张力：C7 的作用域对账也按 mission_member 发钥匙。这批合并先不改
+      // 语义（改了会连带作用域、注入、账本归属一起动），B11 团队/使命接线
+      // 时连同 scope-binding 的同名注释一起拍板。
+      kind: internal?.kind ?? (internal?.missionId !== undefined ? "mission_member" : "user_chat"),
     };
     this.store.insertSession(row);
+    // C7：绑定失败不该让会话建不出来（记忆库抖一下不等于产品不能用），
+    // 下一次记忆访问前对账会补上；但也别静默——注入降级标签会看得见。
+    try {
+      this.options?.onSessionCreated?.(row);
+    } catch {
+      // 对账是幂等的，访问时重试。
+    }
     this.emitSession(row.id);
     return this.viewOf(row);
   }

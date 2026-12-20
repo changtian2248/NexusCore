@@ -495,11 +495,13 @@ export class BudgetGate {
     const memberId = context.memberId ?? inferred?.memberId ?? null;
     let missionId = context.missionId ?? inferred?.missionId ?? null;
     if (missionId === null && teamId !== null) missionId = missionIdOfTeam(this.store, teamId);
+    // C7：后台判据看 sessions.kind 字段，不看标题——用户起名「NexusMemory 笔记」
+    // 的普通会话不能被塞进后台车道（B 线写的时候字段还不存在，合并时对齐）。
     const entry: ModelCallEntry =
       context.entry ??
       (inferred?.reviewMissionId
         ? "review"
-        : session?.title.startsWith("NexusMemory ")
+        : (session?.kind ?? "user_chat") === "internal"
           ? "background_memory"
           : "interactive");
     const actorKind =

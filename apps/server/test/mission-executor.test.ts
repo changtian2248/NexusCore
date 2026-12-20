@@ -465,8 +465,9 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     assert.equal(ledger[0]!.source, "provider");
     assert.equal(b.app.missionBudget.getView(id).available_tokens, null);
 
-    // 只有 1 个主控会话（内部会话）。
-    assert.equal(b.app.store.listMissionSessions(id).length, 1);
+    // C7：主控 + 使命团队成员都带 mission_id（以前成员是空的，漏进普通列表）。
+    assert.equal(b.app.store.listMissionSessions(id).length, 2);
+    assert.equal(b.app.store.listSessions().length, 0, "使命会话不该出现在普通列表");
   });
 
   it("2. lead_plan_invalid：非 JSON 输出 → cycle failed / 无任务 / 保守结算", async () => {
@@ -620,9 +621,11 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
 
     const leadId = b.app.store.getMission(id)!.lead_agent_id!;
     const sessionsAfter1 = b.app.store.listMissionSessions(id);
-    assert.equal(sessionsAfter1.length, 1);
+    // C7：主控和团队成员都归使命；复用看的是数量不涨、lead 会话还是那个。
+    assert.equal(sessionsAfter1.length, 2);
+    const leadSessionId = b.app.store.listAgentBindings(leadId)[0]!.session_id!;
     assert.equal(b.app.store.listAgentBindings(leadId).length, 1);
-    assert.equal(b.app.store.listTeams(sessionsAfter1[0]!.id).length, 1);
+    assert.equal(b.app.store.listTeams(leadSessionId).length, 1);
     assert.equal(b.app.store.listMissionCycles(id).length, 1);
     assert.equal(b.app.store.listTeamTasks(b.app.store.getMission(id)!.team_id!).length, 1);
 
@@ -644,9 +647,9 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     assert.equal(cycles[1]!.status, "completed");
     const missionRow = b.app.store.getMission(id)!;
     assert.equal(missionRow.status, "sleeping");
-    assert.equal(b.app.store.listMissionSessions(id).length, 1);
+    assert.equal(b.app.store.listMissionSessions(id).length, 2);
     assert.equal(b.app.store.listAgentBindings(leadId).length, 1);
-    assert.equal(b.app.store.listTeams(sessionsAfter1[0]!.id).length, 1);
+    assert.equal(b.app.store.listTeams(leadSessionId).length, 1);
     assert.equal(b.app.store.listTeamTasks(missionRow.team_id!).length, 1);
     assert.equal(b.app.store.listDecisions(id).length, 0);
     const ledger = b.app.store.listMissionUsageLedger(id);

@@ -97,6 +97,8 @@ import {
   sessionForgetBodySchema,
   sessionRememberBodySchema,
   SESSION_MEMORY_MODES,
+  linkWorkspaceProjectBodySchema,
+  MEMORY_SCOPE_PRINCIPAL_KINDS,
   type SessionMemoryMode,
   // CT6 契约：Agent 派生与显式继承 / 自我改进提案 / 使命洞察
   agentActivateResponseSchema,
@@ -126,6 +128,7 @@ import type { MissionService } from "./missions/service.js";
 import type { DecisionService } from "./missions/decisions.js";
 import type { MissionBudgetService } from "./missions/budget.js";
 import type { MemoryService } from "./memory/service.js";
+import type { SessionScopeBinder } from "./memory/scope-binding.js";
 import type { MemoryAutomationService } from "./memory/automation.js";
 import { importLegacy, scanLegacy } from "./memory/legacy.js";
 import { buildInjection } from "./memory/injection.js";
@@ -163,7 +166,7 @@ export async function registerRoutes(
   m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService },
   missions?: MissionService,
   ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
-  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService },
+  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService; scopeBinder?: SessionScopeBinder },
   ct4?: { agents?: AgentService },
   uiPacks?: UiPackService,
   ct5?: { notifications?: NotificationService },
@@ -291,7 +294,7 @@ export async function registerRoutes(
   if (m4?.isolation) registerIsolationRoutes(app, m4.isolation);
   if (missions) registerMissionRoutes(app, missions, ct2);
   if (nxm?.memory) {
-    registerMemoryRoutes(app, nxm.memory);
+    registerMemoryRoutes(app, nxm.memory, nxm.scopeBinder);
     registerInjectionRoutes(app, runtime, nxm.memory);
     if (c1?.store !== undefined) {
       registerSessionPrivacyRoutes(app, runtime, nxm.memory, c1.store, c1.identity);
@@ -1021,7 +1024,11 @@ function parseBody<T>(
  * CT3 NexusMemory HTTP 端点（docs/CT3_SPEC.md §3、§4）；全部在 /api/ 下，受 Bearer 钩子保护。
  * 管理类端点（作用域/授权/条目）一律按 owner 身份调用；统一工具桥按服务端签发的凭据解析 actor。
  */
-function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void {
+function registerMemoryRoutes(
+  app: FastifyInstance,
+  memory: MemoryService,
+  scopeBinder?: SessionScopeBinder,
+): void {
   app.get("/api/v1/memory/scopes", async () => ({ scopes: memory.listScopes({ kind: "owner" }) }));
 
   app.post("/api/v1/memory/scopes", async (request, reply) => {
@@ -1038,6 +1045,39 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
       return reply.status(201).send({ grant });
     },
   );
+
+  // C7：撤销显式共享（auto 授权归绑定器对账，从这里删会明确报错）。
+  app.delete<{ Params: { scopeId: string; principalKind: string; principalId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/grants/:principalKind/:principalId",
+    async (request) => {
+      if (!(MEMORY_SCOPE_PRINCIPAL_KINDS as readonly string[]).includes(request.params.principalKind)) {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "principal_kind 不合法");
+      }
+      return memory.revokeScopeGrant(
+        { kind: "owner" },
+        request.params.scopeId,
+        request.params.principalKind,
+        request.params.principalId,
+      );
+    },
+  );
+
+  if (scopeBinder !== undefined) {
+    // C7：会话当前绑定了哪些作用域、为什么（界面和排障用；owner 端点）。
+    app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/memory-binding", async (request) => {
+      const binding = scopeBinder.bindSession(request.params.id);
+      if (binding === null) {
+        throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, "会话不存在", "检查会话 id");
+      }
+      return { binding };
+    });
+
+    // C7/S3-10：把工作区显式关联到已有项目（认不出来的 worktree 走这里）。
+    app.post("/api/v1/memory/projects/link", async (request) => {
+      const body = parseBody(linkWorkspaceProjectBodySchema, request.body);
+      return { project: scopeBinder.linkWorkspaceToProject(body) };
+    });
+  }
 
   app.get<{ Params: { scopeId: string } }>(
     "/api/v1/memory/scopes/:scopeId/index",

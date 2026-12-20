@@ -3,6 +3,18 @@ import { z } from "zod";
 export const SESSION_STATUSES = ["draft", "idle", "running", "error"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
+/**
+ * C7/S3-11：会话种类是服务端写的事实，不再靠标题前缀猜。
+ * 这是 SESSION_KINDS 的唯一来源；契约 v2 草案（contract-v2.ts）从这里
+ * import，第二阶段合并时收掉的，不再留两份。公开 HTTP 创建体不含 kind——
+ * 用户建的会话永远是 user_chat，内部/成员会话只有服务端内部路径能写。
+ * - internal 涵盖记忆自动化（提取/整理）和 Fresh-Eyes 审查员：零记忆作用域，
+ *   两者靠 review_runs 归属区分模板，不靠标题。
+ * - mission_member 涵盖使命主控和使命成员；是不是 lead 看 agent binding 的角色。
+ */
+export const SESSION_KINDS = ["user_chat", "team_member", "mission_member", "internal"] as const;
+export type SessionKind = (typeof SESSION_KINDS)[number];
+
 export const sessionViewSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -22,6 +34,8 @@ export const sessionViewSchema = z.object({
   last_seq: z.number().int(),
   // CT0 §3.11：使命上下文可见性；公开 HTTP 接口不可设置，仅服务端写入。
   mission_id: z.string().nullable().optional(),
+  // C7：会话种类（服务端写入）。旧服务端/旧夹具缺省，读到缺省按 user_chat 理解。
+  kind: z.enum(SESSION_KINDS).optional(),
 });
 
 export type SessionView = z.infer<typeof sessionViewSchema>;
