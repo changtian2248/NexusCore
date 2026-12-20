@@ -1,5 +1,7 @@
 # NexusCore 远程部署指南（Remote Runtime）
 
+> **当前已禁用（2026-12-20，C1）。不要按本文部署。** 单个静态全权令牌的远程访问已被移除：运行时拒绝绑定非回环地址，网关和桌面壳见到 `remote.json` 或 `NEXUSCORE_REMOTE_*` 环境变量会直接报错退出。设备配对、每设备凭据、撤销和权限分级做完之前，NexusCore 只跑本机回环。本文和 `packaging/remote/**`、`scripts/remote/**` 只作历史材料保留，下面的「已验证」说的是被移除前那版代码。
+
 > 适用范围：把 NexusCore Runtime 部署到一台可运行 Node.js 24 的 Linux 服务器/NAS（Ubuntu 22.04+ / Debian 系），桌面端（Windows）通过 HTTPS/WSS 安全连接远程管理。
 > 相关文件：`apps/desktop/gateway/server.mjs`（网关远程模式）、`apps/desktop/src-tauri/src/main.rs`（桌面壳读取 `remote.json`）、`packaging/remote/**`（systemd unit / 环境变量示例 / Caddy 与 Nginx 反代示例）、`scripts/remote/**`（安装 / 升级 / 卸载脚本）。
 > 依据：D-034（桌面端 + 本地后台服务 + 远程服务器/NAS 首发都支持）、D-046 ④、ROADMAP CT6。

@@ -88,6 +88,15 @@ import {
   respondMemoryRuleProposalBodySchema,
   reviewFindingsResponseSchema,
   sessionMemorySettingsResponseSchema,
+  // C9/C1：会话隐私操作与每会话凭据
+  deleteSessionBodySchema,
+  sessionCredentialResponseSchema,
+  sessionDeletionPreviewSchema,
+  sessionDeletionResultSchema,
+  sessionForgetBodySchema,
+  sessionRememberBodySchema,
+  SESSION_MEMORY_MODES,
+  type SessionMemoryMode,
   // CT6 契约：Agent 派生与显式继承 / 自我改进提案 / 使命洞察
   agentActivateResponseSchema,
   agentDeriveResponseSchema,
@@ -125,6 +134,20 @@ import type { NotificationService } from "./notifications/service.js";
 import type { SessionRuntime } from "./runtime.js";
 import type { TeamService } from "./teams/service.js";
 import type { UiPackService } from "./ui-packs/service.js";
+import type { Store } from "./db.js";
+import {
+  sessionActorMayAccess,
+  type Actor,
+  type IdentityService,
+} from "./identity.js";
+import { SessionPrivacyService } from "./session-privacy.js";
+
+/** onRequest 鉴权后挂在请求上的真实身份。路由只许从这里取，别再读自报请求头。 */
+function actorOf(request: { nxcActor?: Actor }): Actor {
+  const actor = request.nxcActor;
+  if (actor === undefined) throw new Error("请求没过鉴权钩子（nxcActor 缺失）");
+  return actor;
+}
 
 export async function registerRoutes(
   app: FastifyInstance,
@@ -145,6 +168,7 @@ export async function registerRoutes(
     improvements?: ImprovementProposalService;
     insights?: InsightsService;
   },
+  c1?: { identity?: IdentityService | undefined; store?: Store | undefined },
 ): Promise<void> {
   // D-045：UI 包导入支持原始 ZIP 二进制（application/zip 或 application/octet-stream）。
   app.addContentTypeParser(
@@ -166,15 +190,30 @@ export async function registerRoutes(
     ) {
       return;
     }
-    const header = request.headers.authorization;
-    const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
-    if (token !== config.token) {
+    // C1：身份只认服务端签发的凭据。认不出来就是 401，绝不默认成 owner；
+    // x-nexus-session-id 这类自报头从此不参与任何授权判定。
+    const actor =
+      c1?.identity !== undefined
+        ? c1.identity.authenticate(request.headers.authorization)
+        : request.headers.authorization === `Bearer ${config.token}`
+          ? ({ kind: "owner", id: "owner" } as const)
+          : null;
+    if (actor === null) {
       throw new HttpError(
         ERROR_CODES.AUTH_UNAUTHORIZED,
         "未授权",
-        "带上 Authorization: Bearer <token>",
+        "带上服务端签发的凭据（Authorization: Bearer <credential>）",
       );
     }
+    if (actor.kind === "session" && !sessionActorMayAccess(actor, pathname)) {
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        "会话凭据只能调用记忆工具",
+        "决策审批、备份、事件和会话管理都是用户本人的事，会话身份碰不了",
+        { actor: `session:${actor.id}` },
+      );
+    }
+    (request as { nxcActor?: Actor }).nxcActor = actor;
   });
 
   app.get("/api/v1/health", async () => ({
@@ -250,6 +289,9 @@ export async function registerRoutes(
   if (nxm?.memory) {
     registerMemoryRoutes(app, nxm.memory);
     registerInjectionRoutes(app, runtime, nxm.memory);
+    if (c1?.store !== undefined) {
+      registerSessionPrivacyRoutes(app, runtime, nxm.memory, c1.store, c1.identity);
+    }
   }
   if (nxm?.freshEyes) registerFreshEyesRoutes(app, nxm.freshEyes);
   if (nxm?.automation) registerMemoryAutomationRoutes(app, nxm.automation);
@@ -474,6 +516,7 @@ function registerMissionRoutes(
         request.params.id,
         request.params.decisionId,
         body,
+        actorOf(request as { nxcActor?: Actor }),
       );
     },
   );
@@ -910,7 +953,7 @@ function parseBody<T>(
 
 /**
  * CT3 NexusMemory HTTP 端点（docs/CT3_SPEC.md §3、§4）；全部在 /api/ 下，受 Bearer 钩子保护。
- * 管理类端点（作用域/授权/条目）一律按 owner 身份调用；统一工具桥按受信任请求头解析 actor。
+ * 管理类端点（作用域/授权/条目）一律按 owner 身份调用；统一工具桥按服务端签发的凭据解析 actor。
  */
 function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void {
   app.get("/api/v1/memory/scopes", async () => ({ scopes: memory.listScopes({ kind: "owner" }) }));
@@ -1001,23 +1044,19 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
     },
   );
 
-  // 统一工具桥：工具名先校验；身份只来自受信任请求头，不信任工具入参自称。
+  // 统一工具桥：身份只来自凭据。以前没带自报头就默认 owner 全权，那个洞 C1 堵死了——
+  // x-nexus-session-id / x-nexus-reviewer-id 现在写什么都不影响授权。
   app.post<{ Params: { tool: string } }>("/api/v1/memory/tools/:tool", async (request) => {
     const tool = request.params.tool;
     if (!memoryToolNameSchema.safeParse(tool).success) {
       throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
     }
-    const reviewerHeader = request.headers["x-nexus-reviewer-id"];
-    const sessionHeader = request.headers["x-nexus-session-id"];
-    const reviewerId = typeof reviewerHeader === "string" && reviewerHeader !== "" ? reviewerHeader : undefined;
-    const sessionId = typeof sessionHeader === "string" && sessionHeader !== "" ? sessionHeader : undefined;
-    const actor =
-      reviewerId !== undefined
-        ? ({ kind: "reviewer", id: reviewerId } as const)
-        : sessionId !== undefined
-          ? ({ kind: "session", id: sessionId } as const)
-          : ({ kind: "owner" } as const);
-    return memory.invokeTool(actor, tool, request.body ?? {});
+    const actor = actorOf(request as { nxcActor?: Actor });
+    return memory.invokeTool(
+      actor.kind === "owner" ? { kind: "owner" } : { kind: "session", id: actor.id },
+      tool,
+      request.body ?? {},
+    );
   });
 
   // CT3-BE-05：旧记忆只读扫描（不改源文件、不写库）与逐项确认导入。
@@ -1086,21 +1125,19 @@ function registerInjectionRoutes(
     const raw = (request.query ?? {}) as Record<string, unknown>;
     // CT5：未显式指定 mode 时取会话记忆设置（无设置行即 default，既有行为不变）。
     const mode = raw["mode"] ?? memory.getSessionMemorySettings(id).mode;
-    if (mode !== "default" && mode !== "read_only" && mode !== "disabled") {
+    if (typeof mode !== "string" || !(SESSION_MEMORY_MODES as readonly string[]).includes(mode)) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
         "mode 不合法",
-        "mode 取 default / read_only / disabled",
+        `mode 取 ${SESSION_MEMORY_MODES.join(" / ")}`,
       );
     }
+    // 注意：?mode= 只能预览模板形状，绕不过服务端强制——会话关了读取时，
+    // 预览 default 会在取索引时被 authorize 拒掉，不会把索引漏出来。
     return buildInjection(
       memory,
       { kind: "session", id },
-      {
-        sessionId: id,
-        readOnly: mode === "read_only",
-        memoryEnabled: mode !== "disabled",
-      },
+      { sessionId: id, mode: mode as SessionMemoryMode },
     );
   });
 
@@ -1403,4 +1440,65 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
         .send(createReadStream(file.filePath));
     },
   );
+}
+
+/**
+ * C9/C1：会话删除（预览+执行）、会话内记住/忘记、每会话凭据签发与吊销。
+ * 全是 owner 端点——会话凭据在鉴权钩子那层就进不来。
+ */
+function registerSessionPrivacyRoutes(
+  app: FastifyInstance,
+  runtime: SessionRuntime,
+  memory: MemoryService,
+  store: Store,
+  identity?: IdentityService,
+): void {
+  const privacy = new SessionPrivacyService(store, memory, runtime);
+
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/sessions/:id/deletion-preview",
+    async (request) => sessionDeletionPreviewSchema.parse(privacy.deletionPreview(request.params.id)),
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/v1/sessions/:id", async (request) => {
+    const body = parseBody(deleteSessionBodySchema, request.body ?? {});
+    return sessionDeletionResultSchema.parse(privacy.deleteSession(request.params.id, body));
+  });
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/sessions/:id/memory/remember",
+    async (request, reply) => {
+      const body = parseBody(sessionRememberBodySchema, request.body);
+      return reply.status(201).send(privacy.remember(request.params.id, body));
+    },
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/memory/forget", async (request) => {
+    const body = parseBody(sessionForgetBodySchema, request.body);
+    return privacy.forget(request.params.id, body);
+  });
+
+  if (identity === undefined) return;
+
+  // 签发即轮换：旧凭据当场吊销。明文只在这一次响应里，服务端只留哈希。
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/sessions/:id/credential",
+    async (request, reply) => {
+      const issued = identity.issueSessionCredential(request.params.id);
+      return reply.status(201).send(
+        sessionCredentialResponseSchema.parse({
+          session_id: request.params.id,
+          credential_id: issued.credentialId,
+          credential: issued.credential,
+          scopes: issued.scopes,
+          expires_at: issued.expiresAt,
+        }),
+      );
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/v1/sessions/:id/credential", async (request) => {
+    runtime.getSession(request.params.id);
+    return { session_id: request.params.id, revoked: identity.revokeSessionCredentials(request.params.id) };
+  });
 }

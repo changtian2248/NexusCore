@@ -607,6 +607,8 @@ export interface BackupFormInput {
   /** 我的预设的类别（用于判断是否含 secrets；不带进请求体）。 */
   readonly userPresetCategories?: readonly string[];
   readonly includeSessions?: boolean;
+  /** C9：默认 false，私有/关了记忆的会话不进备份。 */
+  readonly includePrivateSessions?: boolean;
   readonly password?: string;
   readonly passwordConfirm?: string;
 }
@@ -715,6 +717,8 @@ export function buildBackupBody(form: BackupFormInput): LogicResult<CreateBackup
     scope,
     preset,
     include_sessions: form.includeSessions === true,
+    // 没勾会话时这个开关没意义，别把 true 漏出去。
+    include_private_sessions: form.includeSessions === true && form.includePrivateSessions === true,
   };
   if (customCategories !== null) body["custom_categories"] = customCategories;
   if (userId.length > 0) body["user_preset_id"] = userId;

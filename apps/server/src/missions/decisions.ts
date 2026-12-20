@@ -15,6 +15,7 @@ import {
 } from "@nexuscore/contracts";
 import type { DecisionResponseRow, DecisionRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { actorLabel, type Actor } from "../identity.js";
 import type { MissionService } from "./service.js";
 import { evaluatePolicy, latestPolicyConfig } from "./policy.js";
 
@@ -181,7 +182,18 @@ export class DecisionService {
     missionId: string,
     decisionId: string,
     body: DecisionRespondBody,
+    actor: Actor,
   ): { decision: Decision } {
+    // C1：审批是用户的事。Agent/会话身份直接拒——超预算不能自己批自己，
+    // 这条在服务层也守，不只靠路由把会话凭据挡在门外。
+    if (actor.kind !== "owner") {
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        "只有用户本人能回应决策",
+        "会话/Agent 身份不能批准、拒绝或推迟决策，包括自己的预算增额申请",
+        { actor: actorLabel(actor) },
+      );
+    }
     const row = this.requireRow(decisionId);
     if (row.mission_id !== missionId) {
       throw new HttpError(
@@ -228,7 +240,7 @@ export class DecisionService {
       response: body.response,
       option_id: body.option_id ?? null,
       conditions: body.conditions ?? null,
-      responded_by: "owner",
+      responded_by: actorLabel(actor),
       created_at: ts,
     };
     this.store.insertDecisionResponse(responseRow);

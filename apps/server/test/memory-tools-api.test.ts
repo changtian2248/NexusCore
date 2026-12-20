@@ -334,7 +334,10 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
   it("8. 工具桥 session 身份：未授权 403 → read 授权 → write 授权", async () => {
     const b = await boot();
     const session = await b.app.runtime.createSession({ harness: "mock", title: "会话甲" });
-    const headers = { "x-nexus-session-id": session.id };
+    // C1：身份来自服务端签发的会话凭据，自报头不再算数。
+    const issued = await api(b, "POST", `/api/v1/sessions/${session.id}/credential`);
+    assert.equal(issued.status, 201);
+    const headers = { authorization: `Bearer ${issued.json.credential as string}` };
 
     const denied = await api(
       b,
@@ -389,27 +392,26 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
     await b.app.close();
   });
 
-  it("9. reviewer 一律拒绝并留下 denied 审计", async () => {
+  it("9. reviewer：HTTP 自报头不算身份（401），服务层 reviewer 一律拒绝并留审计", async () => {
     const b = await boot();
-    const headers = { "x-nexus-reviewer-id": "r1" };
-    const index = await api(
-      b,
-      "POST",
-      "/api/v1/memory/tools/nexus_memory.index",
-      { scope_id: USER_SCOPE },
-      headers,
-    );
-    assert.equal(index.status, 403);
-    assert.equal(errorCode(index.json), ERROR_CODES.MEMORY_ACCESS_DENIED);
-    const search = await api(
-      b,
-      "POST",
-      "/api/v1/memory/tools/nexus_memory.search",
-      { scope_id: USER_SCOPE, query: "" },
-      headers,
-    );
-    assert.equal(search.status, 403);
+    // C1 之前 x-nexus-reviewer-id 就能自称审查员、什么头都不带更是 owner。
+    const forged = await fetch(`${b.base}/api/v1/memory/tools/nexus_memory.index`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-nexus-reviewer-id": "r1" },
+      body: JSON.stringify({ scope_id: USER_SCOPE }),
+    });
+    assert.equal(forged.status, 401);
 
+    // 审查员凭据类型归契约 v2；服务层的零记忆隔离现在就得守住。
+    for (const [tool, input] of [
+      ["nexus_memory.index", { scope_id: USER_SCOPE }],
+      ["nexus_memory.search", { scope_id: USER_SCOPE, query: "" }],
+    ] as const) {
+      assert.throws(
+        () => b.app.memory.invokeTool({ kind: "reviewer", id: "r1" }, tool, input),
+        (error: unknown) => (error as { code?: string }).code === ERROR_CODES.MEMORY_ACCESS_DENIED,
+      );
+    }
     const events = b.app.memory.store.listMemoryAccessEvents({ actorKind: "reviewer" });
     assert.ok(events.length >= 2);
     assert.ok(events.every((row) => row.result === "denied"));

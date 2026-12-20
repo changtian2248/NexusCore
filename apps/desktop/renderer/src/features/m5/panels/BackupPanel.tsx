@@ -106,6 +106,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
   const [presetChoice, setPresetChoice] = useState<string>("standard");
   const [customCategories, setCustomCategories] = useState<readonly BackupCategory[]>([]);
   const [includeSessions, setIncludeSessions] = useState(false);
+  const [includePrivateSessions, setIncludePrivateSessions] = useState(false);
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
   const [formErrors, setFormErrors] = useState<readonly string[]>([]);
@@ -369,6 +370,7 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
       userPresetId: presetChoice.startsWith("user:") ? presetChoice.slice("user:".length) : null,
       userPresetCategories: selectedUserPreset?.categories ?? [],
       includeSessions,
+      includePrivateSessions,
       password,
       passwordConfirm,
     };
@@ -751,6 +753,16 @@ export function BackupPanel({ refreshNonce = 0, onToast }: BackupPanelProps) {
               <span>包含会话记录 include_sessions（默认关闭）</span>
             </label>
             <p className="m5-hint">{BACKUP_SESSIONS_NOTE}</p>
+            {includeSessions && (
+              <label className="m5-check">
+                <input
+                  type="checkbox"
+                  checked={includePrivateSessions}
+                  onChange={(event) => setIncludePrivateSessions(event.target.checked)}
+                />
+                <span>连私有 / 关了记忆的会话也包含 include_private_sessions（默认不包含）</span>
+              </label>
+            )}
           </div>
 
           <label className="m5-field">

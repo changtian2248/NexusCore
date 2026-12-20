@@ -241,7 +241,7 @@ describe("runtime 独立运行", () => {
     }
   });
 
-  it("启动安全闸：绑定非回环地址且没有显式 token 时拒绝启动", async () => {
+  it("C1：远程已禁用，绑定非回环地址拒绝启动", async () => {
     const dataDir = makeDir("nxc-standalone-gate-");
     const cwd = makeDir("nxc-standalone-gate-cwd-");
     let output = "";
@@ -259,7 +259,7 @@ describe("runtime 独立运行", () => {
       await waitExit(child, 10000);
       assert.notEqual(child.exitCode, 0, "进程应非 0 退出");
       assert.ok(
-        output.includes("NEXUSCORE_AUTH_TOKEN") || output.includes("非回环"),
+        output.includes("远程模式已禁用"),
         `输出应说明原因：${output}`,
       );
       assert.ok(!output.includes(TOKEN), "输出不得包含 token");

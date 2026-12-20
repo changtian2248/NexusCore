@@ -67,3 +67,17 @@ export const NEXUS_MEMORY_REVIEWER_TEMPLATE: string = `# 无记忆审查模式
 
 /** 关闭统一记忆时的模板：空串（由 `buildInjection` 输出 `instruction_template: ""`）。 */
 export const NEXUS_MEMORY_DISABLED_TEMPLATE: string = "";
+
+/**
+ * C9「本次不读取」模板：只有固定文案和作用域 id，绝不含索引、条目或作用域名字。
+ * 写工具还在，所以得告诉模型能写到哪；但读不到已有条目，就别教它「先查再写」。
+ */
+export const NEXUS_MEMORY_NO_READ_TEMPLATE: string = `# NexusMemory 本次不读取
+
+用户把本会话设成了「本次不读取」：这次不给你任何长期记忆索引或条目，检索工具也关了，服务端会拒绝 index/search/read 和遗忘。
+
+- 不要引用、猜测或要求此前的记忆内容，就按本会话里给你的信息干活。
+- 写入还开着：用户明确要求记住、或出现值得留给以后的结论时，可以用 {{TOOLS}} 写到这些作用域 id：{{SCOPES}}。
+- 你看不见已有条目，写入时把背景写全，别假设读者知道上下文；写入失败就如实说。
+- 不要把知识存到 Harness 自己的长期记忆文件里绕过这个设置。
+`;

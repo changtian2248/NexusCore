@@ -54,7 +54,8 @@ export type MissionActionKey = "start" | "pause" | "resume" | "wake" | "stop";
 /** 会话记忆模式标签。 */
 export const MEMORY_MODE_LABELS: Record<SessionMemoryMode, string> = {
   default: "默认",
-  read_only: "本次不读取",
+  no_read: "本次不读取",
+  read_only: "本次不生成",
   disabled: "完全无记忆",
 };
 
@@ -564,10 +565,24 @@ export const notificationText = {
 };
 
 export const stripText = {
-  title: "会话记忆", mode: "会话记忆模式", current: "当前：", noExtract: " · 本次不生成提取", unloaded: "未加载", toggle: "切换本次会话是否在回合结束后自动提取记忆",
-  skip: "本次不生成", open: "打开记忆管理", remember: "记住…", titleLabel: "要记住的标题", content: "内容（将保存到用户默认记忆）", contentLabel: "要记住的内容",
-  reason: "会话内显式记住", saved: (title: string) => `已记住到用户默认记忆（${title}）`, enabled: "已恢复本次会话自动提取", stopped: "本次会话不生成记忆",
-  default: "已恢复默认记忆模式", read_only: "本次会话不读取记忆（也不写入）", disabled: "本次会话完全无记忆（不读取也不生成）",
+  title: "会话记忆", mode: "会话记忆模式", current: "当前：", noExtract: " · 自动提取已关", priv: " · 私有",
+  unloaded: "未加载", toggle: "只关回合后的自动提取；手动记住和模型写入不受影响",
+  skip: "关自动提取", privateLabel: "私有会话", privateTitle: "私有会话默认不进备份",
+  open: "打开记忆管理", remember: "记住…", titleLabel: "要记住的标题",
+  content: "内容", contentLabel: "要记住的内容", scopeLabel: "作用域", typeLabel: "类型",
+  scopeAuto: "按会话自动选", reason: "会话内显式记住",
+  saved: (title: string) => `已记住（${title}）`, enabled: "已恢复本会话自动提取", stopped: "本会话不再自动提取",
+  default: "已恢复默认：可读可写，回合后可自动提取",
+  no_read: "本次不读取：不注入记忆索引，也没给检索工具；写入还开着",
+  read_only: "本次不生成：还能读记忆，但不提取、也没给写入工具",
+  disabled: "完全无记忆：不读取、不提取、记忆工具全关",
+  privateOn: "已设为私有会话，默认不进备份", privateOff: "已取消私有",
+  forget: "忘记…", forgetHint: "搜要忘记的条目", forgetSearch: "查找", forgetArchive: "归档", forgetDelete: "真删",
+  forgetEmpty: "没搜到条目", forgotten: (title: string) => `已忘记（${title}）`,
+  deleteSession: "删除会话", deletePreview: "删除这个会话会连带清掉：",
+  deleteDerived: "连这个会话派生的记忆条目一起删（不勾就只摘来源引用）",
+  deleteConfirm: "确认删除，不可恢复", deleteCancel: "取消", deleteRetained: "删完还会留下的：",
+  writeOff: "当前模式不允许写入，先切回默认或「本次不读取」再记住。",
 };
 
 /** D-044 自动化默认说明。 */

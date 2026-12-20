@@ -244,7 +244,7 @@ export function backupJobStatusLabel(status: string): string {
 
 export const BACKUP_PASSWORD_WARNING =
   "忘记密码将永久无法恢复：NexusCore 不保存口令，也不提供找回或后门密钥。";
-export const BACKUP_SESSIONS_NOTE = "包含会话记录会增大归档体积，预计占用以实际归档为准。";
+export const BACKUP_SESSIONS_NOTE = "包含会话记录会增大归档体积。私有会话和关了记忆的会话默认不进备份，除非你在下面显式勾选。";
 export const BACKUP_SECRETS_NOTE = "所选类别包含密钥/凭据：必须设置密码并对整包加密。";
 
 export const BACKUP_RESTORE_CONFIRM_PREFIX = "确认恢复该备份？将覆盖 NexusCore 受管目录中的对应项";

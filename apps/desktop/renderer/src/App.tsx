@@ -295,6 +295,7 @@ export function App() {
               <SessionMemoryStrip
                 sessionId={selectedView.id}
                 onOpenMemory={() => navigate("memory")}
+                onDeleted={(id) => nexus.forgetSessionLocally(id)}
               />
               <SessionViewComponent
                 key={selectedView.id}

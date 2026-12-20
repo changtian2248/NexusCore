@@ -151,7 +151,7 @@ describe("MemoryStore 迁移与表", () => {
       .prepare("SELECT version FROM memory_migrations")
       .all()
       .map((row) => Number((row as { version: number }).version));
-    assert.deepEqual(versions, [1, 2, 3]);
+    assert.deepEqual(versions, [1, 2, 3, 4]);
     const names = new Set(
       store.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -173,7 +173,7 @@ describe("MemoryStore 迁移与表", () => {
         .prepare("SELECT version FROM memory_migrations")
         .all()
         .map((row) => Number((row as { version: number }).version));
-      assert.deepEqual(versions, [1, 2, 3]);
+      assert.deepEqual(versions, [1, 2, 3, 4]);
       assert.equal(second.getMemoryScope("scope_reopen")?.id, "scope_reopen");
       assert.equal(second.getMemoryEntry("e_reopen")?.title, "保留");
       second.close();
