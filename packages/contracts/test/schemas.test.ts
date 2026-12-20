@@ -91,6 +91,10 @@ describe("contracts", () => {
       "item.text.delta",
       "item.tool_call",
       "item.tool_result",
+      // C16：会话里的记忆事件（读了什么、提取了什么、保存了什么）
+      "memory.extracted",
+      "memory.injected",
+      "memory.saved",
       "session.updated",
       "turn.completed",
       "turn.started",

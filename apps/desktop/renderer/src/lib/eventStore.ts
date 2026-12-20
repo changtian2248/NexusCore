@@ -80,6 +80,12 @@ export interface PendingUserMessage {
   readonly ts: string;
 }
 
+/** C16：会话里的记忆事件，低干扰展示，点开看真投递的索引或写下的条目。 */
+export type SessionMemoryEvent =
+  | { readonly seq: number; readonly turnId: string | null; readonly ts: string; readonly kind: "injected"; readonly data: EventDataMap["memory.injected"] }
+  | { readonly seq: number; readonly turnId: string | null; readonly ts: string; readonly kind: "extracted"; readonly data: EventDataMap["memory.extracted"] }
+  | { readonly seq: number; readonly turnId: string | null; readonly ts: string; readonly kind: "saved"; readonly data: EventDataMap["memory.saved"] };
+
 export interface SessionWarning {
   readonly seq: number;
   readonly code: string;
@@ -97,6 +103,7 @@ export interface SessionEventState {
   readonly turns: readonly TurnState[];
   readonly pendingUserMessages: readonly PendingUserMessage[];
   readonly warnings: readonly SessionWarning[];
+  readonly memoryEvents: readonly SessionMemoryEvent[];
 }
 
 export interface EventStoreState {
@@ -122,6 +129,7 @@ export function createEmptySessionState(): SessionEventState {
     turns: [],
     pendingUserMessages: [],
     warnings: [],
+    memoryEvents: [],
   };
 }
 
@@ -541,6 +549,24 @@ function applyEvent(state: EventStoreState, event: NexusEvent): EventStoreState 
           warnings: [
             ...session.warnings,
             { seq: event.seq, code: data.code, message: data.message, ts: event.ts },
+          ],
+        }));
+      }
+      break;
+    }
+
+    case "memory.injected":
+    case "memory.extracted":
+    case "memory.saved": {
+      const data = parseEventData(event.type, event.data);
+      if (data !== null) {
+        const kind = event.type.slice("memory.".length) as SessionMemoryEvent["kind"];
+        sessions = mutateSession(sessions, sessionId, (session) => ({
+          ...session,
+          revision: session.revision + 1,
+          memoryEvents: [
+            ...(session.memoryEvents ?? []),
+            { seq: event.seq, turnId: event.turn_id, ts: event.ts, kind, data } as SessionMemoryEvent,
           ],
         }));
       }

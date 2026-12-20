@@ -158,6 +158,20 @@ export const memoryForgetResultSchema = z
     scope_id: z.string().optional(),
     revision: z.number().int().min(1).optional(),
     forgotten: z.boolean().optional(),
+    /**
+     * C13：真删时连带清了什么、没清什么。备份和导出文件里的旧副本
+     * 服务端够不着，明说边界并给操作说明，不假装全世界都删干净了。
+     */
+    cleanup: z
+      .object({
+        jobs_scrubbed: z.number().int().min(0),
+        dream_snapshots_scrubbed: z.number().int().min(0),
+        revisions_deleted: z.number().int().min(0),
+        views_removed: z.number().int().min(0),
+        boundary_note: z.string(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -191,6 +205,20 @@ export const memoryInjectionSchema = z
     memory_enabled: z.boolean(),
     read_only: z.boolean(),
     degradation_labels: z.array(z.string()),
+    /** C16：逐作用域这次真注入了哪些条目、截没截断。会话事件和经济账的源头。 */
+    injected: z
+      .array(
+        z
+          .object({
+            scope_id: z.string(),
+            entry_ids: z.array(z.string()),
+            entry_count: z.number().int().min(0),
+            truncated: z.boolean(),
+            quarantined_count: z.number().int().min(0),
+          })
+          .strict(),
+      )
+      .default([]),
     generated_at: z.string(),
   })
   .strict();

@@ -581,6 +581,10 @@ describe("legacyCandidateToImportItem", () => {
     suggested_type: "feedback",
     suggested_scope_kind: "project",
     confidence: 0.82,
+    kind: "memory",
+    kind_reason: "事实陈述",
+    body_md: "# 旧规则标题\n\n- 优先使用 pnpm\n- 不要修改全局配置",
+    title: "旧规则标题",
   };
 
   it("字段映射：excerpt→body_md、title/summary 派生、tags legacy、幂等键 = candidate_id", () => {

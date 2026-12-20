@@ -13,17 +13,17 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **249 条 `/api/v1` 路由注册**，命令表有
-**254 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **254 条 `/api/v1` 路由注册**，命令表有
+**259 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 225 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 231 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 13 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
-| C | 16 | 命令在，证据不在 |
+| C | 15 | 命令在，证据不在 |
 
 B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服务，审批用的是
 脚本化适配器，所以 A 证明的是 CLI 到服务端的接线，不是任何一家真实执行器
@@ -228,9 +228,14 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore memory entry show` | 读一条记忆全文 | `GET /api/v1/memory/scopes/{scope-id}/entries/{entry-id}` | A |  |
 | `nexuscore memory entry update` | 改一条（带 expected_revision，别人先改了会冲突） | `PATCH /api/v1/memory/scopes/{scope-id}/entries/{entry-id}` | A |  |
 | `nexuscore memory entry forget` | 忘记一条 | `POST /api/v1/memory/scopes/{scope-id}/entries/{entry-id}/forget` | A |  |
+| `nexuscore memory entry rollback` | 把一条记忆回滚到旧修订（写成新修订，历史不抹） | `POST /api/v1/memory/scopes/{scope-id}/entries/{entry-id}/rollback` | A |  |
+| `nexuscore memory entry archive-batch` | 批量归档你点名的条目（可恢复，不是真删） | `POST /api/v1/memory/entries/archive` | A |  |
+| `nexuscore memory view-edits` | 你手改过的 Markdown 视图（同步不会覆盖它们） | `GET /api/v1/memory/scopes/{scope-id}/view-edits` | A |  |
+| `nexuscore memory view-edit-resolve` | 处置手改：import 写回库，discard 用库里版本覆盖文件 | `POST /api/v1/memory/scopes/{scope-id}/view-edits/{entry-id}/resolve` | A |  |
+| `nexuscore memory economy` | 记忆经济账：逐家注入、缓存、检索延迟、后台成本、从没被读过的条目 | `GET /api/v1/memory/economy` | A |  |
 | `nexuscore memory import` | 把导出的条目导入作用域 | `POST /api/v1/memory/import` | A |  |
 | `nexuscore memory legacy-scan` | 只读扫描旧记忆文件（不改源文件、不写库） | `POST /api/v1/memory/legacy/scan` | A |  |
-| `nexuscore memory legacy-import` | 逐项确认后导入旧记忆 | `POST /api/v1/memory/legacy/import` | C | 要一份旧版记忆目录夹具 |
+| `nexuscore memory legacy-import` | 逐项确认后导入旧记忆 | `POST /api/v1/memory/legacy/import` | A |  |
 | `nexuscore memory rule-proposals` | 模型提议的规则，等你批 | `GET /api/v1/memory/scopes/{scope-id}/rule-proposals` | A |  |
 | `nexuscore memory rule-proposal-respond` | 批或拒一条规则提案 | `POST /api/v1/memory/rule-proposals/{proposal-id}/respond` | C | 要先有真规则提案，mock 产生不了 |
 | `nexuscore memory automation settings` | 自动提取与 AutoDream 的设置 | `GET /api/v1/memory/automation/settings` | A |  |

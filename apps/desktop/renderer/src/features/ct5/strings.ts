@@ -476,8 +476,8 @@ export const completionLabels: Record<string, string> = localized("ct5.completio
   maintain: "维持达标状态", expand_or_complete: "扩展或完成", complete: "完成", replan: "重新规划", request_budget: "申请预算", report: "汇报", request_extension: "申请延期",
 }, ct5En.completionLabels);
 
-export const memoryTabLabels: Record<"entries" | "index" | "automation" | "grants" | "proposals" | "legacy" | "takeover", string> = localized("ct5.memoryTabLabels", {
-  entries: "条目", index: "索引", automation: "自动提取 / AutoDream", grants: "权限", proposals: "规则提案", legacy: "旧记忆扫描导入", takeover: "接管状态",
+export const memoryTabLabels: Record<"entries" | "index" | "automation" | "grants" | "proposals" | "legacy" | "economy" | "takeover", string> = localized("ct5.memoryTabLabels", {
+  entries: "条目", index: "索引", automation: "自动提取 / AutoDream", grants: "权限", proposals: "规则提案", legacy: "旧记忆扫描导入", economy: "经济账 / 手改", takeover: "接管状态",
 }, ct5En.memoryTabLabels);
 
 export const memoryText = localized("ct5.memoryText", {
@@ -489,7 +489,7 @@ export const memoryText = localized("ct5.memoryText", {
   createScope: "创建作用域", io: "导出 / 导入", target: "目标作用域：", export: "导出 JSON", exporting: "导出中…", import: "导入 JSON", importing: "导入中…",
   generated: (name: string) => `已生成 ${name}（若未自动下载，可复制下方文本）`, copied: "已复制", copy: "复制 JSON", exportLabel: "导出 JSON 文本框（可手动复制）",
   importLabel: "导入 JSON（粘贴导出包或 { entries: [...] }；导入到当前作用域）", importHint: '{"entries":[{"type":"user","title":"标题","body_md":"正文"}]}', importHere: "导入到当前作用域", clear: "清空",
-  preview: "Markdown 预览", tabs: "记忆管理分区", entries: "条目", index: "索引", automation: "自动提取 / AutoDream", grants: "权限", proposals: "规则提案", legacy: "旧记忆扫描导入", takeover: "接管状态",
+  preview: "Markdown 预览", tabs: "记忆管理分区", entries: "条目", index: "索引", automation: "自动提取 / AutoDream", grants: "权限", proposals: "规则提案", legacy: "旧记忆扫描导入", economy: "经济账 / 手改", takeover: "接管状态",
   search: "搜索当前作用域条目（留空列出最近生效条目）", currentSearch: "当前搜索：", collapse: "收起新建", newEntry: "新建条目", newHint: "写入后自动进入当前作用域与索引",
   type: "类型", shortTitle: "简短标题", optionalSummary: "摘要（可选，≤600 字）", shortSummary: "一句话摘要", body: "正文（Markdown）", bodyHint: "记忆正文内容", tagsLabel: "标签（逗号分隔）", tagsHint: "例如：偏好, 工作流",
   saveEntry: "保存条目", list: "条目列表", total: (total: number, size: number) => `共 ${total} 条（显示 ${size} 条）`, searching: "搜索中…", empty: "暂无条目。", loading: "正在加载条目详情…",

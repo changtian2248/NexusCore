@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（225 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（231 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -3023,6 +3023,7 @@ nexuscore memory entry add <scope-id> [options]
 | `--confidence <number>` |  | 置信度 0..1 |
 | `--expires-at <string>` |  | 过期时间 ISO |
 | `--change-reason <string>` |  | 为什么写 |
+| `--confirm-previously-forgotten <boolean>` |  | 这条之前真删过，你本人确认要重新记住才给 true |
 
 ```sh
 nexuscore memory entry add <scope-id> --type project --title build --body-md 'pnpm check runs everything'
@@ -3090,6 +3091,99 @@ nexuscore memory entry forget <scope-id> <entry-id> [options]
 nexuscore memory entry forget <scope-id> <entry-id> --reason stale
 ```
 
+#### `nexuscore memory entry rollback`
+
+把一条记忆回滚到旧修订（写成新修订，历史不抹）。
+
+```sh
+nexuscore memory entry rollback <scope-id> <entry-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <scope-id> | 必填 | 记忆作用域 id |
+| <entry-id> | 必填 | 条目 id |
+| `--revision <number>` | 必填 | 要回到的修订号 |
+| `--expected-revision <number>` | 必填 | 你读到的当前修订号 |
+
+```sh
+nexuscore memory entry rollback <scope-id> <entry-id> --revision 1 --expected-revision 2
+```
+
+#### `nexuscore memory entry archive-batch`
+
+批量归档你点名的条目（可恢复，不是真删）。
+
+经济账只列从没被读过的候选，归档哪些由你这条命令说了算，跳过的逐条给理由。
+
+```sh
+nexuscore memory entry archive-batch [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--scope <string>` | 必填 | 作用域 id |
+| `--entries <csv>` | 必填 | 条目 id，逗号分隔 |
+| `--reason <string>` |  | 为什么归档 |
+
+```sh
+nexuscore memory entry archive-batch --scope <scope-id> --entries <id>,<id> --reason unused
+```
+
+#### `nexuscore memory view-edits`
+
+你手改过的 Markdown 视图（同步不会覆盖它们）。
+
+```sh
+nexuscore memory view-edits <scope-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <scope-id> | 必填 | 记忆作用域 id |
+
+```sh
+nexuscore memory view-edits <scope-id>
+```
+
+#### `nexuscore memory view-edit-resolve`
+
+处置手改：import 写回库，discard 用库里版本覆盖文件。
+
+```sh
+nexuscore memory view-edit-resolve <scope-id> <entry-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <scope-id> | 必填 | 记忆作用域 id |
+| <entry-id> | 必填 | 条目 id |
+| `--action <string>` | 必填 import \| discard | import 或 discard |
+| `--expected-revision <number>` |  | import 时你看 diff 时库里的修订号 |
+
+```sh
+nexuscore memory view-edit-resolve <scope-id> <entry-id> --action import --expected-revision 3
+```
+
+#### `nexuscore memory economy`
+
+记忆经济账：逐家注入、缓存、检索延迟、后台成本、从没被读过的条目。
+
+注入 Token 是按家校准的估计，字段和说明都标着；后台成本与缓存来自预算账本收据，是真数。
+
+```sh
+nexuscore memory economy [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--since <string>` |  | 只算这个 ISO 时刻之后 |
+| `--scope <string>` |  | 只看这个作用域的条目 |
+
+```sh
+nexuscore memory economy --json
+```
+
 #### `nexuscore memory import`
 
 把导出的条目导入作用域。
@@ -3123,6 +3217,25 @@ nexuscore memory legacy-scan [options]
 
 ```sh
 nexuscore memory legacy-scan --paths ~/.claude/projects
+```
+
+#### `nexuscore memory legacy-import`
+
+逐项确认后导入旧记忆。
+
+每项的 kind 决定去向：rule 进规则审批，memory 进记忆库。扫描标 unsure 的块要你自己定，别默默当记忆。
+
+```sh
+nexuscore memory legacy-import [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--scope <string>` | 必填 | 作用域 id |
+| `--items <json>` | 必填 | 条目，JSON 数组 |
+
+```sh
+nexuscore memory legacy-import --body-file legacy.json
 ```
 
 #### `nexuscore memory rule-proposals`
@@ -3173,6 +3286,8 @@ nexuscore memory automation settings-set [options]
 | `--dream-model <string>` |  | 做梦用的模型 |
 | `--extract-reserve-tokens <number>` |  | 提取的预算预留 |
 | `--dream-reserve-tokens <number>` |  | 做梦的预算预留 |
+| `--extract-min-chars <number>` |  | 没关键词的回合攒够多少字才提取 |
+| `--extract-raw-retention-hours <number>` |  | 提取原文保留几小时，0 是完成即清 |
 
 ```sh
 nexuscore memory automation settings-set --dream-enabled false

@@ -23,8 +23,11 @@ import type {
 import { copyText } from "../../lib/clipboard.js";
 import { Markdown } from "../../components/Markdown.js";
 import { ShellSearchIcon } from "../../components/Icons.js";
-import { ct5Api, ct5ErrorMessage } from "./api.js";
+import { ct5Api, ct5ErrorMessage, type AutomationModels } from "./api.js";
+import { api as coreApi, ApiError } from "../../lib/api.js";
 import { TakeoverTab } from "./TakeoverTab.js";
+import { MemoryEconomyTab } from "./MemoryEconomyTab.js";
+import { memoryEconomyText as met } from "./MemoryEconomy.strings.js";
 import { memoryText as mt, memoryTabLabels, ui } from "./strings.js";
 import {
   automationPolicyNote,
@@ -109,6 +112,18 @@ function DraftPreview({ source }: { source: string }) {
   </details>;
 }
 
+function EntryMarks({ entry }: { readonly entry: NxmEntry }) {
+  const trust = { user: met.trustUser, model: met.trustModel, external: met.trustExternal, import: met.trustImport }[entry.source_trust];
+  return (
+    <>
+      <span className="ct5-tag">{trust}</span>
+      {entry.flags.includes("suspicious") && <span className="ct5-badge ct5-badge-bad">{met.flagSuspicious}</span>}
+      {entry.flags.includes("conflict") && <span className="ct5-badge ct5-badge-warn">{met.flagConflict}</span>}
+      {entry.flags.includes("needs_verification") && <span className="ct5-badge ct5-badge-warn">{met.flagStale}</span>}
+    </>
+  );
+}
+
 interface EntriesTabProps {
   readonly scopeId: string;
   readonly refreshNonce: number;
@@ -157,6 +172,8 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
   const [forgetReason, setForgetReason] = useState("");
   const [forgetError, setForgetError] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState(false);
+  const [tombstoneBlocked, setTombstoneBlocked] = useState(false);
+  const [forgetNotice, setForgetNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -229,8 +246,8 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     setCreateErrors([]);
   };
 
-  const handleCreate = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
-    event.preventDefault();
+  const handleCreate = async (event?: FormEvent<HTMLFormElement>, confirmForgotten = false): Promise<void> => {
+    event?.preventDefault();
     if (creating) return;
     setCreateErrors([]);
     const built = buildEntryCreateBody(scopeId, {
@@ -247,7 +264,8 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     }
     setCreating(true);
     try {
-      const result = await ct5Api.createEntry(scopeId, built.body);
+      const result = await ct5Api.createEntry(scopeId, confirmForgotten ? { ...built.body, confirm_previously_forgotten: true } : built.body);
+      setTombstoneBlocked(false);
       onNotify("success", memoryWorkspaceText.createdEntry(result.entry.title));
       setShowCreate(false);
       resetCreateForm();
@@ -256,7 +274,12 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
       setSelected({ entry: result.entry, revisions: [] });
       setSelectedError(null);
     } catch (cause) {
-      setCreateErrors([ct5ErrorMessage(cause)]);
+      const message = ct5ErrorMessage(cause);
+      // 墓碑挡下不是普通错误：给用户本人一个显式确认入口，后台永远没这条路。
+      if (cause instanceof ApiError && cause.details["tombstoned"] === true) {
+        setTombstoneBlocked(true);
+        setCreateErrors([]);
+      } else setCreateErrors([message]);
     } finally {
       setCreating(false);
     }
@@ -311,6 +334,19 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     }
   };
 
+  const handleRollback = async (revision: number): Promise<void> => {
+    if (selected === null) return;
+    setActionError(null);
+    try {
+      await ct5Api.rollbackEntry(scopeId, selected.entry.id, revision, selected.entry.revision);
+      onNotify("success", met.rolledBack);
+      setSearchNonce((n) => n + 1);
+      await refreshSelected();
+    } catch (cause) {
+      setActionError(ct5ErrorMessage(cause));
+    }
+  };
+
   const handleForget = async (): Promise<void> => {
     if (selected === null || forgetMode === null || forgetting) return;
     const reason = forgetReason.trim();
@@ -321,7 +357,10 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     setForgetting(true);
     setForgetError(null);
     try {
-      await ct5Api.forgetEntry(scopeId, selected.entry.id, { reason, mode: forgetMode });
+      const forgotten = await ct5Api.forgetEntry(scopeId, selected.entry.id, { reason, mode: forgetMode });
+      setForgetNotice(forgotten.cleanup
+        ? `${met.cleanupSummary(forgotten.cleanup.jobs_scrubbed, forgotten.cleanup.dream_snapshots_scrubbed, forgotten.cleanup.revisions_deleted, forgotten.cleanup.views_removed)} ${met.forgottenBoundary(forgotten.cleanup.boundary_note)}`
+        : null);
       onNotify("success", forgetMode === "delete" ? memoryWorkspaceText.entryDeletedForgettingTombstoneWritten : memoryWorkspaceText.entryArchived);
       setForgetMode(null);
       setForgetReason("");
@@ -367,6 +406,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
           {appliedQuery.length > 0 && <p className="ct5-muted ct5-small">{mt.currentSearch}{appliedQuery}</p>}
         </div>
 
+      {forgetNotice !== null && <p className="ct5-policy-note" role="status">{forgetNotice}</p>}
       {showCreate && (
         <form className="ct5-card ct5-form" onSubmit={(event) => void handleCreate(event)}>
           <div className="ct5-card-head">
@@ -443,6 +483,13 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
               />
             </div>
           </div>
+          {tombstoneBlocked && (
+            <div className="ct5-confirm-box" role="alert">
+              <p className="ct5-warn-text">{met.confirmForgotten}</p>
+              <button type="button" className="btn btn-primary btn-sm" disabled={creating}
+                onClick={() => void handleCreate(undefined, true)}>{met.confirmForgottenButton}</button>
+            </div>
+          )}
           {createErrors.length > 0 && (
             <div className="ct5-error-block" role="alert">
               {createErrors.map((message, index) => (
@@ -539,6 +586,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                   <span className="ct5-tag">{memoryEntryTypeLabel(selected.entry.type)}</span>
                   <span className="ct5-tag">{memoryEntryStatusLabel(selected.entry.status)}</span>
                   <span className="ct5-tag">r{selected.entry.revision}</span>
+                  <EntryMarks entry={selected.entry} />
                 </div>
                 <div className="ct5-actions">
                   {!editing && (
@@ -587,6 +635,9 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                 {formatTime(selected.entry.created_at)}{memoryWorkspaceText.verified}
                 {formatTime(selected.entry.verified_at)}
               </p>
+              {selected.entry.conflict_with.length > 0 && (
+                <p className="ct5-warn-text">{met.conflictWith(selected.entry.conflict_with.join(", "))}</p>
+              )}
               {actionError !== null && <ErrorBlock message={actionError} />}
 
               {editing ? (
@@ -773,6 +824,9 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
                     {selected.revisions.map((revision) => (
                       <li key={revision.id} className="ct5-small">
               <span>r{revision.revision}</span> {revision.change_reason || mt.noReason} · {revision.changed_by} · {formatTime(revision.created_at)}
+                        {revision.revision < selected.entry.revision && (revision.has_snapshot ? (
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleRollback(revision.revision)}>{met.rollback}</button>
+                        ) : <span className="ct5-muted"> · {met.noSnapshot}</span>)}
                       </li>
                     ))}
                   </ul>
@@ -882,6 +936,14 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
   const [dreamEnabled, setDreamEnabled] = useState(true);
   const [intervalHours, setIntervalHours] = useState("24");
   const [minSessions, setMinSessions] = useState("5");
+  const [extractMinChars, setExtractMinChars] = useState("4000");
+  const [rawRetention, setRawRetention] = useState("0");
+  const [extractHarness, setExtractHarness] = useState("");
+  const [dreamHarness, setDreamHarness] = useState("");
+  const [extractModel, setExtractModel] = useState("");
+  const [dreamModel, setDreamModel] = useState("");
+  const [models, setModels] = useState<AutomationModels | null>(null);
+  const [harnessIds, setHarnessIds] = useState<readonly string[]>([]);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsFormError, setSettingsFormError] = useState<string | null>(null);
 
@@ -901,12 +963,20 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
     setDreamEnabled(next.dream_enabled);
     setIntervalHours(String(next.dream_min_interval_hours));
     setMinSessions(String(next.dream_min_sessions));
+    setExtractMinChars(String(next.extract_min_chars));
+    setRawRetention(String(next.extract_raw_retention_hours));
+    setExtractHarness(next.extract_harness ?? "");
+    setDreamHarness(next.dream_harness ?? "");
+    setExtractModel(next.extract_model ?? "");
+    setDreamModel(next.dream_model ?? "");
   };
 
   useEffect(() => {
     let alive = true;
     setSettingsLoading(true);
     setSettingsError(null);
+    void ct5Api.getAutomationModels().then((m) => { if (alive) setModels(m); }).catch(() => undefined);
+    void coreApi.listHarnesses().then((list) => { if (alive) setHarnessIds(list.map((h) => h.id)); }).catch(() => undefined);
     void ct5Api
       .getAutomationSettings()
       .then((next) => {
@@ -987,7 +1057,14 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
         dream_enabled: dreamEnabled,
         dream_min_interval_hours: hours,
         dream_min_sessions: sessions,
+        extract_min_chars: Math.max(80, Number(extractMinChars) || 4000),
+        extract_raw_retention_hours: Math.max(0, Number(rawRetention) || 0),
+        extract_harness: extractHarness === "" ? null : extractHarness,
+        dream_harness: dreamHarness === "" ? null : dreamHarness,
+        extract_model: extractModel.trim() === "" ? null : extractModel.trim(),
+        dream_model: dreamModel.trim() === "" ? null : dreamModel.trim(),
       });
+      setModels(await ct5Api.getAutomationModels().catch(() => null));
       applyLoadedSettings(next);
       onNotify("success", memoryWorkspaceText.memoryAutomationSettingsSaved);
     } catch (cause) {
@@ -1109,6 +1186,44 @@ function AutomationTab({ scopeId, onNotify }: AutomationTabProps) {
                   value={minSessions}
                   onChange={(event) => setMinSessions(event.target.value)}
                 />
+              </div>
+            </div>
+            {models !== null && (["extract", "dream"] as const).map((kind) => (
+              <p key={kind} className={models[kind].configured ? "ct5-muted ct5-small" : "ct5-warn-text"}>
+                {models[kind].configured
+                  ? met.modelConfigured(kind === "extract" ? met.extract : met.dream, models[kind].harness, models[kind].model)
+                  : met.modelNotConfigured(kind === "extract" ? met.extract : met.dream)}
+              </p>
+            ))}
+            <div className="ct5-form-grid">
+              {([
+                ["extract-harness", met.extractHarness, extractHarness, setExtractHarness],
+                ["dream-harness", met.dreamHarness, dreamHarness, setDreamHarness],
+              ] as const).map(([id, label, value, setter]) => (
+                <div className="ct5-field" key={id}>
+                  <label className="field-label" htmlFor={`ct5-${id}`}>{label}</label>
+                  <select id={`ct5-${id}`} className="select" value={value} onChange={(e) => setter(e.target.value)}>
+                    <option value="">{met.notConfiguredOption}</option>
+                    {[...new Set([...harnessIds, ...(value ? [value] : [])])].map((h) => <option key={h} value={h}>{h}</option>)}
+                  </select>
+                </div>
+              ))}
+              {([
+                ["extract-model", extractModel, setExtractModel],
+                ["dream-model", dreamModel, setDreamModel],
+              ] as const).map(([id, value, setter]) => (
+                <div className="ct5-field" key={id}>
+                  <label className="field-label" htmlFor={`ct5-${id}`}>{met.backgroundModel}</label>
+                  <input id={`ct5-${id}`} className="text-input" value={value} onChange={(e) => setter(e.target.value)} />
+                </div>
+              ))}
+              <div className="ct5-field">
+                <label className="field-label" htmlFor="ct5-extract-min-chars">{met.extractMinChars}</label>
+                <input id="ct5-extract-min-chars" className="text-input" inputMode="numeric" value={extractMinChars} onChange={(e) => setExtractMinChars(e.target.value)} />
+              </div>
+              <div className="ct5-field">
+                <label className="field-label" htmlFor="ct5-extract-retention">{met.extractRawRetention}</label>
+                <input id="ct5-extract-retention" className="text-input" inputMode="numeric" value={rawRetention} onChange={(e) => setRawRetention(e.target.value)} />
               </div>
             </div>
             {settings !== null && (
@@ -1606,6 +1721,7 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [importResult, setImportResult] = useState<LegacyImportResult | null>(null);
+  const [kindChoices, setKindChoices] = useState<Record<string, "rule" | "memory">>({});
 
   const handleScan = async (): Promise<void> => {
     if (scanning) return;
@@ -1657,7 +1773,14 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
     setImportError(null);
     setImportResult(null);
     try {
-      const items = chosen.map((candidate) => legacyCandidateToImportItem(candidate, scopeId));
+      // C15：拿不准的块必须用户定去向，不默默当记忆。
+      if (chosen.some((c) => c.kind === "unsure" && kindChoices[c.candidate_id] === undefined)) {
+        setImportError(met.legacyPickFirst);
+        setImporting(false);
+        return;
+      }
+      const items = chosen.map((candidate) => legacyCandidateToImportItem(candidate, scopeId,
+        kindChoices[candidate.candidate_id] !== undefined ? { kind: kindChoices[candidate.candidate_id]! } : undefined));
       const result = await ct5Api.importLegacy(scopeId, items);
       setImportResult(result);
       onNotify("success", memoryWorkspaceText.legacyMemoryImportDoneCreated(result.created, result.updated));
@@ -1714,6 +1837,7 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
               {memoryWorkspaceText.scanned}{scanResult.scanned_files}{memoryWorkspaceText.files}{scanResult.candidates.length}{memoryWorkspaceText.candidatesSelected}{selectedIds.size}{memoryWorkspaceText.items}
             </span>
           </div>
+          <p className="ct5-policy-note">{met.legacyUnsureNote}</p>
           {scanResult.candidates.length === 0 ? (
             <p className="ct5-muted">{memoryWorkspaceText.noImportableCandidatesFound}</p>
           ) : (
@@ -1742,7 +1866,23 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
                             {memoryWorkspaceText.confidence}{Math.round(candidate.confidence * 100)}%
                           </span>
                         </span>
+                        <span className={`ct5-badge ${candidate.kind === "rule" ? "ct5-badge-warn" : candidate.kind === "unsure" ? "ct5-badge-bad" : "ct5-badge-muted"}`}>
+                            {candidate.kind === "rule" ? met.legacyKindRule : candidate.kind === "unsure" ? met.legacyKindUnsure : met.legacyKindMemory}
+                        </span>
+                        <span className="ct5-muted ct5-small">{candidate.kind_reason}</span>
                         <span className="ct5-text">{candidate.excerpt}</span>
+                        {checked && (
+                          <span className="ct5-check-row" onClick={(e) => e.preventDefault()}>
+                            {(["memory", "rule"] as const).map((kind) => (
+                              <label key={kind} className="ct5-check">
+                                <input type="radio" name={`legacy-kind-${candidate.candidate_id}`}
+                                  checked={(kindChoices[candidate.candidate_id] ?? (candidate.kind === "unsure" ? undefined : candidate.kind)) === kind}
+                                  onChange={() => setKindChoices((old) => ({ ...old, [candidate.candidate_id]: kind }))} />
+                                {kind === "rule" ? met.legacyKindRule : met.legacyKindMemory}
+                              </label>
+                            ))}
+                          </span>
+                        )}
                         <span className="ct5-mono ct5-small ct5-muted">
                           {memoryWorkspaceText.source}{candidate.source_path}
                         </span>
@@ -1783,7 +1923,7 @@ function LegacyTab({ scopeId, onNotify, onImported }: LegacyTabProps) {
           {importError !== null && <ErrorBlock message={importError} />}
           {importResult !== null && (
             <p className="ct5-success-text">
-              {memoryWorkspaceText.importDone}{importResult.created}{memoryWorkspaceText.created4}{importResult.updated}{memoryWorkspaceText.updatedEntryListRefreshed}
+              {met.legacyImported(importResult.entries.length, importResult.rule_proposal_ids.length)}
             </p>
           )}
         </section>
@@ -2260,6 +2400,7 @@ export function MemoryWorkspace() {
                 onImported={() => setEntriesNonce((n) => n + 1)}
               />
             )}
+            {tab === "economy" && <MemoryEconomyTab key={`economy-${selectedScope.id}`} scopeId={selectedScope.id} onNotify={notify} />}
             {tab === "takeover" && <TakeoverTab key={`takeover-${selectedScope.id}`} />}
           </div>
         </div>

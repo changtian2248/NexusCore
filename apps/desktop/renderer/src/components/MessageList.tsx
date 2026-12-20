@@ -4,6 +4,7 @@ import { copy } from "../i18n/index.js";
 import type { SessionEventState } from "../lib/eventStore.js";
 import { AlertTriangleIcon, ArrowDownIcon, LogoMark, XIcon } from "./Icons.js";
 import { TurnBlock, UserBubble } from "./TurnBlock.js";
+import { MemoryEventLine } from "./MemoryEventLine.js";
 
 export interface MessageListProps {
   readonly session: SessionView;
@@ -123,8 +124,17 @@ export function MessageList({ session, sessionState }: MessageListProps) {
           )}
 
           {turns.map((turn) => (
-            <TurnBlock key={turn.id} turn={turn} />
+            <div key={turn.id}>
+              {(sessionState?.memoryEvents ?? []).filter((e) => e.turnId === turn.id && e.kind === "injected")
+                .map((e) => <MemoryEventLine key={e.seq} event={e} />)}
+              <TurnBlock turn={turn} />
+              {(sessionState?.memoryEvents ?? []).filter((e) => e.turnId === turn.id && e.kind !== "injected")
+                .map((e) => <MemoryEventLine key={e.seq} event={e} />)}
+            </div>
           ))}
+          {(sessionState?.memoryEvents ?? [])
+            .filter((e) => e.turnId === null || !turns.some((turn) => turn.id === e.turnId))
+            .map((e) => <MemoryEventLine key={e.seq} event={e} />)}
 
           {pending.map((message) => (
             <div className="turn turn-pending" key={message.itemId}>

@@ -151,6 +151,14 @@ import { readInjectionManifest, rollbackInjection } from "./memory/harness-contr
 import type { SessionScopeBinder } from "./memory/scope-binding.js";
 import type { MemoryAutomationService } from "./memory/automation.js";
 import { importLegacy, scanLegacy } from "./memory/legacy.js";
+import { MemoryTransparencyService } from "./memory/transparency.js";
+import {
+  archiveMemoryEntriesBodySchema,
+  archiveMemoryEntriesResultSchema,
+  memoryViewEditsResponseSchema,
+  resolveMemoryViewEditBodySchema,
+  rollbackMemoryEntryBodySchema,
+} from "@nexuscore/contracts";
 import { buildInjection } from "./memory/injection.js";
 import type { FreshEyesService } from "./missions/fresh-eyes.js";
 import type { AgentService } from "./missions/agents.js";
@@ -410,7 +418,7 @@ export async function registerRoutes(
   if (m4?.isolation) registerIsolationRoutes(app, m4.isolation);
   if (missions) registerMissionRoutes(app, missions, ct2);
   if (nxm?.memory) {
-    registerMemoryRoutes(app, nxm.memory, nxm.scopeBinder, c1?.toolBridge);
+    registerMemoryRoutes(app, nxm.memory, nxm.scopeBinder, c1?.toolBridge, c1?.store);
     registerInjectionRoutes(app, runtime, nxm.memory);
     if (c1?.store !== undefined) {
       registerSessionPrivacyRoutes(app, runtime, nxm.memory, c1.store, c1.identity, c1.toolBridge);
@@ -1250,6 +1258,7 @@ function registerMemoryRoutes(
   memory: MemoryService,
   scopeBinder?: SessionScopeBinder,
   toolBridge?: ToolBridgeService,
+  store?: Store,
 ): void {
   app.get("/api/v1/memory/scopes", async () => ({ scopes: memory.listScopes({ kind: "owner" }) }));
 
@@ -1443,6 +1452,56 @@ function registerMemoryRoutes(
         grants: memory.listGrants({ kind: "owner" }, request.params.scopeId),
       }),
   );
+  // C15：条目级回滚（修订快照 + CAS）。
+  app.post<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/entries/:entryId/rollback",
+    async (request) => {
+      const body = parseBody(rollbackMemoryEntryBodySchema, request.body ?? {});
+      return memory.rollbackEntry(
+        { kind: "owner" }, request.params.scopeId, request.params.entryId,
+        body.revision, body.expected_revision,
+      );
+    },
+  );
+
+  // C15：Markdown 视图手改的发现与处置。读索引不再抹掉它们。
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/view-edits",
+    async (request) =>
+      memoryViewEditsResponseSchema.parse({
+        edits: memory.listViewEdits({ kind: "owner" }, request.params.scopeId),
+      }),
+  );
+
+  app.post<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/view-edits/:entryId/resolve",
+    async (request) => {
+      const body = parseBody(resolveMemoryViewEditBodySchema, request.body ?? {});
+      return memory.resolveViewEdit(
+        { kind: "owner" }, request.params.scopeId, request.params.entryId,
+        body.action, body.expected_revision,
+      );
+    },
+  );
+
+  // C16：经济账与批量归档。经济账要主库（会话事件+预算账本），
+  // 没接 store 的装配就不注册，界面拿 404 明说而不是空账。
+  if (store !== undefined) {
+    const transparency = new MemoryTransparencyService(store, memory);
+    app.get("/api/v1/memory/economy", async (request) => {
+      const raw = (request.query ?? {}) as Record<string, unknown>;
+      const since = typeof raw["since"] === "string" && raw["since"] !== "" ? raw["since"] : null;
+      const scopeId = typeof raw["scope_id"] === "string" && raw["scope_id"] !== "" ? raw["scope_id"] : null;
+      return transparency.economy({ since, scopeId });
+    });
+  }
+
+  app.post("/api/v1/memory/entries/archive", async (request) => {
+    const body = parseBody(archiveMemoryEntriesBodySchema, request.body ?? {});
+    return archiveMemoryEntriesResultSchema.parse(
+      memory.archiveEntries({ kind: "owner" }, body.scope_id, body.entry_ids, body.reason),
+    );
+  });
 }
 
 /**
@@ -1551,13 +1610,13 @@ function registerMemoryAutomationRoutes(
   automation: MemoryAutomationService,
 ): void {
   app.get("/api/v1/memory/automation/settings", async () =>
-    memorySettingsResponseSchema.parse({ settings: automation.getSettings() }),
+    memorySettingsResponseSchema.parse({ settings: automation.getSettings(), models: automation.modelStatus() }),
   );
 
   app.patch("/api/v1/memory/automation/settings", async (request) => {
     const body = parseBody(memoryAutomationSettingsPatchSchema, request.body);
     const settings = automation.patchSettings(body);
-    return memorySettingsResponseSchema.parse({ settings });
+    return memorySettingsResponseSchema.parse({ settings, models: automation.modelStatus() });
   });
 
   app.get("/api/v1/memory/automation/jobs", async (request) => {

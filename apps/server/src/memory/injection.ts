@@ -19,6 +19,7 @@ import {
   NEXUS_MEMORY_REVIEWER_TEMPLATE,
 } from "./template.js";
 import type { MemoryActor, MemoryService } from "./service.js";
+import { estimateTokens } from "./content.js";
 
 /** 注入选项。 */
 export interface InjectionOptions {
@@ -157,7 +158,7 @@ export function buildInjection(
       scopes: [],
       instruction_template: NEXUS_MEMORY_REVIEWER_TEMPLATE,
       index_text: "",
-      token_estimate: Math.ceil(NEXUS_MEMORY_REVIEWER_TEMPLATE.length / 4),
+      token_estimate: estimateTokens(NEXUS_MEMORY_REVIEWER_TEMPLATE),
       truncated: false,
       memory_enabled: false,
       read_only: true,
@@ -184,7 +185,7 @@ export function buildInjection(
       scopes: [],
       instruction_template: instruction,
       index_text: "",
-      token_estimate: Math.ceil(instruction.length / 4),
+      token_estimate: estimateTokens(instruction),
       truncated: false,
       memory_enabled: true,
       read_only: false,
@@ -200,27 +201,40 @@ export function buildInjection(
   });
 
   const sections: string[] = [];
-  let used = 0;
+  const injected: MemoryInjection["injected"] = [];
   let truncated = false;
 
   if (allowedScopes.length > 0) {
     // C7 接通之后一个会话常有三四个作用域，旧写法第一个超预算就 break，
-    // 后面的作用域连名字都不露（S3-09 截断饿死）。现在预算先按作用域
-    // 分份、没用完的滚给后面，每个作用域至少露标题和「还有多少条」，
-    // 截断说明进注入文本本身，模型才知道该去 search。
+    // 后面的作用域连名字都不露（S3-09 截断饿死）。C12 把预算算实：
+    // 每个作用域的标题和「还有 N 条可检索」先留位，剩下的才分给条目，
+    // 没用完的滚给后面。预算守的是校准过的 Token 估计，不是字符除以 4。
+    const headers = allowedScopes.map(
+      (scope) => `## ${scope.name}（${scope.kind}，scope_id=${scope.id}）`,
+    );
+    const hintReserve = 40; // 一行截断说明的量级
+    let remaining =
+      maxTokens -
+      headers.reduce((sum, header) => sum + estimateTokens(header) + 2, 0) -
+      hintReserve * allowedScopes.length;
     for (const [i, scope] of allowedScopes.entries()) {
-      const remainingScopes = allowedScopes.length - i;
-      const remaining = maxTokens - used;
-      const share = Math.max(100, Math.floor(remaining / remainingScopes));
+      const scopesLeft = allowedScopes.length - i;
+      const share = Math.max(10, Math.floor(remaining / scopesLeft));
       const index = memory.index(actor, scope.id, { maxTokens: share });
-      const header = `## ${scope.name}（${scope.kind}，scope_id=${scope.id}）`;
-      let section = index.content.length > 0 ? `${header}\n${index.content}` : header;
+      remaining -= index.token_estimate;
+      let section = index.content.length > 0 ? `${headers[i]}\n${index.content}` : headers[i]!;
       if (index.truncated) {
         truncated = true;
-        section += `\n- （索引已截断：这个作用域共 ${index.entry_count} 条，其余用 nexus_memory.search 分页找）`;
+        section += `\n- （索引已截断：这个作用域共 ${index.entry_count} 条、这里露了 ${index.entry_ids.length} 条，其余用 nexus_memory.search 分页找，正文一条没丢）`;
       }
       sections.push(section);
-      used += Math.ceil(section.length / 4);
+      injected.push({
+        scope_id: scope.id,
+        entry_ids: index.entry_ids,
+        entry_count: index.entry_count,
+        truncated: index.truncated,
+        quarantined_count: index.quarantined_count,
+      });
     }
   }
 
@@ -255,11 +269,12 @@ export function buildInjection(
     scopes: allowedScopes,
     instruction_template: instruction,
     index_text: indexText,
-    token_estimate: Math.ceil((instruction.length + indexText.length) / 4),
+    token_estimate: estimateTokens(instruction) + estimateTokens(indexText),
     truncated,
     memory_enabled: true,
     read_only: readOnly,
     degradation_labels: degradationLabels,
+    injected,
     generated_at: ts,
   });
 }
