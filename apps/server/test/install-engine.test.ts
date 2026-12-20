@@ -187,12 +187,12 @@ describe("overview / onboarding", () => {
     }
     assert.deepEqual(byId.get("dsh")!.slots, []);
     assert.equal(byId.get("dsh")!.detected_via, "none");
-    assert.equal(byId.get("dsh")!.availability, "not_configured");
+    assert.equal(byId.get("dsh")!.availability, "not_installed");
     assert.equal(overview.onboarding.first_run, true);
     store.close();
   });
 
-  it("写入假槽位后 dsh 变成 slot 且 ready", async () => {
+  it("写入假槽位后 dsh 变成 slot（已安装，凭据未知）", async () => {
     const dir = tempDir();
     const { store, center: install } = center(dir);
     const id = "dsh-9";
@@ -280,7 +280,7 @@ describe("createJob", () => {
     assert.equal(slots.length, 1);
     assert.equal(slots[0]!.status, "ready");
     const descriptor = await new DshAdapter({ dataDir: dir }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured"); // A1：槽位在，凭据未知
     assert.equal(descriptor.version, "1.2.0");
 
     const phases = seen.map((job) => job.phase);

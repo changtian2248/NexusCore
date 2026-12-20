@@ -12,6 +12,16 @@ import { fmt, zhCN } from "../i18n/zh-CN.js";
 import { toApiError, type ApiError } from "../lib/api.js";
 import { resolveCapabilities } from "../lib/capabilities.js";
 import { availabilityLabel, harnessTone } from "../lib/format.js";
+import {
+  hasRunnableReal,
+  honestStateOf,
+  installAxisLabel,
+  isRunnable,
+  isSimulated,
+  pickDefaultRealHarness,
+  verificationAxisLabel,
+  visibleHarnesses,
+} from "../lib/honestState.js";
 import { AlertCircleIcon, ChevronDownIcon, XIcon } from "./Icons.js";
 import { sessionCopy, validateSessionTitle } from "./sessionCopy.js";
 
@@ -27,14 +37,8 @@ export interface NewSessionPanelProps {
   readonly onCreate: (body: CreateSessionBody) => Promise<SessionView>;
 }
 
-function pickInitialHarness(
-  harnesses: readonly HarnessDescriptor[],
-  preferred: string | null,
-): string {
-  const ready = harnesses.filter((harness) => harness.availability === "ready");
-  if (preferred !== null && ready.some((harness) => harness.id === preferred)) return preferred;
-  return ready[0]?.id ?? "";
-}
+// A1：默认值只从能跑的真实执行器里挑，模拟执行器再「齐全」也不当默认。
+const pickInitialHarness = pickDefaultRealHarness;
 
 function SelectField({
   label,
@@ -102,6 +106,7 @@ export function NewSessionPanel({
   const [profile, setProfile] = useState("");
   const [workspace, setWorkspace] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [showSimulated, setShowSimulated] = useState(false);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
@@ -133,8 +138,9 @@ export function NewSessionPanel({
   const selectedHarness =
     harnesses.find((harness) => harness.id === selectedHarnessId) ?? undefined;
   const caps = resolveCapabilities(selectedHarness);
-  const anyReady = harnesses.some((harness) => harness.availability === "ready");
-  const canSubmit = !submitting && selectedHarness !== undefined && selectedHarness.availability === "ready";
+  const listed = visibleHarnesses(harnesses, showSimulated);
+  const anyRunnableReal = hasRunnableReal(harnesses);
+  const canSubmit = !submitting && selectedHarness !== undefined && isRunnable(selectedHarness);
 
   const handleDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
     if (event.key === "Escape") {
@@ -276,8 +282,9 @@ export function NewSessionPanel({
                   role="radiogroup"
                   aria-label={zhCN.newSession.harnessSection}
                 >
-                  {harnesses.map((harness) => {
-                    const ready = harness.availability === "ready";
+                  {listed.map((harness) => {
+                    const ready = isRunnable(harness);
+                    const honest = honestStateOf(harness);
                     const checked = harness.id === selectedHarnessId;
                     return (
                       <button
@@ -302,13 +309,21 @@ export function NewSessionPanel({
                             <span className="harness-option-name">{harness.name}</span>
                             <code className="harness-option-id">{harness.id}</code>
                             <span className={`harness-option-state state-${harness.availability}`}>
-                              {ready
-                                ? zhCN.newSession.harnessReady
-                                : availabilityLabel(harness.availability)}
+                              {availabilityLabel(harness.availability)}
                             </span>
+                            {honest.recommended && (
+                              <span className="harness-option-state state-ready">
+                                {zhCN.harnessDetail.recommendedBadge}
+                              </span>
+                            )}
+                          </span>
+                          <span className="harness-option-desc">
+                            {installAxisLabel(harness)} · {verificationAxisLabel(harness)}
                           </span>
                           {ready ? (
-                            <span className="harness-option-desc">{harness.description}</span>
+                            <span className="harness-option-desc">
+                              {honest.run_warning ?? harness.description}
+                            </span>
                           ) : (
                             <span className="harness-option-reason">
                               {fmt(zhCN.newSession.harnessReason, {
@@ -323,7 +338,18 @@ export function NewSessionPanel({
                     );
                   })}
                 </div>
-                {!anyReady && <p className="form-note">{zhCN.newSession.noReadyHarness}</p>}
+                {!anyRunnableReal && <p className="form-note">{zhCN.harnessState.noRunnableReal}</p>}
+                {harnesses.some(isSimulated) && (
+                  <label className="form-note">
+                    <input
+                      type="checkbox"
+                      checked={showSimulated}
+                      onChange={(event) => setShowSimulated(event.target.checked)}
+                      data-testid="new-session-show-simulated"
+                    />{" "}
+                    {zhCN.harnessState.showSimulated}
+                  </label>
+                )}
               </>
             )}
           </section>

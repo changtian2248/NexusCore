@@ -159,7 +159,7 @@ describe("mcode describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "0.8.8");
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
     assert.equal(JSON.stringify(descriptor).includes(SECRET), false);
   });
@@ -173,7 +173,7 @@ describe("mcode describe", () => {
     writeConfig(dir.data, { root });
 
     const descriptor = await new McodeAdapter({ dataDir: dir.data, homeDir: dir.home }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.auth_state, "configured");
     assert.equal(JSON.stringify(descriptor).includes(SECRET), false);
   });
@@ -523,7 +523,7 @@ describe("mcode managed slots", () => {
     const descriptor = await new McodeAdapter({ dataDir: dir.data, homeDir: dir.home, platform: "linux" }).describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "0.9.1");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.slots, true);
   });
 

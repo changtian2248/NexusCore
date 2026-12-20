@@ -128,15 +128,16 @@ describe("antigravity describe", () => {
     assert.deepEqual(descriptor.capabilities.permission_modes, ["accept-edits", "plan", "auto"]);
   });
 
-  it("reports ready and unknown for an empty fake exe", async () => {
+  it("reports installed-but-login-unknown for an empty fake exe, never ready (BUG-A1-1)", async () => {
     const dir = scratch();
     const exe = plantExe(dir.root);
     const descriptor = await new AntigravityAdapter({ dataDir: dir.data, exePath: exe }).describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.auth_state, "unknown");
-    assert.equal(descriptor.unavailable_reason, null);
+    assert.equal(descriptor.install_state, "installed_unconfigured");
+    assert.match(descriptor.unavailable_reason ?? "", /登录状态探测不到/);
   });
 
   it("reports blocked from config without hiding that the exe exists", async () => {

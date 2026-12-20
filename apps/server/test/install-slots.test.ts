@@ -276,15 +276,31 @@ describe("CATALOG", () => {
     assert.equal(detectVia(entry("codex"), { installed: true, availability: "ready" }, none), "global_npm");
     assert.equal(detectVia(entry("hermes"), { installed: false, availability: "not_configured" }, none), "none");
 
-    assert.equal(isRecommended(entry("mock"), { availability: "missing" }), true);
-    assert.equal(isRecommended(entry("dsh"), { availability: "not_configured" }), true);
-    assert.equal(isRecommended(entry("codex"), { availability: "ready" }), true);
+    // A1/BUG-A1-2：mock 永远不推荐，没装的 dsh 不推荐，自报 ready 没证据也不推荐。
+    assert.equal(isRecommended(entry("mock"), { availability: "simulated" }), false);
+    assert.equal(isRecommended(entry("dsh"), { availability: "not_installed" }), false);
+    assert.equal(isRecommended(entry("codex"), { availability: "unverified" }), false);
     assert.equal(isRecommended(entry("hermes"), { availability: "not_configured" }), false);
+    assert.equal(
+      isRecommended(entry("codex"), {
+        availability: "ready",
+        kind: "real",
+        install_state: "configured",
+        verification: {
+          level: "e2e_verified",
+          verified_at: "2026-12-20",
+          harness_version: "1.0.0",
+          evidence: "docs/evidence/codex/example",
+          historical_note: null,
+        },
+      }),
+      true,
+    );
   });
 });
 
 describe("与 DshAdapter 兼容", () => {
-  it("writeDshSlots 写出的槽位能被 DshAdapter.describe 判为 ready", async () => {
+  it("writeDshSlots 写出的槽位能被 DshAdapter.describe 认成已安装槽位（凭据未知，不 ready）", async () => {
     const dataDir = tempDir("compat-");
     const id = "dsh-0.3.0-rc.4";
     const root = join(dataDir, "harness", "dsh", "slots", id);
@@ -306,7 +322,7 @@ describe("与 DshAdapter 兼容", () => {
     ]);
 
     const descriptor = await new DshAdapter({ dataDir }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "0.3.0-rc.4");
   });

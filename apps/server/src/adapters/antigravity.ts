@@ -89,7 +89,7 @@ const CAPABILITIES = {
 };
 
 const DESCRIPTION =
-  "Antigravity（agy）。模型目录待真测（M5）；--model / --effort 位于 -p 之前；账号 403 请在 config 标 blocked 或走官方申诉。";
+  "Antigravity（agy）。模型目录未接入，真实调用未验证；账号受限时走官方申诉，不绕过限制。";
 
 function abortError(): Error {
   const error = new Error("aborted");
@@ -247,6 +247,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       return {
         ...base,
         auth_state: "blocked",
+        install_state: "blocked",
         availability: "blocked",
         unavailable_reason: config.blockedReason ?? DEFAULT_BLOCKED_REASON,
       };
@@ -255,16 +256,19 @@ export class AntigravityAdapter implements HarnessAdapter {
       return {
         ...base,
         auth_state: "missing",
+        install_state: "not_installed",
         availability: "not_installed",
         unavailable_reason: `未找到 agy.exe；可在 ${this.configPath()} 配置 exe`,
       };
     }
-    // 未登录 / 403 的真实探测待真测，不伪称已登录。
+    // BUG-A1-1：exe 在那儿只证明装了。登录/403 探测不到，就老实报
+    // 「已安装、登录未知」，注册表再补上未验证；绝不 ready。可以试跑，带警告。
     return {
       ...base,
       auth_state: "unknown",
-      availability: "ready",
-      unavailable_reason: null,
+      install_state: "installed_unconfigured",
+      availability: "not_configured",
+      unavailable_reason: "已找到 agy 可执行文件，但登录状态探测不到（可能未登录或账号受限）；真实调用未验证",
     };
   }
 

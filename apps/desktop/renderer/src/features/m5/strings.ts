@@ -65,12 +65,47 @@ export type M5ToastFn = (kind: M5ToastKind, message: string) => void;
 
 /** 可用性（contracts AVAILABILITIES 的真实取值）。 */
 export const AVAILABILITY_LABELS: Record<Availability, string> = {
-  ready: "可用",
+  ready: "就绪（已真测）",
+  unverified: "未验证",
+  probe_passed: "探针通过·未真测",
+  simulated: "模拟",
   not_installed: "未安装",
   not_configured: "未配置/未登录",
   blocked: "受限/被阻塞",
   unsupported: "暂不支持",
 };
+
+/** 验证轴（A1）。安装中心和向导都要把这条轴摆出来，装了不等于验过。 */
+export function verificationLabel(item: {
+  kind?: string | undefined;
+  verification?: { level: string; verified_at: string | null; harness_version: string | null } | undefined;
+}): string {
+  if (item.kind === "simulated") return "不参与验证（模拟）";
+  const verification = item.verification;
+  if (verification === undefined || verification.level === "unverified") return "未验证";
+  const base = verification.level === "probe_passed" ? "零成本探针通过" : "真实端到端通过";
+  const details = [verification.verified_at, verification.harness_version]
+    .filter((part): part is string => part !== null && part !== "")
+    .join(" · ");
+  return details === "" ? base : `${base}（${details}）`;
+}
+
+export function installStateLabel(value: string | undefined, authState: string): string {
+  switch (value) {
+    case "not_installed":
+      return "未安装";
+    case "installed_unconfigured":
+      return authState === "unknown" ? "已安装，未配置（登录状态未知）" : "已安装，未配置";
+    case "configured":
+      return "已配置";
+    case "blocked":
+      return "已封禁";
+    case "unsupported":
+      return "不兼容";
+    default:
+      return "未知";
+  }
+}
 
 export function availabilityLabel(value: string): string {
   return AVAILABILITY_LABELS[value as Availability] ?? `未知（${value}）`;
@@ -188,7 +223,7 @@ export function reservationStatusLabel(status: string): string {
 
 /** D-046 ③ 固定口径说明。 */
 export const BUDGET_NOTICE =
-  "额度来自本地台账与手填配置 + 本机只读探测；不访问供应商额度接口，不读取任何凭据。来源标签按 D-046 区分官方用量、手填预算、未知估算、批准增额与本地台账。";
+  "额度来自本地台账与手填配置 + 本机只读探测；不访问供应商额度接口，不读取任何凭据。来源标签按台账拆分如实标注官方用量、本地估算、模拟数字、未知、手填预算与批准增额；没拆分就说未拆分，不默认挂官方。";
 
 // ---------------------------------------------------------------------------
 // 备份与恢复

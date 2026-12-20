@@ -294,6 +294,7 @@ export type BudgetViewInput = Pick<
   | "available_tokens"
   | "unknown_usage_tokens"
   | "granted_extra_tokens"
+  | "usage_by_source"
 >;
 
 /** 预算展示结构（D-046 本地台账口径）。 */
@@ -305,7 +306,7 @@ export interface BudgetDescription {
   readonly hard: number | null;
   readonly unknown: number;
   readonly granted: number;
-  /** 来源标签：官方用量（provider）/ 手填预算 / 未知估算 / 批准增额。 */
+  /** 来源标签，按服务端台账拆分如实给：官方用量 / 本地估算 / 模拟数字 / 未知 / 手填预算 / 批准增额。 */
   readonly sourceLabels: readonly string[];
   /** 标记：含未知估算 / 含用户批准增额。 */
   readonly flags: readonly string[];
@@ -320,7 +321,9 @@ function nonNegativeInt(value: number | null | undefined): number {
  * 描述使命预算：
  * - frontier（极限探索）无上限：available 恒为 null、hard 为 null；
  * - lean 且有硬上限：available 优先取服务端计算值，缺失时按 hard-used-reserved 估算；
- * - 来源标签：官方用量（provider）始终展示，手填预算（有硬上限）、未知估算（>0）、批准增额（>0）。
+ * - 来源标签只认 `usage_by_source` 台账拆分（BUG-A1-3）：哪种来源真有已结算用量才标哪种。
+ *   服务端没给拆分时不猜来源，只说「来源未拆分」；用量为零时说「暂无已结算用量」。
+ *   手填预算（有硬上限）和批准增额是预算侧的事实，单独标。
  */
 export function describeBudget(view: BudgetViewInput): BudgetDescription {
   const used = nonNegativeInt(view.used_tokens);
@@ -341,13 +344,23 @@ export function describeBudget(view: BudgetViewInput): BudgetDescription {
     available = Math.max(0, hard - used - reserved);
   }
 
-  const sourceLabels: string[] = ["官方用量（provider）"];
+  const sourceLabels: string[] = [];
+  const bySource = view.usage_by_source;
+  if (bySource === undefined) {
+    if (used > 0) sourceLabels.push("本地台账（来源未拆分）");
+  } else {
+    if (bySource.provider > 0) sourceLabels.push("官方用量（provider）");
+    if (bySource.estimate > 0) sourceLabels.push("本地估算");
+    if (bySource.simulated > 0) sourceLabels.push("模拟数字（mock）");
+    if (bySource.unknown > 0) sourceLabels.push("未知（按预留保守结算）");
+  }
+  if (sourceLabels.length === 0) sourceLabels.push("暂无已结算用量");
   if (hard !== null) sourceLabels.push("手填预算");
-  if (unknown > 0) sourceLabels.push("未知估算");
   if (granted > 0) sourceLabels.push("批准增额");
 
   const flags: string[] = [];
-  if (unknown > 0) flags.push("含未知估算");
+  if (unknown > 0) flags.push("含未知用量（按预留结算）");
+  if (bySource !== undefined && bySource.simulated > 0) flags.push("含模拟数字");
   if (granted > 0) flags.push("含用户批准增额");
 
   return { used, reserved, available, hard, unknown, granted, sourceLabels, flags };

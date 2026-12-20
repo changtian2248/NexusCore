@@ -9,6 +9,7 @@ import {
 import type { HarnessDescriptor } from "@nexuscore/contracts";
 import { fmt, zhCN } from "../i18n/zh-CN.js";
 import { AlertTriangleIcon, ArrowUpIcon, StopIcon } from "./Icons.js";
+import { honestStateOf, isRunnable } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
 
 const MOCK_TOKENS = ["[slow]", "[fail]", "[notool]"] as const;
@@ -43,7 +44,9 @@ export function Composer({
   const composingRef = useRef(false);
   const inputId = useId();
 
-  const available = descriptor?.availability === "ready";
+  // A1：能跑就让发，未验证/模拟的警告挂在输入框上方，不靠用户自己猜。
+  const available = descriptor !== undefined && isRunnable(descriptor);
+  const runWarning = descriptor === undefined ? null : honestStateOf(descriptor).run_warning;
   const disabled = !available;
   const canSend = available && !running && !sending && value.trim().length > 0;
 
@@ -143,6 +146,12 @@ export function Composer({
         <div className="composer-unavailable" role="status">
           <AlertTriangleIcon size={14} />
           <span>{unavailableText}</span>
+        </div>
+      )}
+      {available && runWarning !== null && (
+        <div className="composer-unavailable" role="status" data-testid="composer-run-warning">
+          <AlertTriangleIcon size={14} />
+          <span>{runWarning}</span>
         </div>
       )}
       <form

@@ -151,7 +151,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
   });
 
@@ -183,7 +183,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     touch(join(isolatedDir, ".credentials.json"), "{}");
     const ready = await adapter.describe();
     assert.equal(ready.auth_state, "configured");
-    assert.equal(ready.availability, "ready");
+    assert.equal(ready.availability, "unverified");
     assert.equal(ready.unavailable_reason, null);
   });
 });
@@ -270,7 +270,7 @@ describe("mcode 受管隔离（CT3-BE-08）", () => {
     touch(join(isolatedDir, "auth.json"), JSON.stringify({ token: "sk-fixture" }));
     const ready = await adapter.describe();
     assert.equal(ready.auth_state, "configured");
-    assert.equal(ready.availability, "ready");
+    assert.equal(ready.availability, "unverified");
     assert.equal(ready.unavailable_reason, null);
   });
 });

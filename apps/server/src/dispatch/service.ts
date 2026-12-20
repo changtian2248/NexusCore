@@ -6,7 +6,9 @@ import {
   DISPATCH_STRATEGIES,
   ERROR_CODES,
   ISOLATION_MODES,
+  capabilitySatisfied,
   dispatchWeightsSchema,
+  honestStateOf,
   profileComboKey,
   type CapabilityProfile,
   type DispatchBlocker,
@@ -222,6 +224,7 @@ export class DispatchService {
       const reasons = [...scored.reasons];
 
       const blockers: DispatchBlocker[] = [];
+      const warnings: string[] = [];
       if (excludedIds.has(member.id)) {
         blockers.push({ code: "excluded", message: "请求排除了该成员" });
       }
@@ -237,12 +240,44 @@ export class DispatchService {
       const descriptor = descriptorById.get(member.harness_id);
       if (!descriptor) {
         blockers.push({ code: "harness_not_ready", message: `执行器 ${member.harness_id} 未注册` });
-      } else if (descriptor.availability !== "ready") {
-        const reason = descriptor.unavailable_reason ? `（${descriptor.unavailable_reason}）` : "";
-        blockers.push({
-          code: "harness_not_ready",
-          message: `执行器 ${member.harness_id} 不可用：${descriptor.availability}${reason}`,
-        });
+      } else {
+        // A1：调度只认能力矩阵声明。跑不了的阻塞；未验证/模拟能派，但警告必须跟着候选走；
+        // 任务点名要的能力，默认只有 verified 算满足，用户显式放行才算，并留警告。
+        const honest = honestStateOf(descriptor);
+        if (!honest.runnable) {
+          const reason = descriptor.unavailable_reason ? `（${descriptor.unavailable_reason}）` : "";
+          blockers.push({
+            code: "harness_not_ready",
+            message: `执行器 ${member.harness_id} 不可用：${descriptor.availability}${reason}`,
+          });
+        }
+        if (honest.simulated) {
+          warnings.push("模拟执行器：派给它只会得到本地编的输出，不是真实工作结果");
+        } else if (honest.verification.level !== "e2e_verified") {
+          warnings.push(
+            honest.verification.level === "probe_passed"
+              ? `执行器 ${member.harness_id} 只过零成本探针，真实调用未验证`
+              : `执行器 ${member.harness_id} 未真测过，这次派单的结果别当成已验收`,
+          );
+        }
+        if (honest.run_warning !== null && honest.install_state === "installed_unconfigured") {
+          warnings.push(honest.run_warning);
+        }
+        for (const key of body.required_capabilities ?? []) {
+          const check = capabilitySatisfied(
+            honest.capability_claims,
+            key,
+            body.allow_unverified_capabilities === true,
+          );
+          if (!check.satisfied) {
+            blockers.push({
+              code: "capability_unverified",
+              message: `执行器 ${member.harness_id} 的${check.warning ?? `能力 ${key} 不满足`}`,
+            });
+          } else if (check.warning !== null) {
+            warnings.push(check.warning);
+          }
+        }
       }
       let budgetBlocked = false;
       if (hardCap !== null && used + reserved + estimate.reserved_tokens > hardCap) {
@@ -279,6 +314,7 @@ export class DispatchService {
         feasible: blockers.length === 0,
         reasons,
         blockers,
+        warnings,
         estimated: estimate,
       });
     }

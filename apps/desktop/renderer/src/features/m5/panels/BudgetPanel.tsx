@@ -617,7 +617,7 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
       {/* ───────────── 区块 2：使命预算 ───────────── */}
       <div className="m5-section-head">
         <h4 className="m5-section-title">使命预算（本地台账）</h4>
-        <span className="m5-muted">官方用量 / 手填预算 / 未知估算 / 批准增额 / 本地台账</span>
+        <span className="m5-muted">来源按台账如实标注：官方用量 / 本地估算 / 模拟数字 / 未知 / 手填预算</span>
       </div>
 
       {missionsError !== null && (

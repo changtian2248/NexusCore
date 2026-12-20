@@ -1,4 +1,10 @@
-# 适配器能力矩阵（CT0 · 如实标注）
+# 适配器能力矩阵（CT0 · 历史输入）
+
+> **A1 后这份文档不再是事实源。** 唯一事实源是
+> `packages/contracts/src/capability-matrix.ts`，服务端、UI、README、使用手册
+> 都从它出。本文保留作 CT0 当时的设计输入；里面「真实验证通过」的说法按
+> `docs/VERIFICATION_GOVERNANCE.md` 已降为历史记录（原始证据没入库、代码路径
+> 已改），不要再引用本文宣称任何执行器已验证。
 
 > 日期：2026-12-19 · 主控（MCode 根会话）依据适配器源码 `apps/server/src/adapters/*.ts`、`docs/VERIFICATION_M2.md`、`docs/HARNESS_SHAPES.md`、`docs/VERIFICATION_M4.md` 与真实测试记录整理。
 > 状态图例：**真实验证通过**（真实模型/真实 CLI 跑通并主控复核）/ **仅模拟通过**（夹具/假进程或 mock 测试通过，真实未验）/ **未验证**（无证据或已知参数未真测）/ **明确不支持**（适配器或底层能力不具备）/ **当前不可用**（本机环境不可用/被封/未安装）。

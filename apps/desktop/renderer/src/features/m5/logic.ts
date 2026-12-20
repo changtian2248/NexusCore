@@ -49,8 +49,10 @@ import {
   detectedViaLabel,
   installJobPhaseLabel,
   installJobStatusLabel,
+  installStateLabel,
   installableLabel,
   slotStatusLabel,
+  verificationLabel,
 } from "./strings.js";
 
 export {
@@ -92,7 +94,9 @@ export {
   installableLabel,
   profileSourceLabel,
   reservationStatusLabel,
+  installStateLabel,
   slotStatusLabel,
+  verificationLabel,
 } from "./strings.js";
 export type { M5ToastFn, M5ToastKind, SettingsTabId } from "./strings.js";
 export { formatTokenCount, resourceStrategyLabel };
@@ -858,7 +862,11 @@ export function describeBudgetLedger(
       availableLabel: team.available_tokens === null ? "无上限" : formatTokenCount(team.available_tokens),
       hardReached: team.hard_limit_reached,
       softReached: team.soft_limit_reached,
-      sourceLabels: ["本地台账", "手填预算"],
+      // A1：团队台账还没按来源拆分，就老实说未拆分；没上限不标手填预算。
+      sourceLabels: [
+        team.used_tokens > 0 ? "本地台账（来源未拆分）" : "暂无已结算用量",
+        ...(hard === null ? [] : ["手填预算"]),
+      ],
       flags,
     };
   }
@@ -884,7 +892,7 @@ export function describeBudgetLedger(
     availableLabel: budgetAvailableLabel(desc),
     hardReached: mission.hard_limit_reached,
     softReached: mission.soft_limit_reached,
-    sourceLabels: ["本地台账", ...desc.sourceLabels],
+    sourceLabels: desc.sourceLabels,
     flags,
   };
 }
@@ -1031,9 +1039,12 @@ export interface OnboardingItem {
   readonly detectedVia: string;
   readonly manualHint: string | null;
   readonly canOneClick: boolean;
-  /** 推荐起步项 = installed 或 recommended 的 harness。 */
+  /** A1：推荐只许给真实端到端通过的家，装了不算推荐。 */
   readonly isRecommendedStarter: boolean;
   readonly recommended: boolean;
+  readonly installAxisLabel: string;
+  readonly verificationLabel: string;
+  readonly runWarning: string | null;
 }
 
 export interface OnboardingPlan {
@@ -1044,6 +1055,8 @@ export interface OnboardingPlan {
   readonly manualCount: number;
   readonly blockedCount: number;
   readonly hasUsableHarness: boolean;
+  /** 已安装的真实执行器（含未验证的），和「推荐」分开摆。 */
+  readonly installed: readonly OnboardingItem[];
   readonly steps: readonly string[];
 }
 
@@ -1057,7 +1070,7 @@ function onboardingStatus(item: InstallOverviewItem): { status: OnboardingStatus
 
 /** 推荐的固定上手步骤（无网络请求）。 */
 export const ONBOARDING_STEPS: readonly string[] = [
-  "在「会话」工作空间新建会话，选择已安装/可用的执行器（推荐起步项见上）。",
+  "在「会话」工作空间新建会话。标「未验证」的执行器可以直接试，但真实调用还没验收过，第一次跑请盯着结果。",
   "在侧栏「团队」区新建团队，按需邀请成员并分配任务。",
   "在「设置 → 执行器」检查版本或安装其他 harness；在「设置 → 模型画像」调整主观评分与派单偏好。",
   "在「设置 → 额度与预算」设置团队/使命预算上限；所有额度仅来自本地台账与手填配置。",
@@ -1068,7 +1081,8 @@ export const ONBOARDING_STEPS: readonly string[] = [
  * - 状态：已安装 / 内置 / 可一键安装 / 需手动安装 / 暂不可用（严格按 installed 与 installable 真实取值）；
  * - availability / auth_state / detected_via / installable 用真实枚举映射中文，未知值回退「未知（原值）」；
  * - oneClick 仅对 `installable === "one_click"` 且未安装项为 true；
- * - 推荐起步项 = installed 或 recommended。
+ * - A1：模拟执行器不进向导；推荐只认服务端 recommended（真实端到端通过），
+ *   已安装但未验证的单独列，不许混成推荐起步。
  */
 export function onboardingPlan(overview: InstallOverview | null | undefined): OnboardingPlan {
   if (overview === null || overview === undefined) {
@@ -1080,12 +1094,15 @@ export function onboardingPlan(overview: InstallOverview | null | undefined): On
       manualCount: 0,
       blockedCount: 0,
       hasUsableHarness: false,
+      installed: [],
       steps: ONBOARDING_STEPS,
     };
   }
-  const items: OnboardingItem[] = overview.harnesses.map((item) => {
+  const items: OnboardingItem[] = overview.harnesses
+    .filter((item) => item.kind !== "simulated" && item.harness_id !== "mock")
+    .map((item) => {
     const state = onboardingStatus(item);
-    const isRecommendedStarter = item.installed || item.recommended;
+    const isRecommendedStarter = item.recommended;
     return {
       harness_id: item.harness_id,
       name: item.name,
@@ -1102,8 +1119,11 @@ export function onboardingPlan(overview: InstallOverview | null | undefined): On
       canOneClick: item.installable === "one_click" && !item.installed,
       isRecommendedStarter,
       recommended: item.recommended,
+      installAxisLabel: installStateLabel(item.install_state, item.auth_state),
+      verificationLabel: verificationLabel(item),
+      runWarning: item.run_warning ?? null,
     };
-  });
+    });
   return {
     items,
     recommended: items.filter((item) => item.isRecommendedStarter),
@@ -1112,6 +1132,7 @@ export function onboardingPlan(overview: InstallOverview | null | undefined): On
     manualCount: items.filter((item) => item.status === "manual").length,
     blockedCount: items.filter((item) => item.status === "blocked").length,
     hasUsableHarness: items.some((item) => item.installed),
+    installed: items.filter((item) => item.installed),
     steps: ONBOARDING_STEPS,
   };
 }

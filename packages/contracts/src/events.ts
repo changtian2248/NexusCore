@@ -22,7 +22,8 @@ export const usageSchema = z.object({
   cache_write_tokens: z.number().int().nullable(),
   reasoning_tokens: z.number().int().nullable(),
   total_tokens: z.number().int().nullable(),
-  source: z.enum(["provider", "unknown"]),
+  // A1：mock 的数字标 simulated，估算标 estimate。provider 只许给真实执行器报回来的官方用量。
+  source: z.enum(["provider", "estimate", "simulated", "unknown"]),
   final: z.boolean(),
 });
 

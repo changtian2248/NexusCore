@@ -15,15 +15,19 @@ import {
   type TeamMemberSpec,
 } from "@nexuscore/contracts";
 import type { AgentBindingRow, AgentRow, MissionRow, Store } from "../db.js";
-import { HttpError } from "../errors.js";
+import { HttpError, executorNotConfiguredError } from "../errors.js";
 import type { MemoryProvisioner } from "../memory/provisioning.js";
 import type { MemoryService } from "../memory/service.js";
 import type { CreateSessionInput, SessionRuntime } from "../runtime.js";
 import type { TeamService } from "../teams/service.js";
 
-/** 主 Agent 默认绑定配置（缺省 mock，绝不会自动选真实 harness）。 */
+/**
+ * 主 Agent 绑定配置。A1 后没有默认值：`harness` 为 null/缺失就是没配置，
+ * 使命周期会明确报「未配置执行器」，不静默退回 mock 跑模拟规划。
+ * 用户显式指定 "mock" 仍然可以，那是演练，界面和用量都会标模拟。
+ */
 export interface LeadBindingConfig {
-  harness: string;
+  harness?: string | null;
   model?: string | null;
   effort?: string | null;
   permission_mode?: string | null;
@@ -41,15 +45,6 @@ export interface AgentServiceOptions {
   newId?: () => string;
   defaultLead?: LeadBindingConfig;
 }
-
-/** 稳定的主 Agent 默认配置（不传 defaultLead 时使用）。 */
-const FALLBACK_LEAD: LeadBindingConfig = {
-  harness: "mock",
-  model: null,
-  effort: null,
-  permission_mode: null,
-  workspace_path: null,
-};
 
 /** 团队名称上限（createTeamBodySchema：1..80）；超长使命标题安全截断。 */
 function clampTeamName(name: string): string {
@@ -196,7 +191,10 @@ export class AgentService {
     }
 
     // 2. 新建：先建会话（失败直接抛，不改任何既有状态）。
-    const cfg = this.defaultLead ?? FALLBACK_LEAD;
+    const cfg = this.defaultLead ?? {};
+    if (cfg.harness === undefined || cfg.harness === null || cfg.harness === "") {
+      throw executorNotConfiguredError("使命主控");
+    }
     const input: CreateSessionInput = {
       harness: cfg.harness,
       title: `使命主控 · ${mission.title}`,

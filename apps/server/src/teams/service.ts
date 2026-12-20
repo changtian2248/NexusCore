@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   ERROR_CODES,
   dispatchRecordSchema,
+  honestStateOf,
   type AddTeamMemberBody,
   type CreateTeamBody,
   type CreateTeamTaskBody,
@@ -312,7 +313,7 @@ export class TeamService {
     return event;
   }
 
-  /** 预检执行器可用性；找不到或非 ready 抛对应错误。 */
+  /** 预检执行器可用性；找不到或跑不了抛对应错误。未验证能进队，警告在界面和派单里给。 */
   private async requireHarness(harnessId: string): Promise<void> {
     const all = await this.runtime.listHarnesses();
     const descriptor = all.find((d) => d.id === harnessId);
@@ -323,7 +324,7 @@ export class TeamService {
         "查看 /api/v1/harnesses",
       );
     }
-    if (descriptor.availability !== "ready") {
+    if (!honestStateOf(descriptor).runnable) {
       throw unavailableError(descriptor.availability, descriptor.unavailable_reason);
     }
   }

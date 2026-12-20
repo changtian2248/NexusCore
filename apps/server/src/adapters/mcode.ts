@@ -244,6 +244,7 @@ export class McodeAdapter implements HarnessAdapter {
         installed: false,
         version: null,
         auth_state: "missing",
+        install_state: "not_installed",
         availability: "not_installed",
         unavailable_reason: `未找到 @minimax-ai/code；可在 ${this.configPath()} 配置 root`,
       };
@@ -255,7 +256,8 @@ export class McodeAdapter implements HarnessAdapter {
       installed: true,
       version: entry.version,
       auth_state: loggedIn ? "configured" : "missing",
-      availability: loggedIn ? "ready" : "not_configured",
+      install_state: loggedIn ? "configured" : "installed_unconfigured",
+      availability: loggedIn ? "unverified" : "not_configured",
       unavailable_reason: loggedIn
         ? null
         : isolated !== undefined

@@ -157,7 +157,7 @@ describe("dsh feature gating", () => {
       { id: "kept", root: live, dsh_home: dir.home },
     ]);
     const descriptor = await new DshAdapter({ dataDir: dir.data }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.version, "0.1.7-rc.2");
     assert.match(descriptor.description, /1 个：kept@0\.1\.7-rc\.2/);
     assert.match(descriptor.description, /已跳过槽位 ancient@0\.0\.1-rc\.5/);

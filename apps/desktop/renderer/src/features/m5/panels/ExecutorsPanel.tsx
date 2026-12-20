@@ -14,8 +14,10 @@ import {
   describeInstallJob,
   detectedViaLabel,
   formatDateTime,
+  installStateLabel,
   installableLabel,
   selectInstallVersions,
+  verificationLabel,
 } from "../logic.js";
 import type { M5ToastFn } from "../strings.js";
 import { ErrorLine, Notice, type UiNotice } from "../ui.js";
@@ -301,16 +303,27 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                       <h4 className="m5-card-title">{item.name}</h4>
                       <span className="m5-tag m5-mono">{item.harness_id}</span>
                       {item.recommended && <span className="m5-badge m5-badge-accent">推荐</span>}
+                      {item.kind === "simulated" && <span className="m5-badge m5-badge-warn">模拟·演练用</span>}
                     </div>
                     <div className="m5-badge-row">
-                      <span className={`m5-badge ${item.installed ? "m5-badge-ok" : "m5-badge-muted"}`}>
-                        {item.installed ? "已安装" : "未安装"}
+                      <span
+                        className={`m5-badge ${item.verification?.level === "e2e_verified" ? "m5-badge-ok" : item.installed ? "m5-badge-warn" : "m5-badge-muted"}`}
+                      >
+                        {item.kind === "simulated" ? "内置模拟" : item.installed ? "已安装" : "未安装"}
                       </span>
                       <span className="m5-badge">{installableLabel(item.installable)}</span>
                     </div>
                   </div>
 
                   <dl className="m5-kv">
+                    <div>
+                      <dt>安装/配置</dt>
+                      <dd>{installStateLabel(item.install_state, item.auth_state)}</dd>
+                    </div>
+                    <div>
+                      <dt>验证</dt>
+                      <dd>{verificationLabel(item)}</dd>
+                    </div>
                     <div>
                       <dt>可用性</dt>
                       <dd>{availabilityLabel(item.availability)}</dd>
@@ -343,6 +356,13 @@ export function ExecutorsPanel({ refreshNonce = 0, onToast }: ExecutorsPanelProp
                     </div>
                   </dl>
 
+                  {item.run_warning !== null && item.run_warning !== undefined && (
+                    <p className="m5-warn-text">{item.run_warning}</p>
+                  )}
+                  {item.verification?.historical_note !== null &&
+                    item.verification?.historical_note !== undefined && (
+                      <p className="m5-hint">历史记录（不算验证）：{item.verification.historical_note}</p>
+                    )}
                   {item.manual_hint !== null && item.manual_hint.length > 0 && (
                     <p className="m5-warn-text">手动提示：{item.manual_hint}</p>
                   )}

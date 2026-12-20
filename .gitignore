@@ -12,8 +12,12 @@ target/
 .probe/
 
 # 本地运行与派单产物（不随仓库分发）
+# A1/B-04：验收证据不许留在这里被挡住，交付前必须搬进 docs/evidence/
+# （规矩见 docs/VERIFICATION_GOVERNANCE.md）。docs/evidence/ 本身永远不忽略。
 logs/
 .dispatch/
+!docs/evidence/
+!docs/evidence/**
 *.log
 .box-agent/
 .box-agent-scratch/

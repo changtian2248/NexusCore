@@ -50,13 +50,13 @@ export interface ReserveInput {
   agentId?: string | null;
   cycleId?: string | null;
   taskId?: string | null;
-  source?: "provider" | "estimate" | "unknown";
+  source?: "provider" | "estimate" | "simulated" | "unknown";
 }
 
 /** 结算入参。 */
 export interface SettleInput {
   tokens?: number | null;
-  source?: "provider" | "estimate" | "unknown";
+  source?: "provider" | "estimate" | "simulated" | "unknown";
 }
 
 export type ReserveResult =
@@ -209,6 +209,16 @@ export class MissionBudgetService {
     const unknown = settledRows
       .filter((entry) => entry.kind !== "grant" && entry.source === "unknown")
       .reduce((sum, entry) => sum + (entry.settled_amount ?? 0), 0);
+    // BUG-A1-3：来源拆分直接数台账，界面不许再猜「应该是官方用量」。
+    const usageBySource = { provider: 0, estimate: 0, simulated: 0, unknown: 0 };
+    for (const entry of settledRows) {
+      if (entry.kind === "grant") continue;
+      const amount = entry.settled_amount ?? 0;
+      if (entry.source === "provider") usageBySource.provider += amount;
+      else if (entry.source === "estimate") usageBySource.estimate += amount;
+      else if (entry.source === "simulated") usageBySource.simulated += amount;
+      else usageBySource.unknown += amount;
+    }
     const globalPool =
       this.store.listResourcePools({ scope: "global" }).find((p) => p.metric === "tokens") ?? null;
 
@@ -234,6 +244,7 @@ export class MissionBudgetService {
       hard_limit_reached: hardReached,
       granted_extra_tokens: granted,
       unknown_usage_tokens: unknown,
+      usage_by_source: usageBySource,
       global_pool: globalPool === null ? null : poolView(globalPool),
       updated_at: this.now(),
     });

@@ -113,7 +113,7 @@ describe("claude-code describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
   });
 
@@ -624,7 +624,7 @@ describe("claude-code 托管槽位", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "1.0.7");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.slots, true);
   });
 

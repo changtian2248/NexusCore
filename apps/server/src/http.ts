@@ -63,6 +63,8 @@ export async function startServer(
       improvements?: ImprovementProposalService;
       insights?: InsightsService;
     };
+    /** A1：后台功能指定的执行器（null = 未配置），进 runtime 信息端点。 */
+    executorAssignments?: { mission_lead: string | null; memory_automation: string | null };
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -136,6 +138,10 @@ export async function startServer(
     port: actualPort,
     started_at: startedAt,
     ws_path: "/ws" as const,
+    executor_assignments: options.executorAssignments ?? {
+      mission_lead: null,
+      memory_automation: null,
+    },
   }));
 
   const sockets = new Set<LiveSocket>();

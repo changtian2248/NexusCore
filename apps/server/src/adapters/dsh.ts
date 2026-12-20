@@ -317,8 +317,8 @@ export class DshAdapter implements HarnessAdapter {
     const notes = [...this.detectionNotes(usable), ...this.skipNotes(skipped)];
     const tail = notes.length > 0 ? notes.join("") : "";
     const description = first
-      ? `dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征自动识别；模型与 effort 走槽位 profile 配置（M5 接入）。${tail}`
-      : `dsh 多版本槽位。能力按槽位包内特征自动识别；模型与 effort 走槽位 profile 配置（M5 接入）。${tail}`;
+      ? `dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`
+      : `dsh 多版本槽位。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`;
     return {
       id: "dsh",
       name: "dsh",
@@ -326,9 +326,13 @@ export class DshAdapter implements HarnessAdapter {
       installed: first !== undefined,
       version: first?.version ?? null,
       auth_state: "unknown",
-      availability: first ? "ready" : "not_configured",
+      // A1：有槽位只证明装了某个版本，凭据在不在探测不到，不许 ready。
+      // 槽位全都缺 --json 时装了也跑不了，runnable 明确给 false。
+      install_state: first || skipped.length > 0 ? "installed_unconfigured" : "not_installed",
+      availability: first || skipped.length > 0 ? "not_configured" : "not_installed",
+      ...(first ? {} : { runnable: false }),
       unavailable_reason: first
-        ? null
+        ? "已登记可用槽位，但槽位里的凭据/登录状态探测不到；真实调用未验证"
         : skipped.length > 0
           ? `已配置的 DSH 槽位都不支持 --json 无头事件流（${this.slotsPath()}）`
           : `尚未配置 DSH 槽位（${this.slotsPath()}）`,

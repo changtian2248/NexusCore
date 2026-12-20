@@ -4,6 +4,7 @@ import {
   ERROR_CODES,
   NxcError,
   eventDataSchemas,
+  honestStateOf,
   type AdapterEvent,
   type EventDataMap,
   type EventType,
@@ -49,7 +50,7 @@ const USAGE_KEYS = [
   "total_tokens",
 ] as const;
 
-/** 缺字段补 null；source 只认 provider，其余一律 unknown。 */
+/** 缺字段补 null；source 只认已知四种，认不出来一律 unknown，绝不默认官方。 */
 export function normalizeUsage(raw: unknown): Usage {
   const source = raw !== null && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const out: Record<string, unknown> = {};
@@ -57,7 +58,9 @@ export function normalizeUsage(raw: unknown): Usage {
     const value = source[key];
     out[key] = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
   }
-  out["source"] = source["source"] === "provider" ? "provider" : "unknown";
+  out["source"] = ["provider", "estimate", "simulated"].includes(source["source"] as string)
+    ? source["source"]
+    : "unknown";
   out["final"] = source["final"] === true;
   return out as Usage;
 }
@@ -174,7 +177,7 @@ export class SessionRuntime {
     internal?: { missionId?: string },
   ): Promise<SessionView> {
     const entry = this.requireAdapter(input.harness);
-    const descriptor = await this.requireReady(entry);
+    const descriptor = await this.requireRunnable(entry);
     const now = new Date().toISOString();
     const row: SessionRow = {
       id: randomUUID(),
@@ -215,7 +218,7 @@ export class SessionRuntime {
         );
       }
       const entry = this.requireAdapter(patch.harness);
-      const descriptor = await this.requireReady(entry);
+      const descriptor = await this.requireRunnable(entry);
       next.harness = patch.harness;
       next.harness_session_id = null;
       if (patch.model === undefined) next.model = defaultModel(descriptor);
@@ -246,7 +249,7 @@ export class SessionRuntime {
     // await 预检期间占位，避免两个并发请求同时通过上面的检查。
     this.posting.add(id);
     try {
-      await this.requireReady(entry);
+      await this.requireRunnable(entry);
 
       // 预检后重新读一次会话：await 期间可能被并发修改/启动。
       const fresh = this.requireSession(id);
@@ -510,13 +513,12 @@ export class SessionRuntime {
     return entry;
   }
 
-  private async requireReady(entry: RegisteredAdapter): Promise<HarnessDescriptor> {
+  private async requireRunnable(entry: RegisteredAdapter): Promise<HarnessDescriptor> {
     const descriptor = await this.registry.describe(entry);
-    if (descriptor.availability !== "ready") {
-      throw unavailableError(
-        descriptor.availability,
-        descriptor.unavailable_reason,
-      );
+    // A1：拦的是「没装/明确没登录/被封」，不是「未验证」。未验证的能跑，
+    // 界面靠 run_warning 把话说在前头；用户显式选了它，就是显式放行。
+    if (!honestStateOf(descriptor).runnable) {
+      throw unavailableError(descriptor.availability, descriptor.unavailable_reason);
     }
     return descriptor;
   }

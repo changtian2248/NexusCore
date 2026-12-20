@@ -457,7 +457,7 @@ describe("codex 受管注入与隔离", () => {
 
     touch(join(isolated, "auth.json"), '{"token":"managed"}');
     const descriptor = await adapter.describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.auth_state, "configured");
   });
 });

@@ -143,7 +143,7 @@ describe("hermes describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
     assert.match(descriptor.description, /gateway/);
   });
@@ -167,7 +167,7 @@ describe("hermes describe", () => {
     writeConfig(dir, { root: dir.runtime, home: dir.home, channel: "chat" });
     const adapter = new HermesAdapter({ dataDir: dir.data, env: {} });
     const descriptor = await adapter.describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.streaming, false);
     assert.equal(descriptor.capabilities.resume, false);
     assert.equal(descriptor.capabilities.cancel, true);

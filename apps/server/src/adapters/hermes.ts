@@ -338,7 +338,8 @@ export class HermesAdapter implements HarnessAdapter {
 
   async describe(): Promise<HarnessDescriptor> {
     const probe = this.probe();
-    let availability: HarnessDescriptor["availability"] = "ready";
+    // A1：已配置不等于验证过。
+    let availability: HarnessDescriptor["availability"] = "unverified";
     if (!probe.installed) availability = "not_installed";
     else if (!probe.configured) availability = "not_configured";
 
@@ -350,6 +351,7 @@ export class HermesAdapter implements HarnessAdapter {
       // 绝不执行 --version。
       version: null,
       auth_state: probe.installed && probe.configured ? "configured" : "missing",
+      install_state: !probe.installed ? "not_installed" : !probe.configured ? "installed_unconfigured" : "configured",
       availability,
       unavailable_reason: probe.installed && probe.configured ? null : probe.reason,
       capabilities: probe.channel === "chat" ? CHAT_CAPABILITIES : GATEWAY_CAPABILITIES,

@@ -107,6 +107,21 @@ export function usageTotalTokens(usageJson: string | null): number | null {
   return known ? sum : null;
 }
 
+/** A1：用量来源照 usage_json 原样带进台账。有数字不等于官方用量，mock 的数字就是 simulated。 */
+export function usageSourceOf(
+  usageJson: string | null,
+): "provider" | "estimate" | "simulated" | "unknown" {
+  if (usageJson === null || usageJson === "") return "unknown";
+  try {
+    const parsed = JSON.parse(usageJson) as { source?: unknown };
+    return parsed.source === "provider" || parsed.source === "estimate" || parsed.source === "simulated"
+      ? parsed.source
+      : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 /** 取最后一个 ```json / ``` 代码块内容；否则整段 trim；随后 JSON.parse。 */
 export function extractJsonValue(text: string): unknown {
   const fencePattern = /```(?:json)?\s*([\s\S]*?)```/gi;
@@ -447,8 +462,9 @@ export class MissionCycleExecutor {
     // 7. 等待轮次终态；失败/超时按已调用模型保守结算。
     const turnOutcome = await this.awaitTurn(leadSessionId, posted.turn_id);
     const settledUsage = usageTotalTokens(turnOutcome.turn?.usage_json ?? null);
+    const settledSource = usageSourceOf(turnOutcome.turn?.usage_json ?? null);
     if (turnOutcome.timedOut || turnOutcome.turn === null || turnOutcome.turn.status !== "succeeded") {
-      this.settleReserve(mission.id, reserve.entry.id, settledUsage);
+      this.settleReserve(mission.id, reserve.entry.id, settledUsage, settledSource);
       let message: string;
       let turnError: TurnErrorLike | null = null;
       if (turnOutcome.timedOut) {
@@ -471,7 +487,7 @@ export class MissionCycleExecutor {
       }
       return;
     }
-    this.settleReserve(mission.id, reserve.entry.id, settledUsage);
+    this.settleReserve(mission.id, reserve.entry.id, settledUsage, settledSource);
 
     // 8. 复查：等待期间可能被暂停/取消/归档 → 不应用计划。
     if (!this.assertStillRunning(mission.id, cycle.id)) return;
@@ -941,13 +957,16 @@ export class MissionCycleExecutor {
     return cycle.status === "running";
   }
 
-  private settleReserve(missionId: string, entryId: string, usageTokens: number | null): void {
+  private settleReserve(
+    missionId: string,
+    entryId: string,
+    usageTokens: number | null,
+    source: "provider" | "estimate" | "simulated" | "unknown",
+  ): void {
     this.budget.settle(
       missionId,
       entryId,
-      usageTokens !== null
-        ? { tokens: usageTokens, source: "provider" }
-        : { source: "unknown" },
+      usageTokens !== null ? { tokens: usageTokens, source } : { source: "unknown" },
     );
   }
 

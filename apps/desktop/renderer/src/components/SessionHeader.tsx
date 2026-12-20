@@ -32,6 +32,7 @@ import {
   SparklesIcon,
   StopIcon,
 } from "./Icons.js";
+import { honestStateOf, installAxisLabel, isRunnable, isSimulated, verificationAxisLabel } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
 import { Picker, type PickerOption } from "./Picker.js";
 
@@ -359,23 +360,31 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
     if (correction !== null) void onPatch(correction);
   }, [session, descriptor, running, locked, onPatch]);
 
-  // ---- 执行器选项：只允许 ready，不可用项展示原因且不可选 ----
-  const harnessOptions: PickerOption[] = harnesses.map((harness) => {
-    const ready = harness.availability === "ready";
-    return {
-      value: harness.id,
-      label: harness.name,
-      description: ready
-        ? harness.description
-        : fmt(zhCN.newSession.harnessReason, {
-            reason: harness.unavailable_reason ?? availabilityLabel(harness.availability),
-          }),
-      disabled: !ready,
-      active: harness.id === session.harness,
-      tone: harnessTone(harness.id),
-      badge: ready ? null : zhCN.header.picker.unavailableSuffix,
-    };
-  });
+  // ---- 执行器选项：能跑的可选（未验证带警告），跑不了的展示原因且不可选 ----
+  // 模拟执行器默认不在列表里；当前会话本来就是模拟的才保留它，免得选择器对不上。
+  const harnessOptions: PickerOption[] = harnesses
+    .filter((harness) => !isSimulated(harness) || harness.id === session.harness)
+    .map((harness) => {
+      const ready = isRunnable(harness);
+      const honest = honestStateOf(harness);
+      return {
+        value: harness.id,
+        label: harness.name,
+        description: ready
+          ? `${installAxisLabel(harness)} · ${verificationAxisLabel(harness)}${honest.run_warning === null ? "" : ` · ${honest.run_warning}`}`
+          : fmt(zhCN.newSession.harnessReason, {
+              reason: harness.unavailable_reason ?? availabilityLabel(harness.availability),
+            }),
+        disabled: !ready,
+        active: harness.id === session.harness,
+        tone: harnessTone(harness.id),
+        badge: honest.simulated
+          ? zhCN.harnessDetail.simulatedBadge
+          : ready
+            ? availabilityLabel(harness.availability)
+            : zhCN.header.picker.unavailableSuffix,
+      };
+    });
   if (!harnesses.some((harness) => harness.id === session.harness)) {
     harnessOptions.unshift({
       value: session.harness,

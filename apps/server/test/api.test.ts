@@ -40,7 +40,7 @@ describe("http api", () => {
     const harnesses = (res.json as { harnesses: { id: string; availability: string }[] }).harnesses;
     const mock = harnesses.find((item) => item.id === "mock");
     assert.ok(mock);
-    assert.equal(mock.availability, "ready");
+    assert.equal(mock.availability, "simulated");
     assert.ok(harnesses.some((item) => item.id === "cc-haha"));
   });
 

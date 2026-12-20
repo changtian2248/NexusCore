@@ -52,7 +52,8 @@ function usageFor(text: string): Usage {
     cache_write_tokens: 0,
     reasoning_tokens: reasoning,
     total_tokens: input + output,
-    source: "provider",
+    // A1：编出来的数字不许挂官方用量（BUG-A1-3 的源头半边）。
+    source: "simulated",
     final: true,
   };
 }
@@ -65,11 +66,13 @@ export class MockAdapter implements HarnessAdapter {
     return {
       id: "mock",
       name: "模拟执行器 (Mock)",
-      description: "离线模拟执行器，用于开发与验收。不调用任何真实模型。",
+      description: "离线演练执行器，不调用任何真实模型。默认不在正式列表里，也不会被选成默认值。",
       installed: true,
       version: "1.0.0",
       auth_state: "configured",
-      availability: "ready",
+      kind: "simulated",
+      install_state: "configured",
+      availability: "simulated",
       unavailable_reason: null,
       capabilities: {
         streaming: true,

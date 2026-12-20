@@ -41,7 +41,8 @@ async function bootMissions(): Promise<Booted> {
   const app = await createApp(
     { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: TOKEN },
     undefined,
-    { teams: { startWorker: false }, missions: { service: { now: () => clock } } },
+    // A1：主控没配置时周期失败得很快，worker 开着会抢在断言前消费 trigger。本文件测生命周期，不测 worker。
+    { teams: { startWorker: false }, missions: { startWorker: false, service: { now: () => clock } } },
   );
   const address = app.server.app.server.address();
   if (address === null || typeof address === "string") throw new Error("没绑上端口");
