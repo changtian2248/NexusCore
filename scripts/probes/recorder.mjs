@@ -284,8 +284,11 @@ export function startRecording({
         exit: {
           code: exitCode,
           signal: exitSignal,
+          // code（"ENOENT"）是跨平台的那个；errno 和 exit.code 是 libuv 的
+          // 平台数字，同一个 ENOENT 在 Linux 是 -2、Windows 是 -4058
+          // （UV_ENOENT）。两个都如实记，判形态看 code，别拿数字比。
           spawn_error: spawnError
-            ? { code: spawnError.code ?? null, message: redact(spawnError.message) }
+            ? { code: spawnError.code ?? null, errno: spawnError.errno ?? null, message: redact(spawnError.message) }
             : null,
           timed_out: timedOut,
           timeout_ms: timeoutMs,

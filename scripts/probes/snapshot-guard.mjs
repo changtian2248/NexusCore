@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const HASH_LIMIT_BYTES = 16 * 1024 * 1024;
 
@@ -101,7 +102,9 @@ export async function guarded(paths, fn) {
   return { result, guard: diff };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// `file://${process.argv[1]}` 在 Windows 上拼出来是 file://D:\...，和
+// import.meta.url 的 file:///D:/... 永远对不上，CLI 在那边会静默什么都不做。
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [cmd, ...rest] = process.argv.slice(2);
   const opt = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : null; };
   const paths = rest.flatMap((a, i) => (a === "--path" ? [rest[i + 1]] : []));

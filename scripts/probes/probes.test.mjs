@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { getSystemErrorName } from "node:util";
+import { basename, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { createRedactor, recordProbe, RedactionError, startRecording } from "./recorder.mjs";
 import { defaultProtectedPaths, diffSnapshots, guarded, takeSnapshot } from "./snapshot-guard.mjs";
@@ -88,13 +91,21 @@ test("退出码、stderr、字节数、时序如实记录", async () => {
 });
 
 test("未安装形态：ENOENT 记 spawn_error，不抛", async () => {
-  const ev = await recordProbe({ command: "/tmp/a2-definitely-not-installed/bin", args: ["-p", "x"], env: baseEnv, cwd: tmpdir() });
+  const ev = await recordProbe({ command: join(tmpdir(), "a2-definitely-not-installed", "bin"), args: ["-p", "x"], env: baseEnv, cwd: tmpdir() });
   assert.equal(ev.exit.spawn_error.code, "ENOENT");
-  assert.ok(ev.exit.code === null || ev.exit.code === -2, `Node 在 Linux 上 ENOENT 的 close 码是 -2，实得 ${ev.exit.code}`);
+  // 数字是 libuv 的平台 errno，不是进程退出码：Linux -2，Windows -4058
+  // （UV_ENOENT，第一次 CI 真跑就是这么红的）。让 Node 自己把本机数字翻回
+  // 名字来断言，两个平台都真验「录制器如实记了这个数字」，不写死任何一边，
+  // 也不猜 os.constants 的符号约定。
+  assert.equal(getSystemErrorName(ev.exit.spawn_error.errno), "ENOENT");
+  assert.ok(
+    ev.exit.code === null || ev.exit.code === ev.exit.spawn_error.errno,
+    `spawn 失败的 close 码应该是 spawn_error.errno ${ev.exit.spawn_error.errno} 或 null，实得 ${ev.exit.code}`,
+  );
 });
 
 test("工作目录不存在：spawn_error 也是 ENOENT（和未安装同码，调用方必须先查 cwd）", async () => {
-  const ev = await recordProbe({ ...node(""), cwd: "/tmp/a2-no-such-dir-xyz" });
+  const ev = await recordProbe({ ...node(""), cwd: join(tmpdir(), "a2-no-such-dir-xyz") });
   assert.equal(ev.exit.spawn_error.code, "ENOENT");
 });
 
@@ -169,7 +180,9 @@ test("守卫：新增/删除/改内容/新建原不存在目录都抓得到", ()
   mkdirSync(ghost);
   const diff = diffSnapshots(before, takeSnapshot([root, ghost]));
   assert.equal(diff.clean, false);
-  const kinds = Object.fromEntries(diff.changes.map((c) => [c.path.split("/").pop(), c.kind]));
+  // basename，别 split("/")：Windows 上守卫记的是反斜杠路径，按 "/" 切
+  // 切不开，键变成整条路径，kinds["new.log"] 就是 undefined（CI 上实测）。
+  const kinds = Object.fromEntries(diff.changes.map((c) => [basename(c.path), c.kind]));
   assert.equal(kinds["new.log"], "added");
   assert.equal(kinds["auth.json"], "content-changed");
   assert.equal(kinds["config.toml"], "removed");
@@ -215,4 +228,23 @@ test("默认受保护路径覆盖七家原目录", () => {
   for (const p of [".claude", ".codex", ".gemini", ".hermes", ".minimax", ".dsh", "cc-haha-cli"]) {
     assert.ok(paths.some((x) => x.includes(p)), `缺 ${p}`);
   }
+});
+
+test("守卫 CLI 真能跑：snapshot 落盘，脏了 check 退出 2", () => {
+  // 入口判断以前是 `file://${process.argv[1]}`，Windows 上和 import.meta.url
+  // 永远对不上，CLI 静默什么都不做还退 0——守卫假装干净比没守卫更危险。
+  const root = fixture();
+  const cli = fileURLToPath(new URL("./snapshot-guard.mjs", import.meta.url));
+  const before = join(root, "..", `a2-before-${process.pid}.json`);
+  const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
+  const snap = run(["snapshot", "--out", before, "--path", root]);
+  assert.equal(snap.status, 0, snap.stderr);
+  assert.match(snap.stdout, /快照完成/);
+  assert.equal(run(["check", "--before", before]).status, 0);
+  writeFileSync(join(root, "leak.log"), "x");
+  const dirty = run(["check", "--before", before]);
+  assert.equal(dirty.status, 2, `脏了必须退 2，实得 ${dirty.status}: ${dirty.stdout}${dirty.stderr}`);
+  assert.match(dirty.stderr, /leak\.log/);
+  rmSync(root, { recursive: true, force: true });
+  rmSync(before, { force: true });
 });

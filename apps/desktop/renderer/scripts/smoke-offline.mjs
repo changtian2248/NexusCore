@@ -5,7 +5,7 @@
  *  2. 经代理 GET /api/v1/health → 502 + 错误信封；WS 升级被拒绝；
  *  3. 无头浏览器加载页面 → 渲染「未连接到本地服务」兜底页（不白屏、不抛堆栈）；
  *  4. 再启动后端（同 dataDir，非默认端口，自动生成 server.json）→ 代理自动恢复 200、
- *     WS 收到 ready；浏览器重新加载后进入正常界面（执行器就绪、本地服务 · 已连接、欢迎页）。
+ *     WS 收到 ready；浏览器重新加载后进入正常界面（本地服务 · 已连接、欢迎页、侧栏执行器列表对 API 真值）。
  *
  * 用法（仓库根目录）：node apps/desktop/renderer/scripts/smoke-offline.mjs
  * 状态（D17）：跨平台，进 CI 的 smoke 步骤；没装浏览器时浏览器校验明确 SKIP。
@@ -18,10 +18,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  domCheck,
   findBrowser,
+  harnessPanelCheck,
   headlessBrowserArgs,
   killTree,
   processGroupOptions,
+  saveDomDump,
   spawnVite,
   vitePortFromEnv,
 } from "./_e2e-helpers.mjs";
@@ -269,9 +272,14 @@ async function main() {
 
     const browserPath = findBrowser();
     if (browserPath === null) {
-      console.log("  [SKIP] 未找到 Edge / Chrome，跳过无头浏览器离线页校验");
+      // 本地没浏览器可以跳，CI 不行：runner 预装 Chrome，找不到说明
+      // findBrowser 或环境坏了。第一阶段浏览器校验一直 SKIP，才让过期
+      // 断言和离线真 bug 一起躲到第一次 CI 真跑。
+      if (process.env["CI"]) check("CI 上必须真跑浏览器校验（没找到 Edge / Chrome）", false);
+      else console.log("  [SKIP] 未找到 Edge / Chrome，跳过无头浏览器离线页校验");
     } else {
       const domOffline = dumpDom(browserPath);
+      saveDomDump("smoke-offline.html", domOffline);
       check("离线兜底页渲染（不白屏）：app-shell 骨架存在", domOffline.includes("app-shell") && domOffline.includes("class=\"sidebar\""), `DOM ${domOffline.length} 字符`);
       check(
         "离线页显示「未连接到本地服务」+ 每 2 秒自动重试文案 + 立即重试按钮",
@@ -280,11 +288,18 @@ async function main() {
           domOffline.includes("重试中") &&
           domOffline.includes("立即重试"),
       );
+      // 这条在第一次 CI 真跑时红的是真 bug，不是断言过期：useNexus 离线时
+      // 明明记了 harnessesError，Sidebar 却没收到这个 prop，空列表一律说
+      // 「暂无已注册执行器」——列表没加载成功和没注册是两回事。产品修了，
+      // 这里再钉死不许退回去。
+      const offlineSidebar = domCheck(domOffline, {
+        includes: ["本地服务 · 未连接", "还没有会话", "执行器列表加载失败"],
+        excludes: ["暂无已注册执行器"],
+      });
       check(
-        "离线时侧栏状态：本地服务 · 未连接 / 还没有会话 / 执行器列表加载失败",
-        domOffline.includes("本地服务 · 未连接") &&
-          domOffline.includes("还没有会话") &&
-          domOffline.includes("执行器列表加载失败"),
+        "离线时侧栏状态：本地服务 · 未连接 / 还没有会话 / 执行器列表加载失败（不是暂无已注册）",
+        offlineSidebar.ok,
+        offlineSidebar.detail,
       );
     }
 
@@ -309,14 +324,18 @@ async function main() {
 
     if (browserPath !== null) {
       const domOnline = dumpDom(browserPath);
-      check(
-        "重新加载页面后进入正常界面（不再显示离线兜底）",
-        domOnline.includes("本地服务 · 已连接") &&
-          domOnline.includes("模拟执行器 (Mock)") &&
-          domOnline.includes("就绪") &&
-          domOnline.includes("把多个 AI 编程执行器，收进一个工作台") &&
-          !domOnline.includes("界面每 2 秒自动重试，无需刷新页面"),
-      );
+      saveDomDump("smoke-offline-recovered.html", domOnline);
+      // 旧断言三处过期：A1 把 mock 移出正式列表、未验证不写「就绪」，
+      // 欢迎页标题在 UI 改版后换成了「今天，想从哪里开始？」（zhCN.app.welcomeTitle
+      // 那串已经没人用了）。执行器那半边改成对 API 真值对账，不写死 runner 装了什么。
+      const recovered = domCheck(domOnline, {
+        includes: ["本地服务 · 已连接", "今天，想从哪里开始？"],
+        excludes: ["界面每 2 秒自动重试，无需刷新页面", "执行器列表加载失败", "模拟执行器 (Mock)"],
+      });
+      check("重新加载页面后进入正常界面（不再显示离线兜底）", recovered.ok, recovered.detail);
+      const harnessList = await call("GET", "/api/v1/harnesses");
+      const panel = harnessPanelCheck(domOnline, harnessList.json?.harnesses);
+      check("恢复后侧栏执行器列表对 API 真值：正式列表不含模拟执行器、未真测不写就绪", panel.ok, panel.detail);
     }
   } finally {
     if (backend) killTree(backend);

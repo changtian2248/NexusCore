@@ -15,6 +15,8 @@ export interface SidebarProps {
   readonly onNewSession: () => void;
   readonly harnesses: readonly HarnessDescriptor[];
   readonly harnessesLoading: boolean;
+  /** 列表没加载成功的原因。空列表 + 有错误不许说「暂无已注册」：那是没查到，不是查到了没有。 */
+  readonly harnessesError?: string | null;
   readonly onRefreshHarnesses: () => void;
   readonly onOpenHarnessDetails: () => void;
   readonly connection: ConnectionIndicator;
@@ -30,7 +32,7 @@ export interface SidebarProps {
   readonly onOpenCommands?: () => void;
 }
 
-export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSession, harnesses, harnessesLoading,
+export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSession, harnesses, harnessesLoading, harnessesError = null,
   onRefreshHarnesses, onOpenHarnessDetails, connection, theme, nowMs, teams = [], teamsLoading = false,
   selectedTeamId = null, onSelectTeam, onNewTeam, collapsed = false, onToggleCollapsed, onOpenCommands }: SidebarProps) {
   const { filter, setFilter, filtering, filteredSessions, filteredTeams, pins, togglePin } = useSidebarLists(sessions, teams);
@@ -102,7 +104,8 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
         </section>
         <footer className="sidebar-footer"><section className="harness-panel"><div className="section-head section-head-tight"><span className="section-title">{zhCN.sidebar.harnesses}</span><span className="section-head-actions"><button type="button" className="text-btn" onClick={onOpenHarnessDetails}>{zhCN.sidebar.harnessDetails}</button><button type="button" className="icon-btn" onClick={onRefreshHarnesses} disabled={harnessesLoading} aria-label={zhCN.sidebar.refreshHarnesses}><RefreshIcon className={harnessesLoading ? "spin" : undefined} size={14} /></button></span></div>
           {/* A1：正式列表不含模拟执行器；每行同时给安装/配置和验证两条轴，未验证不打绿点。 */}
-          {visibleHarnesses(harnesses, false).length ? <ul className="harness-list">{visibleHarnesses(harnesses, false).map((harness) => { const honest = honestStateOf(harness); const verified = honest.verification.level === "e2e_verified"; return <li key={harness.id} className={`harness-row${isRunnable(harness) ? "" : " is-unavailable"}`}><div className="harness-row-main"><span className={`status-dot ${verified && isRunnable(harness) ? "status-dot-idle" : "status-dot-error"}`} /><span className="harness-name">{harness.name}</span><span className={`harness-state state-${harness.availability}`}>{availabilityLabel(harness.availability)}</span></div><p className="harness-reason">{installAxisLabel(harness)} · {verificationAxisLabel(harness)}{!isRunnable(harness) && harness.unavailable_reason !== null ? ` · ${harness.unavailable_reason}` : ""}</p></li>; })}</ul> : <p className="harness-empty">{harnessesLoading ? zhCN.newSession.harnessesLoading : zhCN.sidebar.noHarness}</p>}
+          {visibleHarnesses(harnesses, false).length ? <ul className="harness-list">{visibleHarnesses(harnesses, false).map((harness) => { const honest = honestStateOf(harness); const verified = honest.verification.level === "e2e_verified"; return <li key={harness.id} className={`harness-row${isRunnable(harness) ? "" : " is-unavailable"}`}><div className="harness-row-main"><span className={`status-dot ${verified && isRunnable(harness) ? "status-dot-idle" : "status-dot-error"}`} /><span className="harness-name">{harness.name}</span><span className={`harness-state state-${harness.availability}`}>{availabilityLabel(harness.availability)}</span></div><p className="harness-reason">{installAxisLabel(harness)} · {verificationAxisLabel(harness)}{!isRunnable(harness) && harness.unavailable_reason !== null ? ` · ${harness.unavailable_reason}` : ""}</p></li>; })}</ul> : harnessesLoading ? <p className="harness-empty">{zhCN.newSession.harnessesLoading}</p> : harnessesError !== null ? <p className="harness-empty harness-load-error" role="alert">{zhCN.sidebar.harnessLoadFailed}：{harnessesError}</p> : <p className="harness-empty">{zhCN.sidebar.noHarness}</p>}
+          {visibleHarnesses(harnesses, false).length > 0 && harnessesError !== null && !harnessesLoading && <p className="harness-empty harness-load-error" role="alert">{zhCN.sidebar.harnessLoadFailedStale}：{harnessesError}</p>}
         </section><div className="sidebar-service"><span className={`conn-dot conn-${connection.tone}`} /><span>{zhCN.sidebar.service} · {connection.label}</span><button type="button" className="icon-btn" onClick={onToggleCollapsed} aria-label={zhCN.shell.collapse} title={zhCN.shell.collapse}><ShellPanelIcon size={16} /></button></div></footer>
       </>}
       {collapsed && <button className="nc-collapsed-open" type="button" title={zhCN.shell.expand} aria-label={zhCN.shell.expand} onClick={onToggleCollapsed}><ShellPanelIcon size={16} /></button>}

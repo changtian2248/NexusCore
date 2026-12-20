@@ -92,6 +92,7 @@ export const zhCN = {
     serviceConnecting: "连接中",
     serviceDisconnected: "未连接",
     harnessLoadFailed: "执行器列表加载失败",
+    harnessLoadFailedStale: "执行器列表刷新失败，下面是上次成功加载的结果，可能已经过期",
     noHarness: "暂无已注册执行器",
   },
   sessionStatus: {

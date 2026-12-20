@@ -57,14 +57,15 @@ skip 数；只写一个「全仓 N 条全绿」的，直接打回。
 | server（`apps/server/test`，70 个文件） | 七家适配器（夹具）、团队运行时、使命生命周期与 worker、预算/决策/授权、记忆全链、安装槽位、备份、UI 包、隔离、WS/事件分页、独立进程重启恢复 | 401/404/409/403、幂等键、唯一约束、租约过期、迁移版本、路径穿越（ZIP）、审批拒绝都有用例；但适配器对端是手写夹具，这套绿不等于真 CLI 能跑（那是 D18） |
 | renderer（vitest，逻辑 + 组件） | API 客户端、事件存储、格式化、团队/使命/记忆逻辑、宿主桥；`workspaces.test.tsx` 用 SSR 真渲染 5 个工作空间和设置 7 个标签 | 损坏的本地偏好回退、分页边界、断线重连；没有 DOM 交互覆盖，点按钮那层靠 smoke/interact |
 | gateway（`apps/desktop/gateway`，C1 后 12 条） | 静态服务与缓存头、`/api` 与 `/ws` 代理注入、子进程托管、真实 renderer/dist、桌面凭据鉴权 | 路径穿越/越界符号链接、server.json 缺失或损坏 → 502、无凭据的 API/静态/WS 全 401、伪造 Host 与跨站 Origin 带凭据也 403、一次性引导令牌用完作废、远程信号任一出现就拒绝启动 |
-| probes（`scripts/probes`，19 条） | A2 脱敏录制器与快照守卫本身：四处抹秘密、凭据形态模式、交互会话、非 UTF-8、守卫抓新增/删除/同大小改内容/链接改向 | 全部用本机 node 造的假进程，不碰真实 harness、不联网；它不在 workspace 包里，是第一阶段合并时单独接进 `scripts/check.mjs` 的。win32 没符号链接权限时那一条明确 skip 并写原因 |
+| probes（`scripts/probes`，20 条） | A2 脱敏录制器与快照守卫本身：四处抹秘密、凭据形态模式、交互会话、非 UTF-8、守卫抓新增/删除/同大小改内容/链接改向 | 全部用本机 node 造的假进程，不碰真实 harness、不联网；它不在 workspace 包里，是第一阶段合并时单独接进 `scripts/check.mjs` 的。win32 没符号链接权限时那一条明确 skip 并写原因 |
 
 ## smoke 与 interact 的真实状态
 
 - `smoke.mjs` / `smoke-offline.mjs`：已跨平台，进 CI。平台差异收在
   `apps/desktop/renderer/scripts/_e2e-helpers.mjs`（进程组终止、不用 shell 起
   Vite、PATH 找浏览器、端口可用 `NEXUSCORE_VITE_PORT` 换）。没装浏览器时浏览器
-  校验明确打印 SKIP，其余照跑；CI 两个 runner 都预装 Chrome，那里会真跑。
+  校验明确打印 SKIP，其余照跑；CI 上没找到浏览器直接红，不许再静默跳过
+  （第一阶段一直 SKIP，过期断言和一个离线真 bug 就一起躲到了第一次 CI 真跑）。
 - `interact.mjs` / `interact-teams.mjs` / `interact-m4.mjs`：**手动脚本，
   不计自动化覆盖。** 平台代码已经换成共享 helper，但还没在 Linux 或 CI 上
   真跑过（D17 的机器上没浏览器）。谁在有浏览器的机器上把它们跑绿了，
@@ -96,6 +97,11 @@ skip 数；只写一个「全仓 N 条全绿」的，直接打回。
 - `apps/server/test/support.ts` 的 `boot()` 三个后台 worker 全开，有些端到端
   用例确实靠 worker 自动推进，所以没全局关。以后再出现 flaky，先查是不是
   这类用例和 worker 抢状态，别加重试。
-- CI 还没在 GitHub 上真跑过（要先推上去），Windows runner 上 smoke 的浏览器
-  校验、串行 check 的总时长都还没实测。第一次 CI 红了先看是不是环境问题，
-  修环境，别删步骤。
+- Windows runner 上 smoke 的浏览器校验还没实测到：第一次 CI 真跑（2026-12-20，
+  run 50615515706）Ubuntu 四套测试全绿、挂浏览器 smoke 三条，Windows 挂在探针
+  两条上、根本没走到 smoke。那五条已经修了（离线侧栏把「列表加载失败」说成
+  「暂无已注册」是真 UI bug；其余是 A1/UI 改版后的过期断言，加上 ENOENT 的
+  libuv errno 在 Linux 是 -2、Windows 是 -4058，和测试按 "/" 切 Windows 路径），
+  但 Windows 那边要等下一次 GitHub CI 才是最终证据，本地 Linux 绿不算数。
+  顺带修了快照守卫 CLI 的入口判断：`file://${process.argv[1]}` 在 Windows 上
+  永远对不上 import.meta.url，CLI 在那边静默什么都不做还退 0。
