@@ -185,17 +185,30 @@ export class SessionScopeBinder {
     }
 
     let kind = session.kind ?? "user_chat";
+    // 【接缝5·B11 已定，待青柠确认】使命 lead 身份按任务书 B1 推荐
+    // 设计：lead_mode=parent_session/lead_chat 时 lead 就是用户能
+    // 直接说话的那个会话本人，kind 保持 user_chat，只多一个使命
+    // 引用和 lead 角色（agent binding + 团队 lead 行证明）。derived
+    // 是用户显式选的独立 lead，存量使命（lead_mode null）的内部
+    // lead 会话也不偷偷改身份，两者都是 mission_member。判定只认
+    // 服务端写的 lead_mode 和 binding 角色，模型自报不算数。
+    const missionRow = missionId === null ? undefined : this.store.getMission(missionId);
+    const leadMode = missionRow?.lead_mode ?? null;
+    const isLeadChat =
+      missionId !== null &&
+      (leadMode === "parent_session" || leadMode === "lead_chat") &&
+      binding?.agent_role === "lead";
     if (isReviewer) kind = "internal";
     else if (kind === "internal") {
       // 服务端内部会话（提取/整理）保持零记忆，别被成员关系之类抬回去。
+    } else if (isLeadChat) {
+      kind = "user_chat";
     } else if (missionId !== null && (member !== undefined || binding !== undefined || kind !== "user_chat")) {
       kind = "mission_member";
     } else if (member !== undefined && member.role === "lead" && member.parent_session_id === sessionId && missionId === null) {
       // B5：普通团队的 lead 就是父会话本人，kind 保持 user_chat。
       // 把它抬成 team_member 会让它从普通会话列表里消失——用户正聊着
       // 的会话组个队就不见了，那是最糟的体验。团队作用域钥匙照发。
-      // 【接缝5】使命 lead（missionId 非空）仍按 mission_member，
-      // kind 之争等 B11 拍，这里只定普通团队这一半。
       kind = "user_chat";
     } else if (member !== undefined) {
       kind = missionId !== null ? "mission_member" : "team_member";
@@ -207,12 +220,8 @@ export class SessionScopeBinder {
     // 本来就按成员关系重算，移出团队后团队钥匙照样被收走，kind 留着无妨。
     // 带 mission_id 但查不到成员/binding 的存量会话（比如手工建的使命
     // 工作会话）按使命成员对待：进使命作用域和使命预算，不进普通列表。
-    // 【接缝5·未定，B11 前再定】这条和契约 v2 草案「父会话就是 lead 本人、
-    // kind 保持 user_chat + mission 引用 + lead 角色」有张力。现行实现把带
-    // mission_id 的会话一律抬成 mission_member，作用域钥匙也按这个发。
-    // 第二阶段合并先不改语义，B11 团队/使命接线时连同 runtime.ts 的建会话
-    // 默认值一起拍板，别在别处先偷偷按草案写。
-    if (kind === "user_chat" && missionId !== null) kind = "mission_member";
+    // 唯一的例外是上面认定的 lead 本人。
+    if (kind === "user_chat" && missionId !== null && !isLeadChat) kind = "mission_member";
 
     if (kind !== (session.kind ?? "user_chat") || missionId !== (session.mission_id ?? null)) {
       this.store.updateSession(sessionId, { kind, mission_id: missionId });
@@ -469,6 +478,42 @@ export class SessionScopeBinder {
           // lead 本人（user_chat）的日常提取仍进项目/用户作用域；
           // 真成员的活才进团队作用域。
           if (facts.kind === "team_member") extractionScopeId = teamScope;
+        }
+        // B11 接缝5：使命 lead 本人（user_chat）还要拿使命和使命
+        // 团队的钥匙，不然它读不到自己使命的记忆。日常提取仍进
+        // 项目/用户（沿 B5 团队 lead 的先例），使命经验靠计划和
+        // 记忆工具显式写进使命作用域——这一条标了待青柠确认，
+        // 见 docs/MISSION_B1112.md。
+        if (facts.missionId !== null && facts.agentRole === "lead") {
+          const mission = this.store.getMission(facts.missionId);
+          const missionScope = `scope_mission_${facts.missionId}`;
+          this.ensureScope(missionScope, "mission", `使命：${mission?.title ?? facts.missionId}`);
+          add({
+            scope_id: missionScope,
+            kind: "mission",
+            can_read: true,
+            can_write: true,
+            can_forget: true,
+            reason: "mission_lead",
+          });
+          const teamId = facts.teamId ?? mission?.team_id ?? null;
+          if (teamId !== null && facts.teamId === null) {
+            const team = this.store.getTeam(teamId);
+            if (team !== undefined) {
+              const teamScope = `scope_team_${teamId}`;
+              this.ensureScope(teamScope, "team", `团队：${team.name}`);
+              add({
+                scope_id: teamScope,
+                kind: "team",
+                can_read: true,
+                can_write: true,
+                can_forget: false,
+                reason: "mission_lead_team",
+              });
+              facts.teamId = teamId;
+              facts.teamName = team.name;
+            }
+          }
         }
       }
 

@@ -254,7 +254,11 @@ describe("CT mission contract", () => {
       missionContractSchema.safeParse({ ...baseContract, unknown_key: 1 }).success,
       false,
     );
-    assert.equal(createMissionBodySchema, missionContractSchema);
+    // B11：创建体 = 契约平铺 + 可选 lead/预算，不再是同一个 schema 对象。
+    assert.ok(createMissionBodySchema.safeParse(baseContract).success);
+    assert.ok(createMissionBodySchema.safeParse({ ...baseContract,
+      lead: { mode: "lead_chat", instance_id: "i1" }, budget: { hard_limit_tokens: 3000000, period: "weekly" } }).success);
+    assert.equal(createMissionBodySchema.safeParse({ ...baseContract, unknown_key: 1 }).success, false);
   });
 
   it("validates patchMissionContractBodySchema", () => {
@@ -498,8 +502,8 @@ describe("CT decision", () => {
 
 describe("CT mission events", () => {
   it("freezes 32 unique event types", () => {
-    assert.equal(MISSION_EVENT_TYPES.length, 34);
-    assert.equal(new Set(MISSION_EVENT_TYPES).size, 34);
+    assert.equal(MISSION_EVENT_TYPES.length, 36);
+    assert.equal(new Set(MISSION_EVENT_TYPES).size, 36);
   });
 
   it("parses events and rejects bad schema_version/visibility", () => {

@@ -203,6 +203,8 @@ export interface MissionFormInput {
   readonly decisionAuthority: DecisionAuthorityPreset | string;
   readonly behaviorTendency: BehaviorTendency | string;
   readonly resourceStrategy: ResourceStrategy | string;
+  /** B11：系统 IANA 时区；不写死 UTC。 */
+  readonly timezone?: string;
 }
 
 const MISSION_TITLE_MAX = 200;
@@ -210,7 +212,7 @@ const MISSION_TITLE_MAX = 200;
 /**
  * 由表单构造合法 `CreateMissionBody`：
  * - metrics/deadline/review_interval/scope/non_goals/resource_refs 按工单固定为空；
- * - wake_policy 固定 min_cooldown_seconds=0 / max_next_wake_days=30 / timezone="UTC"，
+ * - wake_policy 默认冷却 3600 秒、时区取系统时区（B11 前写死 0/UTC，周期能连轴转还对不上用户时间），
  *   interval_seconds 仅在 interval 模式下为正整数，其余模式为 null；
  * - completion_policy 固定 maintain / replan / report；
  * - 预设枚举校验以 contracts ct/presets.ts 为准。
@@ -267,10 +269,10 @@ export function buildMissionBody(form: MissionFormInput, _now?: string): LogicRe
     resource_refs: [],
     wake_policy: {
       mode: form.wakeMode as WakePolicyMode,
-      min_cooldown_seconds: 0,
+      min_cooldown_seconds: 3600,
       interval_seconds: intervalSeconds,
       max_next_wake_days: 30,
-      timezone: "UTC",
+      timezone: form.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     },
     completion_policy: {
       on_target: "maintain",

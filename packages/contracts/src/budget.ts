@@ -505,7 +505,7 @@ export type LedgerSummary = z.infer<typeof ledgerSummarySchema>;
 /** 闸拒绝时给调用方的结构化原因。界面靠它显示「被哪道池、还剩多少」拦下。 */
 export const budgetDenialSchema = z
   .object({
-    pool_kind: z.enum(["quota_pool", "mission", "team", "member"]),
+    pool_kind: z.enum(["quota_pool", "mission", "team", "member", "task"]),
     pool_id: z.string(),
     pool_name: z.string(),
     window_kind: z.string().nullable(),

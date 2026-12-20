@@ -74,6 +74,10 @@ function parseJson(raw: string): unknown {
 /** 使命行 → 契约视图（contract_json 经 missionContractSchema 解析）。 */
 export function missionView(row: MissionRow): Mission {
   const contract = missionContractSchema.parse(parseJson(row.contract_json));
+  let leadConfig: { session_id?: string; rehearsal?: boolean; harness_id?: string } | null = null;
+  if (row.lead_config_json) {
+    try { leadConfig = JSON.parse(row.lead_config_json); } catch { leadConfig = null; }
+  }
   return missionSchema.parse({
     id: row.id,
     owner_id: row.owner_id,
@@ -83,6 +87,10 @@ export function missionView(row: MissionRow): Mission {
     contract,
     lead_agent_id: row.lead_agent_id,
     team_id: row.team_id,
+    lead_mode: row.lead_mode ?? null,
+    lead_session_id: leadConfig?.session_id ?? null,
+    rehearsal: leadConfig?.rehearsal === true || leadConfig?.harness_id === "mock",
+    workspace_path: row.workspace_path ?? null,
     next_wake_at: row.next_wake_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -345,7 +353,11 @@ export class MissionService {
   // ── 创建 ────────────────────────────────────────────────────────────
 
   createMission(body: CreateMissionBody): MissionDetail {
-    const contract = missionContractSchema.parse(body);
+    // B11：lead/budget 是创建参数不是契约字段，进契约前先剥掉。
+    // lead 绑定和预算落库由 entrance 编排（要异步建会话），这里只
+    // 把选择存进 lead_config_json，草稿也不会丢了用户的选择。
+    const { lead, budget: _budget, ...contractBody } = body;
+    const contract = missionContractSchema.parse(contractBody);
     const id = this.newId();
     const ts = this.now();
     const contractJson = JSON.stringify(contract);
@@ -363,6 +375,9 @@ export class MissionService {
       created_at: ts,
       updated_at: ts,
       archived_at: null,
+      lead_mode: lead?.mode ?? null,
+      lead_config_json: lead === undefined ? null : JSON.stringify(lead),
+      workspace_path: lead?.workspace_path ?? null,
     });
 
     const leadAgentId = this.newId();
@@ -729,7 +744,7 @@ export class MissionService {
   /** 完成周期：cycle → completed，mission → sleeping，emit cycle.completed（+ wake.scheduled）。 */
   completeCycle(
     cycleId: string,
-    input: { summary: string; nextWakeAt: string | null },
+    input: { summary: string; nextWakeAt: string | null; missionStatus?: MissionStatus },
   ): { cycle: MissionCycleRow; mission: MissionRow } {
     const cycle = this.store.getMissionCycle(cycleId);
     if (cycle === undefined) {
@@ -744,7 +759,8 @@ export class MissionService {
       ended_at: ts,
     });
     this.store.updateMission(cycle.mission_id, {
-      status: "sleeping",
+      // B12：等决策时真进 waiting_approval，不再一律 sleeping 装没事。
+      status: input.missionStatus ?? "sleeping",
       next_wake_at: input.nextWakeAt,
       updated_at: ts,
     });

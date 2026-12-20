@@ -150,6 +150,7 @@ async function seedReview(
 }> {
   const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, {
     harness_id: "mock",
+    prepare_only: true, allow_downgrade: true,
   });
   assert.equal(run.status, 201, JSON.stringify(run.json));
   const runId = run.json.review_run.id as string;
@@ -395,6 +396,7 @@ describe("CT4-BE-05 审查发现处置与沉淀", () => {
     const missionB = await createMission(b, { title: "第二使命" });
     const runB = await api(b, "POST", `/api/v1/missions/${missionB}/fresh-eyes/run`, {
       harness_id: "mock",
+    prepare_only: true, allow_downgrade: true,
     });
     assert.equal(runB.status, 201, JSON.stringify(runB.json));
     const runBId = runB.json.review_run.id as string;

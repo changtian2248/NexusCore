@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (225 of them). Commands that exist without that
+test suite** (233 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -2505,6 +2505,13 @@ nexuscore mission create [options]
 | `--metrics <json>` |  | Metrics, a JSON array |
 | `--wake-policy <json>` |  | Wake policy, as JSON |
 | `--completion-policy <json>` |  | Completion policy, as JSON |
+| `--lead <json>` |  | Lead choice as JSON |
+| `--budget <json>` |  | Budget as JSON |
+| `--stop-conditions <csv>` |  | Stop conditions |
+| `--autonomous-decisions <csv>` |  | May decide alone |
+| `--must-ask-user <csv>` |  | Must ask you |
+| `--max-team-members <number>` |  | Member cap including lead |
+| `--fresh-eyes-every-cycles <number>` |  | Blind review every N cycles |
 
 ```sh
 nexuscore mission create --title 'keep CI green' --purpose 'stop silent breakage' --objective 'both gates green for a month'
@@ -2821,7 +2828,7 @@ nexuscore mission fresh-eyes <mission-id>
 
 #### `nexuscore mission fresh-eyes-run`
 
-Prepare a fresh-eyes review.
+Run a blind review (blocked when isolation checks fail).
 
 ```sh
 nexuscore mission fresh-eyes-run <mission-id> [options]
@@ -2830,13 +2837,16 @@ nexuscore mission fresh-eyes-run <mission-id> [options]
 | Option | Value | Meaning |
 | --- | --- | --- |
 | <mission-id> | required | Mission id |
-| `--harness <string>` | required | Harness id |
+| `--harness <string>` |  | Harness id |
+| `--instance <string>` |  | Instance id (preferred) |
 | `--model <string>` |  | Model |
 | `--effort <string>` |  | Effort |
-| `--workspace <string>` |  | Workspace |
+| `--focus <string>` |  | Focus |
+| `--allow-downgrade <boolean>` |  | Run anyway as an ordinary review |
+| `--prepare-only <boolean>` |  | Only prepare, do not run |
 
 ```sh
-nexuscore mission fresh-eyes-run <mission-id> --harness mock
+nexuscore mission fresh-eyes-run <mission-id> --instance <instance-id>
 ```
 
 #### `nexuscore mission fresh-eyes-findings`
@@ -2854,6 +2864,145 @@ nexuscore mission fresh-eyes-findings <mission-id> <run-id>
 
 ```sh
 nexuscore mission fresh-eyes-findings <mission-id> <run-id>
+```
+
+#### `nexuscore mission intake-start`
+
+Start a contract conversation from one vision; the lead itself asks.
+
+```sh
+nexuscore mission intake-start [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--vision <string>` | required | Vision |
+| `--session <string>` |  | Use an existing ordinary session as the lead |
+| `--instance <string>` |  | Instance id |
+| `--harness <string>` |  | Harness id |
+| `--model <string>` |  | Model |
+| `--workspace <string>` |  | Workspace |
+| `--rehearsal <boolean>` |  | Explicit mock rehearsal |
+| `--timezone <string>` |  | IANA timezone |
+
+```sh
+nexuscore mission intake-start --vision 'keep CI green long term' --instance <instance-id>
+```
+
+#### `nexuscore mission intake-list`
+
+Contract conversations in progress.
+
+```sh
+nexuscore mission intake-list
+```
+
+```sh
+nexuscore mission intake-list
+```
+
+#### `nexuscore mission intake-show`
+
+Questions, draft, and what is missing.
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+#### `nexuscore mission intake-answer`
+
+Answer the questions.
+
+```sh
+nexuscore mission intake-answer <intake-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+| `--text <string>` | required | Answer |
+
+```sh
+nexuscore mission intake-answer <intake-id> --text 'weekly budget five million'
+```
+
+#### `nexuscore mission intake-confirm`
+
+Confirm and create; the lead is the session you talked with.
+
+```sh
+nexuscore mission intake-confirm <intake-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+| `--contract <json>` |  | Edited contract JSON |
+| `--budget <json>` |  | Budget JSON |
+| `--lead <json>` |  | Lead override JSON |
+| `--start <boolean>` |  | Start immediately |
+
+```sh
+nexuscore mission intake-confirm <intake-id> --start true
+```
+
+#### `nexuscore mission intake-abandon`
+
+Abandon the conversation.
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <intake-id> | required | Intake id |
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+#### `nexuscore mission feedback`
+
+Send feedback or material; the next cycle really reads it.
+
+```sh
+nexuscore mission feedback <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--content <string>` | required | Content |
+| `--source <string>` | user \| manual | user or manual |
+| `--wake <boolean>` |  | Wake a cycle too |
+
+```sh
+nexuscore mission feedback <mission-id> --content 'prioritize the redstone note' --wake true
+```
+
+#### `nexuscore mission feedback-list`
+
+Feedback queue and consumption.
+
+```sh
+nexuscore mission feedback-list <mission-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+
+```sh
+nexuscore mission feedback-list <mission-id>
 ```
 
 

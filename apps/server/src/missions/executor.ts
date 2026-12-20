@@ -3,6 +3,7 @@
 // 应用计划（记忆/决策/团队任务）→ 目标评估与完成策略 → 调度/收尾。
 // 失败一律走保守预算结算或释放，并按契约 wake_policy 计算下次唤醒。
 import {
+  DEFAULT_POLICY_MATRIX,
   ERROR_CODES,
   createDecisionBodySchema,
   leadCyclePlanSchema,
@@ -30,6 +31,7 @@ import type { AgentService } from "./agents.js";
 import type { MissionBudgetService } from "./budget.js";
 import type { DecisionService } from "./decisions.js";
 import type { MissionService } from "./service.js";
+import { buildCycleInput, type CycleInput } from "./cycle-input.js";
 
 /** 使命周期执行器构造参数。 */
 export interface MissionCycleExecutorOptions {
@@ -46,6 +48,11 @@ export interface MissionCycleExecutorOptions {
   leadPlanReserveTokens?: number;
   turnTimeoutMs?: number;
   pollIntervalMs?: number;
+  /** B11：lead 规格（新成员默认继承，才有凭据）和换绑执行器，app 接线。 */
+  leadSpec?: (missionId: string) => { instance_id?: string; harness_id?: string; model?: string | null; rehearsal: boolean };
+  executeRebind?: (teamId: string, payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** B12：盲审真跑（lead 申请或按契约节奏）。没接线就明说没跑。 */
+  runReview?: (missionId: string, body: Record<string, unknown>) => Promise<{ review_run: { id: string; status: string; isolation: { independent: boolean } } }>;
 }
 
 const DEFAULT_LEAD_PLAN_RESERVE_TOKENS = 200_000;
@@ -85,6 +92,16 @@ export function usageSourceOf(
 }
 
 /** 取最后一个 ```json / ``` 代码块内容；否则整段 trim；随后 JSON.parse。 */
+/** 模型爱把可选字段写 null（instance_id: null）。递归删 null 值键，schema 里真可空的字段都有默认值或会在校验里报缺失——报缺失比报类型错好修。 */
+export function stripNullOptionals(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripNullOptionals);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>)
+      .filter(([k, v]) => v !== null || !["instance_id","harness_id","max_attempts"].includes(k)).map(([k, v]) => [k, stripNullOptionals(v)]));
+  }
+  return value;
+}
+
 export function extractJsonValue(text: string): unknown {
   const fencePattern = /```(?:json)?\s*([\s\S]*?)```/gi;
   let last: string | null = null;
@@ -154,7 +171,11 @@ export function computeNextWake(
  * 计划语义校验：任务 key 非空且唯一、depends_on 存在且非自身、无依赖环、
  * assignee 必须是团队成员、decisions 逐条满足 createDecisionBodySchema。
  */
-export function validatePlan(plan: LeadCyclePlan, members: TeamMember[]): string[] {
+export function validatePlan(
+  plan: LeadCyclePlan,
+  members: TeamMember[],
+  opts: { contract?: MissionContract; availableTokens?: number | null } = {},
+): string[] {
   const errors: string[] = [];
   const keys = new Set<string>();
 
@@ -223,6 +244,32 @@ export function validatePlan(plan: LeadCyclePlan, members: TeamMember[]): string
     }
   }
 
+  // B11/B12：新成员 key、任务证据、配额总和、探索策略、换绑目标。
+  const memberKeys = new Set<string>();
+  for (const member of plan.new_members) {
+    if (memberKeys.has(member.key)) errors.push(`new_members key 重复: ${member.key}`);
+    memberKeys.add(member.key);
+    if (members.some((m) => m.name === member.name)) errors.push(`新成员名字和现有成员重复: ${member.name}`);
+  }
+  for (const task of plan.tasks) {
+    if (task.assignee_key && !memberKeys.has(task.assignee_key)) {
+      errors.push(`任务 ${task.key} assignee_key 不在 new_members 里: ${task.assignee_key}`);
+    }
+    if ((task.priority === "high" || task.priority === "critical") && task.evidence_sources.length === 0) {
+      errors.push(`重要任务 ${task.key} 没附证据来源（evidence_sources）`);
+    }
+    if (task.task_kind === "exploration" && opts.contract?.resource_strategy === "lean") {
+      errors.push(`精益策略不收探索任务: ${task.key}`);
+    }
+  }
+  const quotaSum = plan.tasks.reduce((sum, t) => sum + (t.budget_tokens ?? 0), 0);
+  if (opts.availableTokens !== null && opts.availableTokens !== undefined && quotaSum > opts.availableTokens) {
+    errors.push(`任务配额总和 ${quotaSum} 超过使命可用额度 ${opts.availableTokens}`);
+  }
+  for (const request of plan.rebind_requests) {
+    if (!memberIds.has(request.member_id)) errors.push(`换绑目标不是团队成员: ${request.member_id}`);
+  }
+
   // decisions 逐条结构校验（requested_by_agent_id 应用时统一覆写）。
   for (let i = 0; i < plan.decisions.length; i += 1) {
     const parsed = createDecisionBodySchema.safeParse(plan.decisions[i]);
@@ -268,6 +315,37 @@ type AwaitTurnResult =
   | { timedOut: true; turn: TurnRow | null }
   | { timedOut: false; turn: TurnRow };
 
+/**
+ * B12 目标核验：lead 自报 complete 不算数。契约每个指标都要有
+ * 本轮 metric_updates，数字按基线→目标方向比，非数字要和目标
+ * 原文相等。没指标就是没法核——进决策让用户判，不自动完成。
+ */
+export function verifyMetrics(
+  contract: MissionContract,
+  updates: Array<{ name: string; current: string }>,
+): { verified: boolean; detail: string } {
+  if (contract.metrics.length === 0) return { verified: false, detail: "契约没写成功指标，服务端没法核验" };
+  const byName = new Map(updates.map((u) => [u.name, u.current]));
+  const bad: string[] = [];
+  for (const metric of contract.metrics) {
+    const current = byName.get(metric.name);
+    if (current === undefined) { bad.push(`${metric.name}：本轮没报当前值`); continue; }
+    const num = (v: string | null) => {
+      if (v === null) return null;
+      const m = v.replace(/[,，]/g, "").match(/-?\d+(\.\d+)?/);
+      return m ? Number(m[0]) : null;
+    };
+    const cur = num(current); const target = num(metric.target); const base = num(metric.baseline);
+    const ok = cur !== null && target !== null
+      ? (base !== null && base > target ? cur <= target : cur >= target)
+      : current.trim() === metric.target.trim();
+    if (!ok) bad.push(`${metric.name}：当前 ${current}，目标 ${metric.target}`);
+  }
+  return bad.length === 0
+    ? { verified: true, detail: `全部 ${contract.metrics.length} 个指标达到契约目标` }
+    : { verified: false, detail: bad.join("；") };
+}
+
 /** 真实使命周期执行器。 */
 export class MissionCycleExecutor {
   private readonly store: Store;
@@ -283,6 +361,9 @@ export class MissionCycleExecutor {
   private readonly leadPlanReserveTokens: number;
   private readonly turnTimeoutMs: number;
   private readonly pollIntervalMs: number;
+  private readonly leadSpec: MissionCycleExecutorOptions["leadSpec"];
+  private readonly executeRebind: MissionCycleExecutorOptions["executeRebind"];
+  private readonly runReview: MissionCycleExecutorOptions["runReview"];
 
   constructor(options: MissionCycleExecutorOptions) {
     this.store = options.store;
@@ -298,6 +379,22 @@ export class MissionCycleExecutor {
     this.leadPlanReserveTokens = options.leadPlanReserveTokens ?? DEFAULT_LEAD_PLAN_RESERVE_TOKENS;
     this.turnTimeoutMs = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.leadSpec = options.leadSpec;
+    this.executeRebind = options.executeRebind;
+    this.runReview = options.runReview;
+  }
+
+  /** 计划应用幂等账：崩在建任务中途，下一回不重复建（B11-3）。 */
+  private appliedEntity(cycleId: string, kind: string, key: string): string | null {
+    const row = this.store.db
+      .prepare("SELECT entity_id FROM mission_plan_applications WHERE cycle_id = ? AND kind = ? AND key = ?")
+      .get(cycleId, kind, key) as { entity_id: string | null } | undefined;
+    return row === undefined ? null : (row.entity_id ?? "");
+  }
+  private recordApplied(cycleId: string, kind: string, key: string, entityId: string | null, detail?: unknown): void {
+    this.store.db
+      .prepare("INSERT OR IGNORE INTO mission_plan_applications (cycle_id, kind, key, entity_id, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(cycleId, kind, key, entityId, detail === undefined ? null : JSON.stringify(detail), this.now());
   }
 
   /** 执行一个 running 周期；内部吞掉业务失败并落库，未预期异常交由 worker 兜底。 */
@@ -378,7 +475,9 @@ export class MissionCycleExecutor {
     } catch {
       memoryIndexText = "";
     }
+    const loopInput = buildCycleInput(this.store, mission, contract, cycle);
     const prompt = this.buildPrompt({
+      cycleInput: loopInput,
       contract,
       mission,
       cycle,
@@ -470,27 +569,39 @@ export class MissionCycleExecutor {
     const cpBefore = parseCheckpoint(cycle.checkpoint_json);
     const alreadyApplied = cpBefore !== null && cpBefore["phase"] === "applied";
 
-    const text = await this.collectTurnText(leadSessionId, posted.turn_id);
+    let text = await this.collectTurnText(leadSessionId, posted.turn_id);
 
-    // 9. 解析计划（JSON 围栏 → schema）。
-    let plan: LeadCyclePlan;
-    try {
-      plan = leadCyclePlanSchema.parse(extractJsonValue(text));
-    } catch (error) {
-      this.finishFailure(mission.id, cycle.id, contract, "lead_plan_invalid", errorMessage(error));
-      return;
+    // 9/10. 解析+语义校验。真模型真撞过：可选字段写 null、多带
+    // 未知键、精益策略下把活标成 exploration。一轮格式错就废掉
+    // 整个周期太贵——先归一常见形状（null 可选字段删掉），还不对
+    // 就把校验错误递回去给 lead 一次改的机会，第二次还不对才失败。
+    let plan: LeadCyclePlan | null = null;
+    let lastPlanError = "";
+    for (let attempt = 0; attempt < 2 && plan === null; attempt += 1) {
+      try {
+        const candidate = leadCyclePlanSchema.parse(stripNullOptionals(extractJsonValue(text)));
+        const errors = validatePlan(candidate, teamDetail.members.filter((m) => !m.removed_at), {
+          contract,
+          availableTokens: this.budget.getView(mission.id).available_tokens,
+        });
+        if (errors.length === 0) { plan = candidate; break; }
+        lastPlanError = errors.join("; ");
+      } catch (error) {
+        lastPlanError = errorMessage(error);
+      }
+      if (attempt === 1) break;
+      if (!this.assertStillRunning(mission.id, cycle.id)) return;
+      try {
+        const retry = await this.runtime.postMessage(leadSessionId,
+          `你这轮的计划没过校验：${lastPlanError.slice(0, 1000)}\n不要调用工具。只重交改好的 JSON 代码块（NEXUSCORE_LEAD_PLAN_V1 的同一格式），意图别变，只修被指出的地方：可选字段没值就整个删掉，不要写 null；不要加格式里没有的键；精益策略下 task_kind 只能是 work。`,
+          { entry: "mission_planning", missionId: mission.id, agentId: lead.agent.id, cycleId: cycle.id });
+        const retryOutcome = await this.awaitTurn(leadSessionId, retry.turn_id);
+        if (retryOutcome.timedOut || retryOutcome.turn?.status !== "succeeded") break;
+        text = await this.collectTurnText(leadSessionId, retry.turn_id);
+      } catch { break; }
     }
-
-    // 10. 语义校验。
-    const planErrors = validatePlan(plan, teamDetail.members);
-    if (planErrors.length > 0) {
-      this.finishFailure(
-        mission.id,
-        cycle.id,
-        contract,
-        "lead_plan_invalid",
-        planErrors.join("; "),
-      );
+    if (plan === null) {
+      this.finishFailure(mission.id, cycle.id, contract, "lead_plan_invalid", lastPlanError);
       return;
     }
 
@@ -515,6 +626,7 @@ export class MissionCycleExecutor {
         ? (cpBefore["budget_decision_id"] as string)
         : null;
 
+    const appliedCounts = { tasks: 0, members: 0, approvals: 0, decisions: 0, memory: 0, deferred: 0 };
     if (!alreadyApplied) {
       const memoryEntryIds: string[] = [];
       const skippedMemory: Array<{ index: number; title: string; code: string }> = [];
@@ -573,7 +685,7 @@ export class MissionCycleExecutor {
       if (!this.assertStillRunning(mission.id, cycle.id)) return;
 
       // b. budget_increase_request
-      if (plan.budget_increase_request !== null) {
+      if (plan.budget_increase_request !== null && this.appliedEntity(cycle.id, "budget", "increase") === null) {
         try {
           const decision = this.budget.requestIncrease(
             mission.id,
@@ -584,6 +696,7 @@ export class MissionCycleExecutor {
             lead.agent.id,
           );
           budgetDecisionId = decision.id;
+          this.recordApplied(cycle.id, "budget", "increase", decision.id);
         } catch (error) {
           this.finishFailure(
             mission.id,
@@ -599,7 +712,10 @@ export class MissionCycleExecutor {
 
       // c. decisions
       const decisionIds: string[] = [];
-      for (const decisionBody of plan.decisions) {
+      for (let di = 0; di < plan.decisions.length; di += 1) {
+        const decisionBody = plan.decisions[di]!;
+        const doneDecision = this.appliedEntity(cycle.id, "decision", String(di));
+        if (doneDecision !== null) { if (doneDecision) decisionIds.push(doneDecision); continue; }
         if (!this.assertStillRunning(mission.id, cycle.id)) return;
         try {
           if (decisionBody.kind === "budget_increase") {
@@ -615,12 +731,14 @@ export class MissionCycleExecutor {
               lead.agent.id,
             );
             decisionIds.push(created.id);
+            this.recordApplied(cycle.id, "decision", String(di), created.id);
           } else {
             const created = this.decisions.createDecision(mission.id, {
               ...decisionBody,
               requested_by_agent_id: lead.agent.id,
             });
             decisionIds.push(created.id);
+            this.recordApplied(cycle.id, "decision", String(di), created.id);
           }
         } catch (error) {
           this.finishFailure(
@@ -635,10 +753,89 @@ export class MissionCycleExecutor {
       }
       if (!this.assertStillRunning(mission.id, cycle.id)) return;
 
+      // d0. new_members：lead 自己组队。授权矩阵允许 + 上限内 +
+      // 不是完全放行，直接建人带 brief；否则进统一审批收件箱，
+      // 批准真建人（B5 spawn_member）。任务先挂着，不假装派上了。
+      const keyToMemberId = new Map<string, string>();
+      const pendingMemberKeys = new Set<string>();
+      const memberApprovalIds: string[] = [];
+      const leadDefaults = this.leadSpec?.(mission.id) ?? { rehearsal: false };
+      const canSpawn = DEFAULT_POLICY_MATRIX[contract.decision_authority].team_member_create === "allow";
+      for (const member of plan.new_members) {
+        if (!this.assertStillRunning(mission.id, cycle.id)) return;
+        const done = this.appliedEntity(cycle.id, "member", member.key);
+        if (done !== null) { if (done) keyToMemberId.set(member.key, done); else pendingMemberKeys.add(member.key); continue; }
+        const spec = {
+          name: member.name.slice(0, 40),
+          harness_id: member.harness_id ?? leadDefaults.harness_id ?? "",
+          ...((member.instance_id ?? (member.harness_id === undefined ? leadDefaults.instance_id : undefined)) ? { instance_id: (member.instance_id ?? leadDefaults.instance_id)! } : {}),
+          ...((member.model ?? (member.harness_id === undefined ? leadDefaults.model : null)) ? { model: (member.model ?? leadDefaults.model)! } : {}),
+          ...(member.effort ? { effort: member.effort } : {}),
+          ...(member.permission_mode ? { permission_mode: member.permission_mode } : {}),
+        };
+        if (spec.harness_id === "") {
+          this.finishFailure(mission.id, cycle.id, contract, "plan_apply_failed", `新成员 ${member.name} 没执行器，lead 也没可继承的`);
+          return;
+        }
+        const activeCount = this.store.listTeamMembers(teamInfo.team.id).filter((m) => !m.removed_at).length;
+        const fullAccess = member.permission_mode === "full_access";
+        if (canSpawn && !fullAccess && activeCount < contract.max_team_members) {
+          try {
+            const created = await this.teams.addMember(teamInfo.team.id, spec);
+            this.store.updateSession(created.session_id, {
+              pending_handoff: `你是使命团队的新成员「${member.name}」。lead 给你的 brief：\n${member.brief}\n\n使命契约：${mission.contract_json}`,
+            });
+            keyToMemberId.set(member.key, created.id);
+            this.recordApplied(cycle.id, "member", member.key, created.id);
+            appliedCounts.members += 1;
+            this.service.appendEvent(mission.id, "agent.created", { member: created, key: member.key, brief: member.brief }, { cycleId: cycle.id, agentId: lead.agent.id });
+          } catch (error) {
+            this.finishFailure(mission.id, cycle.id, contract, "plan_apply_failed", errorMessage(error));
+            return;
+          }
+        } else {
+          const why = fullAccess ? "要完全放行权限" : !canSpawn ? `授权档位 ${contract.decision_authority} 下建成员要审批` : `已达成员上限 ${contract.max_team_members}`;
+          const approval = this.teams.requestApproval(teamInfo.team.id, "spawn_member", teamInfo.leadMemberId,
+            { spec, brief: member.brief, mission_id: mission.id, cycle_id: cycle.id },
+            `使命 lead 想加成员「${member.name}」（${why}）：${member.brief}`);
+          memberApprovalIds.push(approval.id);
+          pendingMemberKeys.add(member.key);
+          this.recordApplied(cycle.id, "member", member.key, null, { approval_id: approval.id });
+          appliedCounts.approvals += 1;
+        }
+      }
+
+      // d1. rebind_requests：默认进审批，契约明写才自己换。
+      const rebindApprovalIds: string[] = [];
+      for (const request of plan.rebind_requests) {
+        const key = request.member_id;
+        if (this.appliedEntity(cycle.id, "rebind", key) !== null) continue;
+        const payload = { ...request, mission_id: mission.id, cycle_id: cycle.id } as unknown as Record<string, unknown>;
+        if (contract.allow_autonomous_rebind && this.executeRebind !== undefined) {
+          try {
+            const result = await this.executeRebind(teamInfo.team.id, payload);
+            this.recordApplied(cycle.id, "rebind", key, String(result["session_id"] ?? ""), result);
+          } catch (error) {
+            this.finishFailure(mission.id, cycle.id, contract, "plan_apply_failed", errorMessage(error));
+            return;
+          }
+        } else {
+          const target = this.store.getTeamMember(request.member_id);
+          const approval = this.teams.requestApproval(teamInfo.team.id, "rebind_member", teamInfo.leadMemberId, payload,
+            `使命 lead 申请把「${target?.name ?? request.member_id}」换到 ${request.harness_id}${request.model ? ` / ${request.model}` : ""}：${request.reason}。身份和任务保留，新会话带交接。`);
+          rebindApprovalIds.push(approval.id);
+          this.recordApplied(cycle.id, "rebind", key, null, { approval_id: approval.id });
+          appliedCounts.approvals += 1;
+        }
+      }
+
       // d. tasks（团队任务板；依赖按已创建 taskId 解析）
       const keyToTaskId = new Map<string, string>();
       const taskIds: string[] = [];
+      const budgetNow = this.budget.getView(mission.id);
       for (const task of plan.tasks) {
+        const doneTask = this.appliedEntity(cycle.id, "task", task.key);
+        if (doneTask !== null) { if (doneTask) { keyToTaskId.set(task.key, doneTask); taskIds.push(doneTask); } continue; }
         if (!this.assertStillRunning(mission.id, cycle.id)) return;
         try {
           const resolvedDeps: string[] = [];
@@ -646,16 +843,31 @@ export class MissionCycleExecutor {
             const depId = keyToTaskId.get(depKey);
             if (depId !== undefined) resolvedDeps.push(depId);
           }
+          const pendingAssignee = task.assignee_key !== null && task.assignee_key !== undefined && pendingMemberKeys.has(task.assignee_key);
           const created = this.teams.createTask(teamInfo.team.id, {
             title: task.title,
-            description: task.description,
+            description: task.evidence_sources.length > 0
+              ? `${task.description}\n\n证据来源：${task.evidence_sources.join("；")}`
+              : task.description,
             acceptance: task.acceptance ?? null,
-            assignee_member_id: task.assignee_member_id ?? teamInfo.leadMemberId,
+            assignee_member_id: pendingAssignee ? null : (task.assignee_key ? keyToMemberId.get(task.assignee_key) ?? null : task.assignee_member_id ?? teamInfo.leadMemberId),
             priority: priorityToNumber(task.priority),
             depends_on: resolvedDeps,
+            budget_tokens: task.budget_tokens ?? null,
+            task_kind: task.task_kind,
+            auto_dispatch: !pendingAssignee,
             ...(task.writable_scope !== undefined ? { writable_scope: task.writable_scope } : {}),
             ...(task.max_attempts !== undefined ? { max_attempts: task.max_attempts } : {}),
           });
+          this.recordApplied(cycle.id, "task", task.key, created.id, { feedback_ids: task.feedback_ids });
+          appliedCounts.tasks += 1;
+          if (pendingAssignee) {
+            this.store.updateTeamTask(created.id, { status: "blocked", status_reason: `等新成员审批（${task.assignee_key}）；批了再指派`, updated_at: this.now() });
+          } else if (contract.resource_strategy === "lean" && budgetNow.soft_limit_reached && task.priority === "low") {
+            // 精益不是标签：预算吃紧时低优先级真推迟，原因明写。
+            this.store.updateTeamTask(created.id, { status: "blocked", status_reason: "精益策略：预算已过软上限，低优先级任务推迟", auto_dispatch: 0, updated_at: this.now() });
+            appliedCounts.deferred += 1;
+          }
           keyToTaskId.set(task.key, created.id);
           taskIds.push(created.id);
           this.service.appendEvent(
@@ -693,22 +905,40 @@ export class MissionCycleExecutor {
         budget_decision_id: budgetDecisionId,
         task_ids: taskIds,
         task_keys: plan.tasks.map((task) => task.key),
+        member_ids: [...keyToMemberId.values()],
+        approval_ids: [...memberApprovalIds, ...rebindApprovalIds],
+        dissent: plan.dissent,
+        alternatives: plan.alternatives,
       });
+      appliedCounts.decisions = decisionIds.length;
+      appliedCounts.memory = memoryEntryIds.length;
+      // 反馈只在计划真应用后标消费：周期失败下轮还递，不丢话。
+      for (const feedbackId of loopInput.feedbackIds) {
+        this.store.updateFeedbackItem(feedbackId, { status: "consumed", consumed_cycle_id: cycle.id, consumed_at: this.now(), updated_at: this.now() });
+      }
     }
 
     // 14. 目标评估与完成策略（确定性）。
     const nowIso = this.now();
-    const achieved = plan.complete === true || plan.assessment.status === "achieved";
+    // B12：自报 complete 不算数，服务端核契约指标。没核过就进决策。
+    const claimed = plan.complete === true || plan.assessment.status === "achieved";
+    const metricCheck = verifyMetrics(contract, plan.assessment.metric_updates);
+    const achieved = claimed && metricCheck.verified;
+    const substantive = appliedCounts.tasks + appliedCounts.members + appliedCounts.decisions + appliedCounts.memory + appliedCounts.approvals > 0
+      || plan.assessment.metric_updates.length > 0;
+    const emptyStreak = substantive ? 0 : loopInput.emptyStreak + 1;
     const deadlineReached =
       contract.deadline !== null && Date.parse(contract.deadline) <= Date.parse(nowIso);
     const behind =
       !achieved &&
       (plan.assessment.status === "at_risk" || plan.assessment.status === "blocked");
     const completionPolicy = contract.completion_policy;
-    const wake = computeNextWake(contract, Date.parse(nowIso), plan.next_wake_seconds);
+    let wake = computeNextWake(contract, Date.parse(nowIso), plan.next_wake_seconds);
 
     let outcome: string;
-    if (achieved) {
+    if (claimed && !metricCheck.verified) {
+      outcome = "target_unverified";
+    } else if (achieved) {
       if (completionPolicy.on_target === "complete") outcome = "mission_completed";
       else if (completionPolicy.on_target === "maintain") outcome = "maintain";
       else outcome = "expand_decision";
@@ -739,7 +969,23 @@ export class MissionCycleExecutor {
         outcomeDecisionState.error = errorMessage(error);
       }
     };
-    if (outcome === "expand_decision") {
+    if (outcome === "target_unverified") {
+      createOutcomeDecision({
+        kind: "approval",
+        title: "lead 说目标达成了，但指标没核过",
+        background: `${plan.summary}\n\n服务端核验：${metricCheck.detail}`,
+        why_now: "自报完成不能自动结束使命；请你判是真做完了，还是让它继续",
+        options: [
+          { id: "continue", label: "继续推进", description: "指标没到就继续，下一周期带上你的决定", estimated_impact: null },
+          { id: "complete", label: "我确认完成了", description: "你手动确认后在使命页结束", estimated_impact: null },
+        ],
+        recommended_option_id: "continue",
+        risks: ["没核过就结束会把没做完的事归档"],
+        reversibility: "reversible",
+        cost_impact_tokens: null,
+        requested_by_agent_id: lead.agent.id,
+      });
+    } else if (outcome === "expand_decision") {
       createOutcomeDecision({
         kind: "approval",
         title: "目标已达成：是否扩展目标或结束使命",
@@ -773,7 +1019,47 @@ export class MissionCycleExecutor {
       });
     }
 
-    const summary = `[${outcome}] ${plan.summary}`.slice(0, 500);
+    // B12 没收益就睡：空转翻倍降频，maintain 大幅降频，replan 尽快
+    // 重跑。手动模式不排；等决策时不排，回复本身会触发（decisions）。
+    const waitingApproval = outcome === "target_unverified" || outcome === "expand_decision" || outcome === "extension_decision";
+    if (waitingApproval) {
+      wake = { next: null, intervalSeconds: wake.intervalSeconds };
+    } else if (wake.next !== null) {
+      const nowMs = Date.parse(nowIso);
+      const baseMs = Math.max(1000, Date.parse(wake.next) - nowMs);
+      const maxMs = contract.wake_policy.max_next_wake_days * 86_400_000;
+      let delayMs = baseMs;
+      if (outcome === "replan") delayMs = Math.max(contract.wake_policy.min_cooldown_seconds, 1) * 1000;
+      else if (outcome === "maintain") delayMs = baseMs * 4;
+      else if (emptyStreak > 1) delayMs = baseMs * 2 ** Math.min(emptyStreak - 1, 4);
+      wake = { next: new Date(nowMs + Math.min(delayMs, maxMs)).toISOString(), intervalSeconds: wake.intervalSeconds };
+    }
+
+    // B12 盲审节奏：lead 申请或到契约周期数就真跑，报告落盘后
+    // 下一周期输入递给 lead。隔离不过/跑失败明说，不拖垮周期。
+    let reviewNote: string | null = null;
+    const completedCount = this.store.listMissionCycles(mission.id).filter((c) => c.status === "completed").length + 1;
+    const dueReview = contract.fresh_eyes_every_cycles !== null && completedCount % contract.fresh_eyes_every_cycles === 0;
+    if ((plan.request_fresh_eyes || dueReview) && outcome !== "mission_completed") {
+      if (this.runReview === undefined) {
+        reviewNote = "盲审没接线，这轮没跑";
+      } else {
+        try {
+          const spec = this.leadSpec?.(mission.id) ?? { rehearsal: false };
+          const review = await this.runReview(mission.id, {
+            ...(spec.instance_id ? { instance_id: spec.instance_id } : {}),
+            ...(spec.harness_id ? { harness_id: spec.harness_id } : {}),
+            focus: plan.request_fresh_eyes ? "lead 主动申请的审查" : `契约节奏：第 ${completedCount} 个周期`,
+          });
+          reviewNote = `盲审 ${review.review_run.id} ${review.review_run.status}（${review.review_run.isolation.independent ? "独立审查" : "普通复核"}），发现下一周期递给 lead`;
+        } catch (error) {
+          reviewNote = `盲审没跑成：${errorMessage(error).slice(0, 300)}`;
+        }
+      }
+      this.service.appendEvent(mission.id, "review.completed", { note: reviewNote }, { cycleId: cycle.id });
+    }
+
+    const summary = `[${outcome}] ${plan.summary}${emptyStreak > 0 ? `（连着 ${emptyStreak} 个周期没实质进展，已降频休眠）` : ""}${reviewNote ? `；${reviewNote}` : ""}`.slice(0, 500);
     this.service.checkpointCycle(cycle.id, {
       phase: "assessed",
       outcome,
@@ -781,6 +1067,14 @@ export class MissionCycleExecutor {
       behind,
       deadline_reached: deadlineReached,
       assessment: plan.assessment,
+      substantive,
+      empty_streak: emptyStreak,
+      metric_verified: metricCheck.verified,
+      metric_detail: metricCheck.detail,
+      applied: appliedCounts,
+      dissent: plan.dissent,
+      alternatives: plan.alternatives,
+      review_note: reviewNote,
       summary: plan.summary,
       next_wake_at: wake.next,
       ...(outcomeDecisionState.ids.length > 0 ? { decision_ids: outcomeDecisionState.ids } : {}),
@@ -801,12 +1095,17 @@ export class MissionCycleExecutor {
     } else {
       this.service.syncWakeSchedule(mission, false, wake.next, wake.intervalSeconds, policy.timezone);
     }
-    this.service.completeCycle(cycle.id, { summary, nextWakeAt: wake.next });
+    this.service.completeCycle(cycle.id, {
+      summary,
+      nextWakeAt: wake.next,
+      ...(waitingApproval ? { missionStatus: "waiting_approval" as const } : {}),
+    });
   }
 
   // ── 内部流程 helper ─────────────────────────────────────────────────
 
   private buildPrompt(input: {
+    cycleInput: CycleInput;
     contract: MissionContract;
     mission: MissionRow;
     cycle: MissionCycleRow;
@@ -837,6 +1136,12 @@ export class MissionCycleExecutor {
       behavior_tendency: contract.behavior_tendency,
       resource_strategy: contract.resource_strategy,
       wake_policy: contract.wake_policy,
+      stop_conditions: contract.stop_conditions,
+      autonomous_decisions: contract.autonomous_decisions,
+      must_ask_user: contract.must_ask_user,
+      max_team_members: contract.max_team_members,
+      allow_autonomous_rebind: contract.allow_autonomous_rebind,
+      fresh_eyes_every_cycles: contract.fresh_eyes_every_cycles,
     };
     const budgetSummary = {
       strategy: budgetView.strategy,
@@ -855,7 +1160,8 @@ export class MissionCycleExecutor {
         : "（无）";
     const lines: string[] = [
       LEAD_PLAN_MARKER,
-      "你是使命主控 Agent。请根据以下上下文输出本周期（cycle）的结构化规划。",
+      "你是使命主控 Agent（lead 本人）。下面是服务端从账本拼的真实状态：任务结果、成员回复、审查发现、用户决定全文、新反馈和真实消耗。先读完再规划，别重复派已经做完或被用户拒绝过的活。",
+      "规划回合有工具：记忆正文用 nexus_memory.search/read 按需读，团队工具能看任务细节。结构化计划是这轮的产物，不是你唯一能做的动作。但别在规划轮里自己写文件或跑要审批的命令——活派给任务，规划轮卡在审批上整个周期就废了。",
       "",
       "## 使命契约",
       JSON.stringify(contractSummary),
@@ -868,22 +1174,19 @@ export class MissionCycleExecutor {
       "## 预算摘要",
       JSON.stringify(budgetSummary),
       "",
-      "## 上一已完成周期摘要",
-      input.lastCycleSummary ?? "（无）",
-      "",
-      `## 待处理决策（${input.pendingDecisionTitles.length}）`,
-      pendingLines,
-      "",
       "## 团队成员",
       JSON.stringify(input.teamMembers),
+      "",
+      ...input.cycleInput.sections,
       "",
       "## 使命记忆索引",
       input.memoryIndexText.length > 0 ? input.memoryIndexText : "（暂无）",
       "",
       "## 输出要求",
-      "只输出一个 ```json 代码块，不要输出其它内容。JSON 必须严格符合 leadCyclePlanSchema，未知字段会被拒绝：",
-      '{ "schema_version": 1, "summary": "...", "assessment": { "status": "on_track | at_risk | achieved | blocked", "progress_note": "...", "metric_updates": [ { "name": "...", "current": "..." } ] }, "tasks": [ { "key": "...", "title": "...", "description": "...", "acceptance": null, "priority": "low | medium | high | critical", "depends_on": ["..."], "assignee_member_id": null, "writable_scope": null, "max_attempts": 3 } ], "decisions": [ { "kind": "approval | budget_increase | contract_change | policy_change | release | other", "title": "...", "background": "...", "why_now": "...", "options": [ { "id": "...", "label": "...", "description": "...", "estimated_impact": null } ], "recommended_option_id": null, "risks": [], "reversibility": "reversible | partial | irreversible | unknown", "cost_impact_tokens": null, "expires_at": null } ], "budget_increase_request": { "amount_tokens": 1000, "reason": "..." }, "memory_updates": [ { "type": "user | feedback | project | reference", "title": "...", "summary": "...", "body_md": "...", "tags": [], "experience": null } ], "next_wake_seconds": null, "complete": false }',
-      "必填：schema_version（固定为 1）、summary、assessment{status,progress_note}；可选：tasks[key,title,description,acceptance,priority,depends_on,assignee_member_id,writable_scope,max_attempts]、decisions[kind,title,background,why_now,options[{id,label,description,estimated_impact}],recommended_option_id,risks,reversibility,cost_impact_tokens,expires_at]、budget_increase_request{amount_tokens,reason}|null、memory_updates[type,title,summary,body_md,tags,experience]、next_wake_seconds、complete。",
+      "聊几句可以，最后必须给一个 ```json 代码块，严格符合 leadCyclePlanSchema，未知字段会被拒绝：",
+      '{ "schema_version": 1, "summary": "...", "assessment": { "status": "on_track|at_risk|achieved|blocked", "progress_note": "...", "metric_updates": [{ "name": "契约指标名", "current": "当前值" }] }, "new_members": [{ "key": "m1", "name": "...", "brief": "负责什么、为什么需要", "instance_id": "可选", "harness_id": "可选，不写继承你", "model": null, "effort": null, "permission_mode": null }], "rebind_requests": [{ "member_id": "...", "harness_id": "...", "model": null, "reason": "..." }], "tasks": [{ "key": "t1", "title": "...", "description": "...", "acceptance": "怎么算做完", "priority": "low|medium|high|critical", "depends_on": [], "assignee_member_id": null, "assignee_key": "m1", "budget_tokens": 50000, "evidence_sources": ["重要任务必填：依据哪来的"], "task_kind": "work|exploration", "feedback_ids": [] }], "decisions": [], "budget_increase_request": null, "memory_updates": [{ "type": "project", "title": "...", "summary": "...", "body_md": "...", "tags": [] }], "dissent": ["反对意见，没有就空"], "alternatives": ["被否掉的方案和理由"], "request_fresh_eyes": false, "next_wake_seconds": null, "complete": false }',
+      "decisions 每条：{kind:\"approval|budget_increase|contract_change|policy_change|release|other\",title,background,why_now,options:[{id,label,description,estimated_impact:null}],recommended_option_id,risks:[],reversibility:\"reversible\",cost_impact_tokens:null,expires_at:null}。必须等用户的事写 decisions，不许先斩后奏。",
+      "新成员在授权和成员上限内直接生效，超出进审批收件箱（派给它的任务先挂着）。换绑默认进审批。任务配额总和不许超过可用额度。complete=true 或 achieved 时服务端会核契约指标——指标没到或没报，使命不会完成，会进决策让用户判。没什么值得做的就交空任务计划并说明建议睡多久，没收益就睡是对的。",
       "不要输出任何密钥或凭据。",
     ];
     return lines.join("\n");

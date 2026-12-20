@@ -302,7 +302,7 @@ describe("B3 唯一入口", () => {
       { body: { period: "monthly", hard_limit_tokens: 100_000 } });
     // 规划真跑一轮：产出一个任务，规划本身花一千。
     b.adapter.enqueue(planHandler([
-      { key: "t1", title: "烧钱任务", description: "实现模块", priority: "high", depends_on: [] },
+      { key: "t1", title: "烧钱任务", description: "实现模块", priority: "high", depends_on: [], evidence_sources: ["契约目标"] },
     ], 1000));
     await b.app.missionWorker.tick();
     const mission = b.app.store.getMission(missionId)!;

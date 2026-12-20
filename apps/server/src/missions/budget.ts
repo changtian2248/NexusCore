@@ -376,6 +376,9 @@ export class MissionBudgetService {
   ): void {
     if (decision.kind !== "budget_increase" || decision.status !== "approved") return;
     if (response.response !== "approve") return;
+    // B10-1：批准必须看 option_id。用户点了「批准」按钮却选了拒绝
+    // 选项（或界面把两者拼错），不许放款——钱的事认选项，不认按钮。
+    if (response.option_id !== null && response.option_id !== "approve") return;
     const requested = decision.cost_impact_tokens ?? 0;
     if (requested <= 0) return;
     const amount = Math.min(requested, body?.approved_amount_tokens ?? requested);

@@ -102,7 +102,7 @@ describe("CT0 store：迁移 v5", () => {
         version: number;
       }[]
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
 
     const tables = new Set(
       (
@@ -128,7 +128,7 @@ describe("CT0 store：迁移 v5", () => {
     const count = (
       reopened.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as { c: number }
     ).c;
-    assert.equal(count, 15); // … + 唤醒重试 v14 + B6/B7 隔离验收 v15
+    assert.equal(count, 16); // … + v14 + v15 + B11/B12 使命入口闭环 v16
     assert.equal(reopened.getMission("m-idem")?.title, "使命-m-idem");
     reopened.close();
   });
@@ -430,39 +430,28 @@ describe("CT0 store：policy_revisions + decisions + decision_responses", () => 
 describe("CT0 store：会话可见性（store 层）", () => {
   it("listSessions 只含普通会话，listAllSessions / listMissionSessions 覆盖使命会话", () => {
     store.insertSession(sessionRow("s-plain", { mission_id: null }));
-    store.insertSession(sessionRow("s-mission", { mission_id: "m-1" }));
+    store.insertSession(sessionRow("s-mission", { mission_id: "m-1", kind: "mission_member" }));
+    // 接缝5：lead 本人是 user_chat 带使命引用，必须留在普通列表里。
+    store.insertSession(sessionRow("s-lead", { mission_id: "m-1", kind: "user_chat" }));
 
     assert.deepEqual(
-      store.listSessions().map((row) => row.id),
-      ["s-plain"],
+      store.listSessions().map((row) => row.id).sort(),
+      ["s-lead", "s-plain"],
     );
     assert.deepEqual(
-      store
-        .listAllSessions()
-        .map((row) => row.id)
-        .sort(),
-      ["s-mission", "s-plain"],
-    );
-    assert.deepEqual(
-      store.listMissionSessions("m-1").map((row) => row.id),
-      ["s-mission"],
-    );
-    assert.equal(store.getSession("s-mission")?.mission_id, "m-1");
-
-    store.updateSession("s-plain", { mission_id: "m-1" });
-    assert.deepEqual(
-      store.listSessions().map((row) => row.id),
-      [],
+      store.listAllSessions().map((row) => row.id).sort(),
+      ["s-lead", "s-mission", "s-plain"],
     );
     assert.deepEqual(
       store.listMissionSessions("m-1").map((row) => row.id).sort(),
-      ["s-mission", "s-plain"],
+      ["s-lead", "s-mission"],
     );
-    store.updateSession("s-plain", { mission_id: null });
-    assert.deepEqual(
-      store.listSessions().map((row) => row.id),
-      ["s-plain"],
-    );
+    assert.equal(store.getSession("s-mission")?.mission_id, "m-1");
+
+    // 给普通会话加使命引用不许把它藏起来（可见性只认 kind）。
+    store.updateSession("s-plain", { mission_id: "m-1" });
+    assert.deepEqual(store.listSessions().map((row) => row.id).sort(), ["s-lead", "s-plain"]);
+    assert.deepEqual(store.listMissionSessions("m-1").map((row) => row.id).sort(), ["s-lead", "s-mission", "s-plain"]);
   });
 });
 

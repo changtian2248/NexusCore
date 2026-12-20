@@ -106,6 +106,7 @@ function baseMissionForm(overrides: Partial<MissionFormInput> = {}): MissionForm
     decisionAuthority: "collaborative_delegation",
     behaviorTendency: "independent_partner",
     resourceStrategy: "lean",
+    timezone: "Asia/Shanghai",
     ...overrides,
   };
 }
@@ -127,10 +128,10 @@ describe("buildMissionBody", () => {
     expect(body.resource_refs).toEqual([]);
     expect(body.wake_policy).toEqual({
       mode: "interval",
-      min_cooldown_seconds: 0,
+      min_cooldown_seconds: 3600,
       interval_seconds: 1800,
       max_next_wake_days: 30,
-      timezone: "UTC",
+      timezone: "Asia/Shanghai",
     });
     expect(body.completion_policy).toEqual({
       on_target: "maintain",

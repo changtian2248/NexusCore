@@ -270,8 +270,9 @@ export interface EffectiveConfigSnapshot {
  */
 // SESSION_KINDS / SessionKind 的唯一来源在 session.ts（C7 已落库的形状），
 // 这里只 import 再转出。草案和运行代码同名两份迟早漂移，第二阶段合并收掉。
-// 【接缝5·未定】上面「父会话 kind 保持 user_chat 兼 lead」和 C7 现行实现
-// （带 mission_id 的会话归 mission_member）还没对齐，B11 前拍板，见 runtime.ts。
+// 【接缝5·B11 已定，待青柠确认】按上面草案落地：parent_session/lead_chat
+// 的使命 lead 保持 user_chat + mission 引用 + lead 角色；derived 和存量
+// 使命仍是 mission_member。判定在 scope-binding，设计记录见 docs/MISSION_B1112.md。
 
 export const sessionIdentitySchema = z
   .object({

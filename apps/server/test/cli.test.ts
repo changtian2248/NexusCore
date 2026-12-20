@@ -442,7 +442,18 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     writeFileSync(join(dir, "contract.json"), JSON.stringify({ base_version: 1, contract, change_summary: "rename" }));
     await J("mission contract-set", ["mission", "contract-set", m2.id, "--body-file", join(dir, "contract.json")]);
     await J("mission policy-evaluate", ["mission", "policy-evaluate", m2.id, "--request", JSON.stringify({ action: "read_only", summary: "look" })]);
-    const fe2 = (await J("mission fresh-eyes-run 2", ["mission", "fresh-eyes-run", m2.id, "--harness", "mock"])).json;
+    const fe2 = (await J("mission fresh-eyes-run 2", ["mission", "fresh-eyes-run", m2.id, "--harness", "mock", "--prepare-only", "true"])).json;
+    // B11/B12：intake 对话（mock 明写演练）、反馈队列
+    const intake = (await J("mission intake-start", ["mission", "intake-start", "--vision", "整理笔记", "--harness", "mock", "--rehearsal", "true", "--timezone", "Asia/Shanghai"])).json.intake;
+    await J("mission intake-list", ["mission", "intake-list"]);
+    await J("mission intake-show", ["mission", "intake-show", intake.id]);
+    await J("mission intake-answer", ["mission", "intake-answer", intake.id, "--text", "十篇，周预算五百万"]);
+    const intakeMission = (await J("mission intake-confirm", ["mission", "intake-confirm", intake.id, "--contract", JSON.stringify({ ...m2.contract, title: "intake 使命" }), "--budget", JSON.stringify({ hard_limit_tokens: 5000000, period: "weekly" })])).json.mission;
+    assert.equal(intakeMission.lead_session_id, intake.session_id, "lead 是谈契约那个会话本人");
+    const intake2 = (await J("mission intake-start 2", ["mission", "intake-start", "--vision", "另一个", "--harness", "mock", "--rehearsal", "true"])).json.intake;
+    await J("mission intake-abandon", ["mission", "intake-abandon", intake2.id]);
+    await J("mission feedback", ["mission", "feedback", intakeMission.id, "--content", "优先红石篇"]);
+    await J("mission feedback-list", ["mission", "feedback-list", intakeMission.id]);
     const runId = fe2.review_run.id;
     await J("mission fresh-eyes-report", ["mission", "fresh-eyes-report", m2.id, runId, "--summary", "fine", "--findings", JSON.stringify([{ title: "f1", category: "quality", severity: "low", observation: "saw it" }])]);
     const findings = (await J("mission fresh-eyes-findings", ["mission", "fresh-eyes-findings", m2.id, runId])).json;

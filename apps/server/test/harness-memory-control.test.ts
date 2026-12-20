@@ -601,7 +601,7 @@ describe("运行时注入接线", () => {
     assert.equal(created.status, 201);
     const missionId = ((await created.json()) as { mission: { id: string } }).mission.id;
 
-    const run = await app.freshEyes.prepareReview(missionId, { harness_id: "capture" });
+    const run = await app.freshEyes.prepareReview(missionId, { harness_id: "capture", allow_downgrade: true, prepare_only: true });
     await app.runtime.postMessage(run.reviewer_session_id, "审查");
     assert.equal(await waitTurn(app.runtime, run.reviewer_session_id), "succeeded");
 

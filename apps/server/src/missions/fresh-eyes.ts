@@ -6,6 +6,8 @@
  * - `recordReport`：报告先落盘 DB（findings + review_run completed），再由主 Agent 审核；CT3 不自动写入记忆。
  */
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 import {
   ERROR_CODES,
   disposeReviewFindingBodySchema,
@@ -33,6 +35,11 @@ import { buildInjection } from "../memory/injection.js";
 import type { MemoryService } from "../memory/service.js";
 import type { MissionService } from "./service.js";
 import type { SessionRuntime } from "../runtime.js";
+import { permissionDeclaration } from "../approvals/permissions.js";
+import { declarationOf } from "../memory/takeover.js";
+import type { TeamInstancePort } from "../teams/service.js";
+import { awaitTurnText, createSessionFromSpec } from "./session-spec.js";
+import { extractJsonValue } from "./executor.js";
 import { loc } from "@nexuscore/contracts";
 
 /** 可注入的时钟 / id 生成器（测试用）。 */
@@ -47,19 +54,14 @@ export interface FreshEyesWiring extends FreshEyesWiringOptions {
   runtime: SessionRuntime;
   missions: MissionService;
   memory: MemoryService;
+  /** C11：审查员空工作区建在数据目录的 review-sandboxes 下（和使命材料分开）。 */
+  dataDir?: string;
+  instances?: TeamInstancePort;
+  /** C11 核验：本会话工具桥上真注册了什么（记忆工具必须一条都没有）。 */
+  grantedToolNames?: (sessionId: string) => string[];
+  turnTimeoutMs?: number;
 }
 
-/** 隔离声明（CT3 首版：原生自动记忆/项目指令隔离按 NM0 矩阵逐家实测后再更新标注）。 */
-const ISOLATION: ReviewIsolation = {
-  fresh_session: true,
-  memory_injection: "none",
-  history_passed: false,
-  resume_disabled: true,
-  harness_auto_memory: "unknown",
-  project_instructions: "unknown",
-  degradation_labels: ["isolation_unverified", "native_memory_disable_pending"],
-  notes: "CT3：未注入历史/记忆；原生自动记忆/项目指令隔离按 NM0 矩阵逐家实测后更新标注",
-};
 
 export class FreshEyesService {
   private readonly store: Store;
@@ -68,6 +70,10 @@ export class FreshEyesService {
   private readonly memory: MemoryService;
   private readonly now: () => string;
   private readonly newId: () => string;
+  private readonly dataDir: string | null;
+  private readonly instances: TeamInstancePort | null;
+  private readonly grantedToolNames: ((sessionId: string) => string[]) | null;
+  private readonly turnTimeoutMs: number;
 
   constructor(wiring: FreshEyesWiring) {
     this.store = wiring.store;
@@ -76,6 +82,99 @@ export class FreshEyesService {
     this.memory = wiring.memory;
     this.now = wiring.now ?? (() => new Date().toISOString());
     this.newId = wiring.newId ?? (() => randomUUID());
+    this.dataDir = wiring.dataDir ?? null;
+    this.instances = wiring.instances ?? null;
+    this.grantedToolNames = wiring.grantedToolNames ?? null;
+    this.turnTimeoutMs = wiring.turnTimeoutMs ?? 600_000;
+  }
+
+  /**
+   * C11 启动核验。隔离声明从此是逐家核验的结果，不是对所有
+   * Harness 一样的静态常量、永远 unknown。
+   *
+   * 关键项（验不过就阻止，或用户明写才降级普通复核）：全新会话不
+   * resume、零记忆注入、工具桥上没有记忆工具、原生记忆关闭开关 +
+   * 受管隔离（C10 声明，探针实测过拼写）、空工作区（项目指令够
+   * 不着）、只读预设这家表达得了。
+   *
+   * 文件视图单列 unverified，不算关键项——同用户进程没有操作系统
+   * 沙箱，模型真要按绝对路径读，我们保证不了读不到。这一条明写在
+   * 声明里待青柠确认口径，不假装强隔离含它（docs/MISSION_B1112.md）。
+   */
+  private verifyIsolation(input: {
+    harness: string;
+    sessionId: string;
+    harnessSessionId: string | null;
+    injectionScopes: number;
+    explicitWorkspace: boolean;
+  }): ReviewIsolation {
+    const checks: ReviewIsolation["checks"] = [];
+    const decl = declarationOf(input.harness);
+    const staticOf = (id: string) => decl?.staticChecks.find((c) => c.id === id);
+    const simulated = input.harness === "mock";
+    checks.push({
+      id: "fresh_session",
+      status: input.harnessSessionId === null ? "passed" : "failed",
+      detail: input.harnessSessionId === null ? "全新会话，没 resume 任何旧原生会话" : "会话带了旧原生 ID",
+    });
+    checks.push({
+      id: "memory_injection",
+      status: input.injectionScopes === 0 ? "passed" : "failed",
+      detail: input.injectionScopes === 0 ? "审查员注入清单零作用域（字段保证，不是标题猜的）" : `注入里有 ${input.injectionScopes} 个作用域`,
+    });
+    const tools = this.grantedToolNames?.(input.sessionId) ?? null;
+    const memoryTools = (tools ?? []).filter((t) => t.startsWith("nexus_memory"));
+    checks.push({
+      id: "memory_tools",
+      status: tools === null ? "unverified" : memoryTools.length === 0 ? "passed" : "failed",
+      detail: tools === null ? "工具桥没接线，核不了清单" : memoryTools.length === 0 ? "工具桥清单里没有记忆工具，服务端也拒 reviewer 身份" : `清单里有记忆工具：${memoryTools.join(", ")}`,
+    });
+    const native = staticOf("native_switches");
+    const managed = staticOf("isolation");
+    checks.push({
+      id: "native_memory",
+      status: simulated ? "blocked" : native?.status === "passed" && managed?.status === "passed" ? "passed" : native === undefined ? "blocked" : native.status === "failed" || managed?.status === "failed" ? "failed" : "blocked",
+      detail: simulated
+        ? "mock 是演练，谈不上独立审查"
+        : decl === undefined
+          ? `${input.harness} 没有 C10 接管声明，原生记忆关没关不知道`
+          : `关闭开关：${native?.status ?? "unknown"}（${decl.disabledSwitches.join("；") || "无"}）；受管隔离：${managed?.status ?? "unknown"}（${decl.isolation}）。开关拼写是官方二进制探针实测的，效果 canary 在 C10。`,
+    });
+    checks.push({
+      id: "project_instructions",
+      status: input.explicitWorkspace ? "failed" : "passed",
+      detail: input.explicitWorkspace
+        ? "调用方明写了工作区，项目指令（CLAUDE.md/AGENTS.md 等）会加载——这不是盲审"
+        : "全新空工作区，没有项目指令可加载；受管 home 顶替全局目录，全局规则也不进",
+    });
+    const permission = permissionDeclaration(input.harness);
+    const readOnly = permission?.presets.read_only;
+    checks.push({
+      id: "read_only",
+      status: simulated ? "blocked" : permission === null ? "blocked" : readOnly?.unsupported ? "failed" : "passed",
+      detail: simulated ? "mock 演练" : permission === null ? `${input.harness} 没有权限声明` : readOnly?.unsupported ?? (readOnly?.degradation ? `只读预设真带上了，降级说明：${readOnly.degradation}` : "只读预设真带上了（沙箱/禁写工具，不是提示词劝自觉）"),
+    });
+    checks.push({
+      id: "file_view",
+      status: "unverified",
+      detail: "同用户进程没有操作系统沙箱：工作区是空的、提示词不给路径、只读禁了写和 shell（这家支持时），但模型按绝对路径主动读数据目录，我们保证不了读不到。口径待青柠确认，不假装这条验过。",
+    });
+    const critical = checks.filter((c) => c.id !== "file_view");
+    const independent = critical.every((c) => c.status === "passed");
+    return {
+      fresh_session: input.harnessSessionId === null,
+      memory_injection: "none",
+      history_passed: false,
+      resume_disabled: true,
+      harness_auto_memory: checks.find((c) => c.id === "native_memory")?.status === "passed" ? "isolated" : simulated || decl === undefined ? "unknown" : "degraded",
+      project_instructions: input.explicitWorkspace ? "present" : "isolated",
+      degradation_labels: checks.filter((c) => c.status !== "passed").map((c) => `${c.id}:${c.status}`),
+      notes: independent
+        ? "C11 核验通过：独立审查。文件视图那条 unverified 是同用户进程的先天边界，写在 checks 里。"
+        : "隔离关键项没全过：这只能叫普通复核，不是独立审查。",
+      independent,
+      checks,
+    };
   }
 
   /** review_runs 行 → 契约视图。 */
@@ -125,7 +224,11 @@ export class FreshEyesService {
     });
   }
 
-  /** 发起 Fresh-Eyes 审查：临时审查员 + 全新会话 + 零记忆注入清单。 */
+  /**
+   * 建审查员并核验隔离（C11）。关键项验不过默认阻止——run 行留着
+   * 标 failed 和核验明细，用户看得见差什么；明写 allow_downgrade
+   * 才降级普通复核继续。mock 是演练，照跑但 independent 永远 false。
+   */
   async prepareReview(missionId: string, body: FreshEyesRunBody): Promise<FreshEyesRunResponse> {
     const parsed = freshEyesRunBodySchema.parse(body);
     const mission = this.missions.requireMissionRow(missionId);
@@ -136,10 +239,17 @@ export class FreshEyesService {
         loc("仅未归档/未完成的使命可发起 Fresh-Eyes 审查", "Only a mission that isn't archived or completed can start a Fresh-Eyes review"),
       );
     }
+    const harness = parsed.instance_id !== undefined && this.instances !== null
+      ? this.instances.getInstance(parsed.instance_id).harness
+      : parsed.harness_id;
+    if (harness === undefined) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        loc("审查要选执行器：给 instance_id 或 harness_id", "A review needs an executor: give instance_id or harness_id"), null);
+    }
 
     const ts = this.now();
     const agentId = this.newId();
-    const agentRow: AgentRow = {
+    this.store.insertAgent({
       id: agentId,
       mission_id: missionId,
       role: "temp_reviewer",
@@ -150,56 +260,160 @@ export class FreshEyesService {
       current_binding_id: null,
       created_at: ts,
       updated_at: ts,
-    };
-    this.store.insertAgent(agentRow);
+    } satisfies AgentRow);
 
-    const session = await this.runtime.createSession(
+    // 全新空工作区：项目指令、使命文件、数据目录都不在里面。
+    const reviewRunId = this.newId();
+    let workspace = parsed.workspace_path ?? null;
+    if (workspace === null && this.dataDir !== null) {
+      workspace = join(this.dataDir, "review-sandboxes", reviewRunId);
+      mkdirSync(workspace, { recursive: true });
+    }
+    const { session } = await createSessionFromSpec(
+      this.runtime,
+      this.instances,
       {
-        harness: parsed.harness_id,
-        title: `Fresh-Eyes 审查 · ${mission.title}`,
-        ...(parsed.model !== undefined && parsed.model !== null ? { model: parsed.model } : {}),
-        ...(parsed.effort !== undefined && parsed.effort !== null ? { effort: parsed.effort } : {}),
-        ...(parsed.workspace_path !== undefined && parsed.workspace_path !== null
-          ? { workspace_path: parsed.workspace_path }
-          : {}),
+        ...(parsed.instance_id !== undefined ? { instance_id: parsed.instance_id } : {}),
+        harness_id: harness,
+        model: parsed.model,
+        effort: parsed.effort,
+        // 审查只读。这家表达不了只读时核验会拦，不靠提示词劝自觉。
+        permission_mode: harness === "mock" ? "plan" : permissionDeclaration(harness) === null ? null : "read_only",
+        workspace_path: workspace,
       },
+      `Fresh-Eyes 审查 · ${mission.title}`,
       // C7：审查员是 internal，零记忆作用域是字段保证的，不是标题猜的。
       { missionId, kind: "internal" },
     );
 
-    const reviewRunId = this.newId();
+    const injection = buildInjection(this.memory, { kind: "reviewer", id: agentId }, { sessionId: session.id });
     const row: ReviewRunRow = {
       id: reviewRunId,
       mission_id: missionId,
       cycle_id: null,
       reviewer_agent_id: agentId,
       reviewer_session_id: session.id,
-      harness_id: parsed.harness_id,
-      model: parsed.model ?? null,
+      harness_id: harness,
+      model: session.model,
       status: "running",
-      isolation_json: JSON.stringify(ISOLATION),
+      isolation_json: "{}",
       report_artifact_id: null,
       report_summary: null,
       started_at: ts,
       ended_at: null,
       created_at: ts,
     };
+    // 先落 run 行，工具桥归属才认得出 reviewer，核验的工具清单才是真的。
     this.store.insertReviewRun(row);
+    const isolation = this.verifyIsolation({
+      harness,
+      sessionId: session.id,
+      harnessSessionId: this.store.getSession(session.id)?.harness_session_id ?? null,
+      injectionScopes: injection.scopes.length,
+      explicitWorkspace: parsed.workspace_path !== undefined && parsed.workspace_path !== null,
+    });
+    this.store.updateReviewRun(reviewRunId, { isolation_json: JSON.stringify(isolation) });
+    if (!isolation.independent && harness !== "mock" && parsed.allow_downgrade !== true) {
+      const bad = isolation.checks.filter((c) => c.id !== "file_view" && c.status !== "passed");
+      this.store.updateReviewRun(reviewRunId, {
+        status: "failed",
+        ended_at: this.now(),
+        report_summary: `隔离核验没过，阻止启动：${bad.map((c) => `${c.id}=${c.status}`).join("、")}`,
+      });
+      throw new HttpError(
+        ERROR_CODES.REVIEW_INVALID_STATE,
+        loc(`这家保证不了盲审隔离，审查没启动（${bad.map((c) => c.id).join("、")}）`, `This executor can't guarantee blind-review isolation, so the review didn't start (${bad.map((c) => c.id).join(", ")})`),
+        loc("换一家隔离核验能过的执行器；明知不是独立审查也要看一遍，就明写 allow_downgrade=true，它会标普通复核", "Pick an executor whose isolation checks pass; if you want a look anyway knowing it isn't independent, set allow_downgrade=true and it stays labeled an ordinary review"),
+        { review_run_id: reviewRunId, checks: isolation.checks },
+      );
+    }
 
-    const injection = buildInjection(this.memory, { kind: "reviewer", id: agentId }, { sessionId: session.id });
     const latest = this.latest(reviewRunId, row);
     this.missions.appendEvent(missionId, "review.started", {
       review_run: this.reviewRunView(latest),
       reviewer_agent_id: agentId,
       reviewer_session_id: session.id,
     });
-
     return freshEyesRunResponseSchema.parse({
       review_run: this.reviewRunView(latest),
       reviewer_agent_id: agentId,
       reviewer_session_id: session.id,
       injection,
     });
+  }
+
+  /**
+   * B12-1：盲审真运行。服务端递最小材料（契约、任务结果、周期、
+   * 预算——没有记忆、没有成员私信、没有 lead 的历史），真发一轮，
+   * 报告先落盘 findings，下一周期输入再把它递给 lead 讨论处置。
+   * 审查不作自动提取来源（internal 会话本来就零作用域），报告经
+   * lead/用户处置才可能沉淀记忆。
+   */
+  async runReview(missionId: string, body: FreshEyesRunBody): Promise<FreshEyesRunResponse> {
+    const prepared = await this.prepareReview(missionId, body);
+    if (body.prepare_only === true) return prepared;
+    const mission = this.missions.requireMissionRow(missionId);
+    const runId = prepared.review_run.id;
+    const sessionId = prepared.reviewer_session_id;
+    const clip = (t: string | null | undefined, n: number) => (!t ? "" : t.length > n ? `${t.slice(0, n)}…` : t);
+    const lines = [
+      "NEXUSCORE_FRESH_EYES_V1",
+      prepared.review_run.isolation.independent
+        ? "你是一次独立审查（盲审）的审查员。你没看过这个使命的历史对话和记忆，下面是服务端递的全部材料；材料里没有的就说没有，别猜，更别去别处找。"
+        : "你是一次普通复核的审查员（隔离没全验过，所以不叫独立审查）。下面是服务端递的材料，材料里没有的就说没有，别猜。",
+      "你的活是挑毛病：目标是不是真在推进、指标有没有证据、任务结果对不对得上验收、钱花得值不值、有没有自欺欺人的进度。没发现问题就明说没发现，不许凑数。",
+      ...(body.focus ? [`这轮重点：${body.focus}`] : []),
+      "",
+      "## 使命契约",
+      mission.contract_json,
+      "",
+      "## 周期",
+    ];
+    const cycles = this.store.listMissionCycles(missionId).slice(-10);
+    lines.push(cycles.length === 0 ? "（还没跑过周期）" : cycles.map((c) => `- #${c.cycle_no} ${c.status}：${clip(c.summary, 400) || "（无摘要）"}`).join("\n"));
+    lines.push("", "## 任务与结果");
+    const tasks = mission.team_id ? this.store.listTeamTasks(mission.team_id).slice(-40) : [];
+    lines.push(tasks.length === 0 ? "（还没有任务）" : tasks.map((t) =>
+      `- [${t.status}] ${t.title}\n  验收：${clip(t.acceptance, 300) || "（没写）"}\n  结果：${clip(t.result_summary, 600) || "（无）"}${t.gate_json ? `\n  程序验收：${clip(t.gate_json, 300)}` : ""}`).join("\n"));
+    const receipts = this.store.db.prepare(
+      `SELECT entry, COUNT(*) calls, SUM(CASE WHEN status='settled' THEN COALESCE(settled_tokens,0) ELSE 0 END) used
+         FROM usage_receipts WHERE mission_id = ? GROUP BY entry`,
+    ).all(missionId) as unknown as Array<{ entry: string; calls: number; used: number }>;
+    lines.push("", "## 预算真实消耗（账本）",
+      receipts.length === 0 ? "（无调用记录）" : receipts.map((r) => `- ${r.entry}：${r.calls} 次，${r.used} token`).join("\n"),
+      "", "## 输出要求",
+      '只输出一个 ```json 代码块：{ "summary": "一句话总评", "findings": [ { "title": "...", "category": "progress|evidence|budget|risk|quality", "severity": "info|low|medium|high|critical", "observation": "你看到什么", "evidence": "材料里的依据", "impact": "不管会怎样", "suggestion": "建议怎么做", "confidence": 0.8 } ] }',
+      "findings 可以为空数组——没问题就是没问题。不要输出任何密钥。");
+    let posted: { turn_id: string };
+    try {
+      posted = await this.runtime.postMessage(sessionId, lines.join("\n"), {
+        entry: "review",
+        missionId,
+        agentId: prepared.reviewer_agent_id,
+      });
+    } catch (error) {
+      this.store.updateReviewRun(runId, { status: "failed", ended_at: this.now(), report_summary: `审查轮次没发出去：${error instanceof Error ? error.message : String(error)}` });
+      throw error;
+    }
+    const outcome = await awaitTurnText(this.runtime, this.store, sessionId, posted.turn_id, this.turnTimeoutMs);
+    if (outcome.status !== "succeeded") {
+      this.store.updateReviewRun(runId, { status: "failed", ended_at: this.now(), report_summary: `审查轮次 ${outcome.status}：${clip(outcome.errorJson, 400)}` });
+      const latest = this.store.getReviewRun(runId)!;
+      return freshEyesRunResponseSchema.parse({ ...prepared, review_run: this.reviewRunView(latest) });
+    }
+    let report: ReviewReportBody;
+    try {
+      report = reviewReportBodySchema.parse(extractJsonValue(outcome.text));
+    } catch (error) {
+      this.store.updateReviewRun(runId, {
+        status: "failed", ended_at: this.now(),
+        report_summary: `审查报告不是合法 JSON，没落 findings：${clip(error instanceof Error ? error.message : String(error), 300)}`,
+      });
+      const latest = this.store.getReviewRun(runId)!;
+      return freshEyesRunResponseSchema.parse({ ...prepared, review_run: this.reviewRunView(latest) });
+    }
+    const recorded = this.recordReport(missionId, runId, report);
+    return freshEyesRunResponseSchema.parse({ ...prepared, review_run: recorded.review_run });
   }
 
   /** 落盘审查报告：写 findings + review_run completed + review.completed 事件。 */

@@ -238,6 +238,7 @@ function missionContract(overrides: Record<string, unknown> = {}): Record<string
     title: "使命 Exec",
     purpose: "验证 CT4 真实周期执行器",
     objective: "跑通规划/应用/评估/预算",
+    metrics: [{ name: "完成数", baseline: "0", target: "1", unit: null }],
     deadline: null,
     review_interval: null,
     wake_policy: AGENT_DECIDES_WAKE,
@@ -326,13 +327,14 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     const plan = basePlan({
       summary: "首周期规划完成",
       tasks: [
-        { key: "t1", title: "任务一", description: "实现模块一", priority: "high", depends_on: [] },
+        { key: "t1", title: "任务一", description: "实现模块一", priority: "high", depends_on: [], evidence_sources: ["契约目标"] },
         {
           key: "t2",
           title: "任务二",
           description: "依赖任务一",
           priority: "critical",
           depends_on: ["t1"],
+          evidence_sources: ["契约目标"],
         },
       ],
       decisions: [
@@ -502,7 +504,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
       0,
     );
     const ledger = b.app.store.listMissionUsageLedger(id);
-    assert.equal(ledger.length, 1);
+    assert.equal(ledger.length, 2, "规划轮 + 一次格式修复轮，各自记账");
     assert.equal(ledger[0]!.status, "settled");
     assert.equal(ledger[0]!.settled_amount, 200_000);
     assert.equal(ledger[0]!.source, "unknown");
@@ -670,7 +672,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     });
     await startMission(b, id);
     adapter.enqueue(
-      planHandler(basePlan({ summary: "目标达成", complete: true, next_wake_seconds: 300 }), {
+      planHandler(basePlan({ summary: "目标达成", complete: true, assessment: { status: "achieved", progress_note: "达成", metric_updates: [{ name: "完成数", current: "1" }] }, next_wake_seconds: 300 }), {
         usageTotal: 10,
       }),
     );
@@ -704,7 +706,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
       planHandler(
         basePlan({
           summary: "保持达成",
-          assessment: { status: "achieved", progress_note: "已达成", metric_updates: [] },
+          assessment: { status: "achieved", progress_note: "已达成", metric_updates: [{ name: "完成数", current: "1" }] },
           next_wake_seconds: 120,
         }),
         { usageTotal: 10 },
@@ -714,7 +716,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     await b.app.missionWorker.tick();
 
     const missionRow = b.app.store.getMission(id)!;
-    const expectedNext = new Date(Date.parse(b.now()) + 120_000).toISOString();
+    const expectedNext = new Date(Date.parse(b.now()) + 480_000).toISOString(); // B12 maintain 真降频 4 倍
     assert.equal(missionRow.status, "sleeping");
     assert.equal(missionRow.next_wake_at, expectedNext);
     const cycle = b.app.store.listMissionCycles(id)[0]!;
@@ -797,7 +799,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
       planHandler(
         basePlan({
           summary: "目标已达成待决定",
-          assessment: { status: "achieved", progress_note: "达成", metric_updates: [] },
+          assessment: { status: "achieved", progress_note: "达成", metric_updates: [{ name: "完成数", current: "1" }] },
           next_wake_seconds: 120,
         }),
         { usageTotal: 10 },
@@ -811,8 +813,8 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     assert.equal(decisions.length, 1);
     assert.equal(decisions[0]!.kind, "approval");
     assert.ok(decisions[0]!.title.includes("扩展目标"));
-    assert.equal(b.app.store.getMission(id)!.status, "sleeping");
-    assert.ok(b.app.store.getMission(id)!.next_wake_at !== null);
+    assert.equal(b.app.store.getMission(id)!.status, "waiting_approval"); // B12 等决策不排唤醒，回复本身触发
+    assert.equal(b.app.store.getMission(id)!.next_wake_at, null);
   });
 
   it("7d. deadline 已过 + on_deadline=request_extension + 未达成 → 创建「延长」contract_change 决策", async () => {
@@ -832,7 +834,7 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
     assert.equal(decisions.length, 1);
     assert.equal(decisions[0]!.kind, "contract_change");
     assert.ok(decisions[0]!.title.includes("延长"));
-    assert.equal(b.app.store.getMission(id)!.status, "sleeping");
+    assert.equal(b.app.store.getMission(id)!.status, "waiting_approval");
   });
 
   it("8. 计划语义校验拒绝：依赖环 / 未知 assignee / 重复 key / 无效决策", async () => {

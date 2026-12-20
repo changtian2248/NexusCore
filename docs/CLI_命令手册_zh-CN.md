@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（225 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（233 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -2492,6 +2492,13 @@ nexuscore mission create [options]
 | `--metrics <json>` |  | 指标，JSON 数组 |
 | `--wake-policy <json>` |  | 唤醒策略，JSON 对象 |
 | `--completion-policy <json>` |  | 完成策略，JSON 对象 |
+| `--lead <json>` |  | lead 选择，JSON：{mode:parent_session|lead_chat|derived,session_id/instance_id/harness_id,rehearsal} |
+| `--budget <json>` |  | 预算，JSON：{hard_limit_tokens,period} |
+| `--stop-conditions <csv>` |  | 停止条件，逗号分隔 |
+| `--autonomous-decisions <csv>` |  | 能自己决定的，逗号分隔 |
+| `--must-ask-user <csv>` |  | 必须问你的，逗号分隔 |
+| `--max-team-members <number>` |  | 成员上限含 lead |
+| `--fresh-eyes-every-cycles <number>` |  | 每几周期盲审 |
 
 ```sh
 nexuscore mission create --title 'keep CI green' --purpose 'stop silent breakage' --objective 'both gates green for a month'
@@ -2808,7 +2815,7 @@ nexuscore mission fresh-eyes <mission-id>
 
 #### `nexuscore mission fresh-eyes-run`
 
-准备一次零记忆审查。
+真跑一次盲审（C11 隔离核验不过就阻止）。
 
 ```sh
 nexuscore mission fresh-eyes-run <mission-id> [options]
@@ -2817,13 +2824,16 @@ nexuscore mission fresh-eyes-run <mission-id> [options]
 | 选项 | 取值 | 说明 |
 | --- | --- | --- |
 | <mission-id> | 必填 | 使命 id |
-| `--harness <string>` | 必填 | 执行器 id |
+| `--harness <string>` |  | 执行器 id |
+| `--instance <string>` |  | 实例 id（优先） |
 | `--model <string>` |  | 模型 |
 | `--effort <string>` |  | 推理强度 |
-| `--workspace <string>` |  | 工作区 |
+| `--focus <string>` |  | 这轮重点 |
+| `--allow-downgrade <boolean>` |  | 隔离不过也看，标普通复核 |
+| `--prepare-only <boolean>` |  | 只建审查会话不跑 |
 
 ```sh
-nexuscore mission fresh-eyes-run <mission-id> --harness mock
+nexuscore mission fresh-eyes-run <mission-id> --instance <instance-id>
 ```
 
 #### `nexuscore mission fresh-eyes-findings`
@@ -2841,6 +2851,145 @@ nexuscore mission fresh-eyes-findings <mission-id> <run-id>
 
 ```sh
 nexuscore mission fresh-eyes-findings <mission-id> <run-id>
+```
+
+#### `nexuscore mission intake-start`
+
+一句愿景开始对话建契约，lead 本人追问。
+
+```sh
+nexuscore mission intake-start [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--vision <string>` | 必填 | 愿景 |
+| `--session <string>` |  | 在已有普通会话里谈，它就是 lead 本人 |
+| `--instance <string>` |  | 实例 id |
+| `--harness <string>` |  | 执行器 id |
+| `--model <string>` |  | 模型 |
+| `--workspace <string>` |  | 工作区 |
+| `--rehearsal <boolean>` |  | mock 演练要明写 true |
+| `--timezone <string>` |  | IANA 时区 |
+
+```sh
+nexuscore mission intake-start --vision 'keep CI green long term' --instance <instance-id>
+```
+
+#### `nexuscore mission intake-list`
+
+进行中的契约讨论。
+
+```sh
+nexuscore mission intake-list
+```
+
+```sh
+nexuscore mission intake-list
+```
+
+#### `nexuscore mission intake-show`
+
+追问、草稿和还缺什么。
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+
+```sh
+nexuscore mission intake-show <intake-id>
+```
+
+#### `nexuscore mission intake-answer`
+
+回答追问。
+
+```sh
+nexuscore mission intake-answer <intake-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+| `--text <string>` | 必填 | 回答 |
+
+```sh
+nexuscore mission intake-answer <intake-id> --text 'weekly budget five million'
+```
+
+#### `nexuscore mission intake-confirm`
+
+确认契约建使命，默认 lead 是谈契约那个会话本人。
+
+```sh
+nexuscore mission intake-confirm <intake-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+| `--contract <json>` |  | 编辑后的契约 JSON |
+| `--budget <json>` |  | 预算 JSON |
+| `--lead <json>` |  | 改 lead 才给，JSON |
+| `--start <boolean>` |  | 建好就启动 |
+
+```sh
+nexuscore mission intake-confirm <intake-id> --start true
+```
+
+#### `nexuscore mission intake-abandon`
+
+放弃这次讨论。
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <intake-id> | 必填 | intake id |
+
+```sh
+nexuscore mission intake-abandon <intake-id>
+```
+
+#### `nexuscore mission feedback`
+
+中途说话或手动投喂，下一周期真读到。
+
+```sh
+nexuscore mission feedback <mission-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <mission-id> | 必填 | 使命 id |
+| `--content <string>` | 必填 | 内容 |
+| `--source <string>` | user \| manual | user 或 manual |
+| `--wake <boolean>` |  | 顺手唤醒一轮 |
+
+```sh
+nexuscore mission feedback <mission-id> --content 'prioritize the redstone note' --wake true
+```
+
+#### `nexuscore mission feedback-list`
+
+反馈队列和消费记录。
+
+```sh
+nexuscore mission feedback-list <mission-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <mission-id> | 必填 | 使命 id |
+
+```sh
+nexuscore mission feedback-list <mission-id>
 ```
 
 

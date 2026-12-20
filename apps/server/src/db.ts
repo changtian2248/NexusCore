@@ -157,6 +157,8 @@ export interface TeamTaskRow {
   gate_json?: string | null;
   gate_pending?: number;
   handoff_id?: string | null;
+  /** B12：lead 分配的任务硬配额；null = 只受使命/团队池约束。 */
+  budget_tokens?: number | null;
 }
 
 export interface TeamAttemptRow {
@@ -329,6 +331,11 @@ export interface MissionRow {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  /** B11 接缝5：parent_session / lead_chat / derived；存量 null。 */
+  lead_mode?: string | null;
+  /** 创建时选的 lead 配置（实例/执行器/模型/工作区/演练），绑定时消费。 */
+  lead_config_json?: string | null;
+  workspace_path?: string | null;
 }
 
 export interface MissionRevisionRow {
@@ -632,6 +639,24 @@ export interface FeedbackItemRow {
   received_at: string;
   created_at: string;
   updated_at: string;
+  /** B12：哪一周期真读到了它。没消费就不丢，周期失败下轮还递。 */
+  consumed_cycle_id?: string | null;
+  consumed_at?: string | null;
+}
+
+/** B11：对话建契约的进行中记录。对话本身在会话里，这里只存草稿和进度。 */
+export interface MissionIntakeRow {
+  id: string;
+  session_id: string;
+  status: string;
+  vision: string;
+  questions_json: string;
+  draft_json: string | null;
+  suggested_budget_json: string | null;
+  mission_id: string | null;
+  lead_config_json: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 // ── CT6（迁移 6）：Agent 派生继承记录 / 自我改进提案（D-035、D-046 ②） ──
@@ -643,6 +668,8 @@ export interface AgentInheritanceRow {
   mission_id: string | null;
   inherited_entry_ids_json: string;
   note: string | null;
+  /** B11：派生时定的绑定（实例/执行器），激活时消费。 */
+  binding_json?: string | null;
   created_at: string;
 }
 
@@ -1727,6 +1754,45 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // B11/B12 使命入口与闭环（合并时注意：第五阶段其它线若也用了 16，
+    // 要改号并复跑迁移测试）。intake 草稿、计划应用幂等账（崩在建
+    // 任务中途下一周期不重复建，B11-3）、反馈消费标记、任务配额、
+    // lead 身份与配置。存量使命 lead_mode 留 null，不偷偷改身份。
+    version: 16,
+    sql: `
+      ALTER TABLE missions ADD COLUMN lead_mode TEXT;
+      ALTER TABLE missions ADD COLUMN lead_config_json TEXT;
+      ALTER TABLE missions ADD COLUMN workspace_path TEXT;
+      ALTER TABLE team_tasks ADD COLUMN budget_tokens INTEGER;
+      ALTER TABLE feedback_items ADD COLUMN consumed_cycle_id TEXT;
+      ALTER TABLE feedback_items ADD COLUMN consumed_at TEXT;
+      ALTER TABLE agent_inheritances ADD COLUMN binding_json TEXT;
+      CREATE TABLE mission_intakes (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        vision TEXT NOT NULL,
+        questions_json TEXT NOT NULL DEFAULT '[]',
+        draft_json TEXT,
+        suggested_budget_json TEXT,
+        mission_id TEXT,
+        lead_config_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX mission_intakes_session_idx ON mission_intakes(session_id, status);
+      CREATE TABLE mission_plan_applications (
+        cycle_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        entity_id TEXT,
+        detail_json TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (cycle_id, kind, key)
+      );
+    `,
+  },
 ];
 
 export class Store {
@@ -1848,14 +1914,15 @@ export class Store {
   }
 
   /**
-   * 普通会话列表：不含使命会话（mission_id 非空），也不含服务端内部会话
-   * （提取/整理/审查）。使命团队成员以前 mission_id 是空的，所以会漏进来；
-   * 现在创建时就带归属，存量行启动修复，这里再按 kind 兜一层。
+   * 普通会话列表：只认 kind=user_chat。使命成员/内部会话进不来；
+   * B11 之后使命 lead 本人（parent_session/lead_chat，kind 保持
+   * user_chat、带 mission_id）必须在列表里——用户要能随时跟它说话，
+   * 建个使命就把正聊着的会话藏起来是最糟的体验。
    */
   listSessions(): SessionRow[] {
     return this.db
       .prepare(
-        "SELECT * FROM sessions WHERE mission_id IS NULL AND kind = 'user_chat' ORDER BY updated_at DESC, id DESC",
+        "SELECT * FROM sessions WHERE kind = 'user_chat' ORDER BY updated_at DESC, id DESC",
       )
       .all() as unknown as SessionRow[];
   }
@@ -2356,6 +2423,7 @@ export class Store {
       discussion_turns_used?: number;
       broadcast_cooldown_seconds?: number;
       closeout_json?: string | null;
+      parent_session_id?: string | null;
       updated_at?: string;
     },
   ): void {
@@ -3844,6 +3912,7 @@ const TEAM_TASK_COLUMNS = [
   "gate_json",
   "gate_pending",
   "handoff_id",
+  "budget_tokens",
 ] as const;
 
 const TEAM_ATTEMPT_COLUMNS = [
@@ -3906,6 +3975,8 @@ function columnSet(columns: readonly string[], exclude: readonly string[] = []):
 
 const TEAM_PATCH_COLUMNS = new Set([
   "name",
+  // B11：lead 换绑时团队父会话跟着换（只有换绑路径写它）。
+  "parent_session_id",
   "status",
   "lead_member_id",
   "max_messages",
@@ -4108,6 +4179,9 @@ const MISSION_COLUMNS = [
   "created_at",
   "updated_at",
   "archived_at",
+  "lead_mode",
+  "lead_config_json",
+  "workspace_path",
 ] as const;
 const MISSION_PATCH_COLUMNS = new Set([
   "title",
@@ -4119,6 +4193,9 @@ const MISSION_PATCH_COLUMNS = new Set([
   "next_wake_at",
   "updated_at",
   "archived_at",
+  "lead_mode",
+  "lead_config_json",
+  "workspace_path",
 ]);
 
 const MISSION_REVISION_COLUMNS = [
@@ -4437,6 +4514,7 @@ const REVIEW_RUN_COLUMNS = [
 ] as const;
 const REVIEW_RUN_PATCH_COLUMNS = new Set([
   "status",
+  "isolation_json",
   "report_artifact_id",
   "report_summary",
   "started_at",
@@ -4549,8 +4627,10 @@ const FEEDBACK_ITEM_COLUMNS = [
   "received_at",
   "created_at",
   "updated_at",
+  "consumed_cycle_id",
+  "consumed_at",
 ] as const;
-const FEEDBACK_ITEM_PATCH_COLUMNS = new Set(["content", "severity", "status", "updated_at"]);
+const FEEDBACK_ITEM_PATCH_COLUMNS = new Set(["content", "severity", "status", "updated_at", "consumed_cycle_id", "consumed_at"]);
 
 // ── CT6（迁移 6）列白名单 ──
 
@@ -4562,6 +4642,7 @@ const AGENT_INHERITANCE_COLUMNS = [
   "inherited_entry_ids_json",
   "note",
   "created_at",
+  "binding_json",
 ] as const;
 
 const IMPROVEMENT_PROPOSAL_COLUMNS = [

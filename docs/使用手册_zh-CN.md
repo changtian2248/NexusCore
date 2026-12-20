@@ -152,12 +152,12 @@ Uninstall.exe                       卸载程序
 
 ### 6.2 使命（持续思考模式）
 
-1. 顶部工作空间条切到「使命」→ 新建使命：填写标题、目的、目标，选择唤醒模式（`interval` 定时 / `manual_only` 仅手动 / `agent_decides` 由 Agent 决定；`interval` 需填间隔秒数）、决策权限（严格监督/协作托管/自主运营/自由演化等预设，具体标签以界面为准）、行为倾向与资源策略（如 `lean`/`frontier` 等）。
+1. 顶部工作空间条切到「使命」→ 新建使命。默认入口是对话建契约：给一句愿景，选谁当 lead（新开 lead 会话、用你正在聊的会话本人，或明写 mock 演练），它会追问指标、非目标、预算、停止条件和哪些事必须等你，问够了出契约草稿，你改完再确认——跟你谈契约的那个会话本人就是之后的 lead。下面的旧表单也能直接建：填写标题、目的、目标，选择唤醒模式（`interval` 定时 / `manual_only` 仅手动 / `agent_decides` 由 Agent 决定；`interval` 需填间隔秒数）、决策权限（严格监督/协作托管/自主运营/自由演化等预设，具体标签以界面为准）、行为倾向与资源策略（如 `lean`/`frontier` 等）。
 2. 使命详情包含：状态与下次唤醒时间、契约卡、洞察/进度（周期数、任务统计、待决策数）、预算卡（已用/预留/可用/硬上限/未知估算/批准增额及来源标签；`frontier` 显示「无上限（极限探索）」）、周期与事件列表、**决策中心**与**独立审查**。
 3. 可用操作随状态变化：`draft` → 启动；`ready`/`sleeping` → 唤醒；`running` → 暂停；`paused` → 恢复；非归档状态可「停止并归档」。
 4. **决策中心 / 审批**：需要你决定的事项（含系统源码改动、凭据访问、预算增额等永远需审批的动作）会出现在使命详情里，可「批准」「拒绝」（可填条件）或「暂缓」；已处理项只读。审批只在软件内进行（通知中心 + 决策中心），**不发送邮件或 Webhook**。
-5. **独立审查（Fresh-Eyes）**：使命可产生审查运行与发现（findings）；对每条发现选择处置（采纳/试行/暂缓/拒绝/交由用户决策等）并可「处置并沉淀到记忆」。
-6. 使命运行消耗计入使命预算；使命主控没有默认执行器：没用环境变量 `NEXUSCORE_CT_LEAD_HARNESS` 指定时，使命页会明确显示「未配置执行器」，周期不会自己跑。**多周期真实模型执行尚未真测**；想先熟悉流程可以显式指定 `mock` 演练，输出和用量都会标模拟。
+5. **独立审查（Fresh-Eyes）**：详情页可真跑一次盲审，周期也会按契约节奏或 lead 申请自动跑。审查员是全新会话、空工作区、零记忆注入、只读；隔离关键项验不过默认不跑，明写降级才跑成「普通复核」，不算独立审查。发现（findings）会递进下一周期；对每条发现选择处置（采纳/试行/暂缓/拒绝/交由用户决策等）并可「处置并沉淀到记忆」。
+6. 使命运行消耗计入使命预算，任务还有各自的硬配额。lead 在创建时选（环境变量改默认的做法已退役）；没选 lead 的使命周期不会自己跑，更不会拿模拟执行器糊弄。想先熟悉流程可以明写 `mock` 演练，输出、用量和界面都会标演练。中途想说话或投喂材料，用详情页的「中途说话 / 投喂材料」或 `nexuscore mission feedback`，下一周期真读到。没实质进展的周期会自己降频休眠，不连轴烧预算。设计和验证口径见 `docs/MISSION_B1112.md`。
 7. 使命结束/归档后会保留成员身份与经验库；派生/继承须显式选择可继承条目（只复制到新成员自身作用域，不复制权限、私有历史与凭据，新成员默认 `suspended`，须显式启用；D-046 ②）。当前版本该能力通过 REST API 使用（`POST /api/v1/agents/:agentId/derive` 与 `POST /api/v1/agents/:agentId/activate`，见 `docs/contracts/API_v1.md` 的 CT6 追加节）；改进提案（四层，仅记录人工审批、不自动应用）同样只有 REST API（`/api/v1/improvement-proposals`）。使命洞察（`GET /api/v1/missions/:id/insights`）已显示在使命工作空间的洞察/进度卡中。
 
 ## 7. 记忆（NexusMemory 统一记忆）
@@ -304,7 +304,6 @@ token 位于 `<数据目录>\runtime\server.json` 的 `token` 字段；运行时
 | `NEXUSCORE_REMOTE_URL` / `NEXUSCORE_REMOTE_TOKEN` / `NEXUSCORE_REMOTE_INSECURE` | 无 | 远程已禁用：设了任一个都会让网关拒绝启动，见 §2.6 |
 | `NEXUSCORE_RENDERER_DIR` / `NEXUSCORE_RUNTIME_DIR` / `NEXUSCORE_RUNTIME_ENTRY` / `NEXUSCORE_NODE_EXE` | 自动探测 | 资源与 Node 路径覆盖（Linux 启动脚本会显式设置） |
 | `NEXUSCORE_CC_HAHA_GROK_PROXY_URL` | `http://127.0.0.1:7899` | cc-haha 使用的本地代理地址 |
-| `NEXUSCORE_CT_LEAD_HARNESS` | 无（未配置就不跑） | 使命周期 lead 使用的执行器；显式填 `mock` 是模拟演练 |
 | `NEXUSCORE_MEMORY_HARNESS` | 无（未配置就不跑） | 记忆自动化（自动提取/AutoDream）使用的执行器 |
 | `NEXUSCORE_INSTALL_MIN_FREE_BYTES` | `1.5GB` | 一键安装要求的最小磁盘剩余空间 |
 

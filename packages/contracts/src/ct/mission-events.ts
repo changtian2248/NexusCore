@@ -41,6 +41,9 @@ export const MISSION_EVENT_TYPES = [
   "recovery.started",
   "recovery.completed",
   "policy.denied",
+  // B11/B12
+  "feedback.received",
+  "agent.created",
 ] as const;
 export type MissionEventType = (typeof MISSION_EVENT_TYPES)[number];
 

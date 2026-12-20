@@ -408,7 +408,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
 
       // 审查员会话（Fresh-Eyes 零记忆审查）。
       const missionId = await createMission(b, "使命跳过规则");
-      const review = await b.app.freshEyes.prepareReview(missionId, { harness_id: "mock" });
+      const review = await b.app.freshEyes.prepareReview(missionId, { harness_id: "mock", allow_downgrade: true, prepare_only: true });
       const reviewTurn = await postMessage(b, review.reviewer_session_id, LONG_KEYWORD_TEXT);
       assert.equal((await waitForTurn(b.app, reviewTurn)).status, "succeeded");
 

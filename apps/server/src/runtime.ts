@@ -373,12 +373,10 @@ export class SessionRuntime {
       created_at: now,
       updated_at: now,
       mission_id: internal?.missionId ?? null,
-      // 【接缝5·未定，B11 前再定】带 missionId 又没明说 kind 的会话这里归
-      // mission_member。这和契约 v2 草案（contract-v2.ts 身份节）「父会话
-      // 主模型就是 lead 本人，kind 保持 user_chat + mission 引用 + lead 角色」
-      // 有张力：C7 的作用域对账也按 mission_member 发钥匙。这批合并先不改
-      // 语义（改了会连带作用域、注入、账本归属一起动），B11 团队/使命接线
-      // 时连同 scope-binding 的同名注释一起拍板。
+      // 【接缝5·B11 已定，待青柠确认】带 missionId 又没明说 kind 的
+      // 会话仍归 mission_member（成员/派生 lead/存量）；lead 本人
+      // （parent_session/lead_chat）由使命服务显式传 user_chat，
+      // scope-binding 按 missions.lead_mode 认它，不会被对账抬走。
       kind: internal?.kind ?? (internal?.missionId !== undefined ? "mission_member" : "user_chat"),
     };
     this.store.insertSession(row);

@@ -1,4 +1,3 @@
-import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   BEHAVIOR_TENDENCIES, DECISION_AUTHORITY_PRESETS, RESOURCE_STRATEGIES, WAKE_POLICY_MODES,
@@ -15,8 +14,8 @@ import { MISSION_STATUS_LABELS, completionLabels, missionText as t, ui } from ".
 import type { MissionFormInput } from "./logic.js";
 import { ActivityIcon, Loading, Notice, Retry, useCardData } from "./WorkspaceUI.js";
 import { DecisionCenter, ReviewCenter } from "./MissionReviews.js";
+import { MissionFeedbackPanel, MissionIntakePanel, leadModeLabel, rehearsalTag } from "./MissionEntrance.js";
 import { commonText } from "../../i18n/common.js";
-import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface MissionWorkspaceProps {
   readonly focusMissionId?: string | null;
@@ -253,6 +252,8 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
           <div className="ct5-title-row">
             <h2 className="ct5-mission-title">{mission.title}</h2><MissionBadge status={mission.status} />
             <span className="ct5-tag">{t.contractVersion}{mission.current_version}</span>
+            <span className="ct5-tag">{leadModeLabel(mission)}</span>
+            {mission.rehearsal && <span className="ct5-tag ct5-tag-warn">{rehearsalTag()}</span>}
           </div>
           <div className="ct5-actions">
             {primary && <button type="button" className="btn btn-primary btn-sm" disabled={busy || detail.loading}
@@ -302,46 +303,10 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
         </ol>
       )}
     </section>
+    <MissionFeedbackPanel key={`feedback-${dataEpoch}`} missionId={id} />
     <DecisionCenter key={`decisions-${dataEpoch}`} {...panels} />
-    <ReviewCenter key={`reviews-${dataEpoch}`} {...panels} />
+    <ReviewCenter key={`reviews-${dataEpoch}`} {...panels} rehearsal={mission?.rehearsal} />
   </>;
-}
-
-/**
- * A1：使命主控没配置执行器时把话说在前头。以前默认 mock 会静默跑模拟规划，
- * 现在周期会明确报错，这里先告诉用户差哪一步、去哪配。
- */
-function LeadExecutorNotice() {
-  const [lead, setLead] = useState<string | null | undefined>(undefined);
-  useEffect(() => {
-    let alive = true;
-    void fetchWithLocale("/api/v1/runtime", { method: "GET" })
-      .then(async (response) => (response.ok ? ((await response.json()) as unknown) : null))
-      .then((raw) => {
-        if (!alive || raw === null || typeof raw !== "object") return;
-        const assignments = (raw as Record<string, unknown>)["executor_assignments"];
-        if (assignments === null || typeof assignments !== "object") return;
-        const value = (assignments as Record<string, unknown>)["mission_lead"];
-        setLead(typeof value === "string" && value.length > 0 ? value : null);
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, []);
-  if (lead === undefined) return null;
-  if (lead === null) {
-    return (
-      <div className="ct5-card" role="alert" data-testid="mission-lead-not-configured">
-        <p className="ct5-warn-text">
-          {inline.mission.leadMissing}
-        </p>
-      </div>
-    );
-  }
-  return (
-    <p className="ct5-muted ct5-small" data-testid="mission-lead-executor">
-      {inline.mission.lead(lead)}
-    </p>
-  );
 }
 
 export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }: MissionWorkspaceProps) {
@@ -391,7 +356,6 @@ export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }:
         </div>
       </header>
       <Notice notice={notice} close={() => setNotice(null)} />
-      <LeadExecutorNotice />
       <div className="ct5-mission-grid">
         <aside className="ct5-card ct5-col-left">
           <div className="ct5-card-head"><h2 className="ct5-card-title">{t.list}</h2><span className="ct5-tag">{ui.items(filtered.length)}</span></div>
@@ -415,12 +379,12 @@ export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }:
               </ul>
             )}
         </aside>
-        <CreateMission open={open} request={createRequest} close={close} created={(mission) => {
-          notify("success", t.created(mission.title));
-          reset();
-          select(mission.id);
-          void list.reload();
-        }} />
+        {open && <div className="ct5-col-right">
+          <MissionIntakePanel created={(mission) => { notify("success", t.created(mission.title)); reset(); select(mission.id); void list.reload(); }} />
+          <CreateMission open={open} request={createRequest} close={close} created={(mission) => {
+            notify("success", t.created(mission.title)); reset(); select(mission.id); void list.reload();
+          }} />
+        </div>}
         <div className="ct5-col-right" hidden={open}>
           {selectedId ? <MissionDashboard key={selectedId} id={selectedId} notify={notify} reloadList={list.reload} /> : (
             <div className="ct5-card ct5-empty"><LayersIcon size={28} /><p>{t.select}</p></div>
