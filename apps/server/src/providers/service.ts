@@ -9,6 +9,7 @@ import {
   type ChangeImpact,
   type CreateInstanceBody,
   type CreateProviderBody,
+  type CredentialImportBody,
   type DriftResolution,
   type ExecutorInstanceView,
   type InstanceHome,
@@ -433,6 +434,17 @@ export class ProviderService {
     const credential = this.credentials.clear(provider.credential_ref);
     const impact = this.providerImpact(id);
     return { credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  /** 从外部文件/环境导入供应商凭据：明文不经过 HTTP。 */
+  importProviderCredential(id: string, source: CredentialImportBody["source"]) {
+    const { secret, warnings } = this.credentials.readExternalSecret(source);
+    return { ...this.putProviderCredential(id, secret), warnings };
+  }
+
+  importInstanceCredential(id: string, source: CredentialImportBody["source"]) {
+    const { secret, warnings } = this.credentials.readExternalSecret(source);
+    return { ...this.putInstanceCredential(id, secret), warnings };
   }
 
   private providerRow(id: string): ProviderRow | undefined {

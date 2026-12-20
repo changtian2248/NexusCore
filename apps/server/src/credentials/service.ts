@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import {
   ERROR_CODES,
   type CredentialBackendId,
+  type CredentialImportBody,
   type CredentialStatus,
   type VaultState,
 } from "@nexuscore/contracts";
@@ -43,12 +46,14 @@ export class CredentialService {
   private readonly backends: Record<CredentialBackendId, SecretBackend>;
   private readonly active: SecretBackend;
   private readonly now: () => string;
+  private readonly env: NodeJS.ProcessEnv;
 
   constructor(store: Store, dataDir: string, options: CredentialServiceOptions = {}) {
     ensureProviderSchema(store);
     this.store = store;
     this.now = options.now ?? (() => new Date().toISOString());
     const env = options.env ?? process.env;
+    this.env = env;
     const platform = options.platform ?? process.platform;
     this.backends = {
       linux_secret_service: new SecretServiceBackend({
@@ -199,6 +204,60 @@ export class CredentialService {
     const row = this.row(ref);
     if (row === undefined || row.last4 === null) return null;
     return this.backendOf(row).get(ref);
+  }
+
+  /**
+   * 从外部文件/环境读一把钥匙进来。只回明文给调用方立刻入库，
+   * 错误信息里只有路径和变量名，永远没有值（连长度都没有）。
+   */
+  readExternalSecret(source: CredentialImportBody["source"]): { secret: string; warnings: string[] } {
+    const warnings: string[] = [];
+    if (source.kind === "environment") {
+      const value = this.env[source.variable];
+      if (value === undefined || value === "") {
+        throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, `服务端环境里没有 ${source.variable}`, "检查变量名，或者改用文件导入");
+      }
+      warnings.push("钥匙来自服务端进程环境。导入之后它进了凭据库，环境里那份可以撤掉，少一处暴露。");
+      return { secret: value.trim(), warnings };
+    }
+    if (!isAbsolute(source.path)) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "凭据文件要给绝对路径", null);
+    }
+    if (!existsSync(source.path)) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, `凭据文件不存在：${source.path}`, null);
+    }
+    const stat = statSync(source.path);
+    if (!stat.isFile() || stat.size > 64 * 1024) {
+      throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "凭据文件不像一份密钥文件", "它应该是几十字节到几 KB 的普通文件");
+    }
+    if (process.platform !== "win32" && (stat.mode & 0o077) !== 0) {
+      warnings.push(`这个文件同机别人也能读（权限 ${(stat.mode & 0o777).toString(8)}）。建议 chmod 600，或者导入后删掉它。`);
+    }
+    const text = readFileSync(source.path, "utf8");
+    if (source.kind === "raw_file") {
+      const secret = text.trim();
+      if (secret === "" || /\s/.test(secret)) {
+        throw new HttpError(ERROR_CODES.PROVIDER_INVALID, "文件内容不像一把钥匙", "原始文件应该只有钥匙本身；KEY=value 形态请用 env_file 并指明变量名");
+      }
+      return { secret, warnings };
+    }
+    for (const line of text.split(/\r?\n/)) {
+      const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+      if (match === null || match[1] !== source.variable) continue;
+      let value = match[2]!.trim();
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1);
+      } else {
+        value = value.split(/\s+#/)[0]!.trim();
+      }
+      if (value === "") break;
+      return { secret: value, warnings };
+    }
+    throw new HttpError(
+      ERROR_CODES.CREDENTIAL_NOT_SET,
+      `文件里没有 ${source.variable} 这一项（或它为空）`,
+      "检查变量名。NexusCore 不会把文件内容摆出来帮你对。",
+    );
   }
 
   private row(ref: string): CredentialRow | undefined {

@@ -9,6 +9,7 @@ import {
   createProviderBodySchema,
   createQuotaPoolBodySchema,
   createSubscriptionAccountBodySchema,
+  credentialImportBodySchema,
   patchInstanceBodySchema,
   patchProviderBodySchema,
   patchSubscriptionAccountBodySchema,
@@ -97,6 +98,12 @@ export function registerProviderRoutes(
       parseBody(putCredentialBodySchema, request.body).secret,
     ),
   );
+  app.post<{ Params: { id: string } }>("/api/v1/providers/:id/credential/import", async (request) =>
+    providers.importProviderCredential(
+      request.params.id,
+      parseBody(credentialImportBodySchema, request.body).source,
+    ),
+  );
   app.delete<{ Params: { id: string } }>("/api/v1/providers/:id/credential", async (request) =>
     providers.clearProviderCredential(request.params.id),
   );
@@ -122,6 +129,12 @@ export function registerProviderRoutes(
   );
   app.put<{ Params: { id: string } }>("/api/v1/instances/:id/credential", async (request) =>
     providers.putInstanceCredential(request.params.id, parseBody(putCredentialBodySchema, request.body).secret),
+  );
+  app.post<{ Params: { id: string } }>("/api/v1/instances/:id/credential/import", async (request) =>
+    providers.importInstanceCredential(
+      request.params.id,
+      parseBody(credentialImportBodySchema, request.body).source,
+    ),
   );
   app.delete<{ Params: { id: string } }>("/api/v1/instances/:id/credential", async (request) =>
     providers.clearInstanceCredential(request.params.id),

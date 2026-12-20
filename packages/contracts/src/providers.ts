@@ -844,3 +844,30 @@ export const bindSessionInstanceBodySchema = z
 export const rollbackManagedConfigBodySchema = z
   .object({ version: z.number().int().positive().optional() })
   .strict();
+
+/**
+ * 从外部来源导入凭据。青柠的真测密钥放在服务端机器上的 0600 文件里，
+ * 让他再把 Key 粘进界面一遍既麻烦又多一次暴露；这里只传路径和变量名，
+ * 服务端自己读、直接进凭据库，明文不经过 HTTP 请求体，也不进响应。
+ */
+export const credentialImportBodySchema = z
+  .object({
+    source: z.discriminatedUnion("kind", [
+      z
+        .object({
+          kind: z.literal("env_file"),
+          path: z.string().min(1).max(1000),
+          variable: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+        })
+        .strict(),
+      z.object({ kind: z.literal("raw_file"), path: z.string().min(1).max(1000) }).strict(),
+      z
+        .object({
+          kind: z.literal("environment"),
+          variable: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+export type CredentialImportBody = z.infer<typeof credentialImportBodySchema>;
