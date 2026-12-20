@@ -70,7 +70,7 @@ VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "NexusCore 安装完成"
-!define MUI_FINISHPAGE_TEXT "NexusCore ${PRODUCT_VERSION} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n已创建桌面快捷方式与开始菜单快捷方式（${PRODUCT_NAME}），可从那里或按 Win 键搜索启动。$\r$\n$\r$\n用户数据位于 %USERPROFILE%\.nexuscore，卸载时会保留；首次启动后请在界面中配置要使用的执行器（harness），可先用 mock 模拟执行器离线体验。"
+!define MUI_FINISHPAGE_TEXT "NexusCore ${PRODUCT_VERSION} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n已创建桌面快捷方式与开始菜单快捷方式（${PRODUCT_NAME}），可从那里或按 Win 键搜索启动。命令行也装好了：新开一个终端敲 nexuscore --help 就能用（桌面只是壳，CLI 调的是同一个服务端和同一份数据）。已经开着的终端不会自动认新 PATH，关掉重开即可。$\r$\n$\r$\n用户数据位于 %USERPROFILE%\.nexuscore，卸载时会保留；首次启动后请在界面中配置要使用的执行器（harness），可先用 mock 模拟执行器离线体验。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即运行 ${PRODUCT_DISPLAY_NAME}"
 !define MUI_FINISHPAGE_LINK "项目主页（GitHub）"
@@ -81,6 +81,130 @@ VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source 
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
+
+; ---- 用户 PATH：装完桌面，新终端里 nexuscore 就得能用 ----
+; 进 PATH 的是 $INSTDIR\bin，不是安装根目录。根目录里有 NexusCore.exe，
+; PATHEXT 里 .EXE 排在 .CMD 前面，把根目录加进去的话终端里敲 nexuscore
+; 永远会开桌面，CLI 一次都轮不上。bin\ 里只有 nexuscore.cmd，没人跟它抢。
+;
+; 只动 HKCU\Environment（当前用户），不需要管理员，也不动系统 PATH。
+; 逐段比对而不是子串查找：C:\NexusCore\bin-old 不该算「已经有了」，
+; 卸载时也不该被顺手删掉。写完广播 WM_SETTINGCHANGE，新开的终端立刻认；
+; 已经开着的终端不会，安装完成页上把这句话说清了。
+!macro NXC_PATH_FUNCTIONS UN
+; $0 = 目录。逐段扫当前用户 PATH，$1 回 1（在）或 0（不在），$2 回原样 PATH。
+Function ${UN}NxcPathScan
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  ReadRegStr $2 HKCU "Environment" "Path"
+  StrCpy $1 0
+  StrCpy $3 $2
+  ${UN}nxcScanLoop:
+    StrCmp $3 "" ${UN}nxcScanDone
+    ; 取第一段（到分号为止），剩下的留给下一圈。
+    StrCpy $4 ""
+    StrCpy $5 0
+    ${UN}nxcScanChars:
+      StrCpy $6 $3 1 $5
+      StrCmp $6 "" ${UN}nxcScanSegment
+      StrCmp $6 ";" ${UN}nxcScanSegment
+      StrCpy $4 "$4$6"
+      IntOp $5 $5 + 1
+      Goto ${UN}nxcScanChars
+    ${UN}nxcScanSegment:
+    IntOp $5 $5 + 1
+    StrCpy $3 $3 8192 $5
+    ; NSIS 的 StrCmp 默认不分大小写，Windows 路径正好也要这样比。
+    StrCmp $4 $0 0 ${UN}nxcScanLoop
+    StrCpy $1 1
+  ${UN}nxcScanDone:
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+FunctionEnd
+
+Function ${UN}NxcPathBroadcast
+  System::Call 'user32::SendMessageTimeout(p 0xffff, i 0x001A, p 0, t "Environment", i 0x0002, i 5000, *p .r0)'
+FunctionEnd
+!macroend
+
+!insertmacro NXC_PATH_FUNCTIONS ""
+!insertmacro NXC_PATH_FUNCTIONS "un."
+
+Function NxcPathAdd
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $0 "$INSTDIR\bin"
+  Call NxcPathScan
+  StrCmp $1 1 nxcAddDone
+  StrCmp $2 "" nxcAddFresh
+  WriteRegExpandStr HKCU "Environment" "Path" "$2;$0"
+  Goto nxcAddBroadcast
+  nxcAddFresh:
+  WriteRegExpandStr HKCU "Environment" "Path" "$0"
+  nxcAddBroadcast:
+  Call NxcPathBroadcast
+  DetailPrint "CLI on PATH: $0"
+  nxcAddDone:
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; 卸载只摘自己那一段，其余原样拼回去（顺序和重复项都不替用户整理，只丢掉空段）。
+Function un.NxcPathRemove
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  StrCpy $0 "$INSTDIR\bin"
+  Call un.NxcPathScan
+  StrCmp $1 0 nxcRemoveDone
+  StrCpy $3 $2
+  StrCpy $7 ""
+  nxcRemoveLoop:
+    StrCmp $3 "" nxcRemoveWrite
+    StrCpy $4 ""
+    StrCpy $5 0
+    nxcRemoveChars:
+      StrCpy $6 $3 1 $5
+      StrCmp $6 "" nxcRemoveSegment
+      StrCmp $6 ";" nxcRemoveSegment
+      StrCpy $4 "$4$6"
+      IntOp $5 $5 + 1
+      Goto nxcRemoveChars
+    nxcRemoveSegment:
+    IntOp $5 $5 + 1
+    StrCpy $3 $3 8192 $5
+    StrCmp $4 $0 nxcRemoveLoop
+    StrCmp $4 "" nxcRemoveLoop
+    StrCmp $7 "" nxcRemoveFirst
+    StrCpy $7 "$7;$4"
+    Goto nxcRemoveLoop
+    nxcRemoveFirst:
+    StrCpy $7 $4
+    Goto nxcRemoveLoop
+  nxcRemoveWrite:
+  WriteRegExpandStr HKCU "Environment" "Path" "$7"
+  Call un.NxcPathBroadcast
+  nxcRemoveDone:
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
 
 ; ---- 安装段（必需，不可取消勾选） ----
 Section "NexusCore（必需）" SecMain
@@ -129,6 +253,9 @@ Section "NexusCore（必需）" SecMain
   ${If} $R1 != ""
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $R1
   ${EndIf}
+
+  ; CLI 进当前用户 PATH（见上面 NXC_PATH_FUNCTIONS 的说明）。
+  Call NxcPathAdd
 SectionEnd
 
 ; ---- 卸载段 ----
@@ -169,6 +296,8 @@ Section "Uninstall"
   ${EndIf}
   uninstallDataDone:
 
+  ; 先摘 PATH 再删目录：顺序反了的话，中途失败会留下一条指向空气的 PATH。
+  Call un.NxcPathRemove
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

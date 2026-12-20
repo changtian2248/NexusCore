@@ -69,6 +69,40 @@ jobs:
         shell: pwsh
         run: ./scripts/package/build-windows.ps1 -SkipBuild -NodeExe "$env:NODE_EXE"
 
+      # 装完桌面，新终端里 nexuscore 必须直接能用。静默装到临时目录，验三件事：
+      # 安装器把 bin\ 写进了当前用户 PATH（不是安装根目录，根目录里 NexusCore.exe
+      # 会靠 PATHEXT 把 CLI 盖住）；只用注册表里的新 PATH 起进程，CLI 真能建会话；
+      # 静默卸载后 PATH 里那一段干净了。
+      - name: Install silently and verify the CLI on the user PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Get-ChildItem dist-package -Filter 'NexusCore-Setup-*-win-x64.exe' | Select-Object -First 1).FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'NexusCoreInstall'
+          $before = (Get-ItemProperty HKCU:\Environment -Name Path -ErrorAction SilentlyContinue).Path
+          # NSIS 的 /D= 必须是最后一个参数，而且不能加引号。
+          $p = Start-Process $installer -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dest 'bin\nexuscore.cmd'))) { throw 'bin\nexuscore.cmd missing after install' }
+          $after = (Get-ItemProperty HKCU:\Environment -Name Path).Path
+          $segments = $after -split ';' | Where-Object { $_ }
+          if ($segments -notcontains (Join-Path $dest 'bin')) { throw "user PATH has no $dest\bin : $after" }
+          if ($segments -contains $dest) { throw 'install root must not be on PATH (NexusCore.exe would shadow the CLI)' }
+          # 像新终端那样组 PATH：机器 + 用户，都现读注册表，不继承这个 job 的。
+          $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $env:Path = "$machine;$after"
+          $found = (Get-Command nexuscore).Source
+          Write-Output "nexuscore resolves to $found"
+          if ($found -ne (Join-Path $dest 'bin\nexuscore.cmd')) { throw "nexuscore resolves to $found" }
+          node scripts/package/verify-cli-install.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'clean-home CLI verification failed' }
+          $u = Start-Process (Join-Path $dest 'Uninstall.exe') -ArgumentList '/S', "_?=$dest" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller exited $($u.ExitCode)" }
+          Start-Sleep -Seconds 3
+          $final = (Get-ItemProperty HKCU:\Environment -Name Path -ErrorAction SilentlyContinue).Path
+          if (($final -split ';') -contains (Join-Path $dest 'bin')) { throw "PATH still carries $dest\bin after uninstall" }
+          Write-Output "PATH before=[$before] after uninstall=[$final]"
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:

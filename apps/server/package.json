@@ -4,6 +4,7 @@
   "license": "GPL-3.0-only",
   "type": "module",
   "bin": {
+    "nexuscore": "./dist/cli/main.js",
     "nexuscore-server": "./dist/main.js"
   },
   "scripts": {

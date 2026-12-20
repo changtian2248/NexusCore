@@ -221,7 +221,7 @@ try {
 
   # 3.1 Runtime: server dist + hoisted production node_modules + package.json
   Invoke-Pnpm -Label 'deploy @nexuscore/server -> resources\app\runtime' -Arguments @('--filter', '@nexuscore/server', 'deploy', '--prod', '--config.node-linker=hoisted', $runtimeDir)
-  foreach ($required in @((Join-Path $runtimeDir 'dist\main.js'), (Join-Path $runtimeDir 'node_modules\fastify\fastify.js'), (Join-Path $runtimeDir 'package.json'))) {
+  foreach ($required in @((Join-Path $runtimeDir 'dist\main.js'), (Join-Path $runtimeDir 'dist\cli\main.js'), (Join-Path $runtimeDir 'node_modules\fastify\fastify.js'), (Join-Path $runtimeDir 'package.json'))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
       Stop-Build ("runtime deploy incomplete, missing: {0}" -f $required)
     }
@@ -263,8 +263,18 @@ try {
   # 3.5 Tauri shell -> NexusCore.exe
   Copy-FileStrict -Source $tauriExeSource -Destination (Join-Path $stagingDir 'NexusCore.exe') -Label 'Tauri shell (.dispatch\cargo-target\release\nexuscore-desktop.exe)'
 
+  # 3.5b CLI shim -> bin\nexuscore.cmd
+  # The installer puts <install>\bin on the user PATH, not the install root:
+  # NexusCore.exe lives in the root, and PATHEXT would pick the .exe over a
+  # .cmd of the same name every time. In bin\ there is nothing to shadow it.
+  Copy-FileStrict -Source (Join-Path $repoRoot 'packaging\windows\nexuscore.cmd') -Destination (Join-Path $stagingDir 'bin\nexuscore.cmd') -Label 'CLI shim (packaging\windows\nexuscore.cmd)'
+
   # 3.6 Documents
   Copy-FileStrict -Source $manualSource -Destination $manualDest -Label ('Chinese user manual (docs\' + $manualBase + '_zh-CN.md)')
+  Copy-FileStrict -Source (Join-Path $repoRoot 'docs\CLI_MANUAL_en.md') -Destination (Join-Path $resourcesDir 'docs\CLI_MANUAL_en.md') -Label 'docs\CLI_MANUAL_en.md'
+  $cliManualZh = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs') -Filter 'CLI_*_zh-CN.md' | Select-Object -First 1
+  if ($null -eq $cliManualZh) { Stop-Build 'Chinese CLI manual not found under docs (CLI_*_zh-CN.md)' }
+  Copy-FileStrict -Source $cliManualZh.FullName -Destination (Join-Path $resourcesDir ('docs\' + $cliManualZh.Name)) -Label 'Chinese CLI manual'
   Copy-FileStrict -Source (Join-Path $repoRoot 'docs\LICENSES.md') -Destination (Join-Path $resourcesDir 'docs\LICENSES.md') -Label 'docs\LICENSES.md'
   $readmeSource = Join-Path $repoRoot 'README.md'
   if (Test-Path -LiteralPath $readmeSource -PathType Leaf) {

@@ -1,0 +1,3968 @@
+# NexusCore CLI Manual
+
+The desktop UI is only a shell. `nexuscore` in a terminal talks to the
+same server and the same data, so the budget gate, approvals and memory
+enforcement exist exactly once and the two surfaces cannot disagree.
+
+This manual only documents commands whose success path **actually runs in the
+test suite** (216 of them). Commands that exist without that
+evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
+`scripts/cli-docs.mjs` generates this file from the command table, so it and
+`nexuscore --help` can never drift apart.
+
+## First run
+
+```sh
+nexuscore --help
+nexuscore session create --harness mock --title "first one"
+nexuscore session send <session id> --wait hello
+```
+
+You do not start the server first. The CLI reads `runtime/server.json` in the
+data directory: if the desktop is open it attaches to that instance, and if
+nothing is running it starts one in the background, logging to
+`<data dir>/runtime/cli-server.log`. Pass `--no-start` if you would rather it
+failed loudly than started anything.
+
+The data directory resolves from `--data-dir`, then `NEXUSCORE_DATA_DIR`, then
+`~/.nexuscore` — the same order the desktop uses. An explicit `--server` is
+never impersonated by a local server, and its token comes only from
+`NEXUSCORE_AUTH_TOKEN`.
+
+## Installed with the desktop
+
+- **Linux .deb**: `/usr/bin/nexuscore` is the CLI; the desktop is
+  `nexuscore-desktop`. For a rootless install, run
+  `/opt/nexuscore/install-cli.sh`, which puts a shim in `~/.local/bin` and
+  tells you the PATH line to add instead of editing your shell profile behind
+  your back. An AppImage cannot install anything onto PATH, so use
+  `./NexusCore.AppImage cli session list`.
+- **Windows**: the installer adds `<install dir>\bin` to your user PATH. It
+  deliberately does not add the install root, because `NexusCore.exe` lives
+  there and PATHEXT would let it shadow the CLI forever. Terminals that are
+  already open will not see the new PATH; open a new one. Uninstall removes
+  exactly that segment.
+
+The CLI runs on the bundled Node, so your machine does not need one.
+
+## Language
+
+Resolution order: `--lang`, `NEXUSCORE_LANG`, `LC_ALL`, `LC_MESSAGES`,
+`LANG`, `LANGUAGE`, then the system locale. `zh*` gets Chinese and
+everything else gets English; a third language is not guessed at.
+
+One honest caveat: the CLI's own help, prompts and errors are bilingual, but
+the `message` and `hint` inside server errors are currently Chinese only. The
+CLI passes them through untouched and keeps the stable `error.code` — scripts
+should match on the code, never on the prose.
+
+## Scripting
+
+`--json` is the contract; it passes the server's JSON through untouched. The
+human tables mask token-shaped fields, but their shape is not a promise.
+
+| Exit code | Meaning |
+| ---: | --- |
+| 0 | Success |
+| 1 | Server error, or the turn you waited for failed |
+| 2 | Usage: command, option or required value |
+| 3 | Not authorized |
+| 4 | Not found |
+| 5 | Server unreachable, would not start, or the wait timed out |
+| 6 | State conflict (the approval was already decided, say) |
+| 7 | The server rejected the values |
+
+Structured requests accept `--body`, `--body-file` and stdin, merged as
+command defaults, then the file, then explicit options, then path arguments.
+Required values are checked after the merge, so a body file can satisfy them.
+
+Secrets never travel as command-line arguments, because those land in shell
+history and the process list. Use `--secret-env NAME` or `--secret-stdin`;
+credential imports let the server read the file itself.
+
+Destructive commands ask first in an interactive terminal and require `--yes`
+otherwise.
+
+## Commands
+
+### version
+
+#### `nexuscore version`
+
+CLI version, data directory, and whether the server is up.
+
+Does not start the server. When it is down, server_version is null; that is not an error.
+
+```sh
+nexuscore version
+```
+
+```sh
+nexuscore version
+```
+
+
+### doctor
+
+#### `nexuscore doctor`
+
+Check Node, the data directory, the server, and the harnesses.
+
+Read-only. It will not start the server just to inspect it; it says so plainly, and your next real command will start one.
+
+```sh
+nexuscore doctor
+```
+
+```sh
+nexuscore doctor
+```
+
+
+### commands
+
+#### `nexuscore commands`
+
+Every command (--json is for scripts and for checking the docs).
+
+```sh
+nexuscore commands
+```
+
+```sh
+nexuscore commands --json
+```
+
+
+### server
+
+#### `nexuscore server status`
+
+Whether the server is up, on which port, for which data directory.
+
+Exits 0 when it is up and 5 when it is not, so scripts can branch on the code alone.
+
+```sh
+nexuscore server status
+```
+
+```sh
+nexuscore server status
+```
+
+#### `nexuscore server start`
+
+Start the server (says so if one is already running; never starts a second).
+
+You rarely need this: any command that finds no server starts one. Logs go to <data dir>/runtime/cli-server.log.
+
+```sh
+nexuscore server start
+```
+
+```sh
+nexuscore server start
+```
+
+#### `nexuscore server stop`
+
+Stop the server for this data directory.
+
+The desktop and the CLI share one server, so stopping it disconnects an open desktop. The CLI checks the pid against server.json before signalling anything.
+
+```sh
+nexuscore server stop
+```
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore server stop --yes
+```
+
+
+### health
+
+#### `nexuscore health`
+
+Server health and API version.
+
+```sh
+nexuscore health
+```
+
+```sh
+nexuscore health --json
+```
+
+
+### runtime
+
+#### `nexuscore runtime`
+
+Server process details: pid, port, start time, background executor assignments.
+
+```sh
+nexuscore runtime
+```
+
+```sh
+nexuscore runtime
+```
+
+
+### events
+
+#### `nexuscore events`
+
+The global event stream (optionally one session).
+
+```sh
+nexuscore events [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--after-seq <number>` |  | Only events after this sequence number |
+| `--limit <number>` |  | Maximum rows to return (1..1000) |
+| `--session <string>` |  | Only this session |
+
+```sh
+nexuscore events --limit 20
+```
+
+
+### harness
+
+#### `nexuscore harness list`
+
+Honest status for every harness: installed, configured, and how far verification got.
+
+Anything that has not really run stays unverified; being installed is not proof it works. `mock` is the offline simulator, marked simulated.
+
+```sh
+nexuscore harness list
+```
+
+```sh
+nexuscore harness list
+```
+
+#### `nexuscore harness models`
+
+Models this harness can currently report.
+
+```sh
+nexuscore harness models <harness>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id (see `harness list`) |
+
+```sh
+nexuscore harness models claude-code
+```
+
+#### `nexuscore harness model-catalog`
+
+The unified model catalog, with sources and why it may be incomplete.
+
+```sh
+nexuscore harness model-catalog <harness>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id (see `harness list`) |
+
+```sh
+nexuscore harness model-catalog codex
+```
+
+#### `nexuscore harness capabilities`
+
+Capabilities actually probed on this machine, not the marketing list.
+
+```sh
+nexuscore harness capabilities <harness> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id (see `harness list`) |
+| `--slot <string>` |  | Inspect one install slot |
+
+```sh
+nexuscore harness capabilities claude-code
+```
+
+#### `nexuscore harness permission-presets`
+
+What each permission preset really means here, including degradations.
+
+```sh
+nexuscore harness permission-presets <harness>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id (see `harness list`) |
+
+```sh
+nexuscore harness permission-presets codex
+```
+
+#### `nexuscore harness auth-methods`
+
+Sign-in methods this harness supports.
+
+```sh
+nexuscore harness auth-methods <harness>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id (see `harness list`) |
+
+```sh
+nexuscore harness auth-methods claude-code
+```
+
+#### `nexuscore harness model-support`
+
+What each harness lets you configure, and where its catalog stops.
+
+```sh
+nexuscore harness model-support
+```
+
+```sh
+nexuscore harness model-support --json
+```
+
+
+### breaker
+
+#### `nexuscore breaker list`
+
+Circuit breakers and pre-approved failover chains.
+
+```sh
+nexuscore breaker list
+```
+
+```sh
+nexuscore breaker list
+```
+
+#### `nexuscore breaker reset`
+
+Close a breaker by hand (you fixed the login; no need to wait out the cooldown).
+
+```sh
+nexuscore breaker reset <key>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <key> | required | A key from `breaker list` |
+
+```sh
+nexuscore breaker reset <key>
+```
+
+#### `nexuscore breaker failover-chain`
+
+Register which instances this one may fail over to.
+
+Empty by default: with no chain registered, NexusCore stops and waits for you instead of picking a replacement itself.
+
+```sh
+nexuscore breaker failover-chain <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--approved <csv>` | required | Approved instance ids, comma-separated |
+
+```sh
+nexuscore breaker failover-chain <instance-id> --approved <other-id>
+```
+
+
+### session
+
+#### `nexuscore session list`
+
+List sessions.
+
+```sh
+nexuscore session list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--include-mission` |  | Include sessions that belong to missions |
+
+```sh
+nexuscore session list
+```
+
+#### `nexuscore session create`
+
+Create a session on a harness directly (see `instance session` to use an instance).
+
+```sh
+nexuscore session create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` | required | Harness id |
+| `--title <string>` |  | Title |
+| `--model <string>` |  | Model id |
+| `--effort <string>` |  | Reasoning effort |
+| `--permission-mode <string>` |  | Permission preset (read_only/workspace/ask/full_access) or the harness's native mode |
+| `--confirm-full-access` |  | Required with full access; the server refuses an unconfirmed grant |
+| `--workspace <string>` |  | Workspace path |
+| `--slot <string>` |  | Harness install slot |
+| `--profile <string>` |  | Harness profile |
+
+```sh
+nexuscore session create --harness mock --title hello
+```
+
+#### `nexuscore session show`
+
+One session, with its settings and state.
+
+```sh
+nexuscore session show <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session show <session-id>
+```
+
+#### `nexuscore session update`
+
+Change session settings (harness, model, permissions, workspace…).
+
+```sh
+nexuscore session update <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--harness <string>` |  | Harness id |
+| `--title <string>` |  | Title |
+| `--model <string>` |  | Model id |
+| `--effort <string>` |  | Reasoning effort |
+| `--permission-mode <string>` |  | Permission preset (read_only/workspace/ask/full_access) or the harness's native mode |
+| `--confirm-full-access` |  | Required with full access; the server refuses an unconfirmed grant |
+| `--workspace <string>` |  | Workspace path |
+| `--slot <string>` |  | Harness install slot |
+| `--profile <string>` |  | Harness profile |
+
+```sh
+nexuscore session update <session-id> --title 'new name'
+```
+
+#### `nexuscore session send`
+
+Send a message; --wait follows the turn and prints the reply.
+
+Without --wait you get the turn id back at once and the turn keeps running on the server, terminal or no terminal. With --wait, a failed turn exits 1 and a timeout exits 5; neither cancels the turn.
+
+```sh
+nexuscore session send <session-id> <text...> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <text> | required | The message; remaining arguments are joined, and - reads stdin |
+| `--wait` |  | Wait for the turn to finish |
+| `--wait-timeout <number>` | = 1800 | Seconds to wait at most |
+
+```sh
+nexuscore session send <session-id> --wait 'explain this repo'
+```
+
+#### `nexuscore session cancel`
+
+Cancel the running turn.
+
+```sh
+nexuscore session cancel <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session cancel <session-id>
+```
+
+#### `nexuscore session events`
+
+This session's events (messages, tool calls, usage, approvals).
+
+```sh
+nexuscore session events <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--after-seq <number>` |  | Only events after this sequence number |
+| `--limit <number>` |  | Maximum rows to return (1..1000) |
+
+```sh
+nexuscore session events <session-id> --limit 50
+```
+
+#### `nexuscore session tool-audit`
+
+Which NexusCore tools this session called (arguments redacted).
+
+```sh
+nexuscore session tool-audit <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session tool-audit <session-id>
+```
+
+#### `nexuscore session deletion-preview`
+
+What deleting this session would take with it.
+
+```sh
+nexuscore session deletion-preview <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session deletion-preview <session-id>
+```
+
+#### `nexuscore session delete`
+
+Delete a session, with its credentials, events and derived links.
+
+```sh
+nexuscore session delete <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--delete-derived-memories` |  | Also delete memories derived from it (by default only the source link goes) |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore session delete <session-id> --yes
+```
+
+#### `nexuscore session credential-revoke`
+
+Revoke this session's legacy credentials and turn tool credentials.
+
+```sh
+nexuscore session credential-revoke <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session credential-revoke <session-id>
+```
+
+#### `nexuscore session instance`
+
+The instance this session is bound to.
+
+```sh
+nexuscore session instance <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session instance <session-id>
+```
+
+#### `nexuscore session instance unbind`
+
+Unbind the instance.
+
+```sh
+nexuscore session instance unbind <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session instance unbind <session-id>
+```
+
+#### `nexuscore session memory settings`
+
+This session's memory mode.
+
+```sh
+nexuscore session memory settings <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session memory settings <session-id>
+```
+
+#### `nexuscore session memory settings-set`
+
+Set the memory mode: default / no_read / read_only / disabled.
+
+Enforced on the server, not hidden in the UI: with reading off nothing is injected or retrievable, and with generation off nothing is extracted.
+
+```sh
+nexuscore session memory settings-set <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--mode <string>` | default \| no_read \| read_only \| disabled | Memory mode |
+| `--extract-enabled <boolean>` |  | Whether to extract memories automatically |
+| `--private <boolean>` |  | Private session (left out of backups by default) |
+
+```sh
+nexuscore session memory settings-set <session-id> --mode disabled
+```
+
+#### `nexuscore session memory binding`
+
+Which memory scopes this session is bound to, and why.
+
+```sh
+nexuscore session memory binding <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session memory binding <session-id>
+```
+
+#### `nexuscore session memory injection`
+
+What memory the next turn would inject (the server refuses this too when reading is off).
+
+```sh
+nexuscore session memory injection <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--mode <string>` | default \| no_read \| read_only \| disabled | Preview the shape for this mode |
+
+```sh
+nexuscore session memory injection <session-id>
+```
+
+#### `nexuscore session memory remember`
+
+Remember something explicitly (you said it; no model guessed it).
+
+```sh
+nexuscore session memory remember <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--title <string>` | required | Title |
+| `--content <string>` | required | Content |
+| `--scope <string>` |  | Scope id; defaults to the session's binding |
+| `--type <string>` | user \| feedback \| project \| reference | Entry type |
+| `--tags <csv>` |  | Tags, comma-separated |
+
+```sh
+nexuscore session memory remember <session-id> --title 'build' --content 'pnpm check'
+```
+
+#### `nexuscore session memory forget`
+
+Forget one memory explicitly.
+
+```sh
+nexuscore session memory forget <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--scope <string>` | required | Scope id |
+| `--entry <string>` | required | Entry id |
+| `--reason <string>` |  | Why |
+| `--mode <string>` | archive \| delete | archive keeps a trace; delete really deletes |
+
+```sh
+nexuscore session memory forget <session-id> --scope <scope-id> --entry <entry-id>
+```
+
+
+### vault
+
+#### `nexuscore vault status`
+
+Which credential backend is in use, and whether it is locked.
+
+Windows uses DPAPI; Linux uses the Secret Service when it exists and falls back to a passphrase vault. The next three commands only apply to that vault.
+
+```sh
+nexuscore vault status
+```
+
+```sh
+nexuscore vault status
+```
+
+#### `nexuscore vault init`
+
+Set the passphrase for the vault.
+
+```sh
+nexuscore vault init
+```
+
+```sh
+nexuscore vault init --secret-env NXC_VAULT_PASSPHRASE
+```
+
+#### `nexuscore vault unlock`
+
+Unlock the vault.
+
+```sh
+nexuscore vault unlock
+```
+
+```sh
+nexuscore vault unlock --secret-stdin
+```
+
+#### `nexuscore vault lock`
+
+Lock the vault.
+
+```sh
+nexuscore vault lock
+```
+
+```sh
+nexuscore vault lock
+```
+
+
+### provider
+
+#### `nexuscore provider support`
+
+Which providers each harness accepts, and the config fields involved.
+
+```sh
+nexuscore provider support
+```
+
+```sh
+nexuscore provider support --json
+```
+
+#### `nexuscore provider list`
+
+List providers (keys show only whether one is set, plus the last four).
+
+```sh
+nexuscore provider list
+```
+
+```sh
+nexuscore provider list
+```
+
+#### `nexuscore provider create`
+
+Create a provider.
+
+You can include the key, but only through --secret-env or --secret-stdin. Plaintext on the command line lands in shell history, so the CLI will not take it.
+
+```sh
+nexuscore provider create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Name |
+| `--protocol <string>` | required openai_compat \| anthropic_compat \| local | Protocol |
+| `--base-url <string>` |  | Base URL |
+| `--auth-type <string>` | api_key \| none | api_key or none |
+| `--default-model <string>` |  | Default model |
+| `--harness-scope <csv>` |  | Limit to these harnesses, comma-separated |
+| `--models <json>` |  | Hand-written model catalog, a JSON array |
+
+```sh
+nexuscore provider create --name relay --protocol openai_compat --base-url https://example.com/v1 --secret-env RELAY_KEY
+```
+
+#### `nexuscore provider show`
+
+One provider in full.
+
+```sh
+nexuscore provider show <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+```sh
+nexuscore provider show <provider-id>
+```
+
+#### `nexuscore provider update`
+
+Change a provider; by default the instances using it get their config regenerated at once.
+
+```sh
+nexuscore provider update <provider-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+| `--name <string>` |  | Name |
+| `--protocol <string>` | openai_compat \| anthropic_compat \| local | Protocol |
+| `--base-url <string>` |  | Base URL |
+| `--auth-type <string>` | api_key \| none | api_key or none |
+| `--default-model <string>` |  | Default model |
+| `--harness-scope <csv>` |  | Limit to these harnesses |
+| `--models <json>` |  | Model catalog, a JSON array |
+| `--apply-managed-config <boolean>` |  | Apply to instances immediately |
+
+```sh
+nexuscore provider update <provider-id> --default-model gpt-x
+```
+
+#### `nexuscore provider impact`
+
+Which instances and sessions a change here would touch.
+
+```sh
+nexuscore provider impact <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+```sh
+nexuscore provider impact <provider-id>
+```
+
+#### `nexuscore provider delete`
+
+Delete a provider.
+
+```sh
+nexuscore provider delete <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore provider delete <provider-id> --yes
+```
+
+#### `nexuscore provider credential set`
+
+Store or replace the key (write-only).
+
+```sh
+nexuscore provider credential set <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+```sh
+nexuscore provider credential set <provider-id> --secret-env RELAY_KEY
+```
+
+#### `nexuscore provider credential import`
+
+Import a key from an environment variable, an env file, or a plain file.
+
+The server reads the file itself, so the key never passes through the CLI or your terminal.
+
+```sh
+nexuscore provider credential import <provider-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+| `--env <string>` |  | Variable name in the server's environment |
+| `--env-file <string>` |  | Path to an env file (needs --variable) |
+| `--variable <string>` |  | Variable name inside the env file |
+| `--raw-file <string>` |  | Path to a file holding only the key |
+
+```sh
+nexuscore provider credential import <provider-id> --raw-file ~/.config/relay.key
+```
+
+#### `nexuscore provider credential clear`
+
+Remove the key.
+
+```sh
+nexuscore provider credential clear <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore provider credential clear <provider-id> --yes
+```
+
+#### `nexuscore provider models fetch`
+
+Fetch the model catalog upstream (only when you ask; hand-written entries survive).
+
+```sh
+nexuscore provider models fetch <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+```sh
+nexuscore provider models fetch <provider-id>
+```
+
+
+### instance
+
+#### `nexuscore instance list`
+
+List executor instances.
+
+```sh
+nexuscore instance list
+```
+
+```sh
+nexuscore instance list
+```
+
+#### `nexuscore instance create`
+
+Create an instance: harness × provider × defaults, with its own managed home.
+
+```sh
+nexuscore instance create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Name |
+| `--harness <string>` | required | Harness id |
+| `--provider <string>` | required | Provider id |
+| `--slot <string>` |  | Install slot |
+| `--profile <string>` |  | Profile |
+| `--model <string>` |  | Default model |
+| `--effort <string>` |  | Default effort |
+| `--permission-preset <string>` |  | Default permission preset |
+| `--quota-pool <string>` |  | Quota pool id |
+| `--subscription-account <string>` |  | Subscription account id |
+| `--enabled <boolean>` |  | Enabled |
+
+```sh
+nexuscore instance create --name cc-relay --harness claude-code --provider <provider-id>
+```
+
+#### `nexuscore instance show`
+
+One instance in full.
+
+```sh
+nexuscore instance show <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance show <instance-id>
+```
+
+#### `nexuscore instance update`
+
+Change an instance (the harness itself cannot change; clone for that).
+
+```sh
+nexuscore instance update <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--name <string>` |  | Name |
+| `--provider <string>` |  | Provider id |
+| `--slot <string>` |  | Install slot |
+| `--profile <string>` |  | Profile |
+| `--model <string>` |  | Default model |
+| `--effort <string>` |  | Default effort |
+| `--permission-preset <string>` |  | Default permission preset |
+| `--quota-pool <string>` |  | Quota pool id |
+| `--enabled <boolean>` |  | Enabled |
+| `--apply-managed-config <boolean>` |  | Write managed config immediately |
+
+```sh
+nexuscore instance update <instance-id> --model gpt-x
+```
+
+#### `nexuscore instance clone`
+
+Clone an instance (new id, new managed home, optionally a different provider).
+
+```sh
+nexuscore instance clone <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--name <string>` | required | New name |
+| `--provider <string>` |  | Use this provider instead |
+
+```sh
+nexuscore instance clone <instance-id> --name cc-relay-2
+```
+
+#### `nexuscore instance delete`
+
+Delete an instance.
+
+```sh
+nexuscore instance delete <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore instance delete <instance-id> --yes
+```
+
+#### `nexuscore instance impact`
+
+Who a change here would touch.
+
+```sh
+nexuscore instance impact <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance impact <instance-id>
+```
+
+#### `nexuscore instance quota-pool`
+
+Which quota pool it draws from, and what is left.
+
+```sh
+nexuscore instance quota-pool <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance quota-pool <instance-id>
+```
+
+#### `nexuscore instance capabilities`
+
+Capabilities probed with this instance's real configuration.
+
+```sh
+nexuscore instance capabilities <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance capabilities <instance-id>
+```
+
+#### `nexuscore instance model-catalog`
+
+Models this instance can pick from.
+
+```sh
+nexuscore instance model-catalog <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance model-catalog <instance-id>
+```
+
+#### `nexuscore instance effective-config`
+
+The configuration that actually takes effect, and which layer set each value.
+
+```sh
+nexuscore instance effective-config <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance effective-config <instance-id>
+```
+
+#### `nexuscore instance connection-test`
+
+Connection test in three tiers: local / auth / real_call.
+
+real_call spends real quota. Without --confirm-real-call the server only explains the cost and runs nothing.
+
+```sh
+nexuscore instance connection-test <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--tier <string>` | required local \| auth \| real_call | Tier |
+| `--confirm-real-call` |  | Yes, I know this costs money |
+| `--model <string>` |  | Model for the real call |
+
+```sh
+nexuscore instance connection-test <instance-id> --tier local
+```
+
+#### `nexuscore instance native-assets`
+
+What lives in this harness's native directories (skills, commands, config…).
+
+```sh
+nexuscore instance native-assets <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--workspace <string>` |  | Also inspect project-level assets in this workspace |
+
+```sh
+nexuscore instance native-assets <instance-id>
+```
+
+#### `nexuscore instance terminal-command`
+
+What to type if you want this harness's native CLI in your own terminal.
+
+```sh
+nexuscore instance terminal-command <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance terminal-command <instance-id>
+```
+
+#### `nexuscore instance credential set`
+
+Give the instance its own key (otherwise it uses the provider's).
+
+```sh
+nexuscore instance credential set <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance credential set <instance-id> --secret-env KEY
+```
+
+#### `nexuscore instance credential import`
+
+Import an instance key from an environment variable or a file.
+
+```sh
+nexuscore instance credential import <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--env <string>` |  | Variable name in the server's environment |
+| `--env-file <string>` |  | Path to an env file (needs --variable) |
+| `--variable <string>` |  | Variable name inside the env file |
+| `--raw-file <string>` |  | Path to a file holding only the key |
+
+```sh
+nexuscore instance credential import <instance-id> --raw-file ~/.config/key
+```
+
+#### `nexuscore instance credential clear`
+
+Remove the instance's own key and fall back to the provider's.
+
+```sh
+nexuscore instance credential clear <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore instance credential clear <instance-id> --yes
+```
+
+#### `nexuscore instance managed-config`
+
+Managed config plan and drift (what changed outside NexusCore).
+
+```sh
+nexuscore instance managed-config <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance managed-config <instance-id>
+```
+
+#### `nexuscore instance managed-config apply`
+
+Write the managed config for real.
+
+```sh
+nexuscore instance managed-config apply <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--drift-resolution <string>` | accept_external \| restore_managed \| manual_merge | What to do about external edits |
+
+```sh
+nexuscore instance managed-config apply <instance-id>
+```
+
+#### `nexuscore instance managed-config history`
+
+Managed config history.
+
+```sh
+nexuscore instance managed-config history <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance managed-config history <instance-id>
+```
+
+#### `nexuscore instance managed-config rollback`
+
+Roll the managed config back.
+
+```sh
+nexuscore instance managed-config rollback <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--version <number>` |  | Version to roll back to |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore instance managed-config rollback <instance-id> --yes
+```
+
+#### `nexuscore instance auth-probe`
+
+Probe the sign-in state (zero cost; no model request).
+
+```sh
+nexuscore instance auth-probe <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance auth-probe <instance-id>
+```
+
+#### `nexuscore instance login-attempts`
+
+Sign-in attempts for this instance.
+
+```sh
+nexuscore instance login-attempts <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance login-attempts <instance-id>
+```
+
+
+### quota-pool
+
+#### `nexuscore quota-pool list`
+
+List quota pools.
+
+```sh
+nexuscore quota-pool list
+```
+
+```sh
+nexuscore quota-pool list
+```
+
+#### `nexuscore quota-pool create`
+
+Create a quota pool.
+
+```sh
+nexuscore quota-pool create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Name |
+| `--note <string>` |  | Note |
+
+```sh
+nexuscore quota-pool create --name main
+```
+
+#### `nexuscore quota-pool show`
+
+One quota pool.
+
+```sh
+nexuscore quota-pool show <pool-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pool-id> | required | Pool id |
+
+```sh
+nexuscore quota-pool show <pool-id>
+```
+
+#### `nexuscore quota-pool supply`
+
+What the pool can supply right now (subscription windows and API balance counted separately).
+
+```sh
+nexuscore quota-pool supply <pool-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pool-id> | required | Pool id |
+
+```sh
+nexuscore quota-pool supply <pool-id>
+```
+
+#### `nexuscore quota-pool delete`
+
+Delete a quota pool.
+
+```sh
+nexuscore quota-pool delete <pool-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pool-id> | required | Pool id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore quota-pool delete <pool-id> --yes
+```
+
+
+### account
+
+#### `nexuscore account list`
+
+List subscription accounts (only the hints you recorded; no credentials).
+
+```sh
+nexuscore account list
+```
+
+```sh
+nexuscore account list
+```
+
+#### `nexuscore account create`
+
+Record a subscription account.
+
+```sh
+nexuscore account create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Name |
+| `--harness <string>` | required | Harness id |
+| `--account-hint <string>` |  | Account hint (never a password) |
+| `--plan <string>` |  | Plan |
+| `--quota-pool <string>` |  | Quota pool id |
+| `--windows <json>` |  | Quota windows, a JSON array |
+
+```sh
+nexuscore account create --name cc-max --harness claude-code
+```
+
+#### `nexuscore account update`
+
+Change a subscription account record.
+
+```sh
+nexuscore account update <account-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <account-id> | required | Account id |
+| `--name <string>` |  | Name |
+| `--account-hint <string>` |  | Account hint |
+| `--plan <string>` |  | Plan |
+| `--quota-pool <string>` |  | Quota pool id |
+| `--windows <json>` |  | Quota windows, a JSON array |
+
+```sh
+nexuscore account update <account-id> --plan max
+```
+
+#### `nexuscore account delete`
+
+Delete the record (the official account itself is untouched).
+
+```sh
+nexuscore account delete <account-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <account-id> | required | Account id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore account delete <account-id> --yes
+```
+
+
+### settings
+
+#### `nexuscore settings defaults`
+
+Global defaults.
+
+```sh
+nexuscore settings defaults
+```
+
+```sh
+nexuscore settings defaults
+```
+
+#### `nexuscore settings defaults-set`
+
+Change global defaults.
+
+```sh
+nexuscore settings defaults-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--default-instance <string>` |  | Instance preselected for new sessions |
+| `--config-history-keep <number>` |  | Managed config versions to keep (1..200) |
+| `--config-history-in-backup <boolean>` |  | Include config history in backups |
+
+```sh
+nexuscore settings defaults-set --config-history-keep 30
+```
+
+
+### approval
+
+#### `nexuscore approval list`
+
+The unified approval inbox: tools, budgets, team escalations and memory rules together.
+
+```sh
+nexuscore approval list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--status <string>` | pending \| approved \| denied \| expired \| cancelled | Status |
+| `--kind <string>` |  | Kind |
+| `--session <string>` |  | Only this session |
+| `--limit <number>` |  | Maximum rows to return (1..500) |
+
+```sh
+nexuscore approval list --status pending
+```
+
+#### `nexuscore approval show`
+
+One approval in detail: who wants what, and where the risk is.
+
+```sh
+nexuscore approval show <approval-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <approval-id> | required | Approval id |
+
+```sh
+nexuscore approval show <approval-id>
+```
+
+#### `nexuscore approval decide`
+
+Decide one item (the CLI fetches the action hash and version; you do not copy them).
+
+Fetching first is not a shortcut: the action hash is the server's receipt for the exact action you saw, so if the item changed in between, the server refuses with exit code 6. Agents cannot reach the endpoint behind this command at all.
+
+```sh
+nexuscore approval decide <approval-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <approval-id> | required | Approval id |
+| `--decision <string>` | required allow_once \| allow_session \| allow_modified \| deny | Decision |
+| `--reason <string>` |  | Reason, kept in the audit trail |
+| `--modified-input <json>` |  | Full replacement input for allow_modified, as JSON |
+
+```sh
+nexuscore approval decide <approval-id> --decision allow_once
+```
+
+
+### budget
+
+#### `nexuscore budget ledger`
+
+Global ledger summary.
+
+Usage sources stay separate: provider-reported, estimated and simulated never merge into one number.
+
+```sh
+nexuscore budget ledger [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--from <string>` |  | Start time, ISO |
+| `--to <string>` |  | End time, ISO |
+
+```sh
+nexuscore budget ledger
+```
+
+#### `nexuscore budget receipts`
+
+Budget receipts: every reservation, settlement and release.
+
+```sh
+nexuscore budget receipts [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--status <string>` |  | Status |
+| `--entry <string>` |  | Entry point (session, team, mission…) |
+| `--mission <string>` |  | Mission id |
+| `--team <string>` |  | Team id |
+| `--session <string>` |  | Session id |
+| `--limit <number>` |  | Maximum rows to return (1..500) |
+
+```sh
+nexuscore budget receipts --limit 20
+```
+
+#### `nexuscore budget global-pool-set`
+
+Set the global budget pool.
+
+The single budget gate lives on the server; the CLI only edits its configuration. The interactive reserve is yours — background work cannot eat it.
+
+```sh
+nexuscore budget global-pool-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--hard-limit-tokens <number>` |  | Hard limit in tokens |
+| `--period <string>` | none \| daily \| weekly \| monthly | Period |
+| `--interactive-reserve-tokens <number>` |  | Tokens reserved for interactive use |
+
+```sh
+nexuscore budget global-pool-set --hard-limit-tokens 5000000 --period monthly
+```
+
+
+### team
+
+#### `nexuscore team list`
+
+List teams.
+
+```sh
+nexuscore team list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--parent-session <string>` |  | Only teams opened by this session |
+
+```sh
+nexuscore team list
+```
+
+#### `nexuscore team create`
+
+Create a team: one lead, plus as many members as you name.
+
+Members come in as repeated --member JSON, or add them afterwards with `team member add`. --body-file also works for the whole request.
+
+```sh
+nexuscore team create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Team name |
+| `--parent-session <string>` | required | Parent session id |
+| `--lead-name <string>` | required | Member name |
+| `--lead-harness <string>` | required | Harness id |
+| `--lead-instance <string>` |  | Instance id (the provider comes through it) |
+| `--lead-model <string>` |  | Model |
+| `--lead-effort <string>` |  | Effort |
+| `--lead-permission-mode <string>` |  | Permission preset or native mode |
+| `--lead-slot <string>` |  | Install slot |
+| `--lead-profile <string>` |  | Profile |
+| `--lead-writable-scope <csv>` |  | Writable paths, comma-separated |
+| `--member <json>` |  | One member as JSON (name, harness_id…); repeatable |
+| `--max-messages <number>` |  | Message cap |
+| `--max-members <number>` |  | Member cap |
+| `--discussion-turn-budget <number>` |  | Turns allowed per discussion stretch |
+
+```sh
+nexuscore team create --name squad --parent-session <session-id> --lead-name lead --lead-harness mock
+```
+
+#### `nexuscore team show`
+
+Team detail: members, tasks, state.
+
+```sh
+nexuscore team show <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team show <team-id>
+```
+
+#### `nexuscore team update`
+
+Change team settings, or release a discussion held by its turn budget.
+
+```sh
+nexuscore team update <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--name <string>` |  | Name |
+| `--max-messages <number>` |  | Message cap |
+| `--max-members <number>` |  | Member cap |
+| `--discussion-turn-budget <number>` |  | Discussion turn budget |
+| `--broadcast-cooldown-seconds <number>` |  | Broadcast cooldown in seconds |
+| `--release-discussion` |  | Reset this stretch's counter so pending deliveries continue |
+
+```sh
+nexuscore team update <team-id> --release-discussion
+```
+
+#### `nexuscore team pause`
+
+Pause the team.
+
+```sh
+nexuscore team pause <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team pause <team-id>
+```
+
+#### `nexuscore team resume`
+
+Resume the team.
+
+```sh
+nexuscore team resume <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team resume <team-id>
+```
+
+#### `nexuscore team archive`
+
+Archive the team.
+
+```sh
+nexuscore team archive <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore team archive <team-id> --yes
+```
+
+#### `nexuscore team complete`
+
+Complete the team.
+
+```sh
+nexuscore team complete <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--summary <string>` |  | Closing summary |
+| `--force` |  | Close even with unfinished tasks |
+
+```sh
+nexuscore team complete <team-id> --summary done
+```
+
+#### `nexuscore team events`
+
+Team event stream.
+
+```sh
+nexuscore team events <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--after-seq <number>` |  | Only events after this sequence number |
+| `--limit <number>` |  | Maximum rows to return (1..1000) |
+
+```sh
+nexuscore team events <team-id> --limit 50
+```
+
+#### `nexuscore team policy`
+
+Dispatch policy and isolation mode.
+
+```sh
+nexuscore team policy <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team policy <team-id>
+```
+
+#### `nexuscore team policy-set`
+
+Change the dispatch policy.
+
+```sh
+nexuscore team policy-set <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--strategy <string>` | balanced \| quality \| budget \| reserve_flagship | Strategy |
+| `--weights <json>` |  | Weights, as JSON |
+| `--default-auto-dispatch <boolean>` |  | Auto-dispatch new tasks by default |
+| `--isolation-mode <string>` | auto \| worktree \| copy \| write-lock \| shared | Isolation mode |
+| `--auto-merge <boolean>` |  | Merge isolations automatically |
+
+```sh
+nexuscore team policy-set <team-id> --strategy quality
+```
+
+#### `nexuscore team budget`
+
+Team budget status.
+
+```sh
+nexuscore team budget <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team budget <team-id>
+```
+
+#### `nexuscore team budget-set`
+
+Change the team budget.
+
+```sh
+nexuscore team budget-set <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--hard-cap-tokens <number>` |  | Hard cap |
+| `--soft-cap-tokens <number>` |  | Soft cap |
+| `--unknown-reserve-tokens <number>` |  | Reserve when usage is unknown |
+| `--period <string>` | none \| daily \| weekly \| monthly | Period |
+| `--member-caps <json>` |  | Per-member caps as JSON (member id → tokens) |
+
+```sh
+nexuscore team budget-set <team-id> --hard-cap-tokens 1000000
+```
+
+#### `nexuscore team reservations`
+
+The team's budget reservations.
+
+```sh
+nexuscore team reservations <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--status <string>` |  | reserved / settled / released |
+| `--limit <number>` |  | Maximum rows to return (1..500) |
+
+```sh
+nexuscore team reservations <team-id>
+```
+
+#### `nexuscore team approvals`
+
+Escalations from this team.
+
+```sh
+nexuscore team approvals <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team approvals <team-id>
+```
+
+#### `nexuscore team member add`
+
+Add a member.
+
+```sh
+nexuscore team member add <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--name <string>` | required | Member name |
+| `--harness <string>` | required | Harness id |
+| `--instance <string>` |  | Instance id (the provider comes through it) |
+| `--model <string>` |  | Model |
+| `--effort <string>` |  | Effort |
+| `--permission-mode <string>` |  | Permission preset or native mode |
+| `--slot <string>` |  | Install slot |
+| `--profile <string>` |  | Profile |
+| `--writable-scope <csv>` |  | Writable paths, comma-separated |
+
+```sh
+nexuscore team member add <team-id> --name scout --harness mock
+```
+
+#### `nexuscore team member update`
+
+Change a member's configuration.
+
+```sh
+nexuscore team member update <team-id> <member-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+| `--name <string>` |  | Member name |
+| `--harness <string>` |  | Harness id |
+| `--model <string>` |  | Model |
+| `--effort <string>` |  | Effort |
+| `--permission-mode <string>` |  | Permission preset or native mode |
+| `--slot <string>` |  | Install slot |
+| `--profile <string>` |  | Profile |
+| `--writable-scope <csv>` |  | Writable paths, comma-separated |
+
+```sh
+nexuscore team member update <team-id> <member-id> --model gpt-x
+```
+
+#### `nexuscore team member pause`
+
+Pause a member.
+
+```sh
+nexuscore team member pause <team-id> <member-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+
+```sh
+nexuscore team member pause <team-id> <member-id>
+```
+
+#### `nexuscore team member resume`
+
+Resume a member.
+
+```sh
+nexuscore team member resume <team-id> <member-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+
+```sh
+nexuscore team member resume <team-id> <member-id>
+```
+
+#### `nexuscore team member remove`
+
+Remove a member.
+
+```sh
+nexuscore team member remove <team-id> <member-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore team member remove <team-id> <member-id> --yes
+```
+
+#### `nexuscore team member replace`
+
+Replace a member, optionally handing the tasks over.
+
+```sh
+nexuscore team member replace <team-id> <member-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+| `--member-name <string>` | required | Member name |
+| `--member-harness <string>` | required | Harness id |
+| `--member-instance <string>` |  | Instance id (the provider comes through it) |
+| `--member-model <string>` |  | Model |
+| `--member-effort <string>` |  | Effort |
+| `--member-permission-mode <string>` |  | Permission preset or native mode |
+| `--member-slot <string>` |  | Install slot |
+| `--member-profile <string>` |  | Profile |
+| `--member-writable-scope <csv>` |  | Writable paths, comma-separated |
+| `--transfer-tasks <boolean>` |  | Transfer tasks to the replacement |
+
+```sh
+nexuscore team member replace <team-id> <member-id> --member-name scout2 --member-harness mock
+```
+
+#### `nexuscore team member inbox`
+
+A member's inbox: where each delivery stands.
+
+```sh
+nexuscore team member inbox <team-id> <member-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+| `--status <string>` |  | pending / claimed / delivered / quarantined |
+
+```sh
+nexuscore team member inbox <team-id> <member-id>
+```
+
+#### `nexuscore team member inbox-repair`
+
+Repair deliveries stuck in the inbox.
+
+```sh
+nexuscore team member inbox-repair <team-id> <member-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <member-id> | required | Member id |
+
+```sh
+nexuscore team member inbox-repair <team-id> <member-id>
+```
+
+#### `nexuscore team member instance`
+
+The instance a member references.
+
+```sh
+nexuscore team member instance <member-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <member-id> | required | Member id |
+
+```sh
+nexuscore team member instance <member-id>
+```
+
+#### `nexuscore team member instance unbind`
+
+Unbind a member's instance.
+
+```sh
+nexuscore team member instance unbind <member-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <member-id> | required | Member id |
+
+```sh
+nexuscore team member instance unbind <member-id>
+```
+
+#### `nexuscore team task create`
+
+Create a task.
+
+```sh
+nexuscore team task create <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--title <string>` | required | Title |
+| `--description <string>` | required | What to do |
+| `--acceptance <string>` |  | Acceptance criteria |
+| `--assignee <string>` |  | Assignee member id |
+| `--priority <number>` |  | Priority, 0..1000 |
+| `--depends-on <csv>` |  | Task ids this depends on |
+| `--writable-scope <csv>` |  | Writable paths |
+| `--max-attempts <number>` |  | Maximum attempts |
+| `--auto-dispatch <boolean>` |  | Dispatch automatically |
+
+```sh
+nexuscore team task create <team-id> --title fix --description 'fix the parser' --auto-dispatch false
+```
+
+#### `nexuscore team task list`
+
+List tasks.
+
+```sh
+nexuscore team task list <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team task list <team-id>
+```
+
+#### `nexuscore team task update`
+
+Change a task.
+
+```sh
+nexuscore team task update <team-id> <task-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+| `--title <string>` |  | Title |
+| `--description <string>` |  | What to do |
+| `--acceptance <string>` |  | Acceptance criteria |
+| `--assignee <string>` |  | Assignee |
+| `--priority <number>` |  | Priority |
+| `--depends-on <csv>` |  | Dependencies |
+| `--writable-scope <csv>` |  | Writable paths |
+| `--max-attempts <number>` |  | Maximum attempts |
+| `--auto-dispatch <boolean>` |  | Auto-dispatch |
+
+```sh
+nexuscore team task update <team-id> <task-id> --priority 10
+```
+
+#### `nexuscore team task cancel`
+
+Cancel a task.
+
+```sh
+nexuscore team task cancel <team-id> <task-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+
+```sh
+nexuscore team task cancel <team-id> <task-id>
+```
+
+#### `nexuscore team task attempts`
+
+Every attempt at this task, and how each ended.
+
+```sh
+nexuscore team task attempts <team-id> <task-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+
+```sh
+nexuscore team task attempts <team-id> <task-id>
+```
+
+#### `nexuscore team task reassign`
+
+Reassign, either to someone you name or whoever the dispatcher picks.
+
+```sh
+nexuscore team task reassign <team-id> <task-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+| `--member <string>` |  | Member id |
+| `--auto` |  | Let the dispatcher choose |
+| `--strategy <string>` | balanced \| quality \| budget \| reserve_flagship | Strategy |
+
+```sh
+nexuscore team task reassign <team-id> <task-id> --auto
+```
+
+#### `nexuscore team task isolations`
+
+The task's isolations (worktree, copy, write lock).
+
+```sh
+nexuscore team task isolations <team-id> <task-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <task-id> | required | Task id |
+
+```sh
+nexuscore team task isolations <team-id> <task-id>
+```
+
+#### `nexuscore team message`
+
+Send a team message as a member (direct or broadcast).
+
+This is the owner sending on someone's behalf. Members send their own messages through the turn tool bridge, where the server signs the identity.
+
+```sh
+nexuscore team message <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--from <string>` | required | Sending member id |
+| `--kind <string>` | required dm \| broadcast | dm or broadcast |
+| `--to <string>` |  | Recipient for a direct message |
+| `--body-text <string>` | required | Message body |
+| `--client-message-id <string>` |  | Idempotency key |
+| `--in-reply-to <string>` |  | Message being replied to |
+
+```sh
+nexuscore team message <team-id> --from <lead-id> --kind broadcast --body-text 'standup in five'
+```
+
+
+### dispatch
+
+#### `nexuscore dispatch recommend`
+
+Ask the dispatcher who should take this work, and why.
+
+Unverified capabilities do not satisfy a requirement by default. You can allow them explicitly, and the warning stays attached.
+
+```sh
+nexuscore dispatch recommend [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--team <string>` | required | Team id |
+| `--task <string>` |  | Task id |
+| `--strategy <string>` | balanced \| quality \| budget \| reserve_flagship | Strategy |
+| `--task-kind <string>` |  | Task kind |
+| `--exclude <csv>` |  | Members to exclude |
+| `--required-capabilities <csv>` |  | Required capabilities |
+| `--allow-unverified-capabilities` |  | Count unverified capabilities (with a warning) |
+
+```sh
+nexuscore dispatch recommend --team <team-id>
+```
+
+
+### mission
+
+#### `nexuscore mission list`
+
+List missions.
+
+```sh
+nexuscore mission list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--status <string>` |  | Status |
+| `--limit <number>` |  | Maximum rows to return (1..200) |
+
+```sh
+nexuscore mission list
+```
+
+#### `nexuscore mission create`
+
+Create a mission; the CLI fills the contract fields you rarely change, and the help shows every default.
+
+For metrics, resources and wake policy, --body-file with the whole contract is easiest. Options override the same fields in the file.
+
+```sh
+nexuscore mission create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--title <string>` | required | Title |
+| `--purpose <string>` | required | Why this exists |
+| `--objective <string>` | required | What success looks like |
+| `--deadline <string>` |  | Deadline, ISO |
+| `--review-interval <string>` |  | Review interval |
+| `--scope <csv>` |  | Scope, comma-separated |
+| `--non-goals <csv>` |  | Explicit non-goals |
+| `--decision-authority <string>` | strict_supervision \| collaborative_delegation \| autonomous_operation \| free_evolution | Decision authority preset |
+| `--behavior-tendency <string>` | faithful_executor \| independent_partner \| critical_expert \| creative_explorer | Behavior tendency |
+| `--resource-strategy <string>` | frontier \| lean | frontier or lean |
+| `--metrics <json>` |  | Metrics, a JSON array |
+| `--wake-policy <json>` |  | Wake policy, as JSON |
+| `--completion-policy <json>` |  | Completion policy, as JSON |
+
+```sh
+nexuscore mission create --title 'keep CI green' --purpose 'stop silent breakage' --objective 'both gates green for a month'
+```
+
+#### `nexuscore mission show`
+
+Mission detail and the current contract version.
+
+```sh
+nexuscore mission show <mission-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+
+```sh
+nexuscore mission show <mission-id>
+```
+
+#### `nexuscore mission contract-set`
+
+Revise the contract (base_version guards against a stale edit).
+
+Reading the whole contract from --body-file is safest: save `mission show --json` and edit that.
+
+```sh
+nexuscore mission contract-set <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--base-version <number>` | required | Version you are editing |
+| `--contract <json>` | required | The full contract, as JSON |
+| `--change-summary <string>` |  | What changed |
+
+```sh
+nexuscore mission contract-set <mission-id> --body-file contract.json
+```
+
+#### `nexuscore mission start`
+
+Start the mission.
+
+```sh
+nexuscore mission start <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--reason <string>` |  | Reason, recorded in the mission events |
+
+```sh
+nexuscore mission start <mission-id>
+```
+
+#### `nexuscore mission pause`
+
+Pause the mission.
+
+```sh
+nexuscore mission pause <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--reason <string>` |  | Reason, recorded in the mission events |
+
+```sh
+nexuscore mission pause <mission-id>
+```
+
+#### `nexuscore mission resume`
+
+Resume the mission.
+
+```sh
+nexuscore mission resume <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--reason <string>` |  | Reason, recorded in the mission events |
+
+```sh
+nexuscore mission resume <mission-id>
+```
+
+#### `nexuscore mission stop`
+
+Stop the mission.
+
+```sh
+nexuscore mission stop <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--reason <string>` |  | Reason, recorded in the mission events |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore mission stop <mission-id> --yes
+```
+
+#### `nexuscore mission wake`
+
+Wake it now (this spends quota, and the budget gate still applies).
+
+```sh
+nexuscore mission wake <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--reason <string>` |  | Why now |
+| `--client-request-id <string>` |  | Idempotency key |
+
+```sh
+nexuscore mission wake <mission-id>
+```
+
+#### `nexuscore mission events`
+
+Mission event stream.
+
+```sh
+nexuscore mission events <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--after-seq <number>` |  | Only events after this sequence number |
+| `--limit <number>` |  | Maximum rows to return (1..500) |
+
+```sh
+nexuscore mission events <mission-id> --limit 50
+```
+
+#### `nexuscore mission insights`
+
+Mission insights: cycles, tasks, budget, memory, reviews, decisions.
+
+```sh
+nexuscore mission insights <mission-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+
+```sh
+nexuscore mission insights <mission-id>
+```
+
+#### `nexuscore mission budget`
+
+Mission budget.
+
+```sh
+nexuscore mission budget <mission-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+
+```sh
+nexuscore mission budget <mission-id>
+```
+
+#### `nexuscore mission budget-set`
+
+Change the mission budget (daily and monthly are real periods).
+
+```sh
+nexuscore mission budget-set <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--hard-limit-tokens <number>` |  | Hard limit; 0 grants nothing |
+| `--period <string>` | daily \| weekly \| monthly \| mission_total \| none | Period |
+
+```sh
+nexuscore mission budget-set <mission-id> --hard-limit-tokens 2000000 --period monthly
+```
+
+#### `nexuscore mission budget-increase`
+
+Request more budget; it becomes a decision for you to approve.
+
+```sh
+nexuscore mission budget-increase <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--amount-tokens <number>` | required | How much |
+| `--reason <string>` | required | Why |
+| `--purpose <string>` |  | What it is for |
+| `--expected-benefit <string>` |  | Expected benefit |
+| `--evidence <string>` |  | Evidence |
+| `--alternative-if-rejected <string>` |  | The alternative if you say no |
+
+```sh
+nexuscore mission budget-increase <mission-id> --amount-tokens 500000 --reason 'release week'
+```
+
+#### `nexuscore mission decisions`
+
+This mission's entries in the decision center.
+
+```sh
+nexuscore mission decisions <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--status <string>` |  | Status |
+
+```sh
+nexuscore mission decisions <mission-id>
+```
+
+#### `nexuscore mission decision-create`
+
+Create a decision by hand.
+
+```sh
+nexuscore mission decision-create <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--kind <string>` | required approval \| budget_increase \| contract_change \| policy_change \| release \| other | Kind |
+| `--title <string>` | required | Title |
+| `--background <string>` |  | Background |
+| `--why-now <string>` |  | Why now |
+| `--options <json>` |  | Options, a JSON array |
+| `--risks <csv>` |  | Risks, comma-separated |
+| `--cost-impact-tokens <number>` |  | Cost impact in tokens |
+
+```sh
+nexuscore mission decision-create <mission-id> --kind other --title 'pick a name'
+```
+
+#### `nexuscore mission decision-respond`
+
+Respond to a decision (a budget increase can be partly approved).
+
+```sh
+nexuscore mission decision-respond <mission-id> <decision-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| <decision-id> | required | Decision id |
+| `--response <string>` | required approve \| reject \| defer \| request_more_info \| modify | Response |
+| `--option <string>` |  | Chosen option id |
+| `--conditions <string>` |  | Conditions |
+| `--approved-amount-tokens <number>` |  | Approve only this much |
+
+```sh
+nexuscore mission decision-respond <mission-id> <decision-id> --response approve
+```
+
+#### `nexuscore mission policy-evaluate`
+
+Ask the policy engine whether an action is allowed under the current authority.
+
+```sh
+nexuscore mission policy-evaluate <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--request <json>` | required | Policy request as JSON (the CLI fills mission_id) |
+
+```sh
+nexuscore mission policy-evaluate <mission-id> --body-file action.json
+```
+
+#### `nexuscore mission fresh-eyes`
+
+Fresh-eyes review runs.
+
+```sh
+nexuscore mission fresh-eyes <mission-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+
+```sh
+nexuscore mission fresh-eyes <mission-id>
+```
+
+#### `nexuscore mission fresh-eyes-run`
+
+Prepare a fresh-eyes review.
+
+```sh
+nexuscore mission fresh-eyes-run <mission-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| `--harness <string>` | required | Harness id |
+| `--model <string>` |  | Model |
+| `--effort <string>` |  | Effort |
+| `--workspace <string>` |  | Workspace |
+
+```sh
+nexuscore mission fresh-eyes-run <mission-id> --harness mock
+```
+
+#### `nexuscore mission fresh-eyes-findings`
+
+Findings from one review.
+
+```sh
+nexuscore mission fresh-eyes-findings <mission-id> <run-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| <run-id> | required | Review run id |
+
+```sh
+nexuscore mission fresh-eyes-findings <mission-id> <run-id>
+```
+
+
+### memory
+
+#### `nexuscore memory scope list`
+
+Memory scopes.
+
+```sh
+nexuscore memory scope list
+```
+
+```sh
+nexuscore memory scope list
+```
+
+#### `nexuscore memory scope create`
+
+Create a scope.
+
+```sh
+nexuscore memory scope create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--kind <string>` | required user \| project \| team \| agent \| mission | Kind |
+| `--owner <string>` | required | Owner identifier |
+| `--name <string>` | required | Name |
+| `--access-policy <string>` | owner_only \| granted | owner_only or granted |
+
+```sh
+nexuscore memory scope create --kind project --owner my-repo --name 'my repo'
+```
+
+#### `nexuscore memory scope index`
+
+The scope index — the same thing a model would be given.
+
+```sh
+nexuscore memory scope index <scope-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| `--max-tokens <number>` |  | Index budget, 100..8000 |
+
+```sh
+nexuscore memory scope index <scope-id>
+```
+
+#### `nexuscore memory scope export`
+
+Export a scope (save --json to a file; `memory import` reads it back).
+
+```sh
+nexuscore memory scope export <scope-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+
+```sh
+nexuscore memory scope export <scope-id> --json > scope.json
+```
+
+#### `nexuscore memory scope grants`
+
+Who may read, write and forget.
+
+```sh
+nexuscore memory scope grants <scope-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+
+```sh
+nexuscore memory scope grants <scope-id>
+```
+
+#### `nexuscore memory scope grant`
+
+Grant access explicitly.
+
+```sh
+nexuscore memory scope grant <scope-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| `--principal-kind <string>` | required owner \| session \| agent \| team \| mission | Principal kind |
+| `--principal <string>` | required | Principal id |
+| `--can-read <boolean>` |  | May read |
+| `--can-write <boolean>` |  | May write |
+| `--can-forget <boolean>` |  | May forget |
+
+```sh
+nexuscore memory scope grant <scope-id> --principal-kind session --principal <session-id> --can-read true
+```
+
+#### `nexuscore memory scope revoke`
+
+Revoke an explicit share (automatic grants belong to the binder, and the server says so).
+
+```sh
+nexuscore memory scope revoke <scope-id> <principal-kind> <principal-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| <principal-kind> | required | Principal kind |
+| <principal-id> | required | Principal id |
+
+```sh
+nexuscore memory scope revoke <scope-id> session <session-id>
+```
+
+#### `nexuscore memory project-link`
+
+Link a workspace to an existing project (for worktrees NexusCore cannot recognize).
+
+```sh
+nexuscore memory project-link [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--workspace <string>` | required | Workspace path |
+| `--project <string>` |  | Project id |
+| `--scope <string>` |  | Or a scope id directly |
+
+```sh
+nexuscore memory project-link --workspace . --scope <scope-id>
+```
+
+#### `nexuscore memory search`
+
+Search memory (the same retrieval the models use).
+
+```sh
+nexuscore memory search [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--scope <string>` | required | Scope id |
+| `--query <string>` | required | What to look for |
+| `--limit <number>` |  | Maximum hits |
+| `--type <string>` | user \| feedback \| project \| reference | Entry type |
+| `--tag <string>` |  | Tag |
+
+```sh
+nexuscore memory search --scope <scope-id> --query build
+```
+
+#### `nexuscore memory entry add`
+
+Write a memory entry.
+
+```sh
+nexuscore memory entry add <scope-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| `--type <string>` | required user \| feedback \| project \| reference | Type |
+| `--title <string>` | required | Title |
+| `--body-md <string>` | required | Body, in Markdown |
+| `--summary <string>` |  | One-line summary; this is what enters the index |
+| `--tags <csv>` |  | Tags |
+| `--source-refs <csv>` |  | Source references |
+| `--confidence <number>` |  | Confidence, 0..1 |
+| `--expires-at <string>` |  | Expiry, ISO |
+| `--change-reason <string>` |  | Why |
+
+```sh
+nexuscore memory entry add <scope-id> --type project --title build --body-md 'pnpm check runs everything'
+```
+
+#### `nexuscore memory entry show`
+
+Read one entry in full.
+
+```sh
+nexuscore memory entry show <scope-id> <entry-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| <entry-id> | required | Entry id |
+
+```sh
+nexuscore memory entry show <scope-id> <entry-id>
+```
+
+#### `nexuscore memory entry update`
+
+Edit an entry (expected_revision catches someone else's edit first).
+
+```sh
+nexuscore memory entry update <scope-id> <entry-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| <entry-id> | required | Entry id |
+| `--expected-revision <number>` | required | Revision you read |
+| `--title <string>` |  | Title |
+| `--summary <string>` |  | Summary |
+| `--body-md <string>` |  | Body |
+| `--type <string>` | user \| feedback \| project \| reference | Type |
+| `--tags <csv>` |  | Tags |
+| `--confidence <number>` |  | Confidence |
+| `--status <string>` | active \| archived \| superseded | active / archived / superseded |
+| `--change-reason <string>` |  | Why |
+
+```sh
+nexuscore memory entry update <scope-id> <entry-id> --expected-revision 1 --summary 'better'
+```
+
+#### `nexuscore memory entry forget`
+
+Forget an entry.
+
+```sh
+nexuscore memory entry forget <scope-id> <entry-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| <entry-id> | required | Entry id |
+| `--reason <string>` | required | Why |
+| `--mode <string>` | archive \| delete | archive keeps a trace; delete really deletes |
+
+```sh
+nexuscore memory entry forget <scope-id> <entry-id> --reason stale
+```
+
+#### `nexuscore memory import`
+
+Import exported entries into a scope.
+
+Entries are an array, so --body-file is the easy way.
+
+```sh
+nexuscore memory import [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--target-scope <string>` | required | Target scope |
+| `--entries <json>` | required | Entries, a JSON array |
+
+```sh
+nexuscore memory import --body-file scope.json
+```
+
+#### `nexuscore memory legacy-scan`
+
+Scan legacy memory files read-only (sources untouched, nothing written).
+
+```sh
+nexuscore memory legacy-scan [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--paths <csv>` | required | Paths, comma-separated |
+
+```sh
+nexuscore memory legacy-scan --paths ~/.claude/projects
+```
+
+#### `nexuscore memory rule-proposals`
+
+Rules the models proposed, waiting on you.
+
+```sh
+nexuscore memory rule-proposals <scope-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+
+```sh
+nexuscore memory rule-proposals <scope-id>
+```
+
+#### `nexuscore memory automation settings`
+
+Automatic extraction and AutoDream settings.
+
+```sh
+nexuscore memory automation settings
+```
+
+```sh
+nexuscore memory automation settings
+```
+
+#### `nexuscore memory automation settings-set`
+
+Change automation settings.
+
+```sh
+nexuscore memory automation settings-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--extract-enabled <boolean>` |  | Automatic extraction |
+| `--dream-enabled <boolean>` |  | AutoDream |
+| `--dream-min-interval-hours <number>` |  | Minimum hours between dreams |
+| `--dream-min-sessions <number>` |  | Sessions needed before a dream |
+| `--extract-harness <string>` |  | Harness for extraction |
+| `--extract-model <string>` |  | Model for extraction |
+| `--dream-harness <string>` |  | Harness for dreams |
+| `--dream-model <string>` |  | Model for dreams |
+| `--extract-reserve-tokens <number>` |  | Extraction budget reserve |
+| `--dream-reserve-tokens <number>` |  | Dream budget reserve |
+
+```sh
+nexuscore memory automation settings-set --dream-enabled false
+```
+
+#### `nexuscore memory automation jobs`
+
+Automation jobs.
+
+```sh
+nexuscore memory automation jobs [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--kind <string>` |  | extract or dream |
+| `--status <string>` |  | Status |
+| `--scope <string>` |  | Scope |
+| `--limit <number>` |  | Maximum rows to return (1..200) |
+
+```sh
+nexuscore memory automation jobs
+```
+
+#### `nexuscore memory dream request`
+
+Run AutoDream by hand (spends quota, through the budget gate).
+
+```sh
+nexuscore memory dream request <scope-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| `--reason <string>` |  | Why now |
+
+```sh
+nexuscore memory dream request <scope-id>
+```
+
+#### `nexuscore memory dream list`
+
+Dreams for this scope.
+
+```sh
+nexuscore memory dream list <scope-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <scope-id> | required | Memory scope id |
+| `--limit <number>` |  | Maximum rows to return (1..100) |
+
+```sh
+nexuscore memory dream list <scope-id>
+```
+
+#### `nexuscore memory dream show`
+
+One dream in detail.
+
+```sh
+nexuscore memory dream show <dream-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <dream-id> | required | Dream id |
+
+```sh
+nexuscore memory dream show <dream-id>
+```
+
+#### `nexuscore memory dream cancel`
+
+Cancel a dream.
+
+```sh
+nexuscore memory dream cancel <dream-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <dream-id> | required | Dream id |
+
+```sh
+nexuscore memory dream cancel <dream-id>
+```
+
+#### `nexuscore memory takeover`
+
+Memory takeover status for every harness (derived live; no static table to go stale).
+
+```sh
+nexuscore memory takeover
+```
+
+```sh
+nexuscore memory takeover
+```
+
+#### `nexuscore memory takeover-set`
+
+Set the takeover mode: strict or compat.
+
+Under strict, a harness whose memory takeover is unproven does not start. Relaxing that is your call, harness by harness.
+
+```sh
+nexuscore memory takeover-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--default-mode <string>` | strict \| compat | Default mode |
+| `--per-harness <json>` |  | Per-harness settings as JSON (null restores the default) |
+| `--outage-policy <string>` | block \| degrade | block or degrade when memory is unavailable |
+
+```sh
+nexuscore memory takeover-set --default-mode strict
+```
+
+#### `nexuscore memory takeover-verify`
+
+Verify takeover: zero_cost is free, model_canary runs a real turn.
+
+```sh
+nexuscore memory takeover-verify <harness> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id |
+| `--kind <string>` | required zero_cost \| model_canary | zero_cost or model_canary |
+| `--instance <string>` |  | Instance to run it with |
+| `--slot <string>` |  | Install slot |
+| `--model <string>` |  | Model |
+
+```sh
+nexuscore memory takeover-verify claude-code --kind zero_cost
+```
+
+#### `nexuscore memory takeover-rules`
+
+What this harness's native rule files look like right now.
+
+```sh
+nexuscore memory takeover-rules <harness> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <harness> | required | Harness id |
+| `--workspace <string>` |  | Workspace |
+| `--slot <string>` |  | Slot |
+
+```sh
+nexuscore memory takeover-rules claude-code
+```
+
+#### `nexuscore memory injection-manifest`
+
+Which real files injection changed (rollback depends on this).
+
+```sh
+nexuscore memory injection-manifest
+```
+
+```sh
+nexuscore memory injection-manifest
+```
+
+
+### backup
+
+#### `nexuscore backup list`
+
+List backups.
+
+```sh
+nexuscore backup list
+```
+
+```sh
+nexuscore backup list
+```
+
+#### `nexuscore backup create`
+
+Create a backup; --wait follows the job to the end.
+
+Private and memory-disabled sessions stay out by default; --include-private-sessions is the explicit opt-in. The password only travels through --secret-env or --secret-stdin.
+
+```sh
+nexuscore backup create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--preset <string>` | required settings \| standard \| full \| custom | settings / standard / full / custom |
+| `--harnesses <csv>` |  | Only these harnesses; omit for everything |
+| `--custom-categories <csv>` |  | Categories for custom: settings/prompts/skills/memory/plugins/secrets/app_settings/sessions |
+| `--user-preset <string>` |  | Your preset id |
+| `--include-sessions <boolean>` |  | Include sessions |
+| `--include-private-sessions` |  | Include private sessions too |
+| `--wait` |  | Wait for the job |
+
+```sh
+nexuscore backup create --preset standard --wait
+```
+
+#### `nexuscore backup show`
+
+One backup's contents.
+
+```sh
+nexuscore backup show <backup-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <backup-id> | required | Backup id |
+
+```sh
+nexuscore backup show <backup-id>
+```
+
+#### `nexuscore backup export`
+
+Write the backup file to disk.
+
+```sh
+nexuscore backup export <backup-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <backup-id> | required | Backup id |
+| `--out <string>` |  | Where to write it (default: the server's filename, here) |
+
+```sh
+nexuscore backup export <backup-id> --out backup.zip
+```
+
+#### `nexuscore backup import`
+
+Import a backup from a local path (the server reads the file itself).
+
+```sh
+nexuscore backup import [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--path <string>` | required | Path to the backup file |
+
+```sh
+nexuscore backup import --path ./backup.zip
+```
+
+#### `nexuscore backup restore-preview`
+
+What a restore would overwrite — look first.
+
+```sh
+nexuscore backup restore-preview <backup-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <backup-id> | required | Backup id |
+
+```sh
+nexuscore backup restore-preview <backup-id>
+```
+
+#### `nexuscore backup restore`
+
+Restore a backup.
+
+```sh
+nexuscore backup restore <backup-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <backup-id> | required | Backup id |
+| `--wait` |  | Wait for the job |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore backup restore <backup-id> --yes --wait
+```
+
+#### `nexuscore backup delete`
+
+Delete a backup.
+
+```sh
+nexuscore backup delete <backup-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <backup-id> | required | Backup id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore backup delete <backup-id> --yes
+```
+
+#### `nexuscore backup presets`
+
+Built-in presets and yours.
+
+```sh
+nexuscore backup presets
+```
+
+```sh
+nexuscore backup presets
+```
+
+#### `nexuscore backup preset-save`
+
+Save one of your presets.
+
+```sh
+nexuscore backup preset-save [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Name |
+| `--categories <csv>` | required | Categories: settings/prompts/skills/memory/plugins/secrets/app_settings/sessions |
+| `--id <string>` |  | Existing preset id, to edit it |
+
+```sh
+nexuscore backup preset-save --name light --categories settings,memory
+```
+
+#### `nexuscore backup preset-delete`
+
+Delete one of your presets (built-ins stay).
+
+```sh
+nexuscore backup preset-delete <preset-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <preset-id> | required | Preset id |
+
+```sh
+nexuscore backup preset-delete <preset-id>
+```
+
+#### `nexuscore backup jobs`
+
+Backup and restore jobs.
+
+```sh
+nexuscore backup jobs
+```
+
+```sh
+nexuscore backup jobs
+```
+
+#### `nexuscore backup job`
+
+Where one job stands.
+
+```sh
+nexuscore backup job <job-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <job-id> | required | Job id |
+
+```sh
+nexuscore backup job <job-id>
+```
+
+
+### install
+
+#### `nexuscore install overview`
+
+What is installed, what installs in one click, and the manual route when it does not.
+
+```sh
+nexuscore install overview
+```
+
+```sh
+nexuscore install overview
+```
+
+#### `nexuscore install jobs`
+
+Install jobs.
+
+```sh
+nexuscore install jobs
+```
+
+```sh
+nexuscore install jobs
+```
+
+#### `nexuscore install slots`
+
+Slots installed for a harness.
+
+```sh
+nexuscore install slots [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` | required | Harness id |
+
+```sh
+nexuscore install slots --harness claude-code
+```
+
+
+### onboarding
+
+#### `nexuscore onboarding`
+
+What first-run setup still needs.
+
+```sh
+nexuscore onboarding
+```
+
+```sh
+nexuscore onboarding
+```
+
+#### `nexuscore onboarding dismiss`
+
+Dismiss the first-run guide.
+
+```sh
+nexuscore onboarding dismiss
+```
+
+```sh
+nexuscore onboarding dismiss
+```
+
+
+### profile
+
+#### `nexuscore profile list`
+
+Capability profiles: your ratings and the observed numbers, kept apart.
+
+```sh
+nexuscore profile list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` |  | Only this harness |
+| `--include-observed <boolean>` |  | Include observed data |
+
+```sh
+nexuscore profile list
+```
+
+#### `nexuscore profile create`
+
+Create a capability profile.
+
+```sh
+nexuscore profile create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` | required | Harness id |
+| `--label <string>` | required | Label |
+| `--model <string>` |  | Model |
+| `--provider <string>` |  | Provider |
+| `--effort <string>` |  | Effort |
+| `--subjective <json>` | required | Subjective ratings as JSON |
+
+```sh
+nexuscore profile create --body-file profile.json
+```
+
+#### `nexuscore profile update`
+
+Change a profile.
+
+```sh
+nexuscore profile update <profile-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <profile-id> | required | Profile id |
+| `--label <string>` |  | Label |
+| `--ratings <json>` |  | Ratings as JSON |
+| `--strengths <csv>` |  | Strengths |
+| `--weaknesses <csv>` |  | Weaknesses |
+| `--best-for <csv>` |  | Best for |
+| `--notes <string>` |  | Notes |
+| `--flagship <boolean>` |  | Keep it as a flagship |
+
+```sh
+nexuscore profile update <profile-id> --notes 'fast'
+```
+
+#### `nexuscore profile reset`
+
+Clear observed data, keep your ratings.
+
+```sh
+nexuscore profile reset <profile-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <profile-id> | required | Profile id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore profile reset <profile-id> --yes
+```
+
+
+### notification
+
+#### `nexuscore notification list`
+
+Notifications.
+
+```sh
+nexuscore notification list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--unread <boolean>` |  | Unread only |
+| `--mission <string>` |  | Mission id |
+| `--limit <number>` |  | Maximum rows to return (1..200) |
+
+```sh
+nexuscore notification list --unread true
+```
+
+#### `nexuscore notification read`
+
+Mark one as read.
+
+```sh
+nexuscore notification read <notification-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <notification-id> | required | Notification id |
+
+```sh
+nexuscore notification read <notification-id>
+```
+
+#### `nexuscore notification read-all`
+
+Mark everything read.
+
+```sh
+nexuscore notification read-all
+```
+
+```sh
+nexuscore notification read-all
+```
+
+
+### proposal
+
+#### `nexuscore proposal list`
+
+Improvement proposals (proposals only; approving applies nothing automatically).
+
+```sh
+nexuscore proposal list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--status <string>` |  | Status |
+| `--layer <string>` |  | skill / workflow / plugin / system |
+| `--mission <string>` |  | Mission id |
+| `--limit <number>` |  | Maximum rows to return (1..200) |
+
+```sh
+nexuscore proposal list
+```
+
+#### `nexuscore proposal create`
+
+Create an improvement proposal.
+
+```sh
+nexuscore proposal create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--layer <string>` | required skill \| workflow \| plugin \| system | Layer |
+| `--title <string>` | required | Title |
+| `--rationale <string>` | required | Why |
+| `--proposal <json>` | required | The proposal, as JSON |
+| `--mission <string>` |  | Mission id |
+| `--agent <string>` |  | Agent id |
+
+```sh
+nexuscore proposal create --layer workflow --title t --rationale r --proposal '{}'
+```
+
+#### `nexuscore proposal respond`
+
+Approve or reject a proposal.
+
+```sh
+nexuscore proposal respond <proposal-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <proposal-id> | required | Proposal id |
+| `--decision <string>` | required approve \| reject | approve or reject |
+| `--note <string>` |  | Note |
+
+```sh
+nexuscore proposal respond <proposal-id> --decision reject
+```
+
+
+### agent
+
+#### `nexuscore agent show`
+
+A mission agent's identity and binding.
+
+```sh
+nexuscore agent show <agent-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <agent-id> | required | Agent id |
+
+```sh
+nexuscore agent show <agent-id>
+```
+
+
+### ui-pack
+
+#### `nexuscore ui-pack list`
+
+Installed UI packs.
+
+```sh
+nexuscore ui-pack list
+```
+
+```sh
+nexuscore ui-pack list
+```
+
+#### `nexuscore ui-pack active`
+
+Which UI pack the desktop is using.
+
+```sh
+nexuscore ui-pack active
+```
+
+```sh
+nexuscore ui-pack active
+```
+
+#### `nexuscore ui-pack import`
+
+Import a UI pack from a ZIP file or a local directory.
+
+```sh
+nexuscore ui-pack import [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--zip <string>` |  | ZIP file path (the CLI uploads the bytes) |
+| `--directory <string>` |  | Directory path (the server reads it) |
+
+```sh
+nexuscore ui-pack import --zip ./pack.zip
+```
+
+#### `nexuscore ui-pack activate`
+
+Switch to this UI pack.
+
+```sh
+nexuscore ui-pack activate <pack-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pack-id> | required | Pack id |
+
+```sh
+nexuscore ui-pack activate <pack-id>
+```
+
+#### `nexuscore ui-pack reload`
+
+Reload a UI pack.
+
+```sh
+nexuscore ui-pack reload <pack-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pack-id> | required | Pack id |
+
+```sh
+nexuscore ui-pack reload <pack-id>
+```
+
+#### `nexuscore ui-pack delete`
+
+Delete a UI pack.
+
+```sh
+nexuscore ui-pack delete <pack-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pack-id> | required | Pack id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore ui-pack delete <pack-id> --yes
+```
+
+
+### instance
+
+#### `nexuscore instance native-import-plan`
+
+Plan a native asset import (nothing moves yet).
+
+```sh
+nexuscore instance native-import-plan <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--source <string>` | required | The native directory you name |
+
+```sh
+nexuscore instance native-import-plan <instance-id> --source ~/.claude
+```
+
+#### `nexuscore instance auth-import-plan`
+
+Plan a sign-in import (the server never scans your home on its own).
+
+```sh
+nexuscore instance auth-import-plan <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--source <string>` | required | The native directory you name |
+
+```sh
+nexuscore instance auth-import-plan <instance-id> --source ~/.codex
+```
+
+
+### import-plan
+
+#### `nexuscore import-plan confirm-native`
+
+Confirm the native assets you picked from a plan.
+
+```sh
+nexuscore import-plan confirm-native <plan-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <plan-id> | required | Plan id |
+| `--paths <csv>` | required | Relative paths |
+| `--overwrite` |  | Overwrite existing files |
+
+```sh
+nexuscore import-plan confirm-native <plan-id> --paths skills/a.md
+```
+
+
+### mission
+
+#### `nexuscore mission fresh-eyes-report`
+
+Record a review report.
+
+```sh
+nexuscore mission fresh-eyes-report <mission-id> <run-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| <run-id> | required | Review run id |
+| `--summary <string>` | required | Summary |
+| `--findings <json>` |  | Findings, a JSON array |
+
+```sh
+nexuscore mission fresh-eyes-report <mission-id> <run-id> --summary 'looks fine'
+```
+
+#### `nexuscore mission fresh-eyes-dispose`
+
+Dispose of one review finding.
+
+```sh
+nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <mission-id> | required | Mission id |
+| <run-id> | required | Review run id |
+| <finding-id> | required | Finding id |
+| `--disposition <string>` | required | Disposition |
+| `--reason <string>` |  | Reason |
+| `--sediment-to-memory` |  | Sediment it into mission memory |
+
+```sh
+nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> --disposition adopt
+```
