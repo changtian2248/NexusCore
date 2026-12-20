@@ -85,8 +85,8 @@ async function bootCc(dir: string, script: string): Promise<Booted> {
   const home = join(dir, "fake-home");
   const ccHome = join(home, ".local", "share", "cc-haha-cli");
   mkdirSync(ccHome, { recursive: true });
-  writeFileSync(join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), "exe");
-  chmodSync(join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"), 0o755); // A10：Linux 探测认可执行位
+  writeFileSync(join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), "exe");
+  chmodSync(join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"), 0o755); // A10：Linux 探测认可执行位
   const adapter = new CcHahaAdapter({
     homeDir: home,
     ccHome,

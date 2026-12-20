@@ -367,7 +367,7 @@ describe("claude-code stream", () => {
     assert.equal(usage.cache_read_tokens, 3);
     assert.equal(usage.cache_write_tokens, 2);
     assert.equal(usage.reasoning_tokens, null);
-    assert.equal(usage.total_tokens, null);
+    assert.equal(usage.total_tokens, 23, "官方不带 total，分量求和；以前恒 null，账本少一列");
     assert.equal(usage.source, "provider");
     assert.equal(usage.final, true);
     assert.equal(

@@ -87,10 +87,13 @@ export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
     flow_evidence: "pending_real_call",
     login_argv: ["claude", "auth", "login"],
     logout_argv: ["claude", "auth", "logout"],
-    probe_argv: null,
+    // 2026-12-21 对官方 2.1.353 零成本实测：auth status 回 JSON，
+    // 未登录 loggedIn:false 且退出码 1；auth login 的旗是
+    // --claudeai（默认）/--console/--email/--sso。
+    probe_argv: ["claude", "auth", "status"],
     probe_timeout_ms: 15_000,
     auth_files: [".credentials.json"],
-    note: loc("auth 子命令在 A2 帮助文本里真见过；auth login 的确切旗标待真账号确认，拉起失败会把官方报错原样（脱敏后）摆出来，不吞。", "The auth subcommand really appears in the A2 help text; auth login's exact flags need a real account to confirm, and a failed launch shows the official error as it came (redacted) rather than swallowing it."),
+    note: loc("auth login/logout/status 和旗标 2026-12-21 对官方 2.1.353 零成本确认过；真账号登录流程还没跑（不碰账号），拉起失败会把官方报错原样（脱敏后）摆出来，不吞。", "auth login/logout/status and their flags were confirmed at zero cost against official 2.1.353 on 2026-12-21; a real account sign-in hasn't run, and a failed launch shows the official error as it came (redacted) rather than swallowing it."),
   },
   {
     harness: "claude-code",

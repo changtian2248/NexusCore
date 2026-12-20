@@ -7,6 +7,8 @@ import {
   applyManagedConfigBodySchema,
   cloneInstanceBodySchema,
   createInstanceBodySchema,
+  ccHahaImportBodySchema,
+  ccHahaImportPreviewBodySchema,
   createProviderBodySchema,
   createQuotaPoolBodySchema,
   createSubscriptionAccountBodySchema,
@@ -83,6 +85,12 @@ export function registerProviderRoutes(
     const provider = providers.createProvider(parseBody(createProviderBodySchema, request.body));
     return reply.status(201).send({ provider });
   });
+  app.post("/api/v1/providers/import/cc-haha/preview", async (request) =>
+    providers.previewCcHahaProviders(parseBody(ccHahaImportPreviewBodySchema, request.body).path),
+  );
+  app.post("/api/v1/providers/import/cc-haha", async (request) =>
+    providers.importCcHahaProviders(parseBody(ccHahaImportBodySchema, request.body)),
+  );
   app.get<{ Params: { id: string } }>("/api/v1/providers/:id", async (request) => ({
     provider: providers.getProvider(request.params.id),
   }));

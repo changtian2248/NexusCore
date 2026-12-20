@@ -453,6 +453,18 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("provider credential clear", ["provider", "credential", "clear", prov2.id, "--yes"]);
     await J("provider credential import", ["provider", "credential", "import", prov2.id, "--raw-file", join(dir, "key.txt")]);
     await J("provider delete", ["provider", "delete", prov2.id, "--yes"]);
+    // cc-haha 供应商导入：预览不带 Key，确认后 Key 进凭据库。
+    writeFileSync(join(dir, "cc-providers.json"), JSON.stringify({ providers: [
+      { id: "mm", name: "cc 导入的", protocol: "anthropic", baseUrl: base, apiKey: "cc-import-key-999", models: ["model-a"], defaultModel: "model-a" },
+      { id: "grok", name: "Grok Official", type: "oauth", baseUrl: base },
+    ] }));
+    const ccPreview = await J("provider import cc-haha preview", ["provider", "import", "cc-haha", "preview", "--path", join(dir, "cc-providers.json")]);
+    assert.equal(JSON.stringify(ccPreview.json).includes("cc-import-key-999"), false, "预览里不许有 Key");
+    assert.equal(ccPreview.json.candidates.find((c: Json) => c.source_id === "mm").importable, true);
+    const ccImported = await J("provider import cc-haha", ["provider", "import", "cc-haha", "--path", join(dir, "cc-providers.json"), "--source-ids", "mm,grok"]);
+    assert.equal(ccImported.json.imported.length, 1);
+    assert.equal(ccImported.json.imported[0].credential.set, true);
+    assert.equal(ccImported.json.skipped.length, 1, "官方订阅要跳过并说明");
     const pool2 = (await J("quota-pool create 2", ["quota-pool", "create", "--name", "tmp"])).json?.pool;
     await J("quota-pool delete", ["quota-pool", "delete", pool2.id, "--yes"]);
     // team 2: lifecycle in safe order

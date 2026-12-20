@@ -115,19 +115,19 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
   "cc-haha": {
     kind: "real",
     verification: unverified(
-      loc("历史：2026-12-19 旧路径（本机 Grok OAuth + 本地代理）完成过真实实施任务，记录见 docs/VERIFICATION_M4.md；原始证据未入库，且 D-042 后改走受管配置目录，当前代码路径未真测", "History: on 2026-12-19 the old path (local Grok OAuth plus a local proxy) completed a real implementation task, recorded in docs/VERIFICATION_M4.md. The raw evidence never entered the repository, and after D-042 the code goes through a managed configuration directory, so the current path hasn't been run for real"),
+      loc("历史：2026-12-19 旧路径（本机 Grok OAuth + 本地代理）完成过真实实施任务，原始证据未入库。当前受管目录路径 2026-12-20/21 已真测（团队、记忆、续接根因、供应商切换，证据 docs/evidence/b45-team/ 与 stage5-claude/）；整家验证轴不动，因为真账号登录和 Grok 通道没账号跑", "History: on 2026-12-19 the old path (local Grok OAuth plus a local proxy) completed a real implementation task; the raw evidence never entered the repository. The current managed-directory path ran for real on 2026-12-20/21 (team, memory, the resume root cause, provider switching; evidence in docs/evidence/b45-team/ and stage5-claude/). The whole-executor axis doesn't move, because real account sign-in and the Grok channel have no account to run with"),
     ),
     claims: {
-      streaming: impl,
-      resume: limited(loc("--resume 拼写待真测，手册写的是 -r", "The --resume spelling still needs a real run; the manual says -r")),
+      streaming: { level: "verified", reason: loc("2026-12-21 真流式接通并对官方二进制真跑：增量逐片、按块拆的 assistant 不重复，证据 docs/evidence/stage5-claude/", "Real streaming landed and ran against the official binary on 2026-12-21: deltas arrive piece by piece and the per-block assistant frames don't repeat; evidence in docs/evidence/stage5-claude/") },
+      resume: { level: "verified", reason: loc("2026-12-21 根因修复后真跑：隔离目录里开的会话切回主工作区、服务端重启后都按 transcript 路径续上，原生 ID 全程不变。以前团队里阿乙总续不上就是这个，证据 docs/evidence/stage5-claude/", "Ran for real after the root-cause fix on 2026-12-21: a session opened in an isolation directory resumed from the main workspace and after a server restart, by transcript path, with the native id stable throughout. This was why a team member kept failing to resume; evidence in docs/evidence/stage5-claude/") },
       cancel: impl,
-      models: limited(loc("供应商目录可拉可手填；包内清单只有一个 grok-4.7，自定义供应商上别用它（A5）", "The provider catalog can be fetched or entered by hand; the bundled list holds only grok-4.7, so don't use it on a custom provider (A5)")),
+      models: limited(loc("供应商目录可拉可手填，cc-haha 已有供应商可预览导入；没绑供应商就沿用它自己激活的那个。写死的 grok 默认已拆（A13）", "Provider catalogs can be fetched or hand-entered, and cc-haha's existing providers can be previewed and imported; without a bound provider it keeps its own active one. The hard-coded Grok default is gone (A13)")),
       slots: unsupported(),
       profiles: unsupported(),
       tool_approval: NO_APPROVAL,
       // A8：官方二进制黑盒验过 MCP 握手与工具清单（docs/evidence/a8-tool-bridge/），
-      // 真实模型调用还没单独跑，所以不标 verified。
-      tool_bridge: { level: "implemented_unverified", reason: loc("MCP 握手与清单黑盒验过，真实模型调用未单独验证", "The MCP handshake and tool list passed black-box checks; a real model call hasn't been verified on its own") },
+      // 真实模型调用后来真跑了（见下面 verified 的 reason）。
+      tool_bridge: { level: "verified", reason: loc("真实模型经 MCP 桥跑过团队五跳和记忆写入（2026-12-20/21），证据 docs/evidence/b45-team/ 与 stage5-claude/", "A real model ran the five-hop team chain and memory writes through the MCP bridge (2026-12-20/21); evidence in docs/evidence/b45-team/ and stage5-claude/") },
       memory_takeover: takeoverImpl(loc("三开关+注入+MCP 都通，完整接管要等本机模型 canary 过 T03；活状态见接管 API", "The three switches, injection, and MCP all work; full takeover waits for the local model canary to pass T03. Live status is in the takeover API")),
       usage: impl,
     },
@@ -184,9 +184,9 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
     kind: "real",
     verification: unverified(),
     claims: {
-      streaming: impl,
-      resume: impl,
-      cancel: impl,
+      streaming: { level: "verified", reason: loc("2026-12-21 完整骨架真跑：读+写文件、续接、长 prompt、取消、重启恢复，证据 docs/evidence/stage5-claude/。官方账号登录没跑，所以整家验证轴不动", "The full skeleton ran for real on 2026-12-21: read plus write, resume, long prompt, cancel, and restart recovery; evidence in docs/evidence/stage5-claude/. Official account sign-in hasn't run, so the whole-executor axis doesn't move") },
+      resume: { level: "verified", reason: loc("2026-12-21 暗号续接和服务端重启后恢复都真跑过，原生 ID 不变，证据 docs/evidence/stage5-claude/", "Passphrase resume and recovery after a server restart both ran for real on 2026-12-21, with the native id stable; evidence in docs/evidence/stage5-claude/") },
+      cancel: { level: "verified", reason: loc("2026-12-21 真取消了一个 sleep 60 的长任务，证据 docs/evidence/stage5-claude/", "A real sleep 60 task was cancelled on 2026-12-21; evidence in docs/evidence/stage5-claude/") },
       models: limited(loc("API Key 供应商可拉 /models，订阅和手填都标未验证；官方订阅没有目录接口（A5）", "API-key providers can fetch /models, while subscription and hand-entered models stay marked unverified; the official subscription has no catalog endpoint (A5)")),
       slots: impl,
       profiles: unsupported(),

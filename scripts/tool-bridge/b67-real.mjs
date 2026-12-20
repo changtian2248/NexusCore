@@ -101,7 +101,7 @@ if (HARNESS === "claude-code") {
   if (!existsSync(sidecar)) throw new Error(`cc-haha sidecar 不在 ${sidecar}`);
   const ccHome = join(dir, "cc-home"); mkdirSync(ccHome, { recursive: true });
   // 适配器写死了 Windows sidecar 名；Linux 官方二进制软链过去（产品缺口另记）。
-  symlinkSync(sidecar, join(ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+  symlinkSync(sidecar, join(ccHome, "claude-sidecar-x86_64-unknown-linux-gnu"));
   adapter = new CcHahaAdapter({ dataDir: dir, homeDir: join(dir, "home"), ccHome, isolatedConfigDir: join(dir, "harness/cc-haha/home") });
   binaryNote = "cc-haha v0.9.6 Linux sidecar（官方 .deb，纯黑盒）";
 }

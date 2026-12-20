@@ -382,6 +382,23 @@ export const CORE_COMMANDS: CommandDef[] = [
     example: "nexuscore provider models fetch <provider-id>",
   },
   {
+    path: ["provider", "import", "cc-haha", "preview"], method: "POST", route: "/api/v1/providers/import/cc-haha/preview",
+    summary: { zh: "只读探测 cc-haha 已有供应商，逐项预览（Key 只报有没有）", en: "Probe cc-haha's existing providers read-only and preview them item by item (keys only as present or not)" },
+    detail: { zh: "默认读 ~/.claude/cc-haha/providers.json。认不出的条目会明说认不出，不猜着导。", en: "Reads ~/.claude/cc-haha/providers.json by default. Entries it can't recognize say so; nothing gets guessed in." },
+    options: [opt("path", "providers.json 路径", "Path to providers.json")],
+    example: "nexuscore provider import cc-haha preview",
+  },
+  {
+    path: ["provider", "import", "cc-haha"], method: "POST", route: "/api/v1/providers/import/cc-haha",
+    summary: { zh: "把预览里点名的 cc-haha 供应商导进来，Key 直接进凭据库", en: "Import the cc-haha providers you name from the preview; keys go straight into the vault" },
+    options: [
+      opt("path", "providers.json 路径", "Path to providers.json"),
+      opt("source-ids", "预览里的 source_id，逗号分隔；不给就是全部可导入的", "source_id values from the preview, comma-separated; omit for everything importable", { type: "csv" }),
+      opt("include-keys", "Key 一起导入（默认是）", "Bring keys along (default yes)", { type: "boolean" }),
+    ],
+    example: "nexuscore provider import cc-haha --source-ids minimax,deepseek",
+  },
+  {
     path: ["instance", "list"], method: "GET", route: "/api/v1/instances",
     summary: { zh: "执行器实例列表", en: "List executor instances" },
     columns: ["id", "name", "harness", "provider_id", "enabled", "created_at"],

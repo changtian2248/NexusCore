@@ -145,11 +145,16 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
         assert.equal(harness.verification!.level, "unverified");
         assert.equal(harness.verification!.evidence, null);
         for (const [key, claim] of Object.entries(harness.capability_claims!)) {
-          // 有入库真证据的能力就两项：Claude Code 的工具桥（A8 真实模型
-          // 经 MCP 桥写入记忆）和工具审批（A7 拒绝不写/批准一次/只读
-          // 负例）。其余任何 verified 都是无证据标的。
-          const earned =
-            harness.id === "claude-code" && (key === "tool_bridge" || key === "tool_approval");
+          // verified 只能是挣来的，清单逐项写死：Claude 的工具桥和
+          // 审批（A7/A8），加上 2026-12-21 完整骨架真跑的流式/续接/
+          // 取消；cc-haha 的流式/续接（根因修复后真跑）和工具桥。
+          // 其余任何 verified 都是无证据标的。抬等级先入库证据，
+          // 再来改这份清单——这条测试就是那道门。
+          const earnedBy: Record<string, string[]> = {
+            "claude-code": ["tool_bridge", "tool_approval", "streaming", "resume", "cancel"],
+            "cc-haha": ["streaming", "resume", "tool_bridge"],
+          };
+          const earned = (earnedBy[harness.id] ?? []).includes(key);
           if (!earned) assert.notEqual(claim.level, "verified", `${harness.id}.${key} 无证据标 verified`);
           if (claim.level === "verified") assert.match(claim.reason ?? "", /docs\/evidence\//, "verified 必须指到证据");
           if (claim.level === "limited") assert.ok(claim.reason, "limited 必须带原因");

@@ -515,6 +515,19 @@ export const createProviderBodySchema = z
   .strict();
 export type CreateProviderBody = z.infer<typeof createProviderBodySchema>;
 
+/** cc-haha 已有供应商导入（A13）。路径默认 ~/.claude/cc-haha/providers.json。 */
+export const ccHahaImportPreviewBodySchema = z.object({ path: z.string().trim().min(1).max(1000).optional() }).strict();
+export const ccHahaImportBodySchema = z
+  .object({
+    path: z.string().trim().min(1).max(1000).optional(),
+    /** 预览里的 source_id，逐项点名；不给就是全部可导入的。 */
+    source_ids: z.array(z.string().min(1)).max(100).optional(),
+    /** Key 一起进凭据库（服务端自己读文件，值不经过 API）。默认 true。 */
+    include_keys: z.boolean().optional(),
+  })
+  .strict();
+export type CcHahaImportBody = z.infer<typeof ccHahaImportBodySchema>;
+
 export const patchProviderBodySchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
