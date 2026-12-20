@@ -43,7 +43,7 @@ describe("websocket", () => {
     assert.equal(new Set(seqs).size, seqs.length);
     assert.ok(seqs[0]! > ready!.head_seq!);
 
-    await waitDone(first.ws, session.id);
+    await waitDone(first, session.id);
     const lastSeen = maxSeq(first.messages, got);
     first.ws.close();
 
@@ -79,22 +79,35 @@ function maxSeq(
   return Math.max(...messages.flatMap((m) => (m.event ? [m.event.seq] : [])), ...extra.map((e) => e.seq));
 }
 
-async function waitDone(ws: WebSocket, sessionId: string): Promise<void> {
+async function waitDone(
+  socket: { messages: { type: string; event?: { type: string; session_id?: string } }[]; ws: WebSocket },
+  sessionId: string,
+): Promise<void> {
+  const isDone = (message: { type: string; event?: { type: string; session_id?: string } }): boolean =>
+    message.type === "event" &&
+    message.event?.type === "turn.completed" &&
+    message.event.session_id === sessionId;
+  // 先看已经收到的：服务端一卡一放，几帧会在同一个 TCP 包里同步
+  // 递完，turn.completed 可能在监听器挂上之前就过去了。只等未来的
+  // 消息等于跟调度赛跑，慢机器上迟早红一次。
+  if (socket.messages.some(isDone)) return;
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("没等到 turn.completed")), 5000);
-    ws.on("message", (data) => {
+    const timer = setTimeout(() => reject(new Error("没等到 turn.completed")), 30000);
+    socket.ws.on("message", (data) => {
       const parsed = JSON.parse(String(data)) as {
         type: string;
         event?: { type: string; session_id: string };
       };
-      if (
-        parsed.type === "event" &&
-        parsed.event?.type === "turn.completed" &&
-        parsed.event.session_id === sessionId
-      ) {
+      if (isDone(parsed)) {
         clearTimeout(timer);
         resolve();
       }
     });
+    // 挂监听和查已收之间没有 await，事件循环不会插进来；再查一遍
+    // 是把这个推理写死在代码里，别靠读的人自己证明。
+    if (socket.messages.some(isDone)) {
+      clearTimeout(timer);
+      resolve();
+    }
   });
 }

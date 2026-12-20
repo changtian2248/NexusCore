@@ -83,12 +83,16 @@ function setup(scriptBody: string) {
 }
 
 async function untilTerminal(auth: AuthService, id: string) {
-  for (let i = 0; i < 200; i += 1) {
+  // 等的是真子进程退出加管道排空，期限按「挂死才算失败」给，别按
+  // 「快机器上该多快」给：Windows runner 并发加 Defender 扫 node.exe，
+  // 拉起一个进程几秒不稀奇，5 秒的期限只会把慢误报成红。
+  const deadline = Date.now() + 60000;
+  for (;;) {
     const attempt = auth.getAttempt(id);
     if (["succeeded", "failed", "cancelled", "timed_out", "blocked"].includes(attempt.state)) return attempt;
+    if (Date.now() > deadline) throw new Error("登录尝试没到终态");
     await new Promise((r) => setTimeout(r, 25));
   }
-  throw new Error("登录尝试没到终态");
 }
 
 describe("登录状态机与官方命令拉起（替身 CLI）", () => {
@@ -111,6 +115,24 @@ fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify(
     assert.equal(done.output_tail.includes("SECRETSTATE"), false, "存档不留 OAuth state");
     assert.deepEqual(done.urls, [], "短命链接结束就清");
     assert.equal((await auth.probe(instance.id, false)).state, "logged_in");
+  });
+
+  it("刷屏后立刻退出：收尾输出不丢，短命链接不回填", async () => {
+    // 回归：收口以前挂在 exit 上，管道里没递到的数据要么丢、要么在
+    // 终态之后把刚清掉的 OAuth 链接写回去。刷 256KB 再立刻退出，
+    // 让「进程没了、数据还在路上」这个窗口尽量大。
+    const { providers, auth } = setup(`
+const fs = require("fs"); const path = require("path");
+process.stdout.write("x".repeat(262144) + String.fromCharCode(10) + "FINAL-MARKER https://auth.example.invalid/oauth?state=SECRETSTATE2" + String.fromCharCode(10));
+fs.writeFileSync(path.join(process.env.CODEX_HOME, "auth.json"), JSON.stringify({fake:true}));
+`);
+    const instance = providers.createInstance({ name: "codex", harness: "codex", provider_id: "official:codex" });
+    const done = await untilTerminal(auth, auth.startLogin(instance.id, "codex_official_login").id);
+    assert.equal(done.state, "succeeded", JSON.stringify(done));
+    assert.match(done.output_tail, /FINAL-MARKER/, "最后一截输出不许丢");
+    assert.equal(done.output_tail.includes("SECRETSTATE2"), false);
+    assert.deepEqual(done.urls, [], "终态之后链接不许回来");
+    assert.deepEqual(done.device_codes, []);
   });
 
   it("官方流程退出 0 但没登录态，不算成功", async () => {

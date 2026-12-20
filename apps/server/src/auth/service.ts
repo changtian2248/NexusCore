@@ -236,7 +236,11 @@ export class AuthService {
         clearTimeout(timer);
         resolve({ code: null, stdout, stderr });
       });
-      child.once("exit", (code) => {
+      // 等 close 不等 exit：exit 只说进程没了，管道里的数据可能还没
+      // 递到手上（Windows 并发负载下真撞到过）。拿 exit 收口，官方
+      // 探测的输出会凭空少一截，「没登录」就认不出来了。超时那边
+      // 整树杀加掐管道，close 一样会来，不会挂住。
+      child.once("close", (code) => {
         clearTimeout(timer);
         resolve({ code, stdout, stderr });
       });
@@ -303,6 +307,10 @@ export class AuthService {
 
     let output = "";
     const onData = (chunk: Buffer): void => {
+      // 终态之后迟到的数据一律不收：取消/超时已经清掉了短命链接和
+      // 设备码，迟到的一块管道数据不能把它们回填进库里。
+      const row = this.attemptRow(id);
+      if (row === undefined || LOGIN_TERMINAL_STATES.includes(row.state as LoginAttemptState)) return;
       output = (output + chunk.toString()).slice(-16000);
       const urls = [...new Set(output.match(/https?:\/\/[^\s"'<>]+/g) ?? [])];
       const codes = [...new Set([...output.matchAll(/\b(?:code|代码)[:：]?\s*([A-Z0-9]{4}(?:-[A-Z0-9]{4}){1,3})\b/gi)].map((m) => m[1]!))];
@@ -318,7 +326,12 @@ export class AuthService {
     }, timeoutSeconds * 1000);
     this.live.set(id, { child, timer });
     child.once("error", () => this.finish(id, "failed", null, localized(loc("官方登录进程出错，看诊断里的输出", "The official sign-in process errored; check the output in diagnostics"))));
-    child.once("exit", (code) => {
+    // 同 runCapture：等 close。exit 时复探加收口的话，管道里还没递到
+    // 的输出要么丢（output_tail 是空的），要么在收口之后才到、把刚
+    // 清掉的 OAuth 链接回填回去。Windows CI 并发下 a6 八轮红四轮，
+    // 这是代码里唯一对得上那个形态的竞态（测试的 5 秒期限同轮放宽，
+    // 两个改动没分开验，见 docs/CI.md）。
+    child.once("close", (code) => {
       void this.verify(id, instanceId, code);
     });
     return this.getAttempt(id);
