@@ -91,7 +91,7 @@ async function bootCc(dir: string, script: string): Promise<Booted> {
     homeDir: home,
     ccHome,
     dataDir: dir,
-    platform: "linux",
+    // 宿主平台，理由同 cc-haha 测试：注入 linux 在 Windows 上探不到假 .exe。
     isolatedConfigDir: join(dir, "harness", "cc-haha", "home"),
     // 真子进程，只是把 sidecar 换成报告脚本；env/cwd/参数原样透传。
     spawnImpl: (_command, args, options) => nodeSpawn(process.execPath, [script, ...args], options) as never,
@@ -129,6 +129,10 @@ describe("A4 链路：cc-haha 自定义供应商", () => {
     const dir = mkdtempSync(join(tmpdir(), "nxc-a4-chain-"));
     const script = writeCcReporter(dir);
     let booted = await bootCc(dir, script);
+    // 断言在哪一步红都要关应用。以前重启前的断言不在 try 里，红一次
+    // 就留一个监听着端口的服务端，测试进程永远退不出去——Windows CI
+    // 那个 45 分钟就是这么挂的（假 .exe 探不到，会话创建先红）。
+    try {
     const seen: string[] = [];
     const record = <T extends { status: number; json: Record<string, any> }>(result: T): T => {
       seen.push(JSON.stringify(result.json));
@@ -194,6 +198,10 @@ describe("A4 链路：cc-haha 自定义供应商", () => {
     } finally {
       await booted.app.close();
     }
+    } catch (error) {
+      await booted.app.close().catch(() => undefined);
+      throw error;
+    }
   });
 
   it("漂移后这一轮先不跑，三选一之后能跑", async () => {
@@ -255,7 +263,7 @@ process.stdin.on("end", () => {
     );
     mkdirSync(join(dir, "harness", "mcode"), { recursive: true });
     writeFileSync(join(dir, "harness", "mcode", "config.json"), JSON.stringify({ root: join(dir, "install") }));
-    const adapter = new McodeAdapter({ dataDir: dir, homeDir: join(dir, "fake-home"), platform: "linux" });
+    const adapter = new McodeAdapter({ dataDir: dir, homeDir: join(dir, "fake-home") });
     const app = await createApp(
       { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: "test-token", OPENAI_API_KEY: "sk-other" },
       [adapter],

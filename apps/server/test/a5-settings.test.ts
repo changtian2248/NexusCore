@@ -88,7 +88,7 @@ async function boot(dir: string, script: string): Promise<Booted> {
     ],
   }));
   const cc = new CcHahaAdapter({
-    homeDir: home, ccHome, dataDir: dir, platform: "linux",
+    homeDir: home, ccHome, dataDir: dir, // 宿主平台：注入 linux 时 Windows 上假 .exe 没可执行位，探测不到
     isolatedConfigDir: join(dir, "harness", "cc-haha", "home"),
     spawnImpl: (_command, args, options) => nodeSpawn(process.execPath, [script, ...args], options) as never,
   });

@@ -134,7 +134,12 @@ export function assembleChildEnv(parts: ChildEnvParts = {}): NodeJS.ProcessEnv {
   const base = parts.base ?? process.env;
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(base)) {
-    if (value !== undefined && isBaseEnvKey(key)) env[key] = value;
+    if (value === undefined || !isBaseEnvKey(key)) continue;
+    // Windows 的宿主拼写常是 Path，展开成普通对象后大小写就不再等价：
+    // env["PATH"] 会是 undefined，注入 PATH 时还会留下两份互相打架的。
+    // 白名单出去的键一律用表里的规范拼写。
+    const canonical = BASE_ENV_KEYS.find((known) => known.toUpperCase() === key.toUpperCase()) ?? key;
+    env[canonical] = value;
   }
   for (const [key, value] of Object.entries(parts.declared ?? {})) {
     // 防御第二道：就算数据库里被手改出一条秘密样子的声明，也不下发。

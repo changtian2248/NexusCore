@@ -295,5 +295,11 @@ export function detectionEnv(
   envPath: string | undefined,
 ): NodeJS.ProcessEnv {
   if (envPath !== undefined) return { ...(env ?? {}), PATH: envPath };
-  return env ?? process.env;
+  const source = env ?? process.env;
+  // {...process.env} 在 Windows 上保留宿主拼写 Path，普通对象上
+  // env["PATH"] 就是 undefined，探测会当 PATH 是空的——工具明明在
+  // PATH 上却报未安装。没规范键时把任意大小写的补到 PATH 上。
+  if (source["PATH"] !== undefined) return source;
+  const actual = Object.keys(source).find((key) => key.toUpperCase() === "PATH");
+  return actual === undefined ? source : { ...source, PATH: source[actual] };
 }

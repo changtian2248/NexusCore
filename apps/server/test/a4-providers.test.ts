@@ -365,6 +365,13 @@ describe("环境白名单与临时文件", () => {
     assert.equal(declaredEnvProblem("SSH_AUTH_SOCK"), null, "显式声明是用户的决定");
   });
 
+  it("Windows 的 Path 拼写规范化成 PATH，不留两份", () => {
+    const env = assembleChildEnv({ base: { Path: "C:\\Windows", systemroot: "C:\\Windows" } });
+    assert.equal(env["PATH"], "C:\\Windows");
+    assert.equal(env["Path"], undefined);
+    assert.equal(env["SystemRoot"], "C:\\Windows");
+  });
+
   it("BUG-A4-2：0600 写，删不掉留告警进队列，下次重试删掉", () => {
     const dir = mkdtempSync(join(tmpdir(), "nxc-a4-tmp-"));
     const file = writeRestrictedTemp(dir, "settings.json", `{"k":"${FAKE_KEY}"}`);

@@ -207,7 +207,6 @@ function ccAdapter(
     homeDir: dir.home,
     ccHome: dir.ccHome,
     dataDir: dir.data,
-    platform: "linux",
     spawnImpl: spawn,
     ...over,
   });
@@ -348,7 +347,6 @@ function codexAdapter(
     exePath: exe,
     envPath: "",
     env: {},
-    platform: "linux",
     spawnImpl: spawn,
     ...over,
   });

@@ -29,7 +29,12 @@ import { TeamService } from "../src/teams/service.js";
 import { TeamWorker, type TeamWorkerOptions } from "../src/teams/worker.js";
 
 const roots: string[] = [];
+const stores: Store[] = [];
 after(() => {
+  // 先关库再删目录：Windows 删不掉还开着的 SQLite 文件，rmSync 会直接抛。
+  for (const store of stores) {
+    try { store.close(); } catch { /* 个别用例自己关过了 */ }
+  }
   for (const dir of roots) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -77,6 +82,7 @@ function boot(worker: Partial<TeamWorkerOptions> = {}, retries: number | null = 
   const dir = mkdtempSync(join(tmpdir(), "nexuscore-native-retry-"));
   roots.push(dir);
   const store = new Store(dir);
+  stores.push(store);
   const registry = new AdapterRegistry();
   const adapter = new Scripted();
   registry.register(adapter);

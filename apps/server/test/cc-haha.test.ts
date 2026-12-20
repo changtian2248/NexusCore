@@ -139,7 +139,8 @@ describe("cc-haha argv", () => {
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      platform: "linux",
+      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
+      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
       spawnImpl: spawn,
     });
   }
@@ -218,7 +219,8 @@ describe("cc-haha argv", () => {
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      platform: "linux",
+      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
+      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
       grokProxyUrl: "http://127.0.0.1:7999",
       spawnImpl: (_command, args) => {
         const index = args.indexOf("--settings");
@@ -317,7 +319,8 @@ describe("cc-haha stream", () => {
         homeDir: dir.home,
         ccHome: dir.ccHome,
         dataDir: dir.data,
-        platform: "linux",
+        // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
+        // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
         spawnImpl: () => fakeProcess({ stdout: [stdout], stderr: [stderr], exitCode }),
       }),
     };
@@ -470,7 +473,8 @@ describe("cc-haha cancel", () => {
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      platform: "linux",
+      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
+      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
       spawnImpl: () => proc,
     });
     const run = adapter.run(input({ workspace_path: dir.data }));
@@ -495,7 +499,8 @@ describe("cc-haha through the app", () => {
       homeDir: dir.home,
       ccHome: dir.ccHome,
       dataDir: dir.data,
-      platform: "linux",
+      // 不注入 platform：假 sidecar 是宿主文件系统上的 .exe，注入 linux 时
+      // Windows CI 上可执行位恒为零、探测不到它（detect.ts 早写过这条）。
       spawnImpl: () => fakeProcess({ stdout: [stdout], exitCode }),
     });
     return { adapter, dir: dir.data };
