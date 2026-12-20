@@ -1,0 +1,98 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "dsh-0.2.2-rc.5",
+  "scenario": "empty-stdin",
+  "harness_version": "@deepseek-ai/dsh@0.2.2-rc.5 (npm --ignore-scripts)",
+  "note": "stdin 立刻 EOF、无 prompt",
+  "recorded_at": "2026-12-20T09:37:55.461Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<NODE>",
+  "argv": [
+    "<INSTALLS>/dsh-0.2.2-rc.5/node_modules/@deepseek-ai/dsh/lib/bin.js",
+    "--profile",
+    "headless",
+    "--json",
+    "-"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "DSH_HOME",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "DSH_HOME": "<DATA>/dsh",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [
+    {
+      "t_ms": 4,
+      "text": ""
+    },
+    {
+      "t_ms": 4,
+      "eof": true
+    }
+  ],
+  "stdin_mode": "pipe",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 60000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 30681,
+    "first_byte_ms": 30191,
+    "stdout_chunks": [
+      {
+        "t_ms": 30191,
+        "bytes": 103
+      }
+    ],
+    "stderr_chunks": [
+      {
+        "t_ms": 30191,
+        "bytes": 77
+      }
+    ]
+  },
+  "stdout": {
+    "bytes": 103,
+    "redacted_sha256": "d1a3871d772313a26affa05dcf10d83bded043807021d1725a26296b5d37b87b",
+    "valid_utf8": true,
+    "text": "{\"type\":\"error\",\"message\":\"a task is required, for example: dsh --profile headless \\\"run the tests\\\"\"}\n"
+  },
+  "stderr": {
+    "bytes": 77,
+    "redacted_sha256": "6eb0ff9baa9278076cab02a180791c151cce5fd0e52462a43b03f348bd27bd3b",
+    "valid_utf8": true,
+    "text": "dsh: a task is required, for example: dsh --profile headless \"run the tests\"\n"
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

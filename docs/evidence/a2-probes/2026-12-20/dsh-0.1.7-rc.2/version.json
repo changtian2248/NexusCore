@@ -1,0 +1,86 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "dsh-0.1.7-rc.2",
+  "scenario": "version",
+  "harness_version": "@deepseek-ai/dsh@0.1.7-rc.2 (npm --ignore-scripts)",
+  "note": null,
+  "recorded_at": "2026-12-20T09:49:39.142Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<NODE>",
+  "argv": [
+    "<INSTALLS>/dsh-0.1.7-rc.2/node_modules/@deepseek-ai/dsh/lib/bin.js",
+    "--version"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "DSH_HOME",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "DSH_HOME": "<DATA>/dsh",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [
+    {
+      "t_ms": 4,
+      "eof": true
+    }
+  ],
+  "stdin_mode": "pipe",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 30000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 494,
+    "first_byte_ms": 476,
+    "stdout_chunks": [
+      {
+        "t_ms": 476,
+        "bytes": 11
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 11,
+    "redacted_sha256": "67215adf0ee1dda0045b3a1f5036e2b51c1b111640d91c8b81587789fe9d947a",
+    "valid_utf8": true,
+    "text": "0.1.7-rc.2\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

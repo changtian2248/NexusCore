@@ -1,0 +1,86 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "claude-code",
+  "scenario": "version",
+  "harness_version": "@anthropic-ai/claude-code@2.1.353 (npm, native binary)",
+  "note": "隔离安装自己的 --version（用户真实目录禁止）",
+  "recorded_at": "2026-12-20T09:21:17.273Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/claude-code/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+  "argv": [
+    "--version"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+      "CLAUDE_CONFIG_DIR",
+      "DISABLE_AUTOUPDATER",
+      "DISABLE_TELEMETRY",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CLAUDE_CONFIG_DIR": "<DATA>/claude",
+      "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 20000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 173,
+    "first_byte_ms": 114,
+    "stdout_chunks": [
+      {
+        "t_ms": 115,
+        "bytes": 22
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 22,
+    "redacted_sha256": "d3afb9baced6377674def9ac1e9d909a6011fbf12db1548c40c84757fc90cbcf",
+    "valid_utf8": true,
+    "text": "2.1.353 (Claude Code)\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

@@ -1,4 +1,12 @@
-# VERIFY_ENV —— NexusCore 第三路：隔离验证环境
+# VERIFY_ENV
+
+> **本项目的验证守卫在 `scripts/probes/`**（A2，2026-12-20）：脱敏录制器
+> `recorder.mjs`、受保护路径快照守卫 `snapshot-guard.mjs`（`snapshot` /
+> `check` 两个子命令，有变化退出码 2 并作废这次验证）、零成本探针驱动
+> `run-a2-probes.mjs`，证据在 `docs/evidence/a2-probes/`。下面整篇是旧
+> 项目的原文，入口指向旧工作区、`snapshot_guard.py` 在本仓库不存在，只留
+> 作历史，别按它跑。
+
 
 用**真实 HTTP**（curl）实测前两路刚落地的后端代码，而不是只看单测：
 在一个完全隔离的临时 `HERMES_HOME` 里把 web 后端起起来，探活、打四个端点、

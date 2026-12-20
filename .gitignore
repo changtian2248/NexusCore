@@ -41,5 +41,5 @@ NEXUSCORE_从零交接.md
 docs/workorders/
 scripts/dispatch_grok47.py
 scripts/dispatch_raccoon.mjs
-scripts/probes/
+# scripts/probes/ 从 A2 起入库：脱敏录制器、快照守卫和零成本探针驱动是契约的证据来源
 scripts/verify-env/

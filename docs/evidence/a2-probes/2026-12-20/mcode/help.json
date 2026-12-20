@@ -1,0 +1,86 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "mcode",
+  "scenario": "help",
+  "harness_version": "@minimax-ai/code@0.8.9 (npm --ignore-scripts)",
+  "note": null,
+  "recorded_at": "2026-12-20T09:26:13.732Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<NODE>",
+  "argv": [
+    "<INSTALLS>/mcode/node_modules/@minimax-ai/code/cli.js",
+    "--help"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "HOME",
+      "LANG",
+      "MINIMAX_DATA_DIR",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "MINIMAX_DATA_DIR": "<DATA>/minimax",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [
+    {
+      "t_ms": 7,
+      "eof": true
+    }
+  ],
+  "stdin_mode": "pipe",
+  "exit": {
+    "code": 0,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 30000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 941,
+    "first_byte_ms": 922,
+    "stdout_chunks": [
+      {
+        "t_ms": 922,
+        "bytes": 3741
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 3741,
+    "redacted_sha256": "e2f587812ea478ae07cb3b303d056fc8ef51ef43daf196f99e0e5070be60b82e",
+    "valid_utf8": true,
+    "text": "Usage: mcode [options] [command] [prompt]\n\nMinimax Code — terminal coding agent\n\nArguments:\n  prompt                              task to execute in the interactive TUI\n\nOptions:\n  -V, --version                       output the version number\n  --bunny                             open Bunny mode in the interactive TUI\n  --computer-use                      select the official Computer Use plugin\n                                      for the startup task\n  -m, --model <provider/model>        select the model for this Session only\n  --advisor <provider/model|off>      select the advisor for this Session only,\n                                      or off; the default is unchanged, and a\n                                      model turns the advisor switch on\n  --session [id]                      open a Session by id, or browse Sessions\n                                      when id is omitted\n  -c, --continue                      continue the latest Session in the\n                                      current workspace\n  --tui-mode <mode>                   TUI mode: regular (default) or fullscreen\n  --mode <mode>                       Context mode: standard (default) or\n                                      lightweight\n  --ptc                               use Programmatic Tool Calling (run_code)\n                                      for Sessions this process creates or\n                                      compacts; config.yaml is unchanged\n  --no-ptc                            call tools directly instead of through\n                                      run_code for Sessions this process\n                                      creates or compacts; config.yaml is\n                                      unchanged\n  --profile <name>                    account and config profile\n                                      (~/.minimax-<name>, or \"default\" for\n                                      ~/.minimax)\n  --system-prompt <text>              replace the main Agent identity prompt\n                                      for this process\n  --system-prompt-file <path>         read the replacement main Agent identity\n                                      prompt from a file\n  --append-system-prompt <text>       append text after the main Agent identity\n                                      prompt for this process\n  --append-system-prompt-file <path>  read the appended main Agent prompt text\n                                      from a file\n  -h, --help                          display help for command\n\nCommands:\n  init [options] [directory]          Analyze the codebase and generate\n                                      AGENTS.md with the Runtime init Skill\n  ppt                                 PPT generation visualization\n  exec [options] [prompt]             Run one prompt without starting the TUI\n  acp [options]                       Run MiniMax Code as an Agent Client\n                                      Protocol server over stdio\n  app-server [options]                Run the MCode SSH app-server\n  login [options]                     Sign in to use MiniMax Code Agent\n                                      features\n  logout [options]                    Sign out of the MiniMax account used by\n                                      this CLI\n  update                              Check for and install a Minimax Code\n                                      update\n  app [path]                          Open a directory in MiniMax Code Desktop\n                                      as a new task\n  provider [options]                  Manage model providers and API keys\n  plugin [options]                    Manage MiniMax Code Plugins\n  mcp [options]                       Manage MCP server authorization\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}
