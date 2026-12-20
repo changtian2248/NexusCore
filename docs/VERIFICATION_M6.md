@@ -9,6 +9,7 @@
 
 - `Cargo.toml`（`nexuscore-desktop` 0.1.0，`license = "GPL-3.0-only"`；`tauri = "=2.11.1"`、`tauri-build = "=2.6.1"`、`serde`、`serde_json`；无其它依赖）、`Cargo.lock`（423 包，版本固定，支持离线复现）、`build.rs`、`tauri.conf.json`（productName `NexusCore`、identifier `com.nexuscore.desktop`、`frontendDist: "../renderer/dist"`、窗口由代码创建）、`capabilities/default.json`、`icons/`（`icon.ico` 16/32/48/256 + PNG）、`src/main.rs`。
 - 启动逻辑：定位资源根（`resource_dir` / exe 目录及其 `resources` 子目录，或环境变量覆盖）→ 定位 `node.exe`（`<resources>/node/node.exe` → `NEXUSCORE_NODE_EXE` → `node`）→ `CREATE_NO_WINDOW` 启动网关（`cwd=<resources>/app`，注入 `NEXUSCORE_DATA_DIR/RENDERER_DIR/RUNTIME_DIR/RUNTIME_ENTRY/NODE_EXE/GATEWAY_PORT=0/PORT=0`）→ 轮询 `<dataDir>/runtime/gateway.json`（150ms，最多约 25s，校验 `pid == 子进程 pid`，子进程提前退出即失败退出）→ 创建主窗口加载 `<gateway url>/host.html`（标题「NexusCore · 枢核工作台」，1280×820，最小 960×640）→ `RunEvent::Exit/ExitRequested` 用 `AtomicBool` 保证仅清理一次（终止网关子进程树）。
+- **WebView2 数据目录**：主窗口构建时调用 `WebviewWindowBuilder::data_directory(<dataDir>/webview)`（默认 `%USERPROFILE%\.nexuscore\webview`）；启动前 `fs::create_dir_all` 失败则打印错误、清理网关并非零退出。运行时不写 `%LOCALAPPDATA%\com.NexusCore.desktop`（旧版本生成的该缓存目录在卸载时由安装器清理）。
 - 远程模式（CT6-BE-04）：存在 `<dataDir>/remote.json` 时读取并校验（非法报错非零退出），不传本地 runtime 环境变量而传 `NEXUSCORE_REMOTE_URL/TOKEN`（`insecure` 时 `NEXUSCORE_REMOTE_INSECURE=1`）；无 `remote.json` 时本地模式不变。
 
 ### 1.2 本地同源网关（`apps/desktop/gateway/server.mjs`）
@@ -19,19 +20,22 @@
 ### 1.3 打包脚本与 Windows 产物
 
 - `scripts/package/build-windows.ps1`（参数：`-Configuration Release`、`-SkipBuild`、`-SkipInstaller`、`-SkipPortable`、`-NodeExe`、`-Makensis`、`-OutputDir`；纯 ASCII 源码避免 PS 5.1 编码问题；依次执行 pnpm 三包 build、`cargo build --release --offline --target-dir .dispatch/cargo-target`、`pnpm --filter @nexuscore/server deploy --prod --config.node-linker=hoisted <staging>/resources/app/runtime`、复制 gateway/renderer/node.exe/exe/文档、调用 `makensis`、`Compress-Archive`、写 `build-info.txt`（UTC 时间、版本、未签名声明、SHA256）；每步失败明确报错退出 1）。
-- `packaging/windows/nexuscore.nsi`（NSIS 3.13，`Unicode true`，MUI2 简体中文，`RequestExecutionLevel user`，默认 `$LOCALAPPDATA\NexusCore`，复制 staging、生成 `Uninstall.exe`、开始菜单/桌面快捷方式、HKCU 卸载项；卸载删除安装目录/快捷方式/注册表但**保留** `%USERPROFILE%\.nexuscore` 数据；支持 `/S` 静默与 `/S /D=<目录>`）。
-- **最终实跑结果（2026-12-20，`.dispatch/verify/M6-FINAL-package.txt` + `dist-package/build-info.txt`）**：
-  - `built_at_utc: 2026-12-20T03:41:00Z`，version `0.1.0`，platform `win-x64`，`signed: false`，`skip_build: false`，构建完成 exit 0；
-  - Tauri 离线 cargo release 构建：exit 0、**0 警告**（最终增量 1m45s；此前全量 6m58s 首次 1 警告已修、远程模式构建 2m12s）；
-  - `NexusCore.exe`（staging，由 `nexuscore-desktop.exe` 改名）：**8,816,128 字节**，SHA256 `89aad7d13aab336f69780cba5b8a29f1d20ad6f88679a475a60c7af04b3e83ac`；
-  - `dist-package/NexusCore-Setup-0.1.0-win-x64.exe`：**31,031,375 字节（29.59 MB）**，SHA256 `9c27975e030bb7731e782475dfe150acf7f41669240f8872aa62be2dbb6ab212`；
-  - `dist-package/NexusCore-0.1.0-win-x64-portable.zip`：**48,165,193 字节（45.93 MB）**，SHA256 `d40bbb8675759eabb2abb3906a5966dc05c98cb931997bb0b5a11d3353b49781`；
-  - `dist-package/build-info.txt`（1,084 字节，含上述哈希与 staged core 哈希：node.exe 100,089,160 字节 / gateway server.mjs 37,034 字节等）。
-- **最终安装包实测（`.dispatch/verify/M6-FINAL-install-smoke.txt`）**：
-  - 静默安装 `NexusCore-Setup-0.1.0-win-x64.exe /S /D=<临时目录>`：exit 0；`NexusCore.exe`、`Uninstall.exe`、`resources/app/runtime/dist/main.js`、`resources/node/node.exe`、`resources/app/gateway/server.mjs`、`resources/app/renderer/host.html`、`resources/docs/使用手册.md`、`resources/docs/LICENSES.md` 全部存在；HKCU 卸载项、开始菜单快捷方式、桌面快捷方式均创建；
-  - 启动已安装 `NexusCore.exe`（隔离 `NEXUSCORE_DATA_DIR`）：窗口标题「NexusCore · 枢核工作台」；`gateway.json`（`mode=local`、`runtime_pid` 有值）；网关 `GET /host.html` 200（622 字节）；网关 `GET /api/v1/health` 200；终止进程树后 exe/网关/runtime 进程全部退出，数据目录保留；
-  - 静默卸载 `Uninstall.exe /S`：exit 0；安装目录、HKCU 卸载项、开始菜单与桌面快捷方式全部清理；数据目录 `runtime/server.json` 仍保留（按设计不删用户数据）。
-  - 另：更早的 `-SkipBuild` 首轮打包（`.dispatch/verify/M6-MC-package-skipbuild.txt`）已先行验证脚本链路与安装/卸载流程；最终版本复验见上。
+- `packaging/windows/nexuscore.nsi`（NSIS 3.13，`Unicode true`，MUI2 简体中文 + **现代品牌界面**：`assets/installer.ico`、`assets/welcome.bmp`（164×314）、`assets/header.bmp`（150×57）、`assets/unwelcome.bmp`，由 `packaging/windows/generate-branding.ps1` 生成；`RequestExecutionLevel user`，默认 `$LOCALAPPDATA\NexusCore`；开始菜单**顶层** `NexusCore.lnk` + 文件夹内卸载入口；桌面快捷方式读取真实 `User Shell Folders\Desktop` 路径（兼容 OneDrive 重定向）并回退 `$DESKTOP`/`$PROFILE\Desktop`；`SHChangeNotify` 刷新外壳；卸载项含 `EstimatedSize`/`URLInfoAbout`；完成页提供「立即运行」与项目主页链接；卸载清理安装目录/快捷方式/注册表/WebView2 旧缓存 `%LOCALAPPDATA%\com.NexusCore.desktop`，个人数据目录 `%USERPROFILE%\.nexuscore` 交互卸载弹窗询问（默认“是”=删除），静默 `/S` 默认保留，`/S /PURGEDATA` 彻底删除；支持 `/S`、`/S /D=<目录>`）。
+- **最终实跑结果（2026-12-20 品牌界面 + 彻底卸载修订，`.dispatch/verify/M6-FINAL4-package.txt` + `dist-package/build-info.txt`）**：
+  - `built_at_utc: 2026-12-20T04:41:41Z`，version `0.1.0`，platform `win-x64`，`signed: false`，`skip_build: false`，`skip_installer: false`，`skip_portable: false`，构建完成 exit 0；
+  - Tauri 离线 cargo release 构建：exit 0、**0 警告**（最终增量 1m03s）；
+  - `NexusCore.exe`（staging，由 `nexuscore-desktop.exe` 改名）：**8,817,664 字节**，SHA256 `ef856f27571861d030df031e574540e4d62d98598f52deb9507ea5364a63ab54`（含 `data_directory(<dataDir>/webview)` 改动）；
+  - `dist-package/NexusCore-Setup-0.1.0-win-x64.exe`：**31,056,073 字节（29.61 MB）**，SHA256 `e42a15e707a756d8c1f2113135967daa01004b28459fc5d917c2955b8689ac11`；
+  - `dist-package/NexusCore-0.1.0-win-x64-portable.zip`：**48,171,010 字节（45.94 MB）**，SHA256 `32ac8f4c56122acc0984871ab49abdafb5ecbeea5e88902f4b1aa94c27b609eb`；
+  - `dist-package/build-info.txt`（含上述哈希与 staged core 哈希：node.exe 100,089,160 字节 / gateway server.mjs 37,034 字节等）。
+- **品牌与图标核验**：安装器 exe 关联图标提取为 NexusCore 六边形 N 图标（`.dispatch/verify/installer-preview/setup-icon.png`）；`FileVersionInfo`：ProductName `NexusCore · 枢核工作台`、FileDescription `NexusCore 安装程序（Windows x64，未签名）`、FileVersion 0.1.0、LegalCopyright `Copyright (C) 2026 NexusCore contributors. GPL-3.0-only.`；欢迎/头图 PNG 预览见 `.dispatch/verify/installer-preview/{welcome.png,header.png}`。
+- **最终安装 / 卸载实测（`.dispatch/verify/M6-FINAL4-uninstall-smoke.txt` 与 `M6-FINAL3-install-smoke.txt`）**：
+  - 静默安装 `NexusCore-Setup-0.1.0-win-x64.exe /S /D=<临时目录>`：exit 0；`NexusCore.exe`、`Uninstall.exe`、`resources/app/runtime/dist/main.js`、`resources/node/node.exe`、`resources/app/gateway/server.mjs`、`resources/app/renderer/host.html`、`resources/docs/使用手册.md`、`resources/docs/LICENSES.md` 全部存在；HKCU 卸载项、开始菜单顶层 `NexusCore.lnk`、开始菜单 `NexusCore\卸载.lnk`、桌面 `NexusCore.lnk` 均创建；快捷方式目标/描述（`NexusCore · 枢核工作台`）与 `EstimatedSize=132063`、`URLInfoAbout=https://github.com/changtian2248/NexusCore` 校验正确（旧版无品牌界面版本已淘汰，先前的 `M6-FINAL*` 证据保留于 `.dispatch/verify/`）。
+  - 启动已安装 `NexusCore.exe`（隔离 `NEXUSCORE_DATA_DIR`）：窗口标题「NexusCore · 枢核工作台」；`gateway.json`（`mode=local`、`runtime_pid` 有值）；网关 `GET /host.html` 200（622 字节）；网关 `GET /api/v1/health` 200；WebView2 数据写入 `<dataDir>\webview`（172 个文件）且 `%LOCALAPPDATA%\com.NexusCore.desktop` 未被新 exe 修改（最新文件时间与启动前一致）；终止进程树后 exe/网关/runtime 进程全部退出。
+  - 静默卸载 `Uninstall.exe /S`（默认）：exit 0；安装目录、HKCU 卸载项、桌面/开始菜单快捷方式全部清理；旧版 WebView2 缓存 `%LOCALAPPDATA%\com.NexusCore.desktop` 被清理；数据目录保留（`runtime/server.json` 与 `webview/` 仍存在）。
+  - 静默卸载 `Uninstall.exe /S /PURGEDATA`：exit 0；默认数据目录 `%USERPROFILE%\.nexuscore`（测试用 marker 文件）被彻底删除；安装目录/卸载项/快捷键清理；自定义 `NEXUSCORE_DATA_DIR` 目录按设计不自动删除（需用户自行清理）。
+  - 交互卸载：弹窗询问是否删除个人数据（默认“是”=删除，选“否”保留），与静默 `/PURGEDATA` 共用同一删除路径；未做 GUI 自动化点按，静默两种语义均已实测。
+  - 另：早期多轮打包/安装证据（`M6-MC-package-skipbuild.txt`、`M6-FINAL-package.txt`、`M6-FINAL2-*`、`M6-FINAL3-*`）保留于 `.dispatch/verify/`，记录品牌界面与卸载清理的迭代过程。
 
 ### 1.4 Linux（Ubuntu 系）脚本与 CI —— 未在本机构建（如实记录）
 
@@ -59,6 +63,7 @@
 
 - **Windows 安装器与 exe 未签名**：`build-info.txt` 记录 `signed: false`；首次运行/安装可能触发 SmartScreen 提示；未做代码签名。
 - **无自动更新**：无更新服务器/签名校验/增量更新；0.1.0 升级为手动覆盖安装或解压新版便携包；数据目录独立保留；SQLite 迁移只向前（降级需先备份数据目录）。
+- **卸载清理边界**：新版交互卸载弹窗询问是否删除 `%USERPROFILE%\.nexuscore`（默认“是”），静默 `/S` 默认保留、`/S /PURGEDATA` 彻底删除；卸载同时清理 `%LOCALAPPDATA%\com.NexusCore.desktop`（旧版 WebView2 缓存）。通过 `NEXUSCORE_DATA_DIR` 自定义的数据目录不会被卸载器自动删除，需手动清理；交互弹窗未做 GUI 自动化点按（静默两种语义实测）；HiBit 等工具若按名称匹配到源码工作区 `C:\chang_tian_\NexusCore` 或开发期缓存（如 `claude-cli-nodejs` 缓存），不属于安装器产生的残留。
 - **Linux 包未在本机产出、CI 未实跑**：仅交付 `build-linux.sh`、`.desktop`、`build-linux.yml`（另可选 `build-windows.yml`）；原因见 §1.4（D-046 ④）；Linux 实机 `.deb`/AppImage 行为、依赖列表、glibc 兼容性未经实测。
 - **远程部署未在真实远程服务器验证**：systemd/Caddy/Nginx/远程脚本仅语法与静态审阅，网关远程模式仅自动化测试（见 `VERIFICATION_CT6.md`）。
 - **真实 harness 未打包**：`codex`/`cc-haha`/`dsh`/`mcode`/`claude-code`/`hermes`/`antigravity` 由用户本机安装与登录，安装包只带 NexusCore 运行时与 Node；未做真实模型端到端（CT3 canary 除外）。
@@ -71,8 +76,10 @@
 ## 4. 证据文件索引（`.dispatch/verify/`）
 
 - `M6-BE-01-MC-gateway-test.txt`、`CT6-BE-04-MC-gateway-test.txt`（13/13）、`CT6-BE-04-cargo-build.txt`、`CT6-BE-04-bash-syntax.txt`
-- `M6-MC-package-skipbuild.txt`（首轮 `-SkipBuild` 打包）、**`M6-FINAL-package.txt`**（最终完整打包）、`dist-package/build-info.txt`
-- **`M6-FINAL-install-smoke.txt`**（最终安装/启动/卸载/数据保留）
+- **`M6-FINAL4-package.txt`**（最终完整打包：品牌界面 + WebView 数据目录 + 新卸载逻辑）、`dist-package/build-info.txt`、`nsis-ppo-check.txt`
+- **`M6-FINAL4-uninstall-smoke.txt`**（最终卸载验证：WebView 目录迁移、旧缓存清理、`/S` 保留数据、`/S /PURGEDATA` 删除默认数据目录）、`M6-FINAL3-install-smoke.txt`（品牌安装器快捷方式/`EstimatedSize`/启动验证）
+- `installer-preview/{welcome.png,header.png,setup-icon.png}`（品牌位图与安装器图标预览）
+- 迭代记录：`M6-MC-package-skipbuild.txt`、`M6-FINAL-package.txt`、`M6-FINAL2-package.txt`、`M6-FINAL3-package.txt`、`M6-FINAL-install-smoke.txt`、`M6-FINAL2-install-smoke.txt`、`M6-FINAL3-install-smoke.txt`
 - `M5-BE-02-static-check.txt`（Linux 脚本 `bash -n`、workflow YAML、NSIS 探针）、`M6-BE-02-static-check.txt`、`M6-BE-02-nsis-probe.txt`、`M6-BE-02-deploy-probe.txt`
 - `ui-pack-browser-smoke.mjs`、`ui-pack-browser-smoke-out.txt`（19 PASS / 0 FAIL）
 - `FINAL-all-tests.txt`、`FINAL-all-typecheck.txt`、`FINAL-server-build.txt`、`FINAL-renderer-build.txt`、`FINAL-DOC-01-check.txt`

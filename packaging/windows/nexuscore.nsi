@@ -1,15 +1,18 @@
-; NexusCore Windows 安装脚本（NSIS 3.x / Unicode；源文件 UTF-8 无 BOM，编译时需 /INPUTCHARSET UTF8）
+; NexusCore Windows 安装脚本（NSIS 3.x / Unicode + MUI2 现代品牌界面；源文件 UTF-8 无 BOM，编译时需 /INPUTCHARSET UTF8）
 ; 构建示例：
 ;   makensis /INPUTCHARSET UTF8 /DPRODUCT_VERSION=0.1.0 /DSTAGE_DIR="<staging 绝对路径>" /DOUTPUT_FILE="<输出 exe 绝对路径>" packaging\windows\nexuscore.nsi
 ; 说明：
 ;   - 安装到当前用户目录（默认 $LOCALAPPDATA\NexusCore），RequestExecutionLevel user，无需管理员权限。
 ;   - 安装包未签名；欢迎页与文档均如实说明 SmartScreen 提示。
+;   - 快捷方式：开始菜单顶层 NexusCore.lnk（Win 键即可搜索/看到） + 卸载入口文件夹；桌面快捷方式（读取真实 Desktop 路径，兼容 OneDrive 重定向）。
 ;   - 用户数据目录 %USERPROFILE%\.nexuscore 独立于安装目录，卸载时默认保留（见 Uninstall 段）。
 ;   - 支持标准静默安装 /S 与 /D=<目录>（/D= 必须是最后一个参数）；静默卸载 Uninstall.exe /S。
+;   - 品牌位图与图标由 packaging\windows\generate-branding.ps1 生成到 assets\（welcome.bmp 164x314、header.bmp 150x57、installer.ico）。
 
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 ; ---- 可由命令行 /D 覆盖的宏（与 scripts/package/build-windows.ps1 保持一致） ----
 !ifndef PRODUCT_VERSION
@@ -26,17 +29,19 @@ Unicode true
 !define PRODUCT_DISPLAY_NAME "NexusCore · 枢核工作台"
 !define PRODUCT_PUBLISHER "NexusCore"
 !define PRODUCT_EXE "NexusCore.exe"
+!define PRODUCT_URL "https://github.com/changtian2248/NexusCore"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NexusCore"
+!define ASSET_DIR "${__FILEDIR__}\assets"
 
 Name "${PRODUCT_DISPLAY_NAME}"
-BrandingText "${PRODUCT_DISPLAY_NAME} ${PRODUCT_VERSION}（未签名）"
+BrandingText "${PRODUCT_DISPLAY_NAME}  ${PRODUCT_VERSION}"
 OutFile "${OUTPUT_FILE}"
 InstallDir "$LOCALAPPDATA\NexusCore"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-ShowInstDetails show
-ShowUninstDetails show
+ShowInstDetails nevershow
+ShowUninstDetails nevershow
 
 ; ---- 可执行文件版本资源 ----
 VIProductVersion "${PRODUCT_VERSION}.0"
@@ -45,18 +50,31 @@ VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
 VIAddVersionKey "FileDescription" "NexusCore 安装程序（Windows x64，未签名）"
 VIAddVersionKey "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey "LegalCopyright" "NexusCore"
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 NexusCore contributors. GPL-3.0-only."
+VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source under GPL-3.0."
 
-; ---- 现代界面（MUI2，简体中文） ----
+; ---- 现代品牌界面（MUI2，简体中文） ----
+!define MUI_ICON "${ASSET_DIR}\installer.ico"
+!define MUI_UNICON "${ASSET_DIR}\installer.ico"
 !define MUI_ABORTWARNING
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_BITMAP "${ASSET_DIR}\header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "${ASSET_DIR}\header.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "${ASSET_DIR}\welcome.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ASSET_DIR}\unwelcome.bmp"
+
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 ${PRODUCT_DISPLAY_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "版本 ${PRODUCT_VERSION}（Windows x64）。$\r$\n$\r$\n本安装包未进行代码签名：首次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，请选择“更多信息 → 仍要运行”。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限。用户数据（数据库、会话、执行器配置、记忆等）保存在 %USERPROFILE%\.nexuscore，与安装目录分离，卸载时默认保留。$\r$\n$\r$\n运行需要 Windows 10/11 x64 与 WebView2 运行时（Windows 11 及已更新的 Windows 10 通常已内置 Edge WebView2）。$\r$\n$\r$\n点击“下一步”继续。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${PRODUCT_VERSION}（Windows x64）· 开源 GPL-3.0$\r$\n$\r$\n本地优先的多 Harness AI 协作工作台：会话、团队、持续思考使命、NexusMemory 统一记忆、可替换 UI 包、通知与决策中心、预算与备份。$\r$\n$\r$\n本安装包未进行代码签名：首次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，请选择“更多信息 → 仍要运行”。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；会创建桌面与开始菜单快捷方式。用户数据保存在 %USERPROFILE%\.nexuscore，与安装目录分离，卸载时默认保留。$\r$\n$\r$\n运行需要 Windows 10/11 x64 与 WebView2 运行时（Windows 11 及已更新的 Windows 10 通常已内置）。$\r$\n$\r$\n点击“下一步”继续。"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "NexusCore 安装完成"
-!define MUI_FINISHPAGE_TEXT "NexusCore ${PRODUCT_VERSION} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n已创建开始菜单与桌面快捷方式，可从那里启动。$\r$\n$\r$\n提示：本软件未签名；用户数据位于 %USERPROFILE%\.nexuscore，卸载时会保留。首次启动后请在界面中配置要使用的执行器（harness）；可先用 mock 模拟执行器离线体验。"
+!define MUI_FINISHPAGE_TEXT "NexusCore ${PRODUCT_VERSION} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n已创建桌面快捷方式与开始菜单快捷方式（${PRODUCT_NAME}），可从那里或按 Win 键搜索启动。$\r$\n$\r$\n用户数据位于 %USERPROFILE%\.nexuscore，卸载时会保留；首次启动后请在界面中配置要使用的执行器（harness），可先用 mock 模拟执行器离线体验。"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "立即运行 ${PRODUCT_DISPLAY_NAME}"
+!define MUI_FINISHPAGE_LINK "项目主页（GitHub）"
+!define MUI_FINISHPAGE_LINK_LOCATION "${PRODUCT_URL}"
 !insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -67,19 +85,33 @@ VIAddVersionKey "LegalCopyright" "NexusCore"
 ; ---- 安装段（必需，不可取消勾选） ----
 Section "NexusCore（必需）" SecMain
   SectionIn RO
+  SetShellVarContext current
   SetOutPath "$INSTDIR"
 
   ; 复制 staging 全部内容：NexusCore.exe、resources\**（node、app/gateway、app/runtime、app/renderer、docs、README）
   File /r "${STAGE_DIR}\*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  ; 开始菜单快捷方式
+  ; 开始菜单顶层快捷方式（Win 键开始菜单/搜索可直接看到 NexusCore）+ 卸载入口
+  CreateShortCut "$SMPROGRAMS\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0 SW_SHOWNORMAL "" "${PRODUCT_DISPLAY_NAME}"
   CreateDirectory "$SMPROGRAMS\NexusCore"
-  CreateShortCut "$SMPROGRAMS\NexusCore\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0
-  CreateShortCut "$SMPROGRAMS\NexusCore\卸载.lnk" "$INSTDIR\Uninstall.exe"
+  CreateShortCut "$SMPROGRAMS\NexusCore\卸载.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0 SW_SHOWNORMAL "" "卸载 ${PRODUCT_DISPLAY_NAME}"
+  ; 兼容旧版安装器留下的子文件夹快捷方式
+  CreateShortCut "$SMPROGRAMS\NexusCore\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0 SW_SHOWNORMAL "" "${PRODUCT_DISPLAY_NAME}"
 
-  ; 桌面快捷方式（默认创建，静默安装同样创建；卸载时清理）
-  CreateShortCut "$DESKTOP\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0
+  ; 桌面快捷方式：优先读取真实 Desktop 路径（兼容 OneDrive/已知文件夹重定向），再回退 $DESKTOP 与 $PROFILE\Desktop
+  ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" "Desktop"
+  ${If} $R0 != ""
+    ExpandEnvStrings $R0 "$R0"
+    CreateShortCut "$R0\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0 SW_SHOWNORMAL "" "${PRODUCT_DISPLAY_NAME}"
+    DetailPrint "Desktop shortcut: $R0\NexusCore.lnk"
+  ${EndIf}
+  CreateShortCut "$DESKTOP\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0 SW_SHOWNORMAL "" "${PRODUCT_DISPLAY_NAME}"
+  ${IfNot} ${FileExists} "$DESKTOP\NexusCore.lnk"
+    CreateShortCut "$PROFILE\Desktop\NexusCore.lnk" "$INSTDIR\${PRODUCT_EXE}" "" "$INSTDIR\${PRODUCT_EXE}" 0 SW_SHOWNORMAL "" "${PRODUCT_DISPLAY_NAME}"
+  ${EndIf}
+  ; 立即通知外壳刷新桌面/开始菜单图标（无需重新登录或按 F5）
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 
   ; 当前用户卸载项（HKCU，无需管理员）
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT_DISPLAY_NAME}"
@@ -89,19 +121,55 @@ Section "NexusCore（必需）" SecMain
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\${PRODUCT_EXE},0"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "${PRODUCT_URL}"
+  WriteRegStr HKCU "${UNINSTALL_KEY}" "HelpLink" "${PRODUCT_URL}"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $R1 $R2 $R3
+  ${If} $R1 != ""
+    WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $R1
+  ${EndIf}
 SectionEnd
 
 ; ---- 卸载段 ----
-; 只删除安装目录、快捷方式与 HKCU 卸载项；绝不删除用户数据目录 $PROFILE\.nexuscore。
+; 清理安装目录、快捷方式、HKCU 卸载项、WebView2 缓存（%LOCALAPPDATA%\com.NexusCore.desktop）；
+; 个人数据目录 %USERPROFILE%\.nexuscore：交互卸载时询问（默认“是”=彻底删除）；静默 /S 默认保留，传 /PURGEDATA 时删除。
 Section "Uninstall"
+  SetShellVarContext current
   ; 建议先退出正在运行的 NexusCore，再执行卸载。
-  Delete "$DESKTOP\NexusCore.lnk"
+
+  ; 开始菜单/桌面快捷方式（含旧版子文件夹位置与 OneDrive 重定向桌面）
+  Delete "$SMPROGRAMS\NexusCore.lnk"
   Delete "$SMPROGRAMS\NexusCore\NexusCore.lnk"
   Delete "$SMPROGRAMS\NexusCore\卸载.lnk"
   RMDir "$SMPROGRAMS\NexusCore"
 
+  Delete "$DESKTOP\NexusCore.lnk"
+  ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" "Desktop"
+  ${If} $R0 != ""
+    ExpandEnvStrings $R0 "$R0"
+    Delete "$R0\NexusCore.lnk"
+  ${EndIf}
+  Delete "$PROFILE\Desktop\NexusCore.lnk"
+
+  ; WebView2 用户数据/缓存（Tauri 默认位置，旧版本可能创建）+ 可能的 Roaming 残留
+  RMDir /r "$LOCALAPPDATA\com.NexusCore.desktop"
+  RMDir /r "$APPDATA\com.NexusCore.desktop"
+
+  ; 个人数据目录：交互询问（默认删除），静默模式仅 /PURGEDATA 时删除
+  ${If} ${Silent}
+    ${GetParameters} $R2
+    ClearErrors
+    ${GetOptions} $R2 "/PURGEDATA" $R3
+    IfErrors uninstallDataDone
+    RMDir /r "$PROFILE\.nexuscore"
+  ${Else}
+    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除个人数据目录？$\r$\n$\r$\n$PROFILE\.nexuscore（数据库、会话、使命、记忆、执行器配置、WebView 缓存等）$\r$\n$\r$\n选择“是”：彻底删除（推荐，卸载更干净）$\r$\n选择“否”：保留数据以便以后重装" IDNO uninstallDataDone
+    RMDir /r "$PROFILE\.nexuscore"
+  ${EndIf}
+  uninstallDataDone:
+
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd

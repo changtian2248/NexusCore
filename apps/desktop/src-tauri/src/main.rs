@@ -431,6 +431,18 @@ fn run() -> Result<(), String> {
     let state_for_setup = Arc::clone(&state);
     let state_for_run = Arc::clone(&state);
 
+    // WebView2 用户数据放到 <dataDir>/webview（默认 ~/.nexuscore/webview），
+    // 不污染 %LOCALAPPDATA%\com.NexusCore.desktop，卸载时随数据目录一并清理。
+    let webview_data_dir = layout.data_dir.join("webview");
+    if let Err(err) = fs::create_dir_all(&webview_data_dir) {
+        eprintln!(
+            "NexusCore 启动失败：无法创建 WebView 数据目录 {}：{err}",
+            webview_data_dir.display()
+        );
+        shutdown_gateway(&state_for_setup);
+        std::process::exit(1);
+    }
+
     let app = match tauri::Builder::default()
         .setup(move |app| {
             // 主窗口在 Rust 侧创建，加载网关提供的同源 host.html（不经过 Tauri 资源协议）。
@@ -439,6 +451,7 @@ fn run() -> Result<(), String> {
                     .title("NexusCore · 枢核工作台")
                     .inner_size(1280.0, 820.0)
                     .min_inner_size(960.0, 640.0)
+                    .data_directory(webview_data_dir.clone())
                     .build()
             {
                 // 不用 panic 栈：打印清晰错误、清理网关子进程并以非零码退出。

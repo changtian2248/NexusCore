@@ -19,7 +19,7 @@
 1. 运行 `NexusCore-Setup-0.1.0-win-x64.exe`。
 2. **未签名提示**：安装包未做代码签名，Windows SmartScreen 可能提示「已保护你的电脑」。确认来源后点击「更多信息 → 仍要运行」。
 3. 默认安装到 `%LOCALAPPDATA%\NexusCore`（当前用户目录，不需要管理员权限），可在目录页改选其它可写目录。
-4. 安装完成后会创建开始菜单文件夹「NexusCore」（`NexusCore` 与 `卸载` 快捷方式）和桌面快捷方式 `NexusCore`。
+4. 安装完成后会创建开始菜单顶层快捷方式 `NexusCore`（按 Win 键打开开始菜单即可看到/搜索到）、开始菜单文件夹「NexusCore」（`NexusCore` 与 `卸载` 快捷方式）和桌面快捷方式 `NexusCore`；安装器为现代品牌界面（自定义图标/欢迎页/完成页可直接运行）。
 5. 静默安装（适合脚本/冒烟测试）：`NexusCore-Setup-0.1.0-win-x64.exe /S /D=C:\Apps\NexusCore`。`/D=` 必须放在最后且**不要加引号**（即使路径含空格，NSIS 也按行尾全部读取）。
 
 安装目录结构：
@@ -50,9 +50,11 @@ Uninstall.exe                       卸载程序
 ### 2.4 卸载与数据保留
 
 - 交互卸载：Windows「设置 → 应用 → 已安装的应用 → NexusCore → 卸载」，或开始菜单「卸载」/ 运行安装目录下 `Uninstall.exe`。建议先退出 NexusCore。
-- 静默卸载：`"<安装目录>\Uninstall.exe" /S`。
-- 卸载只删除安装目录、快捷方式与卸载注册表项；**不会删除** `%USERPROFILE%\.nexuscore`。重装后原有数据仍可使用。
-- 需要彻底清除数据时：退出应用后手动删除 `%USERPROFILE%\.nexuscore`（或 `NEXUSCORE_DATA_DIR` 指定的目录）。
+- 静默卸载：`"<安装目录>\Uninstall.exe" /S`（默认保留个人数据）；`"<安装目录>\Uninstall.exe" /S /PURGEDATA`（同时彻底删除 `%USERPROFILE%\.nexuscore`）。
+- 卸载会清理：安装目录、桌面/开始菜单快捷方式、卸载注册表项，以及 WebView2 旧缓存 `%LOCALAPPDATA%\com.NexusCore.desktop`。
+- 个人数据目录 `%USERPROFILE%\.nexuscore`（数据库、会话、使命、记忆、执行器配置、WebView 缓存等）：**交互卸载会弹窗询问**——选择“是”（默认）彻底删除，卸载更干净；选择“否”则保留数据以便重装继续使用。
+- 新版本把 WebView2 用户数据写入 `%USERPROFILE%\.nexuscore\webview`（随数据目录一起处理），不再在 `%LOCALAPPDATA%` 下新建 `com.NexusCore.desktop`。
+- 如果你用环境变量 `NEXUSCORE_DATA_DIR` 指定了自定义数据目录，卸载器不会自动删除该自定义目录，请自行清理。
 
 ### 2.5 升级与回滚
 

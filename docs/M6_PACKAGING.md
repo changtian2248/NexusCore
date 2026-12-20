@@ -2,14 +2,14 @@
 
 > 适用版本：**0.1.0**（Windows x64 未签名安装包/便携包；Linux x64 `.deb`/可选 AppImage 由脚本 + CI 交付）。
 > 相关文件：`scripts/package/build-windows.ps1`、`packaging/windows/nexuscore.nsi`、`scripts/package/build-linux.sh`、`packaging/linux/nexuscore.desktop`、`.github/workflows/build-linux.yml`、`.github/workflows/build-windows.yml`、`docs/LICENSES.md`、`docs/使用手册_zh-CN.md`、`docs/REMOTE_DEPLOY.md`、`docs/VERIFICATION_M6.md`、`docs/UI_PACK_CLOUD_AGENT_HANDBOOK.md`。
-> **本机实测状态（2026-12-20）**：Tauri 2.11.1 壳离线构建成功（`cargo build --release --offline`，exit 0、0 警告，`NexusCore.exe` **8,816,128 字节**，远程模式已编入，证据 `.dispatch/verify/CT6-BE-04-cargo-build.txt`）；`scripts/package/build-windows.ps1` 已在本机实跑产出 NSIS 安装器 `dist-package/NexusCore-Setup-0.1.0-win-x64.exe`（31,031,375 字节）与便携包 `dist-package/NexusCore-0.1.0-win-x64-portable.zip`（48,165,193 字节）（完整大小/哈希以 `dist-package/build-info.txt` 与 `docs/VERIFICATION_M6.md` 为准）；静默安装 / 启动 / 静默卸载与数据目录保留实测通过；网关测试 **13 条全过**（本地 8 + 远程 5，`.dispatch/verify/CT6-BE-04-MC-gateway-test.txt`）；**Linux 未在本机构建**（D-046 ④ 原因见 §6.2）；CI 工作流未实跑。详见 `docs/VERIFICATION_M6.md`。
+> **本机实测状态（2026-12-20）**：Tauri 2.11.1 壳离线构建成功（`cargo build --release --offline`，exit 0、0 警告，`NexusCore.exe` **8,817,664 字节**，远程模式已编入，WebView2 用户数据位于 `<dataDir>\webview`，证据 `.dispatch/verify/M6-FINAL4-package.txt`）；`scripts/package/build-windows.ps1` 已在本机实跑产出 **现代品牌界面** NSIS 安装器 `dist-package/NexusCore-Setup-0.1.0-win-x64.exe`（31,056,073 字节；自定义图标/欢迎位图/头图/完成页运行选项；桌面快捷方式 + 开始菜单顶层 `NexusCore.lnk` + 卸载入口，含 `SHChangeNotify` 外壳刷新与 `EstimatedSize`）与便携包 `dist-package/NexusCore-0.1.0-win-x64-portable.zip`（48,171,010 字节）（完整大小/哈希以 `dist-package/build-info.txt` 与 `docs/VERIFICATION_M6.md` 为准）；静默安装 / 启动 / 静默卸载（默认保留数据 / `/PURGEDATA` 彻底删除）实测通过；卸载会清理安装目录、快捷方式、卸载注册项与 WebView2 旧缓存 `%LOCALAPPDATA%\com.NexusCore.desktop`；网关测试 **13 条全过**（本地 8 + 远程 5，`.dispatch/verify/CT6-BE-04-MC-gateway-test.txt`）；**Linux 未在本机构建**（D-046 ④ 原因见 §6.2）；CI 工作流未实跑。详见 `docs/VERIFICATION_M6.md`。
 
 ## 1. 产物清单
 
 | 产物 | 文件 | 生成方式 | 状态（本机） |
 | --- | --- | --- | --- |
-| NSIS 安装器（Windows x64，未签名） | `dist-package/NexusCore-Setup-0.1.0-win-x64.exe` | `scripts/package/build-windows.ps1` + `packaging/windows/nexuscore.nsi`（NSIS 3.13） | **本机实测可构建并产出**（最终 2026-12-20 构建 31,031,375 字节；静默安装 / 启动 / 静默卸载与数据保留实测通过） |
-| 便携包（zip） | `dist-package/NexusCore-0.1.0-win-x64-portable.zip` | 同上（`Compress-Archive` 打包 `staging\*`） | **本机实测可构建并产出**（最终 2026-12-20 构建 48,165,193 字节） |
+| NSIS 安装器（Windows x64，未签名，现代品牌界面） | `dist-package/NexusCore-Setup-0.1.0-win-x64.exe` | `scripts/package/build-windows.ps1` + `packaging/windows/nexuscore.nsi`（NSIS 3.13 / MUI2）+ `packaging/windows/assets/**`（由 `packaging/windows/generate-branding.ps1` 生成） | **本机实测可构建并产出**（最终 2026-12-20 构建 31,056,073 字节；自定义图标/品牌位图/完成页运行选项；桌面 + 开始菜单顶层快捷方式实测创建与清理；静默安装 / 启动 / 静默卸载（默认保留数据、`/PURGEDATA` 彻底删除）与 WebView 数据目录迁移实测通过） |
+| 便携包（zip） | `dist-package/NexusCore-0.1.0-win-x64-portable.zip` | 同上（`Compress-Archive` 打包 `staging\*`） | **本机实测可构建并产出**（最终 2026-12-20 构建 48,171,010 字节） |
 | 构建信息 | `dist-package/build-info.txt` | 同上（UTC 时间、版本、未签名声明、产物 SHA256） | **本机实测产出**（大小/哈希以该文件与 `docs/VERIFICATION_M6.md` 为准） |
 | 暂存目录 | `dist-package/staging/` | 同上（安装器与 zip 的输入；可复用于冒烟） | **本机实测产出**（`-SkipBuild` 复用已有构建产物时同样生成） |
 | Ubuntu 系 `.deb`（x64） | `dist-package/linux/NexusCore-0.1.0-linux-x64.deb` | `scripts/package/build-linux.sh` / `.github/workflows/build-linux.yml` | **未在本机构建**（见 §7 本机限制） |
@@ -31,7 +31,7 @@ resources/
 Uninstall.exe                       ← NSIS 卸载器（WriteUninstaller 生成）
 ```
 
-- 数据目录默认 `%USERPROFILE%\.nexuscore`，**不随安装目录**（可用环境变量 `NEXUSCORE_DATA_DIR` 覆盖）；卸载默认保留。
+- 数据目录默认 `%USERPROFILE%\.nexuscore`，**不随安装目录**（可用环境变量 `NEXUSCORE_DATA_DIR` 覆盖）；WebView2 用户数据位于 `<dataDir>\webview`。交互卸载会询问是否删除个人数据目录（默认“是”）；静默 `/S` 默认保留数据，`/S /PURGEDATA` 彻底删除 `%USERPROFILE%\.nexuscore`；自定义 `NEXUSCORE_DATA_DIR` 目录需自行清理。
 - 安装器默认安装到当前用户目录（`RequestExecutionLevel user`），不需要管理员权限；用户可在目录页改选其它可写目录。
 - Linux `.deb` 布局：`/opt/nexuscore/{NexusCore,resources/**}`、`/usr/bin/nexuscore`（启动脚本，显式设置 `NEXUSCORE_GATEWAY_ENTRY` / `NEXUSCORE_RENDERER_DIR` / `NEXUSCORE_RUNTIME_DIR` / `NEXUSCORE_NODE_EXE` / `NEXUSCORE_DATA_DIR`）、`/usr/share/applications/nexuscore.desktop`、`/usr/share/icons/hicolor/128x128/apps/nexuscore.png`。
 
@@ -78,16 +78,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package\build-window
 - NSIS 3.x `Unicode true`、`MUI2.nsh`、`LogicLib.nsh`、`SimpChinese` 界面；`SetCompressor /SOLID lzma`。
 - 默认 `InstallDir "$LOCALAPPDATA\NexusCore"`、`RequestExecutionLevel user`；读写 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\NexusCore`。
 - 宏 `PRODUCT_VERSION`（默认 `0.1.0`）、`STAGE_DIR`（默认 `..\..\dist-package\staging`）、`OUTPUT_FILE`（默认 `..\..\dist-package\NexusCore-Setup-0.1.0-win-x64.exe`），可由 `/D` 覆盖；**源文件 UTF-8 无 BOM，编译必须带 `/INPUTCHARSET UTF8`**。
-- 页面：欢迎、目录、安装、完成；卸载确认、卸载进度。欢迎/完成页说明未签名 SmartScreen 提示、数据目录 `%USERPROFILE%\.nexuscore` 卸载保留。
-- 安装段（必需）：复制 `${STAGE_DIR}\*`、生成 `Uninstall.exe`、开始菜单 `$SMPROGRAMS\NexusCore\{NexusCore.lnk, 卸载.lnk}`、桌面 `NexusCore.lnk`、写卸载注册表项（DisplayName/DisplayVersion/Publisher/InstallLocation/DisplayIcon/UninstallString/QuietUninstallString/NoModify/NoRepair）。
-- 卸载段：删除桌面/开始菜单快捷方式与 `$INSTDIR`（`RMDir /r`）、删除 HKCU 卸载项；**不删除** `%USERPROFILE%\.nexuscore`。
-- 静默安装：`NexusCore-Setup-0.1.0-win-x64.exe /S [/D=<目录>]`（`/D=` 必须是最后一个参数，且不带引号或按 NSIS 规则使用）。静默卸载：`"<安装目录>\Uninstall.exe" /S`。静默模式下快捷方式、注册表、卸载器均正常创建。
+- 页面：欢迎、目录、安装、完成；卸载确认、卸载进度。使用 MUI2 现代品牌界面：`assets\installer.ico`（安装/卸载器图标）、`assets\welcome.bmp`（164×314 欢迎/完成页位图）、`assets\header.bmp`（150×57 页头图）、`assets\unwelcome.bmp`（卸载侧图）；隐藏工程细节；完成页提供「立即运行」与项目主页链接；欢迎/完成页说明未签名 SmartScreen 提示与数据目录行为。
+- 安装段（必需）：复制 `${STAGE_DIR}\*`、生成 `Uninstall.exe`、开始菜单**顶层** `$SMPROGRAMS\NexusCore.lnk`（Win 键开始菜单/搜索可见）+ `$SMPROGRAMS\NexusCore\{NexusCore.lnk, 卸载.lnk}`（兼容旧版位置）、桌面 `NexusCore.lnk`（优先读取 `HKCU\...\User Shell Folders\Desktop` 真实路径，兼容 OneDrive 重定向；再回退 `$DESKTOP`/`$PROFILE\Desktop`）、`SHChangeNotify` 刷新外壳、写卸载注册表项（DisplayName/DisplayVersion/Publisher/InstallLocation/DisplayIcon/UninstallString/QuietUninstallString/URLInfoAbout/HelpLink/NoModify/NoRepair/EstimatedSize）。
+- 卸载段：删除桌面/开始菜单快捷方式（含旧版子文件夹与重定向桌面）、`$LOCALAPPDATA\com.NexusCore.desktop`（WebView2 旧缓存）与 `$APPDATA\com.NexusCore.desktop`、`$INSTDIR`（`RMDir /r`）、HKCU 卸载项并 `SHChangeNotify`；个人数据目录 `%USERPROFILE%\.nexuscore`：**交互卸载弹窗询问（默认“是”=彻底删除，选“否”保留）**；**静默 `/S` 默认保留，附加 `/PURGEDATA` 时删除**。自定义 `NEXUSCORE_DATA_DIR` 目录不自动删除。
+- 静默安装：`NexusCore-Setup-0.1.0-win-x64.exe /S [/D=<目录>]`（`/D=` 必须是最后一个参数，且不带引号或按 NSIS 规则使用）。静默卸载：`"<安装目录>\Uninstall.exe" /S`（保留数据）或 `"<安装目录>\Uninstall.exe" /S /PURGEDATA`（同时删除 `%USERPROFILE%\.nexuscore`）。静默模式下快捷方式、注册表、卸载器均正常创建。
 
 ## 4. 卸载与数据保留
 
 - 交互卸载：「设置 → 应用 → 已安装的应用 → NexusCore → 卸载」，或运行开始菜单「卸载.lnk」/ `Uninstall.exe`。建议先退出 NexusCore。
-- 卸载只删除安装目录、快捷方式与 HKCU 卸载项；**保留**数据目录 `%USERPROFILE%\.nexuscore`（数据库 `nexuscore.db`、`memory/`、`harness/`、`backups/`、`runtime/` 等）。重装后可继续使用原有数据。
-- 如需彻底清除数据：退出应用后手动删除 `%USERPROFILE%\.nexuscore`（或你通过 `NEXUSCORE_DATA_DIR` 指定的目录）。
+- 卸载会清理：安装目录、桌面/开始菜单快捷方式、HKCU 卸载项、WebView2 旧缓存 `%LOCALAPPDATA%\com.NexusCore.desktop`（及 `%APPDATA%\com.NexusCore.desktop`）。
+- 个人数据目录 `%USERPROFILE%\.nexuscore`（数据库 `nexuscore.db`、`memory/`、`harness/`、`backups/`、`runtime/`、`webview/` 等）：**交互卸载会弹窗询问**——选择“是”（默认）彻底删除；选择“否”保留以便重装继续使用。
+- 静默卸载：`"<安装目录>\Uninstall.exe" /S` 默认保留数据；`"<安装目录>\Uninstall.exe" /S /PURGEDATA` 同时彻底删除 `%USERPROFILE%\.nexuscore`。自定义 `NEXUSCORE_DATA_DIR` 目录不自动删除，需自行清理。
+- 新版本应用把 WebView2 用户数据固定写入 `<dataDir>\webview`（默认 `%USERPROFILE%\.nexuscore\webview`），不再新建 `%LOCALAPPDATA%\com.NexusCore.desktop`；该旧缓存路径仍会在卸载时一并清理。
 
 ## 5. 未签名说明
 
@@ -157,4 +159,4 @@ TAURI_OFFLINE=1 bash scripts/package/build-linux.sh   # 强制 cargo --offline�
 - **真实 harness 未打包**：`codex`/`cc-haha`/`dsh`/`mcode`/`claude-code`/`hermes`/`antigravity` 均由用户本机安装与登录；安装中心的一键安装（npm）需联网，且真实 npm 安装与真实 harness 调用不在打包验证范围内（真实 harness 真测仅覆盖 `codex`/`cc-haha` 的小额度 canary 与 `codex` 团队端到端，详见 `docs/VERIFICATION_REAL_TEST_1.md`、`docs/VERIFICATION_M4.md`）。
 - **MCP / CLI 进程桥未接入**；自动更新未实现；备份中心的部分限制（`secrets` 只备份不恢复、dsh 插件仅给重装清单、跨机恢复绝对路径槽位需人工核对）见 `docs/使用手册_zh-CN.md` 与 README。
 - **`dist-package/` 未加入 `.gitignore`**（本工单不改 `.gitignore`）；构建产物请勿提交。
-- 安装器静默安装 / 启动 / 静默卸载 / 数据目录保留与网关测试（13 条）已由主控实测通过，结果记录于 `docs/VERIFICATION_M6.md`。
+- 安装器静默安装 / 启动 / 静默卸载（默认保留数据、`/PURGEDATA` 彻底删除、旧 WebView 缓存清理）/ 桌面与开始菜单顶层快捷方式 / 数据目录迁移与网关测试（13 条）已由主控实测通过，结果记录于 `docs/VERIFICATION_M6.md`。
