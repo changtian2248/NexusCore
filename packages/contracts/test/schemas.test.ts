@@ -83,6 +83,9 @@ describe("contracts", () => {
   it("covers the event type table", () => {
     assert.deepEqual(Object.keys(eventDataSchemas).sort(), [
       "adapter.warning",
+      // A7：审批事件进 v1 事件表
+      "approval.decided",
+      "approval.requested",
       "harness.session",
       "item.reasoning.delta",
       "item.text.delta",

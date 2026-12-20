@@ -49,6 +49,8 @@ export const createSessionBodySchema = z
     model: optionalNullableString,
     effort: optionalNullableString,
     permission_mode: optionalNullableString,
+    /** A7：选完全放行（预设或原生 bypass/danger）必须显式确认，不许顺手点过去。 */
+    confirm_full_access: z.boolean().optional(),
     workspace_path: optionalNullableString,
     harness_slot: optionalNullableString,
     harness_profile: optionalNullableString,
@@ -64,6 +66,8 @@ export const patchSessionBodySchema = z
     model: optionalNullableString,
     effort: optionalNullableString,
     permission_mode: optionalNullableString,
+    /** A7：选完全放行（预设或原生 bypass/danger）必须显式确认，不许顺手点过去。 */
+    confirm_full_access: z.boolean().optional(),
     workspace_path: optionalNullableString,
     harness_slot: optionalNullableString,
     harness_profile: optionalNullableString,

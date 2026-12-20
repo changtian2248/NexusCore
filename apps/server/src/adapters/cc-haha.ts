@@ -278,7 +278,12 @@ export class CcHahaAdapter implements HarnessAdapter {
       "--settings",
       settingsPath,
       ...(input.effort ? ["--effort", input.effort] : []),
-      ...(input.permission_mode ? ["--permission-mode", input.permission_mode] : []),
+      // A7：预设映射的原生旗。逐动作审批通道没黑盒验证过，要询问的
+      // 动作会被原生自动拒绝，能力声明和每轮警告都明说了。
+      ...(() => {
+        const mode = input.permission ? input.permission.native_mode : input.permission_mode;
+        return mode ? ["--permission-mode", mode] : [];
+      })(),
       // A8：本轮桥是唯一 MCP 来源，只放行清单里的 nexuscore 工具；
       // capability 在 0600 配置里，argv 只有路径。注入文本的增量规划
       // 在 runtime（planInjection），这里拼到的已经是本轮该投的那份，

@@ -1,4 +1,6 @@
 import type {
+  ApprovalDecideBody,
+  ApprovalItem,
   AddTeamMemberBody,
   BudgetReservation,
   BudgetReservationStatus,
@@ -460,6 +462,13 @@ export interface CancelResult {
   readonly turn_id: string;
 }
 
+export interface PermissionPresetsInfo {
+  harness: string;
+  default_preset: string;
+  approval_channel: string;
+  presets: { preset: string; label: string; degradation: string | null; unsupported: string | null }[];
+}
+
 export interface NexusApi {
   health(): Promise<HealthInfo>;
   listHarnesses(): Promise<HarnessDescriptor[]>;
@@ -469,6 +478,10 @@ export interface NexusApi {
   postMessage(id: string, text: string): Promise<PostMessageResult>;
   cancelSession(id: string): Promise<CancelResult>;
   listEvents(afterSeq: number, limit?: number): Promise<EventsPage>;
+  // ---- A7 审批收件箱 ----
+  listApprovals(opts?: { status?: string; sessionId?: string }): Promise<ApprovalItem[]>;
+  decideApproval(id: string, body: ApprovalDecideBody): Promise<ApprovalItem>;
+  permissionPresets(harness: string): Promise<PermissionPresetsInfo>;
   // ---- 团队（M3）----
   listTeams(parentSessionId?: string): Promise<Team[]>;
   createTeam(body: CreateTeamBody): Promise<{ team: Team; members: TeamMember[] }>;
@@ -624,6 +637,30 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
       });
       const raw = await request(`/api/v1/events?${params.toString()}`);
       return readEventsPage(raw);
+    },
+
+    async listApprovals(opts: { status?: string; sessionId?: string } = {}): Promise<ApprovalItem[]> {
+      const params = new URLSearchParams();
+      if (opts.status) params.set("status", opts.status);
+      if (opts.sessionId) params.set("session_id", opts.sessionId);
+      const raw = await request(`/api/v1/approvals?${params.toString()}`);
+      if (!isRecord(raw) || !Array.isArray(raw["items"])) throw badResponseError();
+      return raw["items"] as ApprovalItem[];
+    },
+
+    async decideApproval(id: string, body: ApprovalDecideBody): Promise<ApprovalItem> {
+      const raw = await request(`/api/v1/approvals/${encodeURIComponent(id)}/decide`, {
+        method: "POST",
+        body,
+      });
+      if (!isRecord(raw) || !isRecord(raw["item"])) throw badResponseError();
+      return raw["item"] as unknown as ApprovalItem;
+    },
+
+    async permissionPresets(harness: string): Promise<PermissionPresetsInfo> {
+      const raw = await request(`/api/v1/harnesses/${encodeURIComponent(harness)}/permission-presets`);
+      if (!isRecord(raw) || !Array.isArray(raw["presets"])) throw badResponseError();
+      return raw as unknown as PermissionPresetsInfo;
     },
 
     // ---- 团队（M3）----

@@ -1,6 +1,7 @@
 import type { HarnessDescriptor } from "./harness.js";
 import type { EventDataMap, EventType } from "./events.js";
 import type { MemoryInjection } from "./nxm/tools.js";
+import type { ApprovalCallback, ResolvedPermission } from "./approvals.js";
 
 /** 由 server 统一收口的事件类型，适配器不得产出。 */
 export const SERVER_OWNED_EVENT_TYPES = [
@@ -8,6 +9,9 @@ export const SERVER_OWNED_EVENT_TYPES = [
   "user.message",
   "turn.started",
   "turn.completed",
+  // A7：审批条目由服务端的审批服务落库后发，适配器不许自己编。
+  "approval.requested",
+  "approval.decided",
 ] as const;
 
 export type ServerOwnedEventType = (typeof SERVER_OWNED_EVENT_TYPES)[number];
@@ -81,6 +85,21 @@ export interface AdapterRunInput {
   tool_channel?: ToolChannelHandle | null;
   /** A8：memory_injection 这一轮是首投、增量还是不用投。缺省按 full 理解。 */
   injection_delivery?: InjectionDelivery;
+  /**
+   * A7：运行前解析好的权限（预设→这家的原生旗、审批通道、降级说明）。
+   * runtime 每轮必给；适配器照着拼旗，不许再自己猜默认值——Codex 以前
+   * 「没指定就 workspace-write + 永不询问」就是这么来的（BUG-A7-1）。
+   * permission_mode 保留为会话里存的原始选择（预设名或旧原生档位）。
+   * 裸建单测没给时，适配器按最严的旧行为处理，不许默认放行。
+   */
+  permission?: ResolvedPermission | null;
+  /**
+   * A7：原生审批回调。适配器收到原生审批请求（Codex app-server RPC
+   * 等）时翻成统一形状调它，promise 挂着期间轮次是 waiting_approval；
+   * 决定回来必须真回给原生进程。null/缺省 = 没有审批服务在场，
+   * 一律拒绝，绝不自动同意。
+   */
+  approval?: ApprovalCallback | null;
 }
 
 export interface InstanceRunContext {

@@ -52,6 +52,12 @@ const SESSION_RE = /^[A-Za-z0-9._-]{1,128}$/;
 // bypassPermissions/manual/dontAsk/plan，default 是能用的别名。
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 const PERMISSION_MODES = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions", "auto", "manual"] as const;
+/**
+ * A7 只读预设禁掉的原生工具。plan 模式本身还留着 Bash（号称只读命令，
+ * 但那是模型自觉+启发式），「真只读」不能赌这个：写工具和 Bash 一起
+ * 进 --disallowedTools，模型手里根本没有能改文件的东西。
+ */
+const READ_ONLY_DISALLOWED = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"];
 
 export interface ClaudeCodeOptions {
   /** NexusCore 数据目录：配置、超长 prompt、默认工作目录都放这里。 */
@@ -494,15 +500,18 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         "改用 low / medium / high / xhigh / max（官方没有 auto，传了会静默降级）",
       );
     }
+    // A7：runtime 给了解析好的权限就校验原生旗（预设名不是原生档）；
+    // 裸调用没给时按旧口径校验 permission_mode。
+    const nativeMode = input.permission ? input.permission.native_mode : input.permission_mode;
     if (
-      input.permission_mode !== null &&
-      input.permission_mode !== "" &&
-      !PERMISSION_MODES.includes(input.permission_mode as (typeof PERMISSION_MODES)[number])
+      nativeMode !== null &&
+      nativeMode !== "" &&
+      !PERMISSION_MODES.includes(nativeMode as (typeof PERMISSION_MODES)[number])
     ) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `permission_mode「${input.permission_mode}」不在 claude-code 支持列表内`,
-        "改用 default / acceptEdits / plan / dontAsk / bypassPermissions / auto / manual",
+        `permission_mode「${nativeMode}」不在 claude-code 支持列表内`,
+        "改用权限预设（read_only / workspace / ask / full_access），或原生档 default / acceptEdits / plan / dontAsk / bypassPermissions / auto / manual",
       );
     }
     if (input.harness_session_id !== null && input.harness_session_id !== "" && !SESSION_RE.test(input.harness_session_id)) {
@@ -550,7 +559,28 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
           ]
         : []),
       ...(input.effort ? ["--effort", input.effort] : []),
-      ...(input.permission_mode ? ["--permission-mode", input.permission_mode] : []),
+      // A7：权限旗只认 runtime 解析好的预设映射。逐动作审批经
+      // --permission-prompt-tool 指到桥上的权限工具，Claude 的权限
+      // 系统在要问人时调它、真阻塞着等收件箱的决定；桥没起来时不传
+      // 这个旗，-p 里没人应答的询问会被原生自动拒绝，不会放行。
+      ...(() => {
+        const permission = input.permission ?? null;
+        if (permission === null) {
+          return input.permission_mode ? ["--permission-mode", input.permission_mode] : [];
+        }
+        const flags: string[] = [];
+        if (permission.native_mode) flags.push("--permission-mode", permission.native_mode);
+        if (permission.preset === "read_only" && permission.legacy_native_mode === null) {
+          flags.push("--disallowedTools", READ_ONLY_DISALLOWED.join(","));
+        }
+        if (permission.approval_channel === "permission_prompt_tool" && channel !== null) {
+          flags.push(
+            "--permission-prompt-tool",
+            `mcp__${channel.server_name}__nexus_permission_prompt`,
+          );
+        }
+        return flags;
+      })(),
       ...(input.model ? ["--model", input.model] : []),
       ...(input.harness_session_id ? ["--resume", input.harness_session_id] : []),
     ];

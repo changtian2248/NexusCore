@@ -117,7 +117,9 @@ export class DispatchService {
         weights: null,
         default_auto_dispatch: false,
         isolation_mode: "auto",
-        auto_merge: true,
+        // A7 联动：以前默认自动合并，等于没问过人就把团队成果合进主干。
+        // 默认关，想开是用户的显式选择（团队分册接合并审批条目）。
+        auto_merge: false,
         updated_at: team.created_at,
       };
     }
@@ -144,7 +146,7 @@ export class DispatchService {
           : (existing?.default_auto_dispatch ?? 0),
       isolation_mode: body.isolation_mode ?? existing?.isolation_mode ?? "auto",
       auto_merge:
-        body.auto_merge !== undefined ? (body.auto_merge ? 1 : 0) : (existing?.auto_merge ?? 1),
+        body.auto_merge !== undefined ? (body.auto_merge ? 1 : 0) : (existing?.auto_merge ?? 0),
       updated_at: this.now(),
     };
     this.store.upsertTeamPolicy(row);

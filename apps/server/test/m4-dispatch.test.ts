@@ -390,7 +390,8 @@ describe("M4 派单端点", () => {
       assert.equal(def.json.policy.weights, null);
       assert.equal(def.json.policy.default_auto_dispatch, false);
       assert.equal(def.json.policy.isolation_mode, "auto");
-      assert.equal(def.json.policy.auto_merge, true);
+      // A7：默认不自动合并，没问过人就不合进主干。
+      assert.equal(def.json.policy.auto_merge, false);
 
       const patched = await api(b, "PATCH", `/api/v1/teams/${f.teamId}/policy`, {
         body: {

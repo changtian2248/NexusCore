@@ -128,7 +128,7 @@ describe("CT0 store：迁移 v5", () => {
     const count = (
       reopened.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as { c: number }
     ).c;
-    assert.equal(count, 11); // 账本 v8 + sessions.kind v9 + 收据作用域 v10 + A9 收据诊断 v11
+    assert.equal(count, 12); // 账本 v8 + sessions.kind v9 + 收据作用域 v10 + A9 收据诊断 v11 + A7 审批收件箱 v12
     assert.equal(reopened.getMission("m-idem")?.title, "使命-m-idem");
     reopened.close();
   });

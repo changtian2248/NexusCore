@@ -88,8 +88,9 @@ describe("A1 界面诚实状态", () => {
     const tags = capabilityClaimTags(harness({ id: "codex" }));
     expect(tags).toHaveLength(10);
     const approval = tags.find((tag) => tag.key === "tool_approval")!;
-    expect(approval.level).toBe("limited");
-    expect(approval.reason).toContain("never");
+    // A7：审批 RPC 接通了，但没账号跑真模型，所以是 implemented_unverified 不是 verified。
+    expect(approval.level).toBe("implemented_unverified");
+    expect(approval.reason).toContain("等账号");
     expect(tags.find((tag) => tag.key === "tool_bridge")!.level).toBe("unsupported");
   });
 

@@ -179,6 +179,7 @@ export function registerProviderRoutes(
         model: body.model ?? null,
         effort: body.effort ?? instance.defaults.effort,
         permission_mode: body.permission_mode ?? instance.defaults.permission_preset,
+        confirm_full_access: body.confirm_full_access,
         workspace_path: body.workspace_path ?? null,
         harness_slot: instance.slot,
         harness_profile: instance.profile,

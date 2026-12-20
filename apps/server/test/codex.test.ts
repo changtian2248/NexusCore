@@ -311,7 +311,8 @@ describe("codex handshake", () => {
       params: Record<string, unknown>;
     };
     assert.equal(start.params["cwd"], dir.work);
-    assert.equal(start.params["sandbox"], "workspace-write");
+    // A7（BUG-A7-1）：裸调用没给解析好的权限就只读，不再默认能写能跑。
+    assert.equal(start.params["sandbox"], "read-only");
     assert.equal(start.params["approvalPolicy"], "never");
     const session = events.find((event) => event.type === "harness.session");
     assert.equal(dataOf(session)["harness_session_id"], "thread-9");
@@ -330,7 +331,7 @@ describe("codex handshake", () => {
       params: Record<string, unknown>;
     };
     assert.equal(resume.params["threadId"], "thread-old");
-    assert.equal(resume.params["sandbox"], "workspace-write");
+    assert.equal(resume.params["sandbox"], "read-only");
     assert.equal(resume.params["approvalPolicy"], "never");
   });
 
@@ -338,7 +339,7 @@ describe("codex handshake", () => {
     for (const [mode, expected] of [
       ["read-only", "read-only"],
       ["danger-full-access", "danger-full-access"],
-      [null, "workspace-write"],
+      [null, "read-only"],
     ] as const) {
       const dir = scratch();
       const exe = join(dir.bin, "codex.exe");

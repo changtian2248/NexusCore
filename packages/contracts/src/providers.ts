@@ -834,6 +834,7 @@ export const createInstanceSessionBodySchema = z
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
     permission_mode: z.string().nullable().optional(),
+    confirm_full_access: z.boolean().optional(),
   })
   .strict();
 

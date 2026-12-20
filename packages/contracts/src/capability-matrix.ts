@@ -42,7 +42,9 @@ const unsupported = (reason: string | null = null): CapabilityClaim => ({
 });
 
 /** 七家共同的缺口，避免逐家复制时写出互相矛盾的说法。 */
-const NO_APPROVAL = unsupported("没有交互式工具审批通道，权限只能靠启动参数预设（A7）");
+const NO_APPROVAL = limited(
+  "只能事前定权限档位、不能逐动作审批（A7 已接预设映射和运行前拒绝，降级说明每轮可见）",
+);
 const NO_TOOL_BRIDGE = unsupported("工具桥还没接这家，模板会明说调不了（形态与下一步见 tool-bridge/harness-channels.ts）");
 /**
  * C10 后接管是活状态，不是矩阵里的一句话：严格/兼容闸、逐家开关、canary
@@ -83,7 +85,9 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       models: unsupported("模型目录为空，模型 id 只能手填（A5）"),
       slots: impl,
       profiles: unsupported(),
-      tool_approval: limited("审批策略写死 never，审批请求一律自动拒绝，没有用户审批通道（A7）"),
+      // A7：审批 RPC 真接回收件箱（预设决定 approvalPolicy，决定真回原生
+      // 进程）。没有 OpenAI 账号，真模型链路没跑过，所以不标 verified。
+      tool_approval: { level: "implemented_unverified", reason: "app-server 审批 RPC 已接通收件箱，协议级测试覆盖批/拒/超时；真模型链路等账号" },
       tool_bridge: NO_TOOL_BRIDGE,
       memory_takeover: takeoverImpl("开关齐了（含默认开着的 external_agent_memory_import），工具桥没接、canary 要真凭据；活状态见接管 API"),
       usage: impl,
@@ -119,7 +123,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       models: unsupported("模型目录为空，模型与 effort 走槽位 profile 的路径未接通（A4/A5）"),
       slots: limited("槽位能登记和选版本，但一键安装装出的包能不能跑没真测过（A2/A11）"),
       profiles: limited("profile 字段存在，受管配置的预览/写入/回滚未实现（A4）"),
-      tool_approval: limited("只有 >=0.2.2 的槽位才有权限旗，旧版本无权限控制；交互审批通道没有（A7）"),
+      tool_approval: limited("只能事前定权限档位、不能逐动作审批：>=0.2.2 槽位有权限旗+审批策略+附加目录（沙箱硬扛），旧槽位只读被拒绝、工作区预设没沙箱会明说"),
       tool_bridge: NO_TOOL_BRIDGE,
       memory_takeover: limited("默认 profile 本来没记忆插件（逐槽验过），注入走前缀，工具要写逐槽插件；活状态见接管 API"),
       usage: impl,
@@ -167,7 +171,9 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       models: unsupported("模型目录为空（A5）"),
       slots: impl,
       profiles: unsupported(),
-      tool_approval: NO_APPROVAL,
+      // A7 真链路：工作区外写进收件箱、拒绝真不写、批准一次真写且同类
+      // 再问、只读预设写工具根本不在手里。证据 docs/evidence/a7-approvals/。
+      tool_approval: { level: "verified", reason: "2026-12-20 真实模型审批回流+只读负例通过，证据 docs/evidence/a7-approvals/" },
       // A8 真链路：Claude Code 2.1.353 + MiniMax-M3.1-Flash 真实模型经
       // MCP 桥调了状态与记忆写入，审计和条目独立复核过。证据在
       // docs/evidence/a8-tool-bridge/claude-code-real-call.json。
@@ -187,7 +193,7 @@ export const CAPABILITY_MATRIX: Readonly<Record<string, CapabilityMatrixEntry>> 
       models: unsupported("模型目录为空（A5）"),
       slots: unsupported(),
       profiles: unsupported(),
-      tool_approval: unsupported("权限模式都不开放，传入会被拒绝"),
+      tool_approval: unsupported("没有权限模式也没有审批通道：只读和逐动作问在运行前被拒绝，工作区预设能跑但没有强制（真解决归 A14）"),
       tool_bridge: NO_TOOL_BRIDGE,
       memory_takeover: limited("config 开关真关（可回滚），gateway 裁不掉 session_search，工具桥没接；活状态见接管 API"),
       usage: limited("gateway 夹具映射，chat 通道没有结构化用量"),

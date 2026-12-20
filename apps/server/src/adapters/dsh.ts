@@ -443,6 +443,15 @@ export class DshAdapter implements HarnessAdapter {
       );
     }
     this.assertRunnable(slot, input);
+    if (input.permission?.native_mode && !slotPermission(slot)) {
+      yield {
+        type: "adapter.warning",
+        data: {
+          code: "PERMISSION_LIMITED",
+          message: `这个 DSH 槽位（${slot.version}）没有权限旗，工作区预设对它只是标签：没有沙箱，它实际能写工作区外`,
+        },
+      };
+    }
 
     const cwd = this.resolveCwd(input);
     const profile = input.harness_profile ?? slot.defaultProfile;
@@ -452,7 +461,24 @@ export class DshAdapter implements HarnessAdapter {
       profile,
       "--json",
       ...(input.harness_session_id ? ["--session-id", input.harness_session_id] : []),
-      ...(input.permission_mode ? ["--permission-mode", input.permission_mode] : []),
+      // A7（BUG-A7-2）：探到的 approval-policy/add-dir 特征真用上。
+      // headless 里 ask 没人应答，预设一律给 never 靠沙箱定边界，
+      // 越界直接失败；--add-dir 只在 workspace-write 下追加工作区。
+      // 旗只在槽位真有的时候传，旧槽位在 assertRunnable 已经拦了
+      // 权限模式，这里不重复发明。
+      ...(() => {
+        const permission = input.permission ?? null;
+        const mode = permission ? permission.native_mode : input.permission_mode;
+        const flags: string[] = [];
+        if (mode && slotPermission(slot)) flags.push("--permission-mode", mode);
+        if (permission?.approval_policy && slot.capabilities.flags.approvalPolicy) {
+          flags.push("--approval-policy", permission.approval_policy);
+        }
+        if (mode === "workspace-write" && slot.capabilities.flags.addDir) {
+          for (const dir of permission?.additional_dirs ?? []) flags.push("--add-dir", dir);
+        }
+        return flags;
+      })(),
       "-",
     ];
 
@@ -735,7 +761,13 @@ export class DshAdapter implements HarnessAdapter {
         "换用受支持的槽位版本",
       );
     }
-    if (input.permission_mode && !slotPermission(slot)) {
+    // A7：只读预设和显式原生档落到没权限旗的旧槽位上必须拒绝，不能
+    // 跑起来才发现没闸。工作区/完全放行预设在旧槽位上能跑，但没有
+    // 沙箱——produce 会发警告明说，旗也不会硬传给不认它的旧版本。
+    const needsFlag = input.permission
+      ? input.permission.preset === "read_only" || input.permission.legacy_native_mode !== null
+      : !!input.permission_mode;
+    if (needsFlag && !slotPermission(slot)) {
       const basis = caps.detected ? "包内没有 --permission-mode" : "未能读取 headless 包特征，按版本号保守推断";
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
