@@ -5,6 +5,7 @@
  * 等待轮次终态 → 分页收集 `item.text.delta` → 从 `turn.usage_json` 解析用量。
  * 会话标题前缀 `NexusMemory ` 供 runtime 注入 provider 识别为自动化内部会话（不注入记忆模板，避免递归）。
  */
+import { usageFromJson } from "../budget/usage.js";
 import type { Store, TurnRow } from "../db.js";
 import { executorNotConfiguredError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
@@ -21,6 +22,9 @@ export interface MemoryModelRequest {
   model: string | null;
   jobId: string;
   scopeId: string;
+  /** B3：自动化先向闸预留的收据；runtime 认领它，不再预留第二遍。 */
+  budgetReceiptId?: string | null;
+  reserveTokens?: number;
 }
 
 /** 记忆模型结果。 */
@@ -47,13 +51,6 @@ export interface RuntimeMemoryModelRunnerOptions {
 
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 const DEFAULT_POLL_INTERVAL_MS = 20;
-const USAGE_COMPONENT_KEYS = [
-  "input_tokens",
-  "output_tokens",
-  "cache_read_tokens",
-  "cache_write_tokens",
-  "reasoning_tokens",
-] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -61,39 +58,24 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-function finiteInt(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
-}
-
-/** 解析 turn.usage_json：total_tokens 优先，否则已知分量求和；全未知 → null/unknown。 */
+/** 统一口径（B2-4）。旧版分量求和把推理重复加、还把推导数字标 provider。 */
 export function parseTurnUsage(raw: string | null): {
   usageTokens: number | null;
   usageSource: "provider" | "estimate" | "unknown";
 } {
-  if (raw === null || raw === "") return { usageTokens: null, usageSource: "unknown" };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+  const parsed = usageFromJson(raw);
+  if (parsed === null || parsed.total_tokens === null) {
     return { usageTokens: null, usageSource: "unknown" };
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { usageTokens: null, usageSource: "unknown" };
-  }
-  const usage = parsed as Record<string, unknown>;
-  const total = finiteInt(usage["total_tokens"]);
-  if (total !== null) return { usageTokens: total, usageSource: "provider" };
-  let sum = 0;
-  let known = false;
-  for (const key of USAGE_COMPONENT_KEYS) {
-    const value = finiteInt(usage[key]);
-    if (value !== null) {
-      sum += value;
-      known = true;
-    }
-  }
-  if (known) return { usageTokens: sum, usageSource: "provider" };
-  return { usageTokens: null, usageSource: "unknown" };
+  return {
+    usageTokens: parsed.total_tokens,
+    // simulated 在记忆任务的窄类型里没位置，降 unknown 也不许冒充 provider；
+    // 账本收据里保留的是真来源。
+    usageSource:
+      parsed.usage_source === "provider" || parsed.usage_source === "estimate"
+        ? parsed.usage_source
+        : "unknown",
+  };
 }
 
 /** 基于 SessionRuntime 的默认记忆模型运行器（没有默认执行器：没配置就老实报错，不静默跑 mock）。 */
@@ -123,6 +105,15 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
     const posted = await this.runtime.postMessage(
       session.id,
       `${req.systemPrompt}\n\n${req.userPrompt}`,
+      {
+        entry: "background_memory",
+        missionId: req.missionId,
+        agentId: req.agentId,
+        cycleId: req.cycleId,
+        memoryJobId: req.jobId,
+        ...(req.budgetReceiptId ? { receiptId: req.budgetReceiptId } : {}),
+        ...(req.reserveTokens !== undefined ? { estimatedTokens: req.reserveTokens } : {}),
+      },
     );
     const turnId = posted.turn_id;
 

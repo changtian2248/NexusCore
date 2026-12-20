@@ -210,9 +210,11 @@ describe("M4 派单引擎（纯函数）", () => {
     assert.ok(!miss.reasons.some((r) => r.includes("best_for")));
   });
 
-  it("3. estimateReserve：有观测按 1.5 倍，无样本按未知预留", () => {
+  it("3. estimateReserve：小样本贴先验（B3），无样本按未知预留", () => {
+    // 旧预期是 2 个样本就只预留 1500——那正是任务书点名的「预留 3000 放行
+    // 5000 万」。现在先验权重 8，2 个小样本只把预留从 1000 万拉到约 800 万。
     const known = estimateReserve(observedOf(2, 1000), 10_000_000);
-    assert.deepEqual(known, { unknown_usage: false, avg_tokens: 1000, reserved_tokens: 1500 });
+    assert.deepEqual(known, { unknown_usage: true, avg_tokens: 1000, reserved_tokens: 8_000_300 });
     const unknown = estimateReserve(observedOf(0, null), 10_000_000);
     assert.deepEqual(unknown, { unknown_usage: true, avg_tokens: null, reserved_tokens: 10_000_000 });
   });

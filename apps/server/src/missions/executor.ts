@@ -23,6 +23,7 @@ import type {
 import { HttpError } from "../errors.js";
 import type { MemoryProvisioner } from "../memory/provisioning.js";
 import type { MemoryService } from "../memory/service.js";
+import { usageFromJson, usageTotalFromJson } from "../budget/usage.js";
 import type { SessionRuntime } from "../runtime.js";
 import type { TeamService } from "../teams/service.js";
 import type { AgentService } from "./agents.js";
@@ -52,13 +53,6 @@ const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 const DEFAULT_POLL_INTERVAL_MS = 20;
 /** 已停止/终态使命：执行器不再写入计划结果。 */
 const STOP_STATES: readonly string[] = ["paused", "archived", "completed"];
-const USAGE_COMPONENT_KEYS = [
-  "input_tokens",
-  "output_tokens",
-  "cache_read_tokens",
-  "cache_write_tokens",
-  "reasoning_tokens",
-] as const;
 const TASK_PRIORITY_NUMBERS: Record<string, number> = {
   low: 10,
   medium: 50,
@@ -78,48 +72,16 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-/** 解析 turn.usage_json：total_tokens 优先，否则已知分量求和；全未知 → null。 */
-export function usageTotalTokens(usageJson: string | null): number | null {
-  if (usageJson === null || usageJson === "") return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(usageJson);
-  } catch {
-    return null;
-  }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-  const usage = parsed as Record<string, unknown>;
-  const total = finiteNumber(usage["total_tokens"]);
-  if (total !== null) return total;
-  let sum = 0;
-  let known = false;
-  for (const key of USAGE_COMPONENT_KEYS) {
-    const value = finiteNumber(usage[key]);
-    if (value !== null) {
-      sum += value;
-      known = true;
-    }
-  }
-  return known ? sum : null;
+/** 统一口径（B2-4）：旧版分量求和还把推理重复加，现在转调账本口径函数。 */
+export function usageTotalTokens(usageJson: string | null, harness?: string | null): number | null {
+  return usageTotalFromJson(usageJson, harness);
 }
 
 /** A1：用量来源照 usage_json 原样带进台账。有数字不等于官方用量，mock 的数字就是 simulated。 */
 export function usageSourceOf(
   usageJson: string | null,
 ): "provider" | "estimate" | "simulated" | "unknown" {
-  if (usageJson === null || usageJson === "") return "unknown";
-  try {
-    const parsed = JSON.parse(usageJson) as { source?: unknown };
-    return parsed.source === "provider" || parsed.source === "estimate" || parsed.source === "simulated"
-      ? parsed.source
-      : "unknown";
-  } catch {
-    return "unknown";
-  }
+  return usageFromJson(usageJson)?.usage_source ?? "unknown";
 }
 
 /** 取最后一个 ```json / ``` 代码块内容；否则整段 trim；随后 JSON.parse。 */
@@ -433,6 +395,8 @@ export class MissionCycleExecutor {
       agentId: lead.agent.id,
       cycleId: cycle.id,
       source: "unknown",
+      entry: "mission_planning",
+      sessionId: leadSessionId,
     });
     if (!reserve.ok) {
       this.service.failCycle(cycle.id, {
@@ -447,7 +411,13 @@ export class MissionCycleExecutor {
     // 6. 发送规划轮次（轮次未创建时释放预留）。
     let posted: { turn_id: string };
     try {
-      posted = await this.runtime.postMessage(leadSessionId, prompt);
+      posted = await this.runtime.postMessage(leadSessionId, prompt, {
+        entry: "mission_planning",
+        missionId: mission.id,
+        agentId: lead.agent.id,
+        cycleId: cycle.id,
+        receiptId: reserve.entry.id,
+      });
     } catch (error) {
       const message = errorMessage(error);
       this.budget.release(mission.id, reserve.entry.id);
@@ -604,10 +574,14 @@ export class MissionCycleExecutor {
       // b. budget_increase_request
       if (plan.budget_increase_request !== null) {
         try {
-          const decision = this.budget.requestIncrease(mission.id, {
-            amount_tokens: plan.budget_increase_request.amount_tokens,
-            reason: plan.budget_increase_request.reason,
-          });
+          const decision = this.budget.requestIncrease(
+            mission.id,
+            {
+              amount_tokens: plan.budget_increase_request.amount_tokens,
+              reason: plan.budget_increase_request.reason,
+            },
+            lead.agent.id,
+          );
           budgetDecisionId = decision.id;
         } catch (error) {
           this.finishFailure(
@@ -634,10 +608,11 @@ export class MissionCycleExecutor {
               decisionBody.cost_impact_tokens > 0
                 ? decisionBody.cost_impact_tokens
                 : 1;
-            const created = this.budget.requestIncrease(mission.id, {
-              amount_tokens: requested,
-              reason: decisionBody.background,
-            });
+            const created = this.budget.requestIncrease(
+              mission.id,
+              { amount_tokens: requested, reason: decisionBody.background || decisionBody.title },
+              lead.agent.id,
+            );
             decisionIds.push(created.id);
           } else {
             const created = this.decisions.createDecision(mission.id, {

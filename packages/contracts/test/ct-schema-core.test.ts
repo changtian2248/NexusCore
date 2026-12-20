@@ -498,8 +498,8 @@ describe("CT decision", () => {
 
 describe("CT mission events", () => {
   it("freezes 32 unique event types", () => {
-    assert.equal(MISSION_EVENT_TYPES.length, 32);
-    assert.equal(new Set(MISSION_EVENT_TYPES).size, 32);
+    assert.equal(MISSION_EVENT_TYPES.length, 34);
+    assert.equal(new Set(MISSION_EVENT_TYPES).size, 34);
   });
 
   it("parses events and rejects bad schema_version/visibility", () => {

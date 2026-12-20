@@ -956,9 +956,10 @@ describe("CT4 MissionCycleExecutor（真实周期执行器）", () => {
   it("10. 辅助函数：usageTotalTokens / extractJsonValue / priorityToNumber / isUpstreamQuotaError / computeNextWake", () => {
     // usageTotalTokens
     assert.equal(usageTotalTokens('{"total_tokens":321}'), 321);
+    // B2-4：推理是 output 的子集，旧预期 17 是把推理重复加了一遍。
     assert.equal(
       usageTotalTokens('{"input_tokens":10,"output_tokens":5,"reasoning_tokens":2}'),
-      17,
+      15,
     );
     assert.equal(usageTotalTokens("{}"), null);
     assert.equal(usageTotalTokens("not-json"), null);

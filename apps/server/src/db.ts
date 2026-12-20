@@ -225,6 +225,8 @@ export interface TeamBudgetRow {
   unknown_reserve_tokens: number;
   created_at: string;
   updated_at: string;
+  /** B3：none/daily/weekly/monthly。旧行迁移后是 none（终身累计，照实标）。 */
+  period?: string;
 }
 
 export interface TeamMemberBudgetRow {
@@ -1346,6 +1348,99 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON identity_credentials(principal_kind, principal_id);
     `,
   },
+  {
+    // B2/B3：全局账本。一次模型调用一张收据，turn/attempt 唯一约束让重复
+    // 事件和重试核销在数据库层进不来第二遍。旧的 budget_reservations 和
+    // mission_usage_ledger 不删：新收据在旧表里留同 id 的兼容投影（只读
+    // 兼容，不参与计数），B2 之前的残留行标 legacy 单列，不假装能修好。
+    version: 8,
+    sql: `
+      CREATE TABLE usage_receipts (
+        id TEXT PRIMARY KEY,
+        entry TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        status TEXT NOT NULL,
+        session_id TEXT,
+        turn_id TEXT,
+        team_id TEXT,
+        member_id TEXT,
+        task_id TEXT,
+        attempt_id TEXT,
+        mission_id TEXT,
+        mission_period_id TEXT,
+        agent_id TEXT,
+        cycle_id TEXT,
+        memory_job_id TEXT,
+        actor_kind TEXT NOT NULL,
+        harness TEXT,
+        harness_slot TEXT,
+        harness_profile TEXT,
+        model_requested TEXT,
+        model_actual TEXT,
+        instance_id TEXT,
+        provider_id TEXT,
+        config_snapshot_json TEXT,
+        reserved_tokens INTEGER NOT NULL,
+        settled_tokens INTEGER,
+        input_tokens INTEGER,
+        cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        output_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        total_tokens INTEGER,
+        total_source TEXT NOT NULL DEFAULT 'unknown',
+        usage_source TEXT NOT NULL DEFAULT 'unknown',
+        partial INTEGER NOT NULL DEFAULT 0,
+        cost_micros INTEGER,
+        cost_currency TEXT,
+        pricing_version TEXT,
+        tool_calls INTEGER,
+        outcome TEXT,
+        denial_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        settled_at TEXT
+      );
+      CREATE UNIQUE INDEX usage_receipts_turn_idx ON usage_receipts(turn_id) WHERE turn_id IS NOT NULL;
+      CREATE UNIQUE INDEX usage_receipts_attempt_idx ON usage_receipts(attempt_id) WHERE attempt_id IS NOT NULL;
+      CREATE INDEX usage_receipts_created_idx ON usage_receipts(created_at);
+      CREATE INDEX usage_receipts_mission_idx ON usage_receipts(mission_id, status);
+      CREATE INDEX usage_receipts_team_idx ON usage_receipts(team_id, status);
+      CREATE INDEX usage_receipts_status_idx ON usage_receipts(status);
+
+      CREATE TABLE usage_receipt_pools (
+        receipt_id TEXT NOT NULL,
+        pool_id TEXT NOT NULL,
+        window_kind TEXT NOT NULL,
+        window_start TEXT NOT NULL,
+        window_end TEXT NOT NULL,
+        PRIMARY KEY (receipt_id, pool_id, window_kind)
+      );
+      CREATE INDEX usage_receipt_pools_pool_idx ON usage_receipt_pools(pool_id, window_start);
+
+      CREATE TABLE budget_increase_requests (
+        id TEXT PRIMARY KEY,
+        decision_id TEXT NOT NULL UNIQUE,
+        mission_id TEXT NOT NULL,
+        period_id TEXT NOT NULL,
+        requested_by_agent_id TEXT,
+        amount_tokens INTEGER NOT NULL,
+        remaining_tokens_at_request INTEGER,
+        purpose TEXT,
+        expected_benefit TEXT,
+        evidence TEXT,
+        alternative_if_rejected TEXT,
+        expires_at TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        approved_amount_tokens INTEGER,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+      );
+      CREATE INDEX budget_increase_requests_mission_idx ON budget_increase_requests(mission_id, status);
+
+      ALTER TABLE team_budgets ADD COLUMN period TEXT NOT NULL DEFAULT 'none';
+    `,
+  },
 ];
 
 export class Store {
@@ -2246,13 +2341,14 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO team_budgets (
-          team_id, hard_cap_tokens, soft_cap_tokens, unknown_reserve_tokens, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          team_id, hard_cap_tokens, soft_cap_tokens, unknown_reserve_tokens, created_at, updated_at, period
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(team_id) DO UPDATE SET
           hard_cap_tokens = excluded.hard_cap_tokens,
           soft_cap_tokens = excluded.soft_cap_tokens,
           unknown_reserve_tokens = excluded.unknown_reserve_tokens,
-          updated_at = excluded.updated_at`,
+          updated_at = excluded.updated_at,
+          period = excluded.period`,
       )
       .run(
         row.team_id,
@@ -2261,6 +2357,7 @@ export class Store {
         row.unknown_reserve_tokens,
         row.created_at,
         row.updated_at,
+        row.period ?? "none",
       );
   }
 
@@ -3440,6 +3537,7 @@ const TEAM_BUDGET_PATCH_COLUMNS = columnSet(
     "unknown_reserve_tokens",
     "created_at",
     "updated_at",
+    "period",
   ],
   ["team_id", "created_at"],
 );

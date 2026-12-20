@@ -20,6 +20,7 @@ import type {
 } from "../db.js";
 import type { DispatchService } from "../dispatch/service.js";
 import type { IsolationService } from "../isolation/service.js";
+import type { ModelCallContext } from "../budget/gate.js";
 import { usageTotalTokens, type BudgetService } from "../budget/service.js";
 import { HttpError } from "../errors.js";
 import { canRetry, computeUnblocked, pickNextReadyTask } from "./board.js";
@@ -37,6 +38,7 @@ export interface TeamWorkerRuntime extends TeamSessionPort {
   postMessage(
     id: string,
     text: string,
+    context?: ModelCallContext,
   ): Promise<{ turn_id: string; user_item_id: string; session: SessionView }>;
 }
 
@@ -624,11 +626,8 @@ export class TeamWorker {
         }
       }
     }
-    // 消息驱动轮次：按 usage 计入预算（recordMessageUsage 自带 turn_id 幂等）。
-    if (this.budgetService !== null) {
-      const tokens = usageTotalTokens(turn.usage_json);
-      if (tokens !== null) this.budgetService.recordMessageUsage(teamId, member.id, turn.id, tokens);
-    }
+    // 消息轮次的账由闸事前预留、runtime 核销（没计量也按预留额 unknown，
+    // B2-3）。这里不再补记——补记正是旧世界一轮两笔的来源。
     this.setMemberStatus(teamId, this.store.getTeamMember(member.id) ?? member, "idle");
   }
 
@@ -682,8 +681,26 @@ export class TeamWorker {
 
     let posted: { turn_id: string };
     try {
-      posted = await this.runtime.postMessage(fresh.session_id, prompt);
+      // B3：团队消息也过闸。剩余额度 1 时广播不再全员开跑。
+      posted = await this.runtime.postMessage(fresh.session_id, prompt, {
+        entry: "team_message",
+        teamId,
+        memberId: fresh.id,
+      });
     } catch (error) {
+      if (error instanceof HttpError && error.code === ERROR_CODES.BUDGET_EXCEEDED) {
+        // 投递保持 pending 并把阻塞原因发出来；预算追加或窗口重置后
+        // 下一轮 tick 自然继续，不丢消息也不硬跑。
+        this.service.emitEvent(teamId, "team.budget", {
+          reason: "hard_limit",
+          member_id: fresh.id,
+          entry: "team_message",
+          message: error.message,
+          denial: error.details["denial"] ?? null,
+          ...(this.budgetService !== null ? { budget: this.budgetService.getStatus(teamId) } : {}),
+        });
+        return;
+      }
       if (
         error instanceof HttpError &&
         (error.code === ERROR_CODES.SESSION_BUSY || error.code === ERROR_CODES.SESSION_NOT_FOUND)
@@ -901,7 +918,14 @@ export class TeamWorker {
 
     let posted: { turn_id: string };
     try {
-      posted = await this.runtime.postMessage(fresh.session_id, prompt);
+      posted = await this.runtime.postMessage(fresh.session_id, prompt, {
+        entry: "team_task",
+        teamId,
+        memberId: fresh.id,
+        taskId: task.id,
+        attemptId,
+        ...(reservationId !== null ? { receiptId: reservationId } : {}),
+      });
     } catch (error) {
       const turnError = toTurnError(error);
       this.store.updateTeamAttempt(attemptId, {

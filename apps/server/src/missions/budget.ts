@@ -1,25 +1,41 @@
-// CT2 使命预算池（CT2-BE-03）：周期 / 预留 / 结算 / 释放 / 增额审批 / 全局池 / 上游耗尽。
-// 规格：docs/CT2_SPEC.md §0（D-039）、§4；路由与接线见 §4.5。
+// 使命预算（B2/B3 重写）：视图是全局账本的使命切法，预留一律走预算闸。
+//
+// 旧版三处病在这里一起修：计数器改台账聚合（B3-5，崩在中间不再永久错）、
+// daily/monthly 是真周期（B3-3）、极限探索认硬上限（S2-05）。增额申请
+// 单独落表：原始配额和额外授权分开存，批准不就地改写上限，跨周期批准
+// 靠到期时间挡住，部分批准只加批的那部分（S2-07）。
 import { randomUUID } from "node:crypto";
 import {
   ERROR_CODES,
   budgetPeriodSchema,
   missionBudgetSummarySchema,
   missionBudgetViewSchema,
-  missionContractSchema,
   missionUsageLedgerEntrySchema,
   resourcePoolSchema,
   type BudgetIncreaseRequestBody,
   type BudgetPeriod,
   type CreateDecisionBody,
   type Decision,
+  type DecisionRespondBody,
   type DecisionResponse,
   type MissionBudgetSummary,
   type MissionBudgetView,
   type MissionUsageLedgerEntry,
+  type ModelCallEntry,
   type PatchMissionBudgetBody,
   type ResourcePool,
 } from "@nexuscore/contracts";
+import { BudgetGate } from "../budget/gate.js";
+import {
+  approvedIncreaseTokens,
+  ensureMissionPeriod,
+  ensureMissionPool,
+  getReceipt,
+  grantedExtraTokens,
+  periodWindow,
+  strategyOfMission,
+  usageInScope,
+} from "../budget/ledger.js";
 import type {
   BudgetPeriodRow,
   DecisionRow,
@@ -31,29 +47,32 @@ import type {
 import { HttpError } from "../errors.js";
 import type { MissionService } from "./service.js";
 
-/** 软上限比例：soft = floor(hard * 0.8)。 */
 export const SOFT_RATIO = 0.8;
+export { periodWindow };
 
-/** MissionBudgetService 构造参数。 */
 export interface MissionBudgetWiringOptions {
   store: Store;
   service: MissionService;
+  gate?: BudgetGate;
   now?: (() => string) | undefined;
   newId?: (() => string) | undefined;
-  /** 由 app.ts 注入（延迟引用 DecisionService，避免循环构造）。 */
   createDecision?: ((missionId: string, body: CreateDecisionBody) => Decision) | undefined;
 }
 
-/** 预留入参。 */
 export interface ReserveInput {
   tokens: number;
   agentId?: string | null;
   cycleId?: string | null;
   taskId?: string | null;
   source?: "provider" | "estimate" | "simulated" | "unknown";
+  /** B3：入口和会话带上，收据归属才完整；不带就按使命规划记。 */
+  entry?: ModelCallEntry;
+  sessionId?: string | null;
+  memoryJobId?: string | null;
+  harness?: string | null;
+  model?: string | null;
 }
 
-/** 结算入参。 */
 export interface SettleInput {
   tokens?: number | null;
   source?: "provider" | "estimate" | "simulated" | "unknown";
@@ -63,39 +82,18 @@ export type ReserveResult =
   | { ok: true; entry: MissionUsageLedgerEntry; view: MissionBudgetView }
   | { ok: false; code: "budget_exceeded"; message: string; view: MissionBudgetView };
 
-/** 开放区间（none / mission_total / 暂未实现的 daily、monthly）。 */
-const OPEN_START = "1970-01-01T00:00:00.000Z";
-const OPEN_END = "9999-12-31T23:59:59.999Z";
-const DAY_MS = 86400000;
-
 function poolView(row: ResourcePoolRow): ResourcePool {
   return resourcePoolSchema.parse({ ...row });
-}
-
-function periodView(row: BudgetPeriodRow): BudgetPeriod {
-  return budgetPeriodSchema.parse({ ...row });
 }
 
 function ledgerView(row: MissionUsageLedgerRow): MissionUsageLedgerEntry {
   return missionUsageLedgerEntrySchema.parse({ ...row });
 }
 
-/** 按周期类型算窗口；weekly 为 UTC 自然周（周一 00:00 起 7 天）。 */
-export function periodWindow(period: string, nowIso: string): { start: string; end: string } {
-  if (period === "weekly") {
-    const d = new Date(Date.parse(nowIso));
-    const day = d.getUTCDay(); // 0=周日
-    const diff = (day + 6) % 7;
-    const startMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - diff * DAY_MS;
-    const endMs = startMs + 7 * DAY_MS;
-    return { start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString() };
-  }
-  return { start: OPEN_START, end: OPEN_END };
-}
-
 export class MissionBudgetService {
   private readonly store: Store;
   private readonly service: MissionService;
+  readonly gate: BudgetGate;
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly createDecision?: (missionId: string, body: CreateDecisionBody) => Decision;
@@ -105,146 +103,111 @@ export class MissionBudgetService {
     this.service = options.service;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newId = options.newId ?? (() => randomUUID());
-    if (options.createDecision !== undefined) {
-      this.createDecision = options.createDecision;
-    }
+    this.gate = options.gate ?? new BudgetGate(this.store, { now: this.now, newId: this.newId });
+    if (options.createDecision !== undefined) this.createDecision = options.createDecision;
+    // 闸拦下使命相关调用时的统一出口：使命进 budget_blocked 并发事件。
+    // 团队池单独拦下的不算使命耗尽，别把使命也停了。
+    this.gate.bindHooks({
+      onMissionBlocked: (missionId, denial) => {
+        if (denial.pool_kind !== "mission" && denial.pool_kind !== "quota_pool") return;
+        const mission = this.store.getMission(missionId);
+        if (mission === undefined) return;
+        if (["ready", "sleeping", "running"].includes(mission.status)) {
+          this.store.updateMission(missionId, { status: "budget_blocked", updated_at: this.now() });
+          this.service.appendEvent(missionId, "budget.exhausted", {
+            reason: denial.pool_kind === "quota_pool" ? "shared_pool_exhausted" : "hard_limit",
+            message: denial.message,
+            requested_tokens: denial.requested_tokens,
+            denial,
+            budget: this.getView(missionId),
+          });
+        }
+      },
+      onMissionResumed: (missionId) => {
+        this.service.appendEvent(missionId, "mission.resumed", {
+          mission_id: missionId,
+          reason: "budget_period_reset",
+        });
+      },
+      onSoftLimit: (notice) => {
+        if (notice.poolKind !== "mission" || notice.missionId === null) return;
+        this.service.appendEvent(notice.missionId, "budget.soft_limit", {
+          used_tokens: notice.usedTokens,
+          reserved_tokens: notice.reservedTokens,
+          soft_limit_tokens: notice.softLimitTokens,
+          hard_limit_tokens: notice.hardLimitTokens,
+          budget: this.getView(notice.missionId),
+        });
+      },
+    });
   }
 
-  // ── 周期与池 ────────────────────────────────────────────────────────
-
-  private strategyOf(mission: MissionRow): string {
-    return missionContractSchema.parse(JSON.parse(mission.contract_json)).resource_strategy;
-  }
-
-  /** 使命级 tokens 池；不存在则按资源策略创建（frontier→none，lean→weekly）。 */
   ensurePool(mission: MissionRow): ResourcePoolRow {
-    const existing = this.store
-      .listResourcePools({ scope: "mission", missionId: mission.id })
-      .find((pool) => pool.metric === "tokens");
-    if (existing !== undefined) return existing;
-
-    const strategy = this.strategyOf(mission);
-    const ts = this.now();
-    const id = this.newId();
-    this.store.insertResourcePool({
-      id,
-      scope: "mission",
-      mission_id: mission.id,
-      name: "使命预算",
-      metric: "tokens",
-      hard_limit: null,
-      period: strategy === "frontier" ? "none" : "weekly",
-      reset_at: null,
-      created_at: ts,
-      updated_at: ts,
-    });
-    const created = this.store.getResourcePool(id);
-    if (created === undefined) throw new Error("资源池创建失败");
-    return created;
+    return ensureMissionPool(this.store, mission, this.now, this.newId);
   }
 
-  /** 当前窗口的预算周期；不存在则新建（新建且使命被预算阻塞时自动恢复）。 */
   ensurePeriod(mission: MissionRow, pool: ResourcePoolRow): BudgetPeriodRow {
-    const win = periodWindow(pool.period, this.now());
-    const existing = this.store
-      .listBudgetPeriods(mission.id)
-      .find((period) => period.period_start === win.start);
-    if (existing !== undefined) return existing;
-
-    const ts = this.now();
-    const id = this.newId();
-    this.store.insertBudgetPeriod({
-      id,
-      mission_id: mission.id,
-      pool_id: pool.id,
-      period_start: win.start,
-      period_end: win.end,
-      hard_limit_tokens: pool.hard_limit,
-      soft_limit_tokens:
-        pool.hard_limit !== null ? Math.floor(pool.hard_limit * SOFT_RATIO) : null,
-      used_tokens: 0,
-      reserved_tokens: 0,
-      created_at: ts,
-      updated_at: ts,
-    });
-
-    if (
-      mission.status === "budget_blocked" &&
-      (pool.hard_limit === null || pool.hard_limit > 0)
-    ) {
-      this.store.updateMission(mission.id, { status: "ready", updated_at: ts });
-      this.service.appendEvent(mission.id, "mission.resumed", {
-        mission_id: mission.id,
+    return ensureMissionPeriod(this.store, mission, pool, this.now, this.newId, (id) =>
+      this.service.appendEvent(id, "mission.resumed", {
+        mission_id: id,
         reason: "budget_period_reset",
-      });
-    }
-
-    const created = this.store.getBudgetPeriod(id);
-    if (created === undefined) throw new Error("预算周期创建失败");
-    return created;
+      }),
+    );
   }
 
-  private currentPeriod(missionId: string): {
-    mission: MissionRow;
-    pool: ResourcePoolRow;
-    period: BudgetPeriodRow;
-  } {
+  private currentPeriod(missionId: string) {
     const mission = this.service.requireMissionRow(missionId);
     const pool = this.ensurePool(mission);
     const period = this.ensurePeriod(mission, pool);
-    // ensurePeriod 可能因新周期把使命从 budget_blocked 恢复，重新读最新行。
-    const latest = this.store.getMission(missionId);
-    return { mission: latest ?? mission, pool, period };
+    return { mission: this.store.getMission(missionId) ?? mission, pool, period };
+  }
+
+  /** 周期读数一律聚合账本（B3-5）。周期行上的计数器只是兼容缓存，不读。 */
+  private periodView(period: BudgetPeriodRow): BudgetPeriod {
+    const usage = usageInScope(this.store, {
+      missionId: period.mission_id,
+      missionPeriodId: period.id,
+      legacy: "mission",
+    });
+    const extra = approvedIncreaseTokens(this.store, period.id);
+    const hard = period.hard_limit_tokens === null ? null : period.hard_limit_tokens + extra;
+    return budgetPeriodSchema.parse({
+      ...period,
+      hard_limit_tokens: hard,
+      soft_limit_tokens: hard === null ? null : Math.floor(hard * SOFT_RATIO),
+      used_tokens: usage.used,
+      reserved_tokens: usage.reserved,
+    });
   }
 
   getView(missionId: string): MissionBudgetView {
     const { mission, pool, period } = this.currentPeriod(missionId);
-    const settledRows = this.store.listMissionUsageLedger(missionId, {
-      status: "settled",
-      periodId: period.id,
+    const usage = usageInScope(this.store, {
+      missionId,
+      missionPeriodId: period.id,
+      legacy: "mission",
     });
-    const granted = settledRows
-      .filter((entry) => entry.kind === "grant")
-      .reduce((sum, entry) => sum + (entry.settled_amount ?? 0), 0);
-    const unknown = settledRows
-      .filter((entry) => entry.kind !== "grant" && entry.source === "unknown")
-      .reduce((sum, entry) => sum + (entry.settled_amount ?? 0), 0);
-    // BUG-A1-3：来源拆分直接数台账，界面不许再猜「应该是官方用量」。
-    const usageBySource = { provider: 0, estimate: 0, simulated: 0, unknown: 0 };
-    for (const entry of settledRows) {
-      if (entry.kind === "grant") continue;
-      const amount = entry.settled_amount ?? 0;
-      if (entry.source === "provider") usageBySource.provider += amount;
-      else if (entry.source === "estimate") usageBySource.estimate += amount;
-      else if (entry.source === "simulated") usageBySource.simulated += amount;
-      else usageBySource.unknown += amount;
-    }
+    const extra = approvedIncreaseTokens(this.store, period.id);
+    const hard = period.hard_limit_tokens === null ? null : period.hard_limit_tokens + extra;
+    const soft = hard === null ? null : Math.floor(hard * SOFT_RATIO);
     const globalPool =
       this.store.listResourcePools({ scope: "global" }).find((p) => p.metric === "tokens") ?? null;
-
-    const hard = period.hard_limit_tokens;
-    const soft = period.soft_limit_tokens;
-    const used = period.used_tokens;
-    const reserved = period.reserved_tokens;
-    const available = hard === null ? null : Math.max(0, hard - used - reserved);
-    const hardReached = hard !== null && used + reserved >= hard;
-    const softReached = soft !== null && used + reserved >= soft;
-
     return missionBudgetViewSchema.parse({
       mission_id: missionId,
-      strategy: this.strategyOf(mission),
+      strategy: strategyOfMission(mission),
       pool: poolView(pool),
-      current_period: periodView(period),
+      current_period: this.periodView(period),
       hard_limit_tokens: hard,
       soft_limit_tokens: soft,
-      used_tokens: used,
-      reserved_tokens: reserved,
-      available_tokens: available,
-      soft_limit_reached: softReached,
-      hard_limit_reached: hardReached,
-      granted_extra_tokens: granted,
-      unknown_usage_tokens: unknown,
-      usage_by_source: usageBySource,
+      used_tokens: usage.used,
+      reserved_tokens: usage.reserved,
+      available_tokens: hard === null ? null : Math.max(0, hard - usage.used - usage.reserved),
+      soft_limit_reached: soft !== null && usage.used + usage.reserved >= soft,
+      hard_limit_reached: hard !== null && usage.used + usage.reserved >= hard,
+      granted_extra_tokens: grantedExtraTokens(this.store, missionId, period.id),
+      original_hard_limit_tokens: period.hard_limit_tokens,
+      unknown_usage_tokens: usage.unknown,
+      usage_by_source: usage.bySource,
       global_pool: globalPool === null ? null : poolView(globalPool),
       updated_at: this.now(),
     });
@@ -252,22 +215,16 @@ export class MissionBudgetService {
 
   getSummary(missionId: string): MissionBudgetSummary {
     const { period } = this.currentPeriod(missionId);
-    const pools = this.store.listResourcePools({ scope: "mission", missionId });
-    const periods = this.store.listBudgetPeriods(missionId);
-    const granted = this.store
-      .listMissionUsageLedger(missionId, { status: "settled", periodId: period.id })
-      .filter((entry) => entry.kind === "grant")
-      .reduce((sum, entry) => sum + (entry.settled_amount ?? 0), 0);
     return missionBudgetSummarySchema.parse({
       mission_id: missionId,
-      pools: pools.map((row) => poolView(row)),
-      periods: periods.map((row) => periodView(row)),
-      granted_extra_tokens: granted,
+      pools: this.store
+        .listResourcePools({ scope: "mission", missionId })
+        .map((row) => poolView(row)),
+      periods: this.store.listBudgetPeriods(missionId).map((row) => this.periodView(row)),
+      granted_extra_tokens: grantedExtraTokens(this.store, missionId, period.id),
       updated_at: this.now(),
     });
   }
-
-  // ── 配置与增额 ──────────────────────────────────────────────────────
 
   patchConfig(missionId: string, body: PatchMissionBudgetBody): MissionBudgetView {
     const mission = this.service.requireMissionRow(missionId);
@@ -278,35 +235,29 @@ export class MissionBudgetService {
         "归档使命不再接受预算变更",
       );
     }
-
     const ts = this.now();
     let pool = this.ensurePool(mission);
     if (body.hard_limit_tokens !== undefined || body.period !== undefined) {
-      const nextHard =
-        body.hard_limit_tokens !== undefined ? body.hard_limit_tokens : pool.hard_limit;
-      const nextPeriod = body.period ?? pool.period;
       this.store.updateResourcePool(pool.id, {
-        hard_limit: nextHard,
-        period: nextPeriod,
+        hard_limit: body.hard_limit_tokens !== undefined ? body.hard_limit_tokens : pool.hard_limit,
+        period: body.period ?? pool.period,
         updated_at: ts,
       });
       pool = this.store.getResourcePool(pool.id) ?? pool;
     }
-
     const period = this.ensurePeriod(mission, pool);
-    const hard = pool.hard_limit;
-    const soft = hard !== null ? Math.floor(hard * SOFT_RATIO) : null;
+    // 用户改的是原始配额；已批准的额外授权单独存，不被这次修改吞掉也不重复加。
     this.store.updateBudgetPeriod(period.id, {
-      hard_limit_tokens: hard,
-      soft_limit_tokens: soft,
+      hard_limit_tokens: pool.hard_limit,
+      soft_limit_tokens: pool.hard_limit !== null ? Math.floor(pool.hard_limit * SOFT_RATIO) : null,
       updated_at: ts,
     });
-
-    const mission2 = this.store.getMission(missionId);
+    const view = this.getView(missionId);
+    const latest = this.store.getMission(missionId);
     if (
-      mission2 !== undefined &&
-      mission2.status === "budget_blocked" &&
-      (hard === null || hard - period.used_tokens - period.reserved_tokens > 0)
+      latest !== undefined &&
+      latest.status === "budget_blocked" &&
+      (view.available_tokens === null || view.available_tokens > 0)
     ) {
       this.store.updateMission(missionId, { status: "ready", updated_at: ts });
       this.service.appendEvent(missionId, "mission.resumed", {
@@ -314,11 +265,20 @@ export class MissionBudgetService {
         reason: "budget_updated",
       });
     }
-
     return this.getView(missionId);
   }
 
-  requestIncrease(missionId: string, body: BudgetIncreaseRequestBody): Decision {
+  /**
+   * 增额申请（S2-07/S4-11）。剩余量服务端按账本填，不信模型自报；
+   * 申请人写真值；到期时间夹在当前周期末——上周的申请这周批，
+   * 决策层会直接判过期，不许给这周加钱。Agent 只能申请，批是用户的事
+   * （decisions.respondDecision 服务层拒非 owner，路由层也挡会话凭据）。
+   */
+  requestIncrease(
+    missionId: string,
+    body: BudgetIncreaseRequestBody,
+    requestedByAgentId?: string | null,
+  ): Decision {
     const mission = this.service.requireMissionRow(missionId);
     if (mission.status === "archived") {
       throw new HttpError(
@@ -329,17 +289,34 @@ export class MissionBudgetService {
     }
     const create = this.createDecision;
     if (create === undefined) throw new Error("createDecision 未注入");
-
+    const { period } = this.currentPeriod(missionId);
+    const view = this.getView(missionId);
+    const periodEnd = period.period_end.startsWith("9999") ? null : period.period_end;
+    const requestedExpiry = body.expires_at ?? null;
+    const expiresAt =
+      periodEnd !== null && (requestedExpiry === null || requestedExpiry > periodEnd)
+        ? periodEnd
+        : (requestedExpiry ?? new Date(Date.parse(this.now()) + 7 * 86400000).toISOString());
+    const lines = [
+      body.reason,
+      `申请时剩余：${view.available_tokens === null ? "无上限" : `${view.available_tokens} token`}（服务端账本）`,
+      body.purpose ? `用途：${body.purpose}` : "用途：未提供",
+      body.expected_benefit ? `预期收益：${body.expected_benefit}` : "预期收益：未提供",
+      body.evidence ? `证据：${body.evidence}` : "证据：未提供",
+      body.alternative_if_rejected
+        ? `不批准的替代方案：${body.alternative_if_rejected}`
+        : "不批准的替代方案：未提供",
+    ];
     const decision = create(missionId, {
       kind: "budget_increase",
       title: `预算增额申请：${body.amount_tokens} token`,
-      background: body.reason,
+      background: lines.join("\n"),
       why_now: "当前周期预算不足或预计超限",
       options: [
         {
           id: "approve",
           label: "批准增额",
-          description: "按申请额度增加当前周期预算",
+          description: "按批准额度增加当前周期预算（可部分批准）",
           estimated_impact: null,
         },
         { id: "reject", label: "拒绝", description: "不增加预算", estimated_impact: null },
@@ -348,32 +325,84 @@ export class MissionBudgetService {
       risks: [],
       reversibility: "reversible",
       cost_impact_tokens: body.amount_tokens,
-      requested_by_agent_id: null,
-      expires_at: null,
+      requested_by_agent_id: requestedByAgentId ?? null,
+      expires_at: expiresAt,
     });
-
+    this.store.db
+      .prepare(
+        `INSERT INTO budget_increase_requests
+         (id, decision_id, mission_id, period_id, requested_by_agent_id, amount_tokens,
+          remaining_tokens_at_request, purpose, expected_benefit, evidence,
+          alternative_if_rejected, expires_at, status, approved_amount_tokens, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
+      )
+      .run(
+        this.newId(),
+        decision.id,
+        missionId,
+        period.id,
+        requestedByAgentId ?? null,
+        body.amount_tokens,
+        view.available_tokens,
+        body.purpose ?? null,
+        body.expected_benefit ?? null,
+        body.evidence ?? null,
+        body.alternative_if_rejected ?? null,
+        expiresAt,
+        this.now(),
+      );
     this.service.appendEvent(missionId, "budget.increase_requested", {
       decision,
       amount_tokens: body.amount_tokens,
       reason: body.reason,
+      remaining_tokens: view.available_tokens,
+      expires_at: expiresAt,
     });
     return decision;
   }
 
-  /** DecisionService 的 onDecisionResolved 钩子：批准即写入 grant 并抬高当前周期上限。 */
-  onDecisionResolved(decision: Decision, response: DecisionResponse, _row: DecisionRow): void {
-    if (decision.kind !== "budget_increase") return;
-    if (decision.status !== "approved") return;
+  /**
+   * 批准落地。部分批准只加批的那部分（夹在申请额内）；申请绑的周期
+   * 不是当前周期就拒绝入账——到期检查通常先挡住，这里是第二道，
+   * 防的是开放周期改配置之类绕过到期时间的路。
+   */
+  onDecisionResolved(
+    decision: Decision,
+    response: DecisionResponse,
+    _row: DecisionRow,
+    body?: DecisionRespondBody,
+  ): void {
+    if (decision.kind !== "budget_increase" || decision.status !== "approved") return;
     if (response.response !== "approve") return;
-
-    const amount = decision.cost_impact_tokens ?? 0;
-    if (amount <= 0) return;
-
-    const mission = this.service.requireMissionRow(decision.mission_id);
-    const pool = this.ensurePool(mission);
-    const period = this.ensurePeriod(mission, pool);
+    const requested = decision.cost_impact_tokens ?? 0;
+    if (requested <= 0) return;
+    const amount = Math.min(requested, body?.approved_amount_tokens ?? requested);
     const ts = this.now();
+    const request = this.store.db
+      .prepare("SELECT * FROM budget_increase_requests WHERE decision_id = ?")
+      .get(decision.id) as
+      | { id: string; period_id: string; status: string }
+      | undefined;
+    const { period } = this.currentPeriod(decision.mission_id);
 
+    if (request !== undefined) {
+      if (request.status !== "pending") return;
+      if (request.period_id !== period.id) {
+        this.store.db
+          .prepare("UPDATE budget_increase_requests SET status = 'expired', resolved_at = ? WHERE id = ?")
+          .run(ts, request.id);
+        this.service.appendEvent(decision.mission_id, "budget.increase_expired", {
+          decision_id: decision.id,
+          message: "申请绑的是上个周期，批准不给当前周期加钱，请重新申请",
+        });
+        return;
+      }
+      this.store.db
+        .prepare(
+          "UPDATE budget_increase_requests SET status = 'approved', approved_amount_tokens = ?, resolved_at = ? WHERE id = ?",
+        )
+        .run(amount, ts, request.id);
+    }
     this.store.insertMissionUsageLedgerEntry({
       id: this.newId(),
       mission_id: decision.mission_id,
@@ -390,8 +419,9 @@ export class MissionBudgetService {
       created_at: ts,
       updated_at: ts,
     });
-
-    if (period.hard_limit_tokens !== null) {
+    if (request === undefined && period.hard_limit_tokens !== null) {
+      // 没走 requestIncrease 的旧式决策：没有申请行可绑，退回旧的就地抬上限，
+      // 免得批准了却一点额度没多。新路径永远有申请行，不走这里。
       const newHard = period.hard_limit_tokens + amount;
       this.store.updateBudgetPeriod(period.id, {
         hard_limit_tokens: newHard,
@@ -399,14 +429,14 @@ export class MissionBudgetService {
         updated_at: ts,
       });
     }
-
     this.service.appendEvent(decision.mission_id, "budget.increase_granted", {
       decision_id: decision.id,
       amount_tokens: amount,
+      requested_tokens: requested,
       budget: this.getView(decision.mission_id),
     });
-
-    if (mission.status === "budget_blocked") {
+    const mission = this.store.getMission(decision.mission_id);
+    if (mission?.status === "budget_blocked") {
       this.store.updateMission(mission.id, { status: "ready", updated_at: ts });
       this.service.appendEvent(mission.id, "mission.resumed", {
         mission_id: mission.id,
@@ -415,77 +445,28 @@ export class MissionBudgetService {
     }
   }
 
-  // ── 预留 / 结算 / 释放 / 上游耗尽 ───────────────────────────────────
+  /* ── 预留 / 结算 / 释放：全部转闸，旧形状保留 ── */
 
   reserve(missionId: string, input: ReserveInput): ReserveResult {
-    const mission = this.service.requireMissionRow(missionId);
+    this.service.requireMissionRow(missionId);
     if (!Number.isFinite(input.tokens) || input.tokens < 0) {
       throw new HttpError(ERROR_CODES.BUDGET_INVALID, "tokens 非法", "tokens 必须是非负有限数");
     }
-    const amount = Math.trunc(input.tokens);
-    const pool = this.ensurePool(mission);
-    const period = this.ensurePeriod(mission, pool);
-    const ts = this.now();
-
-    const fail = (reason: string, message: string): ReserveResult => {
-      const latest = this.store.getMission(missionId);
-      if (latest !== undefined && ["ready", "sleeping", "running"].includes(latest.status)) {
-        this.store.updateMission(missionId, { status: "budget_blocked", updated_at: ts });
-        this.service.appendEvent(missionId, "budget.exhausted", {
-          reason,
-          message,
-          requested_tokens: amount,
-          budget: this.getView(missionId),
-        });
-      }
-      return { ok: false, code: "budget_exceeded", message, view: this.getView(missionId) };
-    };
-
-    if (
-      period.hard_limit_tokens !== null &&
-      period.used_tokens + period.reserved_tokens + amount > period.hard_limit_tokens
-    ) {
-      const available = Math.max(
-        0,
-        period.hard_limit_tokens - period.used_tokens - period.reserved_tokens,
-      );
-      return fail("hard_limit", `超过周期硬上限（需 ${amount}，可用 ${available}）`);
-    }
-
-    const globalPool = this.store
-      .listResourcePools({ scope: "global" })
-      .find((p) => p.metric === "tokens");
-    if (globalPool !== undefined && globalPool.hard_limit !== null) {
-      const global = this.store.sumGlobalLedger();
-      if (global.used + global.reserved + amount > globalPool.hard_limit) {
-        const available = Math.max(0, globalPool.hard_limit - global.used - global.reserved);
-        return fail("shared_pool_exhausted", `共享额度池不足（需 ${amount}，全局可用 ${available}）`);
-      }
-    }
-
-    const id = this.newId();
-    this.store.insertMissionUsageLedgerEntry({
-      id,
-      mission_id: missionId,
-      period_id: period.id,
-      agent_id: input.agentId ?? null,
-      cycle_id: input.cycleId ?? null,
-      task_id: input.taskId ?? null,
-      metric: "tokens",
-      kind: "reserve",
-      reserved_amount: amount,
-      settled_amount: null,
-      source: input.source ?? "unknown",
-      status: "reserved",
-      created_at: ts,
-      updated_at: ts,
+    const result = this.gate.admit(input.sessionId ?? null, {
+      entry: input.entry ?? "mission_planning",
+      estimatedTokens: Math.max(1, Math.trunc(input.tokens)),
+      missionId,
+      agentId: input.agentId ?? null,
+      cycleId: input.cycleId ?? null,
+      taskId: input.taskId ?? null,
+      memoryJobId: input.memoryJobId ?? null,
+      harness: input.harness ?? null,
+      model: input.model ?? null,
     });
-    this.store.updateBudgetPeriod(period.id, {
-      reserved_tokens: period.reserved_tokens + amount,
-      updated_at: ts,
-    });
-
-    const entry = this.requireLedgerEntry(id);
+    if (!result.ok) {
+      return { ok: false, code: "budget_exceeded", message: result.denial.message, view: this.getView(missionId) };
+    }
+    const entry = this.requireLedgerEntry(result.receipt.id);
     const view = this.getView(missionId);
     this.service.appendEvent(missionId, "budget.reserved", { entry: ledgerView(entry), budget: view });
     return { ok: true, entry: ledgerView(entry), view };
@@ -496,33 +477,30 @@ export class MissionBudgetService {
     entryId: string,
     input?: SettleInput,
   ): { entry: MissionUsageLedgerEntry; view: MissionBudgetView } {
-    const row = this.requireReservable(missionId, entryId);
-    const ts = this.now();
-    const settled =
-      input?.tokens !== undefined &&
-      input?.tokens !== null &&
-      Number.isFinite(input.tokens) &&
-      input.tokens >= 0
-        ? Math.trunc(input.tokens)
-        : row.reserved_amount;
-    const source = input?.source ?? row.source;
-
-    this.store.updateMissionUsageLedgerEntry(row.id, {
-      status: "settled",
-      settled_amount: settled,
-      source,
-      updated_at: ts,
-    });
-
-    const period = row.period_id === null ? undefined : this.store.getBudgetPeriod(row.period_id);
-    if (period !== undefined) {
-      this.store.updateBudgetPeriod(period.id, {
-        reserved_tokens: Math.max(0, period.reserved_tokens - row.reserved_amount),
-        used_tokens: period.used_tokens + settled,
-        updated_at: ts,
-      });
+    const row = this.requireReservable(missionId, entryId, true);
+    if (row.status === "settled" && input?.tokens != null && Math.trunc(input.tokens) !== row.settled_amount) {
+      // 同值重放是幂等（runtime 和执行器都会来结算），冲突值是账对不上，拒绝。
+      throw new HttpError(ERROR_CODES.BUDGET_INVALID, "预留记录已按别的金额结算", "查账本收据，别用第二次结算改账");
     }
-
+    if (row.status === "reserved") {
+      if (getReceipt(this.store, entryId) !== undefined) {
+        this.gate.settle(entryId, {
+          tokens: input?.tokens ?? null,
+          source: input?.source ?? (input?.tokens != null ? "provider" : "unknown"),
+        });
+      } else {
+        const settled =
+          input?.tokens !== undefined && input?.tokens !== null && Number.isFinite(input.tokens) && input.tokens >= 0
+            ? Math.trunc(input.tokens)
+            : row.reserved_amount;
+        this.store.updateMissionUsageLedgerEntry(row.id, {
+          status: "settled",
+          settled_amount: settled,
+          source: input?.source ?? row.source,
+          updated_at: this.now(),
+        });
+      }
+    }
     const entry = this.requireLedgerEntry(row.id);
     const view = this.getView(missionId);
     this.service.appendEvent(missionId, "budget.settled", { entry: ledgerView(entry), budget: view });
@@ -533,22 +511,18 @@ export class MissionBudgetService {
     missionId: string,
     entryId: string,
   ): { entry: MissionUsageLedgerEntry; view: MissionBudgetView } {
-    const row = this.requireReservable(missionId, entryId);
-    const ts = this.now();
-    this.store.updateMissionUsageLedgerEntry(row.id, {
-      status: "released",
-      settled_amount: 0,
-      updated_at: ts,
-    });
-
-    const period = row.period_id === null ? undefined : this.store.getBudgetPeriod(row.period_id);
-    if (period !== undefined) {
-      this.store.updateBudgetPeriod(period.id, {
-        reserved_tokens: Math.max(0, period.reserved_tokens - row.reserved_amount),
-        updated_at: ts,
-      });
+    const row = this.requireReservable(missionId, entryId, true);
+    if (row.status === "reserved") {
+      if (getReceipt(this.store, entryId) !== undefined) {
+        this.gate.release(entryId);
+      } else {
+        this.store.updateMissionUsageLedgerEntry(row.id, {
+          status: "released",
+          settled_amount: 0,
+          updated_at: this.now(),
+        });
+      }
     }
-
     const entry = this.requireLedgerEntry(row.id);
     const view = this.getView(missionId);
     this.service.appendEvent(missionId, "budget.settled", {
@@ -559,23 +533,14 @@ export class MissionBudgetService {
     return { entry: ledgerView(entry), view };
   }
 
-  /** D-039 ③：上游账号额度耗尽 → 使命 budget_blocked + budget.exhausted（reason upstream_quota）。 */
   markUpstreamExhausted(
     missionId: string,
-    input: {
-      message: string;
-      agentId?: string | null;
-      taskId?: string | null;
-      cycleId?: string | null;
-    },
+    input: { message: string; agentId?: string | null; taskId?: string | null; cycleId?: string | null },
   ): MissionBudgetView {
     const mission = this.service.requireMissionRow(missionId);
-    const pool = this.ensurePool(mission);
-    this.ensurePeriod(mission, pool);
-    const ts = this.now();
-
+    this.ensurePeriod(mission, this.ensurePool(mission));
     if (mission.status !== "archived" && mission.status !== "completed") {
-      this.store.updateMission(missionId, { status: "budget_blocked", updated_at: ts });
+      this.store.updateMission(missionId, { status: "budget_blocked", updated_at: this.now() });
     }
     const view = this.getView(missionId);
     this.service.appendEvent(missionId, "budget.exhausted", {
@@ -586,21 +551,29 @@ export class MissionBudgetService {
     return view;
   }
 
-  // ── 内部 ────────────────────────────────────────────────────────────
-
   private requireLedgerEntry(entryId: string): MissionUsageLedgerRow {
     const row = this.store.getMissionUsageLedgerEntry(entryId);
     if (row === undefined) throw new Error(`台账记录不存在：${entryId}`);
     return row;
   }
 
-  private requireReservable(missionId: string, entryId: string): MissionUsageLedgerRow {
+  /**
+   * 旧版对已结算记录再结算直接 400。runtime 现在会先核销、执行器再来
+   * 结算同一张收据，所以收据路径必须幂等；纯旧行保持旧的严格语义。
+   */
+  private requireReservable(
+    missionId: string,
+    entryId: string,
+    allowSettledReceipt = false,
+  ): MissionUsageLedgerRow {
     const row = this.store.getMissionUsageLedgerEntry(entryId);
+    const settledReceipt =
+      allowSettledReceipt && row !== undefined && getReceipt(this.store, entryId) !== undefined;
     if (
       row === undefined ||
       row.mission_id !== missionId ||
       row.kind !== "reserve" ||
-      row.status !== "reserved"
+      (row.status !== "reserved" && !settledReceipt)
     ) {
       throw new HttpError(
         ERROR_CODES.BUDGET_INVALID,

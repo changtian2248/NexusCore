@@ -1,14 +1,17 @@
-// M4-BE-04：预算服务（状态计算 / 原子预留 / 结算 / 释放 / 软硬上限 / 消息轮次用量 / 恢复清理）。
-// 规格：docs/M4_SPEC.md §5、docs/PRODUCT_DECISIONS.md D-038。
+// 团队预算服务（B2/B3 重写）：状态是全局账本的团队切法，预留一律走预算闸。
+// 旧接口（getStatus/patch/reserveForAttempt/settle/release）形状不变，
+// 但底下不再有第二本账——团队消耗同时进使命池，就是因为它本来就是同一行。
 import { randomUUID } from "node:crypto";
 import {
   DEFAULT_SOFT_RATIO,
   DEFAULT_TEAM_HARD_CAP_TOKENS,
   DEFAULT_UNKNOWN_RESERVE_TOKENS,
   ERROR_CODES,
+  type BudgetDenial,
   type BudgetReservation,
   type BudgetReservationStatus,
   type PatchTeamBudgetBody,
+  type TeamBudgetPeriod,
   type TeamBudgetStatus,
   type TeamMemberBudget,
 } from "@nexuscore/contracts";
@@ -17,17 +20,27 @@ import { estimateReserve } from "../dispatch/engine.js";
 import { HttpError } from "../errors.js";
 import type { ProfileService } from "../profiles/service.js";
 import type { TeamService } from "../teams/service.js";
+import { BudgetGate } from "./gate.js";
+import {
+  getReceipt,
+  missionIdOfTeam,
+  periodWindow,
+  receiptByTurn,
+  usageInScope,
+} from "./ledger.js";
+import { usageTotalFromJson } from "./usage.js";
 
 export interface BudgetServiceOptions {
   store: Store;
   profiles: ProfileService;
   service?: TeamService;
+  gate?: BudgetGate;
   now?: () => string;
   newId?: () => string;
 }
 
 /** 接线用：只暴露可注入的时钟与 id 生成器。 */
-export type BudgetWiringOptions = Omit<BudgetServiceOptions, "store" | "profiles" | "service">;
+export type BudgetWiringOptions = Omit<BudgetServiceOptions, "store" | "profiles" | "service" | "gate">;
 
 /** 预留结果：成功带记录，失败带原因（由调用方决定是否暂停团队）。 */
 export type ReserveResult =
@@ -37,29 +50,17 @@ export type ReserveResult =
       budget: TeamBudgetStatus;
       softLimitCrossed: boolean;
     }
-  | { ok: false; message: string; budget: TeamBudgetStatus; softLimitCrossed: boolean };
+  | {
+      ok: false;
+      message: string;
+      budget: TeamBudgetStatus;
+      softLimitCrossed: boolean;
+      denial?: BudgetDenial;
+    };
 
-/** attempt 终态集合：这些状态下的预留由 recoverAll 结算或释放。 */
-const TERMINAL_ATTEMPT_STATUSES = new Set([
-  "succeeded",
-  "failed",
-  "cancelled",
-  "interrupted",
-  "unknown",
-]);
-
-/** 解析 usage_json 的 total_tokens；非有限数或负数返回 null（未知用量）。 */
-export function usageTotalTokens(raw: string | null): number | null {
-  if (raw === null) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const total = (parsed as { total_tokens?: unknown }).total_tokens;
-    if (typeof total === "number" && Number.isFinite(total) && total >= 0) return Math.trunc(total);
-  } catch {
-    // 坏 JSON 按未知用量处理。
-  }
-  return null;
+/** 统一口径（B2-4）：全产品只许有这一个实现，旧的三份都转调这里。 */
+export function usageTotalTokens(raw: string | null, harness?: string | null): number | null {
+  return usageTotalFromJson(raw, harness);
 }
 
 function rowToView(row: BudgetReservationRow): BudgetReservation {
@@ -90,6 +91,7 @@ export class BudgetService {
   private readonly store: Store;
   private readonly profiles: ProfileService;
   private readonly service: TeamService | null;
+  readonly gate: BudgetGate;
   private readonly now: () => string;
   private readonly newId: () => string;
 
@@ -99,9 +101,18 @@ export class BudgetService {
     this.service = options.service ?? null;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newId = options.newId ?? (() => randomUUID());
+    this.gate = options.gate ?? new BudgetGate(this.store, { now: this.now, newId: this.newId });
+    // 软上限通知：跨越那一刻发团队事件，界面和通知中心都看得见（B3）。
+    this.gate.bindHooks({
+      onSoftLimit: (notice) => {
+        if (notice.poolKind !== "team" || notice.teamId === null) return;
+        this.service?.emitEvent(notice.teamId, "team.budget", {
+          reason: "soft_limit",
+          budget: this.getStatus(notice.teamId),
+        });
+      },
+    });
   }
-
-  // ───────────────────────── 内部工具 ─────────────────────────
 
   private requireTeam(teamId: string): void {
     if (this.store.getTeam(teamId) === undefined) {
@@ -117,12 +128,6 @@ export class BudgetService {
     return member;
   }
 
-  private usageTotal(usageJson: string | null): number | null {
-    return usageTotalTokens(usageJson);
-  }
-
-  // ───────────────────────── 状态 ─────────────────────────
-
   getStatus(teamId: string): TeamBudgetStatus {
     this.requireTeam(teamId);
     const row = this.store.getTeamBudget(teamId);
@@ -131,30 +136,32 @@ export class BudgetService {
     const softCap: number | null = row
       ? (row.soft_cap_tokens ?? (hardCap !== null ? Math.floor(hardCap * DEFAULT_SOFT_RATIO) : null))
       : Math.floor(DEFAULT_TEAM_HARD_CAP_TOKENS * DEFAULT_SOFT_RATIO);
-    const used = this.store.sumBudgetReservations(teamId, "settled_tokens");
-    const reserved = this.store.sumBudgetReservations(teamId, "reserved_tokens", {
-      status: "reserved",
-    });
+    const period = ((row?.period ?? "none") as TeamBudgetPeriod);
+    const win = period === "none" ? null : periodWindow(period, this.now());
+    const windowScope = win ? { from: win.start, to: win.end } : {};
+    const usage = usageInScope(this.store, { teamId, ...windowScope, legacy: "team" });
+    const { used, reserved } = usage;
     const available = hardCap === null ? null : Math.max(0, hardCap - used - reserved);
-    const total = used + reserved;
-    const softLimitReached = softCap !== null && total >= softCap;
-    const hardLimitReached = hardCap !== null && total >= hardCap;
 
-    // 成员维度：预算行与实际成员取并集（成员被删也保留历史账）。
     const capByMember = new Map(
       this.store.listTeamMemberBudgets(teamId).map((r) => [r.member_id, r.hard_cap_tokens]),
     );
     const memberIds = new Set<string>(capByMember.keys());
     for (const member of this.store.listTeamMembers(teamId)) memberIds.add(member.id);
-    const members: TeamMemberBudget[] = [...memberIds].sort().map((memberId) => ({
-      member_id: memberId,
-      hard_cap_tokens: capByMember.get(memberId) ?? null,
-      used_tokens: this.store.sumBudgetReservations(teamId, "settled_tokens", { memberId }),
-      reserved_tokens: this.store.sumBudgetReservations(teamId, "reserved_tokens", {
+    const members: TeamMemberBudget[] = [...memberIds].sort().map((memberId) => {
+      const memberUsage = usageInScope(this.store, {
+        teamId,
         memberId,
-        status: "reserved",
-      }),
-    }));
+        ...windowScope,
+        legacy: "team",
+      });
+      return {
+        member_id: memberId,
+        hard_cap_tokens: capByMember.get(memberId) ?? null,
+        used_tokens: memberUsage.used,
+        reserved_tokens: memberUsage.reserved,
+      };
+    });
 
     return {
       team_id: teamId,
@@ -164,41 +171,38 @@ export class BudgetService {
       used_tokens: used,
       reserved_tokens: reserved,
       available_tokens: available,
-      soft_limit_reached: softLimitReached,
-      hard_limit_reached: hardLimitReached,
+      soft_limit_reached: softCap !== null && used + reserved >= softCap,
+      hard_limit_reached: hardCap !== null && used + reserved >= hardCap,
       members,
       updated_at: row?.updated_at ?? this.now(),
+      period,
+      period_start: win?.start ?? null,
+      period_end: win?.end ?? null,
+      hard_cap_source: row === undefined ? "default" : hardCap === null ? "none" : "user",
+      mission_id: missionIdOfTeam(this.store, teamId),
     };
   }
-
-  // ───────────────────────── 修改 ─────────────────────────
 
   patch(teamId: string, body: PatchTeamBudgetBody): TeamBudgetStatus {
     this.requireTeam(teamId);
     const existing = this.store.getTeamBudget(teamId);
     const now = this.now();
-    const hardCap =
-      body.hard_cap_tokens !== undefined
-        ? body.hard_cap_tokens
-        : (existing?.hard_cap_tokens ?? DEFAULT_TEAM_HARD_CAP_TOKENS);
-    const softCap =
-      body.soft_cap_tokens !== undefined
-        ? body.soft_cap_tokens
-        : (existing?.soft_cap_tokens ?? null);
-    const unknownReserve =
-      body.unknown_reserve_tokens !== undefined
-        ? body.unknown_reserve_tokens
-        : (existing?.unknown_reserve_tokens ?? DEFAULT_UNKNOWN_RESERVE_TOKENS);
-
     this.store.upsertTeamBudget({
       team_id: teamId,
-      hard_cap_tokens: hardCap,
-      soft_cap_tokens: softCap,
-      unknown_reserve_tokens: unknownReserve,
+      hard_cap_tokens:
+        body.hard_cap_tokens !== undefined
+          ? body.hard_cap_tokens
+          : (existing?.hard_cap_tokens ?? DEFAULT_TEAM_HARD_CAP_TOKENS),
+      soft_cap_tokens:
+        body.soft_cap_tokens !== undefined ? body.soft_cap_tokens : (existing?.soft_cap_tokens ?? null),
+      unknown_reserve_tokens:
+        body.unknown_reserve_tokens ??
+        existing?.unknown_reserve_tokens ??
+        DEFAULT_UNKNOWN_RESERVE_TOKENS,
       created_at: existing?.created_at ?? now,
       updated_at: now,
+      period: body.period ?? existing?.period ?? "none",
     });
-
     for (const [memberId, cap] of Object.entries(body.member_caps ?? {})) {
       this.requireMember(teamId, memberId);
       this.store.upsertTeamMemberBudget({
@@ -208,15 +212,12 @@ export class BudgetService {
         updated_at: now,
       });
     }
-
     this.service?.emitEvent(teamId, "team.budget", {
       reason: "updated",
       budget: this.getStatus(teamId),
     });
     return this.getStatus(teamId);
   }
-
-  // ───────────────────────── 查询 ─────────────────────────
 
   listReservations(
     teamId: string,
@@ -229,9 +230,7 @@ export class BudgetService {
     return this.store.listBudgetReservations(teamId, storeOpts).map(rowToView);
   }
 
-  // ───────────────────────── 估算与预留 ─────────────────────────
-
-  /** 成员预计预留：有观测按 avg*1.5，否则按 unknown_reserve_tokens 保守预留。 */
+  /** 成员预计预留：带先验的历史估算（B3，小样本打不穿）。 */
   estimateForMember(
     teamId: string,
     member: TeamMemberRow,
@@ -246,10 +245,13 @@ export class BudgetService {
       model: member.model,
       effort: member.effort,
     });
-    const observed = this.profiles.computeObservedForRow(row);
-    return estimateReserve(observed, unknownReserve);
+    return estimateReserve(this.profiles.computeObservedForRow(row), unknownReserve);
   }
 
+  /**
+   * 任务启动前向闸预留。池链是全的：团队挂在使命下时，使命池装不下
+   * 就在这里被拦，任务压根不会启动（B3-1 的正修，不是事后对账）。
+   */
   reserveForAttempt(input: {
     teamId: string;
     memberId: string;
@@ -258,103 +260,77 @@ export class BudgetService {
     estimatedTokens?: number;
   }): ReserveResult {
     const member = this.requireMember(input.teamId, input.memberId);
-    const teamId = input.teamId;
-
-    const result = this.store.transaction<ReserveResult>(() => {
-      const before = this.getStatus(teamId);
-      const row = this.store.getTeamBudget(teamId);
-      const memberBudget = this.store.getTeamMemberBudget(input.memberId);
-      const rawEstimate =
-        input.estimatedTokens ?? this.estimateForMember(teamId, member).reserved_tokens;
-      const estimate = Math.max(1, Math.ceil(Number.isFinite(rawEstimate) ? rawEstimate : 1));
-
-      const hardCap: number | null = row ? row.hard_cap_tokens : DEFAULT_TEAM_HARD_CAP_TOKENS;
-      if (hardCap !== null && before.used_tokens + before.reserved_tokens + estimate > hardCap) {
-        return {
-          ok: false,
-          message: `预计预留 ${estimate} 后超过团队硬上限（剩余 ${before.available_tokens ?? 0} token）`,
-          budget: before,
-          softLimitCrossed: false,
-        };
-      }
-
-      const memberCap = memberBudget?.hard_cap_tokens ?? null;
-      if (memberCap !== null) {
-        const memberUsed = this.store.sumBudgetReservations(teamId, "settled_tokens", {
-          memberId: input.memberId,
-        });
-        const memberReserved = this.store.sumBudgetReservations(teamId, "reserved_tokens", {
-          memberId: input.memberId,
-          status: "reserved",
-        });
-        if (memberUsed + memberReserved + estimate > memberCap) {
-          return {
-            ok: false,
-            message: `预计预留 ${estimate} 后超过成员 ${member.name} 的硬上限`,
-            budget: before,
-            softLimitCrossed: false,
-          };
-        }
-      }
-
-      const softCap = before.soft_cap_tokens;
-      const totalBefore = before.used_tokens + before.reserved_tokens;
-      const softLimitCrossed =
-        softCap !== null && totalBefore < softCap && totalBefore + estimate >= softCap;
-
-      const id = this.newId();
-      const now = this.now();
-      const inserted: BudgetReservationRow = {
-        id,
-        team_id: teamId,
-        member_id: input.memberId,
-        task_id: input.taskId,
-        attempt_id: input.attemptId,
-        turn_id: null,
-        reserved_tokens: estimate,
-        settled_tokens: null,
-        status: "reserved",
-        created_at: now,
-        updated_at: now,
-      };
-      this.store.insertBudgetReservation(inserted);
-      return {
-        ok: true,
-        reservation: rowToView(inserted),
-        budget: this.getStatus(teamId),
-        softLimitCrossed,
-      };
+    const estimate =
+      input.estimatedTokens ?? this.estimateForMember(input.teamId, member).reserved_tokens;
+    const result = this.gate.admit(member.session_id, {
+      entry: "team_task",
+      estimatedTokens: estimate,
+      teamId: input.teamId,
+      memberId: input.memberId,
+      taskId: input.taskId,
+      attemptId: input.attemptId,
     });
-
-    // 事务提交后再发事件；失败路径由 worker 负责硬上限事件与暂停团队。
-    if (result.ok && result.softLimitCrossed) {
-      this.service?.emitEvent(teamId, "team.budget", {
-        reason: "soft_limit",
-        budget: result.budget,
-      });
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.denial.message,
+        budget: this.getStatus(input.teamId),
+        softLimitCrossed: false,
+        denial: result.denial,
+      };
     }
-    return result;
+    const projection = this.store.getBudgetReservation(result.receipt.id);
+    const softLimitCrossed = result.softCrossed.some((n) => n.poolKind === "team");
+    // 软上限事件由闸的钩子统一发（五个入口同一处），这里不再重复发。
+    return {
+      ok: true,
+      reservation:
+        projection !== undefined
+          ? rowToView(projection)
+          : {
+              id: result.receipt.id,
+              team_id: input.teamId,
+              member_id: input.memberId,
+              task_id: input.taskId,
+              attempt_id: input.attemptId,
+              turn_id: null,
+              reserved_tokens: result.receipt.reserved_tokens,
+              settled_tokens: null,
+              status: "reserved",
+              created_at: result.receipt.created_at,
+              updated_at: result.receipt.updated_at,
+            },
+      budget: this.getStatus(input.teamId),
+      softLimitCrossed,
+    };
   }
 
-  // ───────────────────────── 结算 / 释放 ─────────────────────────
-
-  /** attempt 终态结算：有 usage 按实际，无 usage 保守按预留额。幂等（只结算 reserved）。 */
+  /** 幂等结算。runtime 已经结算过的收据，这里拿到的是已有结果，不双记。 */
   settleReservation(reservationId: string, settledTokens: number | null): void {
+    if (getReceipt(this.store, reservationId) !== undefined) {
+      this.gate.settle(reservationId, {
+        tokens: settledTokens,
+        source: settledTokens !== null ? "provider" : "unknown",
+      });
+      return;
+    }
     const row = this.store.getBudgetReservation(reservationId);
     if (row === undefined || row.status !== "reserved") return;
-    const tokens =
-      settledTokens !== null && Number.isFinite(settledTokens) && settledTokens >= 0
-        ? Math.trunc(settledTokens)
-        : row.reserved_tokens;
     this.store.updateBudgetReservation(reservationId, {
       status: "settled",
-      settled_tokens: tokens,
+      settled_tokens:
+        settledTokens !== null && Number.isFinite(settledTokens) && settledTokens >= 0
+          ? Math.trunc(settledTokens)
+          : row.reserved_tokens,
       updated_at: this.now(),
     });
   }
 
-  /** 轮次未启动即取消/失败：释放预留，不计入已用。 */
   releaseReservation(reservationId: string): void {
+    if (getReceipt(this.store, reservationId) !== undefined) {
+      this.gate.release(reservationId);
+      return;
+    }
     const row = this.store.getBudgetReservation(reservationId);
     if (row === undefined || row.status !== "reserved") return;
     this.store.updateBudgetReservation(reservationId, {
@@ -364,13 +340,18 @@ export class BudgetService {
     });
   }
 
-  /** 消息驱动轮次：直接按 usage 记一条 settled（按 turn_id 幂等）。 */
+  /**
+   * 兼容旧调用方。消息轮次现在由闸事前预留、runtime 核销（没计量也按
+   * 预留额 unknown 结算，B2-3），这里只在收据不存在时才补记，
+   * 而且 turn_id 唯一约束保证补不进第二遍。
+   */
   recordMessageUsage(teamId: string, memberId: string, turnId: string, tokens: number): void {
+    if (receiptByTurn(this.store, turnId) !== undefined) return;
     if (!Number.isFinite(tokens) || tokens <= 0) return;
-    const exists = this.store
-      .listBudgetReservations(teamId, { limit: 500 })
-      .some((row) => row.turn_id === turnId);
-    if (exists) return;
+    const exists = this.store.db
+      .prepare("SELECT id FROM budget_reservations WHERE turn_id = ?")
+      .get(turnId);
+    if (exists !== undefined) return;
     const amount = Math.max(1, Math.trunc(tokens));
     const now = this.now();
     this.store.insertBudgetReservation({
@@ -388,19 +369,22 @@ export class BudgetService {
     });
   }
 
-  // ───────────────────────── 启动恢复 ─────────────────────────
-
-  /** 残留 reserved 清理：attempt 已终态 → 结算；否则 → 释放（避免重启后预留泄漏）。 */
+  /** 启动恢复：闸扫全量收据（B3-6），旧表残留再扫一遍全量。 */
   recoverAll(): void {
-    for (const team of this.store.listTeams()) {
-      const rows = this.store.listBudgetReservations(team.id, { status: "reserved", limit: 500 });
-      for (const row of rows) {
-        const attempt = row.attempt_id ? this.store.getTeamAttempt(row.attempt_id) : undefined;
-        if (attempt !== undefined && TERMINAL_ATTEMPT_STATUSES.has(attempt.status)) {
-          this.settleReservation(row.id, this.usageTotal(attempt.usage_json));
-        } else {
-          this.releaseReservation(row.id);
-        }
+    this.gate.recoverAll();
+    const rows = this.store.db
+      .prepare(
+        `SELECT * FROM budget_reservations WHERE status = 'reserved'
+         AND id NOT IN (SELECT id FROM usage_receipts)`,
+      )
+      .all() as unknown as BudgetReservationRow[];
+    const terminal = new Set(["succeeded", "failed", "cancelled", "interrupted", "unknown"]);
+    for (const row of rows) {
+      const attempt = row.attempt_id ? this.store.getTeamAttempt(row.attempt_id) : undefined;
+      if (attempt !== undefined && terminal.has(attempt.status)) {
+        this.settleReservation(row.id, usageTotalTokens(attempt.usage_json));
+      } else {
+        this.releaseReservation(row.id);
       }
     }
   }
