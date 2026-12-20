@@ -5,7 +5,7 @@
 #   - windows-latest runner 预装 NSIS 于 C:\Program Files (x86)\NSIS。
 #   - scripts/package/build-windows.ps1 默认以 cargo --offline 构建（依赖开发机预热缓存）；
 #     GitHub runner 没有该缓存，因此这里先用在线 cargo build 产出 .dispatch\cargo-target\release\nexuscore-desktop.exe，
-#     再以 -SkipBuild 复用已构建产物调用打包脚本。本机/主控真实打包仍使用不带 -SkipBuild 的离线流程。
+#     盖构建章，再以 -SkipBuild 复用（打包脚本会验章）。脚本默认已允许联网，离线是 -Offline 显式开关。
 on:
   workflow_dispatch:
 
@@ -54,7 +54,9 @@ jobs:
           pnpm --filter @nexuscore/contracts build
           pnpm --filter @nexuscore/server build
           pnpm --filter @nexuscore/renderer build
-          cargo build --release --manifest-path apps\desktop\src-tauri\Cargo.toml --target-dir .dispatch\cargo-target
+          cargo build --release --locked --manifest-path apps\desktop\src-tauri\Cargo.toml --target-dir .dispatch\cargo-target
+          # D19：真构建完盖章，下一步 -SkipBuild 会验章，旧产物混不进来。
+          node scripts/package/build-info.mjs stamp .dispatch/cargo-target/release
 
       # setup-node 的 Node 24 位于 hostedtoolcache，不在默认 C:\Program Files\nodejs；
       # 用当前 PATH 上的 node 路径覆盖 -NodeExe，确保随包 node.exe 为 24+。

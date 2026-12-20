@@ -1,8 +1,8 @@
 # NexusCore Backend Spec: DSH Multi-Version Adapter + Cross-Harness Agent Teams
 
-Target workspace: `c:\chang_tian_\Hermes改进\unpacked\runtime\_internal\`
-Sync target: `c:\chang_tian_\Hermes改进\unpacked\installer\hermes-patch\` (and `apply_kernel_patch.py`)
-Tests: `c:\chang_tian_\Hermes改进\tests\test_multi_harness.py`
+Target workspace: `<开发机工作区>\Hermes改进\unpacked\runtime\_internal\`
+Sync target: `<开发机工作区>\Hermes改进\unpacked\installer\hermes-patch\` (and `apply_kernel_patch.py`)
+Tests: `<开发机工作区>\Hermes改进\tests\test_multi_harness.py`
 
 > **CRITICAL RULE**: Do NOT modify user's `%APPDATA%`, `~/.dsh`, `~/.codex`, `~/.claude`, or `mihomo.yaml`. Keep every file path resolved via helpers (`get_hermes_home()`, env overrides, or monkeypatchable functions) so unit tests never touch real home folders.
 

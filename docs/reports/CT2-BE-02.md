@@ -263,7 +263,7 @@
 - tool [failed]
 - tool
 - tool
-- 🔧 execute_code(code='p=r"C:\\chang_tian_\\NexusCore\\server-test-1.log)
+- 🔧 execute_code(code='p=r"<开发机工作区>\\NexusCore\\server-test-1.log)
 - tool [failed]
 - tool
 - tool

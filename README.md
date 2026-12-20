@@ -9,7 +9,7 @@
 
 ## 环境
 
-- Node.js ≥ 24（本机用 v26，内置 `node:sqlite`）
+- Node.js ≥ 24（内置 `node:sqlite`；CI 和安装包随包 Node 都在 24 上验，随包版本还要满足已知执行器的 engines 交集）
 - pnpm 12
 
 ## 安装与命令

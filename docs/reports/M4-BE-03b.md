@@ -15,19 +15,19 @@
 - tool
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\di)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\di)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\te)
 - tool [completed]
 - tool
 - tool
 - 🔧 read_file(limit=280, offset=501)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\te)
 - tool [completed]
 - tool
 - tool
-- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src')
+- 🔧 search_files(limit=60, path='<开发机工作区>\\NexusCore\\apps\\server\\src')
 - 🔧 search_files(context=3, limit=60)
 - tool [completed]
 - tool [completed]
@@ -45,9 +45,9 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(limit=99, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- 🔧 read_file(limit=99, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\te)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
@@ -181,7 +181,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='// M4-BE-03b：worker 自动派单 + 重派/交接 + 任务视图扩展（真实 HTTP, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 write_file(content='// M4-BE-03b：worker 自动派单 + 重派/交接 + 任务视图扩展（真实 HTTP, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool

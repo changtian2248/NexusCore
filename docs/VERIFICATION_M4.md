@@ -109,7 +109,7 @@
 - **预算消息轮次**真实模型的 usage 记账仅本次任务型 attempt 验证；消息驱动轮次的 usage 记账由单测覆盖。
 - **测试偶发单文件级失败**（历史见过 `backup-service` 8s 超时、`ws.test.js`、`hermes.test.js` 文件级失败）仍属观察项；本项目多轮两遍复跑均为全绿。
 - **真实测试额度消耗**：D-038 授权下共 4 次真测运行（2 次失败重试 + 2 次成功）：T1 约 12.5 万 token/次（cc-haha），T2 约 2.7 万 token/次（codex），另加 1 次 cc-haha 最小形态探测（约 3 万 input token）。
-- **`~/.nexuscore` 空目录残留**：M4-BE-09 修复前的真测期间（09:25:31–09:46），cc-haha 适配器因漏传 `dataDir` 的兜底路径创建了 `C:\Users\Administrator\.nexuscore\tmp`（`tmp/` 内无任何文件；临时 settings 文件本身在每次运行结束时已删除）。主控清理该目录时被系统回收站工具以「目标在 workspace 外」拒绝，按安全红线未绕过（未改用其它删除方式）。M4-BE-09 修复并复跑后适配器不再写入该路径（注册表测试断言 `dataDirOf() === <dataDir>`）；该空目录留待用户手动删除。
+- **`~/.nexuscore` 空目录残留**：M4-BE-09 修复前的真测期间（09:25:31–09:46），cc-haha 适配器因漏传 `dataDir` 的兜底路径创建了 `%USERPROFILE%\.nexuscore\tmp`（`tmp/` 内无任何文件；临时 settings 文件本身在每次运行结束时已删除）。主控清理该目录时被系统回收站工具以「目标在 workspace 外」拒绝，按安全红线未绕过（未改用其它删除方式）。M4-BE-09 修复并复跑后适配器不再写入该路径（注册表测试断言 `dataDirOf() === <dataDir>`）；该空目录留待用户手动删除。
 
 ## 8. 下一步
 

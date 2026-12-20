@@ -134,6 +134,32 @@ FunctionEnd
 !insertmacro NXC_PATH_FUNCTIONS ""
 !insertmacro NXC_PATH_FUNCTIONS "un."
 
+; ---- D19 正在运行就先停下 ----
+; 覆盖安装/卸载时 NexusCore.exe 还开着，文件被占着，NSIS 会一半成功一半
+; 失败，装出一个新旧混杂的目录；服务端还写着数据目录，这时问「删不删
+; 数据」更危险。用 tasklist 查进程名（窗口标题能被 UI 包改，不靠它）：
+; 交互模式说清并中止让用户先关，静默模式直接以非零退出，不硬杀进程——
+; 使命可能正在跑，杀掉它不是安装器该替用户做的决定。
+!macro NXC_RUNNING_FUNCTION UN
+Function ${UN}NxcCheckRunning
+  Push $0
+  ExecWait 'cmd /c tasklist /FI "IMAGENAME eq ${PRODUCT_EXE}" /NH 2>nul | find /I "${PRODUCT_EXE}" >nul' $0
+  ${If} $0 == 0
+    ${If} ${Silent}
+      SetErrorLevel 3
+      Abort
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "NexusCore 还在运行。$\r$\n$\r$\n请先关掉 NexusCore 窗口（关窗口会停掉服务端和正在跑的使命），再重新运行安装/卸载。安装器不会替你强杀进程，正在跑的任务不该被这样打断。"
+      Abort
+    ${EndIf}
+  ${EndIf}
+  Pop $0
+FunctionEnd
+!macroend
+
+!insertmacro NXC_RUNNING_FUNCTION ""
+!insertmacro NXC_RUNNING_FUNCTION "un."
+
 Function NxcPathAdd
   Push $0
   Push $1
@@ -209,6 +235,7 @@ FunctionEnd
 ; ---- 安装段（必需，不可取消勾选） ----
 Section "NexusCore（必需）" SecMain
   SectionIn RO
+  Call NxcCheckRunning
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
@@ -260,10 +287,10 @@ SectionEnd
 
 ; ---- 卸载段 ----
 ; 清理安装目录、快捷方式、HKCU 卸载项、WebView2 缓存（%LOCALAPPDATA%\com.NexusCore.desktop）；
-; 个人数据目录 %USERPROFILE%\.nexuscore：交互卸载时询问（默认“是”=彻底删除）；静默 /S 默认保留，传 /PURGEDATA 时删除。
+; 个人数据目录 %USERPROFILE%\.nexuscore：默认保留。交互卸载会问一次，但默认按钮是“否”（保留），一路回车不会丢数据；静默 /S 同样保留，传 /PURGEDATA 时才删除。
 Section "Uninstall"
+  Call un.NxcCheckRunning
   SetShellVarContext current
-  ; 建议先退出正在运行的 NexusCore，再执行卸载。
 
   ; 开始菜单/桌面快捷方式（含旧版子文件夹位置与 OneDrive 重定向桌面）
   Delete "$SMPROGRAMS\NexusCore.lnk"
@@ -283,7 +310,7 @@ Section "Uninstall"
   RMDir /r "$LOCALAPPDATA\com.NexusCore.desktop"
   RMDir /r "$APPDATA\com.NexusCore.desktop"
 
-  ; 个人数据目录：交互询问（默认删除），静默模式仅 /PURGEDATA 时删除
+  ; 个人数据目录：交互询问但默认保留（BUG-A21-1：以前默认“是”还写着“推荐彻底删除”，一路回车就没了全部会话和记忆），静默模式仅 /PURGEDATA 时删除
   ${If} ${Silent}
     ${GetParameters} $R2
     ClearErrors
@@ -291,7 +318,7 @@ Section "Uninstall"
     IfErrors uninstallDataDone
     RMDir /r "$PROFILE\.nexuscore"
   ${Else}
-    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除个人数据目录？$\r$\n$\r$\n$PROFILE\.nexuscore（数据库、会话、使命、记忆、执行器配置、WebView 缓存等）$\r$\n$\r$\n选择“是”：彻底删除（推荐，卸载更干净）$\r$\n选择“否”：保留数据以便以后重装" IDNO uninstallDataDone
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "是否同时删除个人数据目录？$\r$\n$\r$\n$PROFILE\.nexuscore$\r$\n$\r$\n选择“否”（默认）：保留。以后重装，会话、使命、记忆和配置都还在。$\r$\n选择“是”：彻底删除数据库、会话、使命、记忆、执行器配置和 WebView 缓存，删了找不回来（除非你另有备份）。" IDNO uninstallDataDone
     RMDir /r "$PROFILE\.nexuscore"
   ${EndIf}
   uninstallDataDone:

@@ -15,19 +15,19 @@
 - tool
 - tool
 - tool
-- 🔧 read_file(limit=400, path='C:\\chang_tian_\\NexusCore\\docs\\CT2_SPEC.md')
+- 🔧 read_file(limit=400, path='<开发机工作区>\\NexusCore\\docs\\CT2_SPEC.md')
 - tool [completed]
-- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src')
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 search_files(limit=60, path='<开发机工作区>\\NexusCore\\apps\\server\\src')
 - tool [completed]
 - tool
 - tool
-- 🔧 search_files(limit=80, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- 🔧 search_files(limit=80, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
 - tool
 - tool
@@ -45,23 +45,23 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\p)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\p)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ap)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ht)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ht)
 - tool [completed]
 - 🔧 search_files(context=4, limit=40)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
+- 🔧 read_file(limit=60, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ro)
 - tool [completed]
 - 🔧 read_file(limit=70, offset=236)
 - tool [completed]
-- 🔧 search_files(limit=40, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 search_files(limit=40, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
@@ -71,7 +71,7 @@
 - tool
 - 🔧 read_file(limit=60, offset=248)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
@@ -88,22 +88,22 @@
 - tool
 - tool
 - 🔧 search_files(context=6, limit=20)
-- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 search_files(limit=20, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\er)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\er)
 - tool [completed]
 - 🔧 search_files(context=10, limit=10)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, run_in_background=True)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, run_in_background=True)
 - tool [completed]
 - tool
 - tool
@@ -112,7 +112,7 @@
 - tool
 - tool
 - tool
-- 🔧 write_file(content='// CT2 使命预算池（CT2-BE-03）：周期 / 预留 / 结算 / 释放 / 增额审批 , path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 write_file(content='// CT2 使命预算池（CT2-BE-03）：周期 / 预留 / 结算 / 释放 / 增额审批 , path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
 - tool [completed]
 - tool
 - tool
@@ -176,7 +176,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; (Get-Command pnpm.)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; (Get-Command pnpm.)
 - tool [completed]
 - tool
 - tool
@@ -188,40 +188,40 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='// CT2-BE-03：使命预算池（周期 / 预留 / 结算 / 释放 / 增额审批 / 全局池, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 write_file(content='// CT2-BE-03：使命预算池（周期 / 预留 / 结算 / 释放 / 增额审批 / 全局池, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\typecheck.log')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\typecheck.log')
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content server)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content server)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content server)
 - tool [completed]
 - tool
 - tool
@@ -231,11 +231,11 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content server)
 - tool [completed]
 - tool
 - tool
@@ -253,31 +253,31 @@
 - tool
 - tool
 - tool
-- 🔧 search_files(limit=10, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 search_files(limit=10, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; foreach ($f in @(")
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; foreach ($f in @(")
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content server)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content server)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --porce)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; git status --porce)
 - tool [failed]
 - tool
 - tool
-- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore')
+- 🔧 search_files(limit=20, path='<开发机工作区>\\NexusCore')
 - tool [completed]
 - tool
 - tool

@@ -21,7 +21,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem pack)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem pack)
 - tool [failed]
 - 🔧 read_file(path='packages/contracts/src/nxm/scopes.ts')
 - tool [completed]
@@ -165,7 +165,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command="Get-Content -Raw -Encoding UTF8 'C:\\chang_tian_\)
+- 🔧 bash(command="Get-Content -Raw -Encoding UTF8 '<开发机工作区>\)
 - tool [completed]
 - tool
 - tool
@@ -173,7 +173,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command="Get-Content -Raw -Encoding UTF8 'C:\\chang_tian_\)
+- 🔧 bash(command="Get-Content -Raw -Encoding UTF8 '<开发机工作区>\)
 - tool [completed]
 - 🔧 search_files(context=2, limit=10)
 - tool [completed]
@@ -187,11 +187,11 @@
 - tool
 - 🔧 read_file(limit=25, offset=1685)
 - tool [completed]
-- 🔧 bash(command='git -C C:\\chang_tian_\\NexusCore status --porcel)
+- 🔧 bash(command='git -C <开发机工作区>\\NexusCore status --porcel)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command="Remove-Item -LiteralPath 'C:\\chang_tian_\\NexusC)
+- 🔧 bash(command="Remove-Item -LiteralPath '<开发机工作区>\\NexusC)
 - tool [failed]
 - tool
 - tool

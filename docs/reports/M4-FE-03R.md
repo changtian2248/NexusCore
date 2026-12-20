@@ -92,7 +92,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 execute_code(code='import io,re\np=r"C:\\chang_tian_\\NexusCore\\app)
+- 🔧 execute_code(code='import io,re\np=r"<开发机工作区>\\NexusCore\\app)
 - tool [failed]
 - 🔧 bash(command='$out = & pnpm --filter @nexuscore/renderer typech, timeout=900)
 - tool [failed]

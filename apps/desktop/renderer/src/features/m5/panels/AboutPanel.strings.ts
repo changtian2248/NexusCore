@@ -31,6 +31,10 @@ export const aboutText = localized(
     ctrlCmd15Switches: "Ctrl/Cmd+1..5 切换工作空间，Ctrl/Cmd+K 打开命令面板；焦点在可编辑控件内时不会抢占输入。",
     whatItDoes: "作用",
     themeSwitching: "主题切换",
+    buildLine: (commit: unknown, builtAt: unknown, platform: unknown) => `构建：commit ${commit} · ${builtAt} · ${platform}。报问题时带上这个 commit，就能对齐你装的是哪份代码。`,
+    buildDirty: "（工作区带着未提交改动打的包）",
+    buildDev: "开发构建：没有打包信息，所以没有 commit 可报。正式安装包这里会显示构建 commit。",
+    closeWindowStops: "关掉这个窗口，服务端和正在跑的使命就停了。NexusCore 现在不驻留托盘、不开机自启；想让任务在关窗口后继续跑，可以在终端里用 nexuscore 命令拉起服务端。",
   },
   {
     aboutHelp: "About & help",
@@ -56,5 +60,9 @@ export const aboutText = localized(
     ctrlCmd15Switches: "Ctrl/Cmd+1..5 switches workspaces and Ctrl/Cmd+K opens the command palette; neither steals input while focus is in an editable control.",
     whatItDoes: "What it does",
     themeSwitching: "Theme switching",
+    buildLine: (commit: unknown, builtAt: unknown, platform: unknown) => `Build: commit ${commit} · ${builtAt} · ${platform}. Include this commit in a bug report and we can tell exactly which code you are running.`,
+    buildDirty: " (packaged with uncommitted changes in the working tree)",
+    buildDev: "Development build: there is no packaging info, so there is no commit to report. A real installer shows its build commit here.",
+    closeWindowStops: "Closing this window stops the server and any running missions. NexusCore does not sit in the tray or start with your computer right now; to keep work running after closing the window, start the server from a terminal with the nexuscore command.",
   },
 );

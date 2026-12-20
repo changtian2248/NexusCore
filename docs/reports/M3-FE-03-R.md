@@ -15,8 +15,8 @@
 - tool
 - tool
 - tool
-- 🔧 search_files(limit=10, path='C:\\chang_tian_\\NexusCore\\apps\\desktop\\render)
-- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\desktop\\render)
+- 🔧 search_files(limit=10, path='<开发机工作区>\\NexusCore\\apps\\desktop\\render)
+- 🔧 search_files(limit=60, path='<开发机工作区>\\NexusCore\\apps\\desktop\\render)
 - tool [completed]
 - tool [completed]
 - tool
@@ -40,7 +40,7 @@
 - tool
 - tool
 - 🔧 search_files(context=1, limit=30)
-- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore\\apps\\desktop\\render)
+- 🔧 search_files(limit=20, path='<开发机工作区>\\NexusCore\\apps\\desktop\\render)
 - tool [completed]
 - tool [completed]
 - tool
@@ -88,7 +88,7 @@
 - 🔧 edit_file(new_str='    const autoEvents = msgEvents.filter((e) => e., old_str='    const autoEvents = msgEvents.filter((e) => e.)
 - tool [completed]
 - tool
-- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore\\apps\\desktop\\render)
+- 🔧 search_files(limit=20, path='<开发机工作区>\\NexusCore\\apps\\desktop\\render)
 - tool [completed]
 - tool
 - tool

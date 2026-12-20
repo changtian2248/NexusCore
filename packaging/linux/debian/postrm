@@ -1,0 +1,20 @@
+#!/bin/sh
+# NexusCore deb postrm: refresh caches. User data in ~/.nexuscore stays,
+# even on purge - purge is about package config, and sessions/memory are
+# the user's, not the package's. The message says where it is.
+set -e
+
+case "$1" in
+  remove|purge)
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q /usr/share/applications || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+    echo "NexusCore removed. Your data is still in ~/.nexuscore;"
+    echo "delete that folder yourself if you really want it gone."
+    ;;
+esac
+
+exit 0

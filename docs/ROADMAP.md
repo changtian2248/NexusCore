@@ -12,7 +12,7 @@
 
 ## 当前状态（2026-12-17 启动）
 
-- 工作区 `C:\chang_tian_\NexusCore`：从旧项目搬来的图纸（`docs/` 语义规范与反面教材、`scripts/verify-env/` 参考脚本）与任务书；**M0-A 静态事实已完成并通过主控复核**（`docs/HARNESS_SHAPES.md`、`docs/ENV_INVENTORY.md`、`scripts/probes/run_probe.py`，见 `docs/VERIFICATION_M0.md`）；M0-B 真实探测等用户指定账号/模型；产品代码自 M1-BE-01 起。
+- 工作区 `<开发机工作区>\NexusCore`：从旧项目搬来的图纸（`docs/` 语义规范与反面教材、`scripts/verify-env/` 参考脚本）与任务书；**M0-A 静态事实已完成并通过主控复核**（`docs/HARNESS_SHAPES.md`、`docs/ENV_INVENTORY.md`、`scripts/probes/run_probe.py`，见 `docs/VERIFICATION_M0.md`）；M0-B 真实探测等用户指定账号/模型；产品代码自 M1-BE-01 起。
 - 已落地的协调资产：`PROJECT_CHARTER.md`、`ROADMAP.md`、`DELEGATION_PROTOCOL.md`、`PRODUCT_DECISIONS.md`、`TASK_BOOK_v2.md`、`scripts/dispatch_grok47.py`（后端派单器，`--dry-run` 自检通过）。
 - 已确认决策（见 `PRODUCT_DECISIONS.md`）：D-015 TS 全栈 + Tauri 2 桌面壳；D-016 真测由用户主导/授权、场景要完整（如开发小游戏），开发期不花额度、用静态勘察 + mock 执行器；D-017 连续推进 + 阶段汇报。
 - 本机事实（只读核验）：Node v26.13.1（内置 `node:sqlite` 可用）、pnpm 12.26.0、npm 11.20.0、Python 3.14.10、cargo/rustc 1.100.1、WebView2 159 已装、C 盘约 53.6G 可用；cc-haha 已装（sidecar `cli` 入口，grok OAuth 文件存在，本地代理 7899 在监听）；codex、agy（1.5.32）在 PATH；mcode / dsh / hermes 不在 PATH；3456 端口当前未监听。git 已装但全局 user.name/email 未配置。

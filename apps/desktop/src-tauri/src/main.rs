@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::{RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 /// 等待网关写出 gateway.json 的最长时间与轮询间隔（与工单口径一致）。
 const GATEWAY_READY_TIMEOUT: Duration = Duration::from_secs(25);
@@ -54,10 +54,9 @@ fn env_non_empty(key: &str) -> Option<String> {
 /// 都找不到时回退环境变量 NEXUSCORE_GATEWAY_ENTRY（指向 server.mjs）。
 fn resolve_layout(context: &tauri::Context<tauri::Wry>) -> Result<Layout, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(resource_dir) = tauri::utils::platform::resource_dir(
-        context.package_info(),
-        &tauri::utils::Env::default(),
-    ) {
+    if let Ok(resource_dir) =
+        tauri::utils::platform::resource_dir(context.package_info(), &tauri::utils::Env::default())
+    {
         candidates.push(resource_dir.join("resources"));
         candidates.push(resource_dir);
     }
@@ -224,7 +223,11 @@ fn spawn_gateway(layout: &Layout) -> Result<Child, String> {
 
 /// 轮询 <dataDir>/runtime/gateway.json 直到 pid 与当前网关子进程一致且 url 合法；
 /// 子进程提前退出则立即失败。
-fn wait_for_gateway(data_dir: &Path, child_pid: u32, child: &mut Child) -> Result<(String, String), String> {
+fn wait_for_gateway(
+    data_dir: &Path,
+    child_pid: u32,
+    child: &mut Child,
+) -> Result<(String, String), String> {
     let gateway_file = data_dir.join("runtime").join("gateway.json");
     let deadline = Instant::now() + GATEWAY_READY_TIMEOUT;
     let mut last_reason = String::from("gateway.json 尚未出现");
@@ -263,11 +266,9 @@ fn wait_for_gateway(data_dir: &Path, child_pid: u32, child: &mut Child) -> Resul
                             {
                                 return Ok((url.to_string(), token.to_string()));
                             }
-                            (Some(_), _) => {
-                                last_reason = String::from(
-                                    "gateway.json 缺少一次性引导令牌（网关版本太旧，或令牌已被用掉）",
-                                )
-                            }
+                            (Some(_), _) => last_reason = String::from(
+                                "gateway.json 缺少一次性引导令牌（网关版本太旧，或令牌已被用掉）",
+                            ),
                             _ => last_reason = String::from("gateway.json 缺少合法 url"),
                         }
                     }
@@ -322,57 +323,82 @@ fn run() -> Result<(), String> {
     let context = tauri::generate_context!();
     let layout = resolve_layout(&context)?;
     reject_remote_config(&layout.data_dir)?;
-    let mut child = spawn_gateway(&layout)?;
-    let child_pid = child.id();
-
-    let (gateway_url, bootstrap_token) = match wait_for_gateway(&layout.data_dir, child_pid, &mut child) {
-        Ok(pair) => pair,
-        Err(err) => {
-            // 就绪失败时不能留下孤儿网关进程。
-            terminate_child(&mut child);
-            return Err(err);
-        }
-    };
-    // 一次性引导：网关验完令牌就作废它、擦掉 gateway.json 里的那份，再 302 到 host.html。
-    let final_url_text = format!("{gateway_url}/__desktop/bootstrap?token={bootstrap_token}");
-    let final_url: tauri::Url = final_url_text
-        .parse()
-        .map_err(|err| format!("网关地址非法（{gateway_url}）：{err}"))?;
 
     let state = Arc::new(GatewayState {
         stopped: AtomicBool::new(false),
-        child: Mutex::new(Some(child)),
+        child: Mutex::new(None),
     });
     let state_for_setup = Arc::clone(&state);
     let state_for_run = Arc::clone(&state);
 
-    // WebView2 用户数据放到 <dataDir>/webview（默认 ~/.nexuscore/webview），
-    // 不污染 %LOCALAPPDATA%\com.NexusCore.desktop，卸载时随数据目录一并清理。
-    let webview_data_dir = layout.data_dir.join("webview");
-    if let Err(err) = fs::create_dir_all(&webview_data_dir) {
-        eprintln!(
-            "NexusCore 启动失败：无法创建 WebView 数据目录 {}：{err}",
-            webview_data_dir.display()
-        );
-        shutdown_gateway(&state_for_setup);
-        std::process::exit(1);
-    }
-
+    // A20 单实例：插件在 Builder::build 里初始化，比下面的 setup 早。
+    // 网关也因此只能在 setup 里拉——以前在 build 之前拉，第二次双击会先
+    // 拉起第二个网关（它再试图拉 runtime、撞单实例锁死掉），gateway.json
+    // 还被第二个实例覆盖，关掉第一个窗口时第二个就成了孤儿客户端。
+    // 现在第二实例在 build 阶段就被插件拦下、把已有窗口聚焦出来，自己
+    // 干净退出，网关和 runtime 全程只有一份。数据目录那把文件锁仍然在
+    // 服务端，是第二道防线（CLI 拉起的服务端不归这个插件管）。
     let app = match tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .setup(move |app| {
-            // 主窗口在 Rust 侧创建，加载网关提供的同源 host.html（不经过 Tauri 资源协议）。
+            // 失败一律打印清晰错误、清理已拉起的网关、以非零码退出，不用 panic 栈。
+            let fail = |err: String| -> ! {
+                eprintln!("NexusCore 启动失败：{err}");
+                shutdown_gateway(&state_for_setup);
+                std::process::exit(1);
+            };
+            let mut child = match spawn_gateway(&layout) {
+                Ok(child) => child,
+                Err(err) => fail(err),
+            };
+            let child_pid = child.id();
+            let (gateway_url, bootstrap_token) =
+                match wait_for_gateway(&layout.data_dir, child_pid, &mut child) {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        // 就绪失败时不能留下孤儿网关进程。
+                        terminate_child(&mut child);
+                        fail(err);
+                    }
+                };
+            // 一次性引导：网关验完令牌就作废它、擦掉 gateway.json 里的那份，再 302 到 host.html。
+            let final_url_text =
+                format!("{gateway_url}/__desktop/bootstrap?token={bootstrap_token}");
+            let final_url: tauri::Url = match final_url_text.parse() {
+                Ok(url) => url,
+                Err(err) => {
+                    terminate_child(&mut child);
+                    fail(format!("网关地址非法（{gateway_url}）：{err}"));
+                }
+            };
+            match state_for_setup.child.lock() {
+                Ok(mut guard) => *guard = Some(child),
+                Err(poisoned) => *poisoned.into_inner() = Some(child),
+            }
+            // WebView2 用户数据放到 <dataDir>/webview（默认 ~/.nexuscore/webview），
+            // 不污染 %LOCALAPPDATA%\com.NexusCore.desktop，卸载时随数据目录一并清理。
+            let webview_data_dir = layout.data_dir.join("webview");
+            if let Err(err) = fs::create_dir_all(&webview_data_dir) {
+                fail(format!(
+                    "无法创建 WebView 数据目录 {}：{err}",
+                    webview_data_dir.display()
+                ));
+            }
             if let Err(err) =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::External(final_url))
                     .title("NexusCore · 枢核工作台")
                     .inner_size(1280.0, 820.0)
                     .min_inner_size(960.0, 640.0)
-                    .data_directory(webview_data_dir.clone())
+                    .data_directory(webview_data_dir)
                     .build()
             {
-                // 不用 panic 栈：打印清晰错误、清理网关子进程并以非零码退出。
-                eprintln!("NexusCore 启动失败：创建主窗口失败：{err}");
-                shutdown_gateway(&state_for_setup);
-                std::process::exit(1);
+                fail(format!("创建主窗口失败：{err}"));
             }
             Ok(())
         })
@@ -386,6 +412,7 @@ fn run() -> Result<(), String> {
     };
 
     app.run(move |_handle, event| match event {
+        // 关窗口就是停：NexusWake/托盘/自启还没拍板（A20），这里不偷偷驻留。
         // 退出请求或最终退出：终止网关子进程（网关再终止自己拉起的 runtime）；其余事件忽略。
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             shutdown_gateway(&state_for_run);

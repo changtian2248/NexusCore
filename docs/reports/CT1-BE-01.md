@@ -109,7 +109,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 execute_code(code='import re,io\np=r"C:\\Users\\Administrator\\AppDa)
+- 🔧 execute_code(code='import re,io\np=r"%USERPROFILE%\\AppDa)
 - tool [failed]
 - tool
 - tool

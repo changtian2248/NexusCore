@@ -114,7 +114,7 @@ headless 默认**不**挂保存的登录态，只走环境变量；空的导出�
 
 ### ① 入口
 
-- 优先：`%USERPROFILE%\.local\share\cc-haha-cli\claude-sidecar-x86_64-pc-windows-msvc.exe`，argv 必须插入子命令 `cli`，并带 `--app-root <同一目录>`。【静态确认：`C:\chang_tian_\Hermes改进\scripts\run_grok47_backend.py` 第 58–66 行；本机该 exe 存在，size=135822336】
+- 优先：`%USERPROFILE%\.local\share\cc-haha-cli\claude-sidecar-x86_64-pc-windows-msvc.exe`，argv 必须插入子命令 `cli`，并带 `--app-root <同一目录>`。【静态确认：`<开发机工作区>\Hermes改进\scripts\run_grok47_backend.py` 第 58–66 行；本机该 exe 存在，size=135822336】
 - 否则：`cmd.exe /c cc-haha`。shim 在 `%USERPROFILE%\.local\bin\cc-haha.cmd`（size=413）。`.cmd` 走 stdin 不可靠。【静态确认：任务书 §5.2 / §8.4，读码】
 
 ### ② headless argv
@@ -178,14 +178,14 @@ headless 默认**不**挂保存的登录态，只走环境变量；空的导出�
 
 ## hermes
 
-只读 `C:\chang_tian_\Hermes改进\unpacked\runtime`。不要求跑起来。旧项目里它是宿主，不是外部 CLI。
+只读 `<开发机工作区>\Hermes改进\unpacked\runtime`。不要求跑起来。旧项目里它是宿主，不是外部 CLI。
 
 ### ① 入口
 
 - `hermes-agent-cn-runtime-win32-x64.exe`（size=39936，是 shim 不是完整解释器）
 - 旁边 `entry.py`：把 `sys.argv[0]` 改成 `hermes`，再 `from hermes_cli.main import main`。Windows 上把 `sys.executable` 指到同目录 `python/python.exe`。
 - 特殊 argv：`--teams-profile-maintenance` 会转去跑旁边的 `profiles.py`。
-- 未设置 `HERMES_HOME` 时，`entry.py` 把它设成 `runtime` 的上两级下的 `hermes-home`（对这条 unpacked 路径就是 `C:\chang_tian_\Hermes改进\hermes-home`）。探测时必须自己设 `HERMES_HOME`，不能靠这个默认值。【静态确认：`entry.py`】
+- 未设置 `HERMES_HOME` 时，`entry.py` 把它设成 `runtime` 的上两级下的 `hermes-home`（对这条 unpacked 路径就是 `<开发机工作区>\Hermes改进\hermes-home`）。探测时必须自己设 `HERMES_HOME`，不能靠这个默认值。【静态确认：`entry.py`】
 
 `_internal` 里有 `hermes_cli/`、`tui_gateway/`、`cli.py`。
 

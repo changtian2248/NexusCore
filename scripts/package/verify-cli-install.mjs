@@ -48,7 +48,15 @@ function run(label, args, { expect = 0, contains } = {}) {
 }
 
 console.log(`clean home: ${home}`);
-run("nexuscore 在 PATH 上，version 能跑", ["version", "--json"], { contains: '"nexuscore"' });
+const version = run("nexuscore 在 PATH 上，version 能跑", ["version", "--json"], { contains: '"nexuscore"' });
+// D19：装出来的包必须能报出自己是哪个 commit 打的。开发目录直跑是 null，
+// 但这条脚本只验安装包，所以 null 在这里就是红。
+if (typeof version.json?.build?.commit !== "string" || version.json.build.commit.length < 7) {
+  failed += 1;
+  console.log(`FAIL version 没报出构建 commit（build=${JSON.stringify(version.json?.build ?? null)}）`);
+} else {
+  console.log(`PASS 构建信息在包里：${version.json.build.version} @ ${version.json.build.commit.slice(0, 7)} dirty=${version.json.build.dirty} ${version.json.build.platform}`);
+}
 run("中文帮助", ["--lang", "zh-CN", "--help"], { contains: "桌面 UI 只是壳" });
 run("English help", ["--lang", "en", "--help"], { contains: "The desktop UI is only a shell" });
 run("服务端还没起时 status 退出 5", ["server", "status"], { expect: 5 });
@@ -61,6 +69,9 @@ if (!sessionId) {
 run("发一条并等回复", ["session", "send", sessionId, "--wait", "--json", "hello from a clean install"], { contains: '"status": "succeeded"' });
 run("会话在列表里", ["session", "list", "--json"], { contains: sessionId });
 run("账本有这一笔（模拟用量单独算）", ["budget", "ledger", "--json"], { contains: "simulated_tokens" });
+run("首次使用状态能读（干净数据目录是 first_run）", ["onboarding", "--json"], { contains: '"first_run": true' });
+const again = run("服务端开着时再 start，不开第二个", ["server", "start", "--json"], { contains: '"started_by_us": false' });
+if (again.json?.pid !== undefined) console.log(`     同一个 pid ${again.json.pid}，单实例没被绕过去`);
 run("停服务端", ["server", "stop", "--yes"]);
 run("停完 status 退出 5", ["server", "status"], { expect: 5 });
 

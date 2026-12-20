@@ -32,7 +32,7 @@ Bash command: node -e "const fs=require('fs');const p=process.env.USERPROFILE+'\
   
 
 ```
-Bash command: NEXUSCORE_DATA_DIR="C:/Users/Administrator/AppData/Local/Temp/nc-smoke-placeholder" NEXUSCORE_PORT=43186 NEXUSCORE_AUTH_TOKEN=smoke-token node apps/server/dist/main.js description: Start smoke server on 43186 run_in_background: true
+Bash command: NEXUSCORE_DATA_DIR="%USERPROFILE%/AppData/Local/Temp/nc-smoke-placeholder" NEXUSCORE_PORT=43186 NEXUSCORE_AUTH_TOKEN=smoke-token node apps/server/dist/main.js description: Start smoke server on 43186 run_in_background: true
 ```
   
   
