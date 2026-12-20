@@ -262,6 +262,36 @@ export class DecisionService {
       this.onDecisionResolved(decision, response, latest, body);
     }
 
+    // B12 回流的一半（B10 的收件箱归那包）：决定不能只落库就完事。
+    // 使命正等审批时，任何回复（批准/拒绝/条件/修改）都发一条
+    // approval 触发并把使命拉回 ready——契约里这个触发类型一直有，
+    // 以前全仓没人发，用户批完使命还躺着。决定全文和条件由周期
+    // 输入递给 lead，不靠这条触发带正文。
+    const mission = this.store.getMission(missionId);
+    if (mission !== undefined && mission.status === "waiting_approval") {
+      const dedupeKey = `approval:${responseRow.id}`;
+      if (this.store.findTriggerEventByDedupe(missionId, dedupeKey) === undefined) {
+        this.store.insertTriggerEvent({
+          id: this.newId(),
+          mission_id: missionId,
+          kind: "approval",
+          source: "decision.responded",
+          dedupe_key: dedupeKey,
+          payload_json: JSON.stringify({
+            decision_id: row.id,
+            response: body.response,
+            option_id: body.option_id ?? null,
+            conditions: body.conditions ?? null,
+          }),
+          status: "pending",
+          cycle_id: null,
+          received_at: ts,
+          processed_at: null,
+        });
+      }
+      this.store.updateMission(missionId, { status: "ready", updated_at: ts });
+    }
+
     return { decision };
   }
 

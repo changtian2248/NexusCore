@@ -219,6 +219,7 @@ function missionContract(
     title,
     purpose: "验证 CT4 验收场景",
     objective: "跑通 T11/T12/T13/T16/T17/T18 验收",
+    metrics: [{ name: "完成数", baseline: "0", target: "1", unit: null }],
     deadline: null,
     review_interval: null,
     wake_policy: INTERVAL_WAKE,
@@ -354,6 +355,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
                 description: "由主 Agent 执行的持久任务",
                 priority: "high",
                 depends_on: [],
+                evidence_sources: ["契约目标"],
               },
             ],
             memory_updates: [
@@ -466,6 +468,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     const missionScopeId = `scope_mission_${id}`;
     const reviewRes = await api(b, "POST", `/api/v1/missions/${id}/fresh-eyes/run`, {
       harness_id: "beta",
+    prepare_only: true, allow_downgrade: true,
     });
     assert.equal(reviewRes.status, 201, JSON.stringify(reviewRes.json));
     const review = freshEyesRunResponseSchema.parse(reviewRes.json);
@@ -637,7 +640,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
       completion_policy: { on_target: "complete", on_behind: "replan", on_deadline: "report" },
     });
     await startMission(b, id1);
-    plans.push(planText({ summary: "目标提前达成", complete: true }));
+    plans.push(planText({ summary: "目标提前达成", complete: true, assessment: { status: "achieved", progress_note: "达成", metric_updates: [{ name: "完成数", current: "1" }] } }));
     await b.app.missionWorker.tick();
     const m1 = b.app.store.getMission(id1)!;
     assert.equal(m1.status, "completed");
@@ -655,7 +658,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     plans.push(
       planText({
         summary: "达标后进入维护",
-        assessment: { status: "achieved", progress_note: "已达成", metric_updates: [] },
+        assessment: { status: "achieved", progress_note: "已达成", metric_updates: [{ name: "完成数", current: "1" }] },
       }),
     );
     await b.app.missionWorker.tick();
@@ -720,12 +723,12 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     plans.push(
       planText({
         summary: "目标达成等待扩展决定",
-        assessment: { status: "achieved", progress_note: "达成", metric_updates: [] },
+        assessment: { status: "achieved", progress_note: "达成", metric_updates: [{ name: "完成数", current: "1" }] },
       }),
     );
     await b.app.missionWorker.tick();
     const m5 = b.app.store.getMission(id5)!;
-    assert.equal(m5.status, "sleeping");
+    assert.equal(m5.status, "waiting_approval");
     const pending5 = b.app.store.listDecisions(id5, { status: "pending" });
     assert.equal(pending5.length, 1);
     assert.equal(pending5[0]!.kind, "approval");
@@ -744,6 +747,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
           description: "并发周期唯一任务",
           priority: "high",
           depends_on: [],
+          evidence_sources: ["契约目标"],
         },
       ],
       decisions: [

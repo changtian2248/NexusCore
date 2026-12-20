@@ -444,6 +444,8 @@ export * from "./ct/review.js";
 export * from "./ct/lead-plan.js";
 // CT1 追加：使命 API 请求/响应契约（仅被 index 导出，其它模块不 import）。
 export * from "./ct/mission-api.js";
+// B11/B12：对话建契约（intake）+ 反馈入周期。
+export * from "./ct/mission-intake.js";
 // CT3 追加：NexusMemory 契约模块（nxm/*）。
 export * from "./nxm/scopes.js";
 export * from "./nxm/entries.js";

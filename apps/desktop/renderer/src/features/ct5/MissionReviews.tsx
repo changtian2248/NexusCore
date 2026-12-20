@@ -9,6 +9,7 @@ import {
 import { missionText as t, ui } from "./strings.js";
 import { Loading, Retry, useCardData } from "./WorkspaceUI.js";
 import { commonText } from "../../i18n/common.js";
+import { BlindReviewControl, reviewKindLabel } from "./MissionEntrance.js";
 
 interface PanelProps {
   missionId: string;
@@ -236,7 +237,7 @@ function runTone(status: ReviewRun["status"]) {
   return status === "pending" || status === "running" ? "warn" : "muted";
 }
 
-export function ReviewCenter(props: PanelProps) {
+export function ReviewCenter(props: PanelProps & { rehearsal?: boolean | undefined }) {
   const { missionId } = props;
   const runs = useCardData(useCallback(() => ct5Api.missionFreshEyes(missionId), [missionId]));
   const [runId, setRunId] = useState<string | null>(null);
@@ -246,6 +247,7 @@ export function ReviewCenter(props: PanelProps) {
         <h3 className="ct5-card-title"><ShieldIcon size={17} />{t.reviews}</h3>
         {runs.data && <span className="ct5-muted">{t.reviewTotal(runs.data.length)}</span>}
       </div>
+      <BlindReviewControl missionId={missionId} rehearsal={props.rehearsal} done={() => { void runs.reload(); props.refreshInsights(); }} />
       {runs.error ? <Retry message={runs.error} retry={runs.reload} /> : runs.loading ? <Loading /> :
         !runs.data?.length ? <p className="ct5-muted">{t.noRuns}</p> : (
           <div className="ct5-run-list">
@@ -253,6 +255,7 @@ export function ReviewCenter(props: PanelProps) {
               <button key={run.id} type="button" aria-pressed={runId === run.id}
                 className={`ct5-run-row${runId === run.id ? " is-active" : ""}`} onClick={() => setRunId(run.id)}>
                 <span className={`ct5-badge ct5-badge-${runTone(run.status)}`}>{reviewRunStatusLabel(run.status)}</span>
+                <span className="ct5-tag">{reviewKindLabel(run.isolation.independent)}</span>
                 <span className="ct5-mono">{run.harness_id}</span>
                 <span className="ct5-muted ct5-small">{formatTime(run.created_at)}</span>
                 <span className="ct5-run-summary">{run.report_summary ?? t.noReport}</span>

@@ -38,6 +38,24 @@ export const reviewIsolationSchema = z
     project_instructions: z.enum(["isolated", "present", "unknown"]),
     degradation_labels: z.array(z.string()),
     notes: z.string().nullable(),
+    /**
+     * C11：隔离声明是启动核验的结果，不是对所有 Harness 一样的静态
+     * 常量。checks 逐项写清验了什么、证据是什么；independent=false
+     * 就是「普通复核」，界面和摘要都不许叫它独立审查。旧记录没这两
+     * 个字段，默认 false/空——旧的 unknown 声明本来就没证明过隔离。
+     */
+    independent: z.boolean().default(false),
+    checks: z
+      .array(
+        z
+          .object({
+            id: z.string(),
+            status: z.enum(["passed", "failed", "unverified", "blocked"]),
+            detail: z.string(),
+          })
+          .strict(),
+      )
+      .default([]),
   })
   .strict();
 

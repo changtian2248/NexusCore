@@ -19,6 +19,7 @@ import "../lib/permissionPresets.js";
 import "../components/team/TeamControlPanel.strings.js";
 import "../features/ct5/MemoryWorkspace.strings.js";
 import "../features/ct5/TakeoverTab.strings.js";
+import "../features/ct5/MissionEntrance.strings.js";
 import "../features/ct5/logic.strings.js";
 import "../features/m5/OnboardingWizard.strings.js";
 import "../features/m5/a5Logic.strings.js";

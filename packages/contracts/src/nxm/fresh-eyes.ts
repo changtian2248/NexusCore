@@ -8,10 +8,30 @@ import { memoryInjectionSchema } from "./tools.js";
 /** 发起 Fresh-Eyes 审查请求体。 */
 export const freshEyesRunBodySchema = z
   .object({
-    harness_id: z.string().min(1),
+    harness_id: z.string().min(1).optional(),
+    /** C11/B12：按实例跑审查（凭据从库里取）。给了实例就不用再给 harness_id。 */
+    instance_id: z.string().min(1).optional(),
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
+    /**
+     * 审查对象的工作区。默认不给：审查员在一个全新空目录里只看服务端
+     * 递的最小材料，项目指令和数据目录都够不着。明写了工作区，隔离
+     * 核验会把项目指令那项标 present，独立性按核验结果定。
+     */
     workspace_path: z.string().nullable().optional(),
+    /**
+     * 隔离关键项验不过时怎么办：默认阻止启动；明写 true 才降级成
+     * 「普通复核」继续跑，且全程不许标独立审查（S3 §6/§11）。
+     */
+    allow_downgrade: z.boolean().default(false),
+    /** 审查焦点（可选）：这轮重点看什么。 */
+    focus: z.string().max(2000).optional(),
+    /**
+     * 只建审查会话不跑（旧的手工塞报告路径）。默认真跑：服务端发
+     * 审查提示词、解析报告、落盘 findings。prepare_only 留给测试和
+     * 外部审查员，不是产品默认。
+     */
+    prepare_only: z.boolean().default(false),
   })
   .strict();
 

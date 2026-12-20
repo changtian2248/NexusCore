@@ -560,7 +560,7 @@ describe("唤醒重试：退避、上限、分类", () => {
     `);
     store.close();
     const upgraded = new Store(dir);
-    assert.equal((upgraded.db.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number }).v, 15);
+    assert.equal((upgraded.db.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number }).v, 16);
     const delivery = upgraded.getTeamDelivery("d1")!;
     assert.equal(delivery.status, "pending");
     assert.equal(delivery.wake_attempts, 0);

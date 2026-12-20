@@ -291,7 +291,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
       entryBody(USER_SCOPE, { body_md: "这条记忆正文里藏着 CANARY_SECRET_123 这个标记字符串。" }),
     );
 
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 201, JSON.stringify(run.json));
     const parsed = freshEyesRunResponseSchema.parse(run.json);
     assert.equal(parsed.review_run.status, "running");
@@ -324,7 +324,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
   it("8. 审查员记忆工具全拒（index / search / upsert）并留下 denied 审计", async () => {
     const b = await boot();
     const missionId = await createMission(b);
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 201);
     const reviewerId = run.json.reviewer_agent_id as string;
     const actor = { kind: "reviewer" as const, id: reviewerId };
@@ -356,7 +356,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
   it("9. 报告落盘：findings + completed + review.completed；重复提交 409 / 不存在 404", async () => {
     const b = await boot();
     const missionId = await createMission(b);
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 201);
     const reviewRunId = run.json.review_run.id as string;
 
@@ -435,7 +435,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
     const stopped = await api(b, "POST", `/api/v1/missions/${missionId}/stop`, {});
     assert.equal(stopped.status, 200);
 
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 409);
     assert.equal(errorCode(run.json), ERROR_CODES.MISSION_INVALID_STATE);
 

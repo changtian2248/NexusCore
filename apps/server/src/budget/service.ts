@@ -261,8 +261,12 @@ export class BudgetService {
     estimatedTokens?: number;
   }): ReserveResult {
     const member = this.requireMember(input.teamId, input.memberId);
-    const estimate =
+    let estimate =
       input.estimatedTokens ?? this.estimateForMember(input.teamId, member).reserved_tokens;
+    // B12：lead 给任务分了配额，预留估算就不许超过配额——不然
+    // 一千万的未知预留会把小预算使命第一轮就拦死。
+    const taskCap = input.taskId === null ? null : this.store.getTeamTask(input.taskId)?.budget_tokens ?? null;
+    if (taskCap !== null) estimate = Math.min(estimate, taskCap);
     const result = this.gate.admit(member.session_id, {
       entry: "team_task",
       estimatedTokens: estimate,

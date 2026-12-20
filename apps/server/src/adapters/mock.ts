@@ -146,6 +146,23 @@ export class MockAdapter implements HarnessAdapter {
       return;
     }
 
+    // B11/B12：intake 和盲审的演练输出。标模拟，不装真模型。
+    if (text.includes("NEXUSCORE_MISSION_INTAKE_V1")) {
+      yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: JSON.stringify({
+        questions: ["（模拟）成功长什么样？用什么指标量？", "（模拟）预算和截止怎么定？"],
+        draft: null, suggested_budget: null,
+      }) } };
+      yield { type: "usage", data: { usage: usageFor(text) } };
+      return;
+    }
+    if (text.includes("NEXUSCORE_FRESH_EYES_V1")) {
+      yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: JSON.stringify({
+        summary: "模拟审查完成（mock，没看过真材料之外的任何东西）",
+        findings: [{ title: "模拟发现", category: "rehearsal", severity: "info", observation: "这是 mock 演练的占位发现，不是真审查结论。", evidence: null, impact: null, suggestion: "换一家真实执行器跑真审查。", confidence: 0.1 }],
+      }) } };
+      yield { type: "usage", data: { usage: usageFor(text) } };
+      return;
+    }
     if (leadPlan) {
       yield {
         type: "item.text.delta",

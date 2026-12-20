@@ -521,7 +521,25 @@ export class BudgetGate {
     const noInferredTeam = interactiveLeadChat || context.entry === "mission_planning";
     const teamId = context.teamId ?? (noInferredTeam ? null : (inferred?.teamId ?? null));
     const memberId = context.memberId ?? (noInferredTeam ? null : (inferred?.memberId ?? null));
-    let missionId = context.missionId ?? inferred?.missionId ?? null;
+    // B11 接缝5：使命 lead 本人是 user_chat，用户跟它日常说话
+    // （interactive、没带使命上下文）不算使命的账，使命预算烧完
+    // 也不能把聊天锁了；规划/任务/审查都明带 missionId。还没建队
+    // 时它不是团队成员，所以除了 interactiveLeadChat 还要认
+    // 「user_chat + lead binding」。
+    const leadChatInteractive =
+      context.missionId === undefined &&
+      (context.entry === undefined || context.entry === "interactive") &&
+      (interactiveLeadChat ||
+        ((session?.kind ?? "user_chat") === "user_chat" &&
+          session?.mission_id != null &&
+          sessionId !== null &&
+          this.store.db
+            .prepare(
+              `SELECT 1 FROM agent_bindings b JOIN agents a ON a.id = b.agent_id
+                WHERE b.session_id = ? AND b.status = 'active' AND a.role = 'lead' LIMIT 1`,
+            )
+            .get(sessionId) !== undefined));
+    let missionId = context.missionId ?? (leadChatInteractive ? null : inferred?.missionId ?? null);
     if (missionId === null && teamId !== null) missionId = missionIdOfTeam(this.store, teamId);
     // C7：后台判据看 sessions.kind 字段，不看标题——用户起名「NexusMemory 笔记」
     // 的普通会话不能被塞进后台车道（B 线写的时候字段还不存在，合并时对齐）。
@@ -579,8 +597,12 @@ export class BudgetGate {
       return Math.max(1, Math.ceil(context.estimatedTokens));
     }
     if (resolved.entry === "team_task" && resolved.teamId !== null) {
-      return this.store.getTeamBudget(resolved.teamId)?.unknown_reserve_tokens ??
+      const base = this.store.getTeamBudget(resolved.teamId)?.unknown_reserve_tokens ??
         DEFAULT_UNKNOWN_RESERVE_TOKENS;
+      // B12：任务有配额时预留不许超过配额本身，不然小配额任务
+      // 第一轮就被自己的预留估算拦死，配额反而成了摆设。
+      const cap = resolved.taskId === null ? null : this.store.getTeamTask(resolved.taskId)?.budget_tokens ?? null;
+      return cap === null ? base : Math.min(base, cap);
     }
     return DEFAULT_ENTRY_RESERVE_TOKENS[resolved.entry];
   }
@@ -715,6 +737,31 @@ export class BudgetGate {
             resetsAt: win?.end ?? null,
           });
         }
+      }
+    }
+    // B12：lead 分配的任务配额是硬的。以前「主 Agent 在周期额度内
+    // 自由分配」没有可分配的东西，任务烧多少全看运气；现在配额
+    // 写在任务上，唯一闸按账本里这个任务的收据真拦。
+    if (resolved.taskId !== null) {
+      const task = this.store.getTeamTask(resolved.taskId);
+      const cap = task?.budget_tokens ?? null;
+      if (cap !== null) {
+        const taskUsage = usageInScope(this.store, {
+          taskId: resolved.taskId,
+          ...(excludeReceiptId !== undefined ? { excludeReceiptId } : {}),
+        });
+        checks.push({
+          kind: "task",
+          id: resolved.taskId,
+          name: localized(loc(`任务「${task?.title ?? resolved.taskId}」的配额`, `The quota for task “${task?.title ?? resolved.taskId}”`)),
+          windowKind: "task",
+          hard: cap,
+          soft: Math.floor(cap * DEFAULT_SOFT_RATIO),
+          used: taskUsage.used,
+          reserved: taskUsage.reserved,
+          interactiveReserve: 0,
+          resetsAt: null,
+        });
       }
     }
     return checks;

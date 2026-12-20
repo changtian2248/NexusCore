@@ -104,6 +104,17 @@ export interface TeamServiceOptions {
   /** 预算服务建在 teams 之后，用延迟引用；暂停/归档释放没启动的预留靠它。 */
   budget?: () => { releaseReservation(id: string): void } | null;
   /** B6：隔离服务也建在 teams 之后；审批里批合并靠延迟引用真合并。 */
+  /**
+   * B11：使命侧的审批执行（换绑等）。团队服务不认识使命 Agent，
+   * 批准时把不认识的 kind 交给这个钩子真执行；钩子没接或不认识，
+   * 批准就明确报错，不许改个状态装执行了。
+   */
+  approvalExecutor?: ((
+    teamId: string,
+    kind: string,
+    payload: Record<string, unknown>,
+    requestedByMemberId: string | null,
+  ) => Promise<Record<string, unknown> | null>) | undefined;
   isolation?: () => {
     mergeIsolation(teamId: string, taskId: string, body: { isolation_id?: string }): Promise<unknown>;
     mainWorkspaceOf(teamId: string): string | null;
@@ -218,6 +229,7 @@ export function taskView(row: TeamTaskRow): TeamTask {
     rework_count: row.rework_count ?? 0,
     gate: (parseJsonOrNull(row.gate_json ?? null) as Record<string, unknown> | null) ?? null,
     handoff_id: row.handoff_id ?? null,
+    budget_tokens: row.budget_tokens ?? null,
   };
 }
 
@@ -353,6 +365,7 @@ export class TeamService {
   private readonly instances: TeamInstancePort | null;
   private readonly budgetRef: () => { releaseReservation(id: string): void } | null;
   private readonly isolationRef: NonNullable<TeamServiceOptions["isolation"]>;
+  private approvalExecutor: TeamServiceOptions["approvalExecutor"];
 
   constructor(options: TeamServiceOptions) {
     this.store = options.store;
@@ -363,6 +376,12 @@ export class TeamService {
     this.instances = options.instances ?? null;
     this.budgetRef = options.budget ?? (() => null);
     this.isolationRef = options.isolation ?? (() => null);
+    this.approvalExecutor = options.approvalExecutor;
+  }
+
+  /** B11：使命服务建好后补挂审批执行钩子（换绑）。 */
+  setApprovalExecutor(fn: TeamServiceOptions["approvalExecutor"]): void {
+    this.approvalExecutor = fn;
   }
 
   /** 这个团队是不是使命的团队（系统通知走不走消息轮次，看这个）。 */
@@ -555,10 +574,10 @@ export class TeamService {
       }
 
       // 5. 只给成员建会话。C7：成员继承父会话的使命归属和工作区。
-      // 【接缝5】使命团队里父会话本身是 mission_member，lead 行直接
-      // 指向它，kind 不动——「使命 lead 的 kind 该不该是 user_chat」
-      // 等 B11 拍，这里不偷偷改；普通团队的父会话保持 user_chat，
-      // 作用域绑定器认得「lead 且会话=父会话」不把它抬成成员。
+      // 【接缝5·B11 已定，待青柠确认】lead 行直指父会话，kind 不动：
+      // parent_session/lead_chat 的使命 lead 保持 user_chat（用户随时
+      // 能跟它说话），derived 和存量使命是 mission_member。判定在
+      // scope-binding 按 missions.lead_mode 做，这里不改身份。
       const missionId = parent.mission_id ?? null;
       // B6：项目目录默认继承父会话，明写就用明写的。两边都没有就是
       // 没选项目——记 null，文件任务会被隔离拦下并说清，不装有保护。
@@ -1144,6 +1163,7 @@ export class TeamService {
       include_dirty_workspace: body.include_dirty_workspace === true ? 1 : 0,
       rework_count: 0,
       gate_pending: 0,
+      budget_tokens: body.budget_tokens ?? null,
     };
     const failure = computeFailureBlocked([
       ...existing.map(taskView),
@@ -2326,6 +2346,17 @@ export class TeamService {
       const merged = await isolation.mergeIsolation(teamId, payload.task_id,
         payload.isolation_id ? { isolation_id: payload.isolation_id } : {});
       result = { merged: merged as Record<string, unknown> };
+    }
+    if (approve && result === null && !["spawn_member", "acceptance_checks", "merge_isolation"].includes(String(row["kind"]))) {
+      const payload = (parseJsonOrNull(row["payload_json"] as string) as Record<string, unknown> | null) ?? {};
+      const executed = this.approvalExecutor === undefined
+        ? null
+        : await this.approvalExecutor(teamId, String(row["kind"]), payload,
+            typeof row["requested_by_member_id"] === "string" ? row["requested_by_member_id"] : null);
+      if (executed === null) {
+        throw invalidTeamState(loc(`审批类型 ${String(row["kind"])} 没有执行器，批准不了`, `Approval kind ${String(row["kind"])} has no executor, so it can't be approved`), loc("这是服务端装配问题；拒绝它或者先修接线", "That's a server assembly problem; reject it or fix the wiring first"));
+      }
+      result = executed;
     }
     const resolvedAt = this.now();
     this.store.transaction(() => {

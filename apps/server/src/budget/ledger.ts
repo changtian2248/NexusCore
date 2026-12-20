@@ -213,6 +213,7 @@ export interface UsageScope {
   missionPeriodId?: string;
   teamId?: string;
   memberId?: string;
+  taskId?: string;
   /** 额度池窗口：只数打了这个池标签、且创建时间落在窗口里的收据。 */
   pool?: { id: string; windowStart: string; windowEnd: string };
   /** 时间窗口（团队周期等）。 */
@@ -241,6 +242,7 @@ export function usageInScope(store: Store, scope: UsageScope): ScopeUsage {
   add("r.mission_period_id = ?", scope.missionPeriodId);
   add("r.team_id = ?", scope.teamId);
   add("r.member_id = ?", scope.memberId);
+  add("r.task_id = ?", scope.taskId);
   add("r.created_at >= ?", scope.from);
   add("r.created_at < ?", scope.to);
   add("r.id != ?", scope.excludeReceiptId);

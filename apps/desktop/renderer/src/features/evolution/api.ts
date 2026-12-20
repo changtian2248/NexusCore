@@ -151,7 +151,11 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
         method: "POST",
         body: JSON.stringify({}),
       });
-      return { agent: field<Agent>(raw, "agent", apiLabel("启用 Agent")) };
+      return {
+        agent: field<Agent>(raw, "agent", apiLabel("启用 Agent")),
+        session_id: field<string | null>(raw, "session_id", apiLabel("启用 Agent")),
+        team_member_id: field<string | null>(raw, "team_member_id", apiLabel("启用 Agent")),
+      };
     },
     async listSourceScopes(source) {
       // 作用域 owner 字段恒为 "owner"；按确定性 scope id（scope_mission_<id> / scope_agent_<id>）匹配。

@@ -127,6 +127,11 @@ import {
   improvementProposalResponseSchema,
   missionInsightsResponseSchema,
   respondImprovementProposalBodySchema,
+  activateAgentBodySchema,
+  answerMissionIntakeBodySchema,
+  confirmMissionIntakeBodySchema,
+  createMissionFeedbackBodySchema,
+  createMissionIntakeBodySchema,
 } from "@nexuscore/contracts";
 import type { FastifyInstance } from "fastify";
 import type { BackupCenter } from "./backup/service.js";
@@ -142,6 +147,7 @@ import { HttpError } from "./errors.js";
 import type { InstallCenter } from "./install/engine.js";
 import type { ProfileService } from "./profiles/service.js";
 import type { MissionService } from "./missions/service.js";
+import type { MissionEntranceService } from "./missions/entrance.js";
 import type { DecisionService } from "./missions/decisions.js";
 import type { MissionBudgetService } from "./missions/budget.js";
 import type { MemoryService } from "./memory/service.js";
@@ -197,7 +203,7 @@ export async function registerRoutes(
   teams?: TeamService,
   m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService },
   missions?: MissionService,
-  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
+  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService; entrance?: MissionEntranceService },
   nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService; scopeBinder?: SessionScopeBinder; takeover?: MemoryTakeoverService; canary?: MemoryCanaryService; dataDir?: string },
   ct4?: { agents?: AgentService },
   uiPacks?: UiPackService,
@@ -429,7 +435,7 @@ export async function registerRoutes(
   if (nxm?.takeover && nxm.canary && nxm.dataDir) {
     registerMemoryTakeoverRoutes(app, runtime, nxm.takeover, nxm.canary, nxm.dataDir);
   }
-  if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance);
+  if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance, ct2?.entrance);
   if (uiPacks) registerUiPackRoutes(app, uiPacks);
   if (ct5?.notifications) registerNotificationRoutes(app, ct5.notifications);
   // CT6：自我改进提案（四层，仅提案与人工审批）与使命洞察。
@@ -515,12 +521,37 @@ function registerNotificationRoutes(app: FastifyInstance, notifications: Notific
 function registerMissionRoutes(
   app: FastifyInstance,
   missions: MissionService,
-  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
+  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService; entrance?: MissionEntranceService },
 ): void {
   app.post("/api/v1/missions", async (request, reply) => {
     const body = parseBody(createMissionBodySchema, request.body);
-    return reply.status(201).send(missions.createMission(body));
+    // B11：带 lead/预算就真接线（绑会话本人、建团队、预算进池）。
+    const detail = ct2?.entrance ? await ct2.entrance.createMission(body) : missions.createMission(body);
+    return reply.status(201).send(detail);
   });
+
+  // B11 intake：对话追问建契约。表单是对话结果的可编辑视图。
+  const entrance = (): MissionEntranceService => {
+    if (ct2?.entrance === undefined) throw new Error("使命入口服务未接线");
+    return ct2.entrance;
+  };
+  app.post("/api/v1/mission-intakes", async (request, reply) =>
+    reply.status(201).send({ intake: await entrance().startIntake(parseBody(createMissionIntakeBodySchema, request.body)) }));
+  app.get("/api/v1/mission-intakes", async () => ({ intakes: entrance().listIntakes() }));
+  app.get<{ Params: { id: string } }>("/api/v1/mission-intakes/:id", async (request) => ({ intake: entrance().getIntake(request.params.id) }));
+  app.post<{ Params: { id: string } }>("/api/v1/mission-intakes/:id/answer", async (request) => ({
+    intake: await entrance().answerIntake(request.params.id, parseBody(answerMissionIntakeBodySchema, request.body).text),
+  }));
+  app.post<{ Params: { id: string } }>("/api/v1/mission-intakes/:id/confirm", async (request, reply) =>
+    reply.status(201).send(await entrance().confirmIntake(request.params.id, parseBody(confirmMissionIntakeBodySchema, request.body ?? {}))));
+  app.post<{ Params: { id: string } }>("/api/v1/mission-intakes/:id/abandon", async (request) => ({ intake: entrance().abandonIntake(request.params.id) }));
+
+  // B12 反馈：周期在跑时只入队，下一周期真读到。
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/feedback", async (request, reply) =>
+    reply.status(201).send(entrance().addFeedback(request.params.id, parseBody(createMissionFeedbackBodySchema, request.body))));
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/feedback", async (request) => ({
+    feedback: entrance().listFeedback(request.params.id),
+  }));
 
   app.get("/api/v1/missions", async (request) => {
     // schema 是 strict：只取已知字段，忽略其它 query 参数。
@@ -1561,7 +1592,7 @@ function registerInjectionRoutes(
 function registerFreshEyesRoutes(app: FastifyInstance, freshEyes: FreshEyesService): void {
   app.post<{ Params: { id: string } }>("/api/v1/missions/:id/fresh-eyes/run", async (request, reply) => {
     const body = parseBody(freshEyesRunBodySchema, request.body);
-    const result = await freshEyes.prepareReview(request.params.id, body);
+    const result = await freshEyes.runReview(request.params.id, body);
     return reply.status(201).send(result);
   });
 
@@ -1698,6 +1729,7 @@ function registerAgentRoutes(
   app: FastifyInstance,
   agents: AgentService,
   inheritance?: AgentDerivationService,
+  entrance?: MissionEntranceService,
 ): void {
   app.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId", async (request) => {
     const detail = agents.getAgentDetail(request.params.agentId);
@@ -1726,10 +1758,14 @@ function registerAgentRoutes(
 
     app.post<{ Params: { agentId: string } }>(
       "/api/v1/agents/:agentId/activate",
-      async (request) =>
-        agentActivateResponseSchema.parse({
-          agent: inheritance.activate(request.params.agentId),
-        }),
+      async (request) => {
+        const body = parseBody(activateAgentBodySchema, request.body ?? {});
+        // B11：激活真建会话入队；入口没接线才退回旧的状态激活。
+        if (entrance !== undefined) {
+          return agentActivateResponseSchema.parse(await entrance.activateDerived(request.params.agentId, body as Record<string, unknown>));
+        }
+        return agentActivateResponseSchema.parse({ agent: inheritance.activate(request.params.agentId) });
+      },
     );
   }
 }

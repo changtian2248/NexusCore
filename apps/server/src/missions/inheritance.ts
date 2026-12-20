@@ -238,6 +238,13 @@ export class AgentDerivationService {
       mission_id: body.mission_id,
       inherited_entry_ids_json: JSON.stringify(copiedIds),
       note: body.note ?? null,
+      binding_json: JSON.stringify({
+        ...(body.instance_id !== undefined ? { instance_id: body.instance_id } : {}),
+        ...(body.harness_id !== undefined ? { harness_id: body.harness_id } : {}),
+        ...(body.model !== undefined ? { model: body.model } : {}),
+        ...(body.effort !== undefined ? { effort: body.effort } : {}),
+        ...(body.permission_mode !== undefined ? { permission_mode: body.permission_mode } : {}),
+      }),
       created_at: ts,
     };
     this.store.insertAgentInheritance(inheritanceRow);

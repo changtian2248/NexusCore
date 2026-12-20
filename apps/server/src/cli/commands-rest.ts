@@ -659,8 +659,10 @@ export const REST_COMMANDS: CommandDef[] = [
   },
   {
     path: ["agent", "activate"], method: "POST", route: "/api/v1/agents/{agent-id}/activate", args: [arg("agent-id", "Agent id", "Agent id")],
-    summary: { zh: "显式启用派生的 Agent", en: "Explicitly activate a derived agent" },
-    example: "nexuscore agent activate <agent-id>",
+    summary: { zh: "启用派生 Agent 并真入队（可补绑定，不给就继承 lead）", en: "Activate a derived agent into the team (binding optional)" },
+    options: [opt("instance", "实例 id", "Instance id", { field: "instance_id" }), opt("harness", "执行器 id", "Harness id", { field: "harness_id" }),
+      opt("model", "模型", "Model"), opt("effort", "推理强度", "Effort")],
+    example: "nexuscore agent activate <agent-id> --instance <instance-id>",
   },
   {
     path: ["ui-pack", "list"], method: "GET", route: "/api/v1/ui-packs",

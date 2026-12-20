@@ -64,7 +64,7 @@ export const inline = localized(
       title: "通知中心",
     },
     mission: {
-      leadMissing: "使命主控未配置执行器：周期不会自己跑，更不会拿模拟执行器糊弄。先在「设置 → 执行器」安装并登录一家真实执行器，再用环境变量 NEXUSCORE_CT_LEAD_HARNESS 指定主控（设置界面里的指定入口还在 A5）。想先演练流程可以显式指定 mock，输出会标模拟。",
+      leadMissing: "这个使命还没选 lead，周期不会自己跑，更不会拿模拟执行器糊弄。新建使命时选一个实例或你正在聊的会话当 lead；想演练就明写 mock 演练。",
       lead: (lead: string) => `使命主控执行器：${lead}${lead === "mock" ? "（模拟演练，不调用真实模型）" : ""}`,
     },
     memoryStrip: {
@@ -145,7 +145,7 @@ export const inline = localized(
       title: "Notifications",
     },
     mission: {
-      leadMissing: "No executor is configured to lead missions, so cycles won't run on their own — and NexusCore won't fake it with the simulated executor. Install a real executor and sign in under Settings → Executors, then point NEXUSCORE_CT_LEAD_HARNESS at it (the in-Settings picker is still coming in A5). To rehearse the flow, set it to mock explicitly; the output will be labeled simulated.",
+      leadMissing: "This mission has no lead yet, so cycles won't run on their own, and NexusCore won't fake it with the simulated executor. Pick an instance or a session you are chatting with when creating a mission; choose the mock rehearsal explicitly to rehearse.",
       lead: (lead: string) => `Mission lead executor: ${lead}${lead === "mock" ? " (simulated rehearsal; no real model gets called)" : ""}`,
     },
     memoryStrip: {

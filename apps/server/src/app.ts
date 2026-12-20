@@ -25,6 +25,7 @@ import {
   type MissionBudgetWiringOptions,
 } from "./missions/budget.js";
 import { MissionCycleExecutor } from "./missions/executor.js";
+import { MissionEntranceService } from "./missions/entrance.js";
 import { MissionWorker, type MissionWorkerOptions } from "./missions/worker.js";
 import { AgentService, type LeadBindingConfig } from "./missions/agents.js";
 import { AgentDerivationService } from "./missions/inheritance.js";
@@ -89,6 +90,7 @@ export interface AppHandle {
   missions: MissionService;
   missionWorker: MissionWorker;
   missionExecutor: MissionCycleExecutor;
+  entrance: MissionEntranceService;
   decisions: DecisionService;
   missionBudget: MissionBudgetService;
   memory: MemoryService;
@@ -416,7 +418,9 @@ async function createAppInner(
   // A1：使命主控没有默认执行器。没显式指定（options 或环境变量）就是 null，
   // 周期会报「未配置执行器」，界面也照这个显示。指定 "mock" 是显式演练，可以。
   const lead: LeadBindingConfig = {
-    harness: options?.ct4?.lead?.harness || env["NEXUSCORE_CT_LEAD_HARNESS"] || null,
+    // B11：环境变量改默认的做法退役了。lead 是每个使命创建时选的
+    // （会话本人/实例/显式派生），这里只剩测试注入。
+    harness: options?.ct4?.lead?.harness || null,
     model: options?.ct4?.lead?.model ?? null,
     effort: options?.ct4?.lead?.effort ?? null,
     permission_mode: options?.ct4?.lead?.permission_mode ?? null,
@@ -429,6 +433,7 @@ async function createAppInner(
     provisioner: memoryProvisioner,
     teams,
     defaultLead: lead,
+    instances: providers,
   });
   // CT6：Agent 派生与显式继承（D-046 ②：保留成员身份、显式选择继承、不复制权限、不自动启用）。
   const agentDerivation = new AgentDerivationService({
@@ -457,8 +462,19 @@ async function createAppInner(
     runtime,
     missions,
     memory,
+    dataDir: config.dataDir,
+    instances: providers,
+    grantedToolNames: (sessionId) => {
+      const row = store.getSession(sessionId);
+      return row === undefined ? [] : toolBridge.grantedTools(row).map((t) => t.name);
+    },
     ...(options?.nxm?.freshEyes ?? {}),
   });
+  const entrance = new MissionEntranceService({
+    store, runtime, missions, budget: missionBudget, agents, teams, instances: providers, memory,
+  });
+  teams.setApprovalExecutor(async (teamId, kind, payload) =>
+    kind === "rebind_member" ? entrance.executeRebind(teamId, payload) : null);
   freshEyesRef = freshEyes;
   // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker。没有默认执行器：配置里没给、
   // 任务也借不到来源会话或使命主控的执行器时，runner 直接报「未配置执行器」。
@@ -596,6 +612,9 @@ async function createAppInner(
     provisioner: memoryProvisioner,
     agents,
     teams,
+    leadSpec: (missionId) => entrance.leadSpec(missionId),
+    executeRebind: (teamId, payload) => entrance.executeRebind(teamId, payload),
+    runReview: (missionId, body) => freshEyes.runReview(missionId, body as never),
     ...(clockNow !== undefined ? { now: clockNow } : {}),
     ...(options?.ct4?.leadPlanReserveTokens !== undefined
       ? { leadPlanReserveTokens: options.ct4.leadPlanReserveTokens }
@@ -655,7 +674,7 @@ async function createAppInner(
     teams,
     m4: { profiles, dispatch, budget, isolation },
     missions,
-    ct2: { decisions, budget: missionBudget },
+    ct2: { decisions, budget: missionBudget, entrance },
     nxm: { memory, freshEyes, automation: memoryAutomation, scopeBinder: memoryScopeBinder, takeover: memoryTakeover, canary: memoryCanary, dataDir: config.dataDir },
     ct4: { agents },
     uiPacks,
@@ -686,6 +705,7 @@ async function createAppInner(
     missions,
     missionWorker,
     missionExecutor,
+    entrance,
     decisions,
     missionBudget,
     memory,

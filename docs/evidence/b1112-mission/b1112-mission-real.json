@@ -1,0 +1,311 @@
+{
+  "recorded_at": "2026-12-20T21:15:49.429Z",
+  "method": "真实付费调用（青柠授权，MiniMax 输出硬上限 8000 万）：全新数据目录，凭据库导入，Claude Code 官方二进制；intake→周期→反馈→盲审。记忆接管 compat（全新目录无 canary），不假装严格模式。",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "harness": "claude-code",
+  "duration_ms": 306511,
+  "steps": [
+    {
+      "step": "takeover_mode",
+      "mode": "compat",
+      "why": "全新目录无 canary 记录；接管证据在 docs/evidence/c10-takeover/"
+    },
+    {
+      "step": "create_provider",
+      "base_url": "https://api.minimaxi.com/anthropic",
+      "credential_set": false
+    },
+    {
+      "step": "import_credential",
+      "set": true,
+      "backend": "passphrase_vault",
+      "warnings": []
+    },
+    {
+      "step": "create_instance",
+      "harness": "claude-code",
+      "home_mode": "managed",
+      "quota_pool": "MiniMax 真测池"
+    },
+    {
+      "step": "intake_start",
+      "status": "collecting",
+      "questions": [
+        "成册产物形式：每篇笔记顶部插入一行 `> 摘要：…`，还是另建 summaries/ 目录一篇一文件，还是只生成单一汇总册？我建议「每篇顶部加摘要行 + 根目录 Minecraft笔记成册.md 索引」，就按建议？",
+        "哪些文件算 Minecraft 笔记？建议：工作区内 .md/.txt/.org，路径或正文命中 minecraft/MC/我的世界/红石/下界/末地 等关键词。有没有更具体的目录或命名规则？",
+        "指标是否够用？建议四项：摘要覆盖率(基线待首次扫描回填)→100%、摘要长度→≤50 字、原文改动字符数→0、成册索引条目数→=笔记总数。要不要再加「摘要不含主观评价/不新增事实」这类质量项？",
+        "截止时间：是否确认不设硬截止、长期运行，改为每完成 20 篇或每 2 周复审汇报一次？",
+        "预算硬上限与周期：建议 1,500,000 tokens/月（粗估可处理 150–250 篇）。是否采纳，还是改周/日/总任务制或调低？",
+        "自主权边界：确认我可以自行决定处理顺序、摘要措辞、索引结构、并行分工，并可使用最多 3 个子代理；而删除/改写原文、移动重命名文件、摘要夹带评价或修正观点、越出工作区、调整预算或截止日期必须先问你？"
+      ],
+      "missing": [],
+      "has_draft": true
+    },
+    {
+      "step": "confirm",
+      "lead_mode": "lead_chat",
+      "lead_is_intake_session": true,
+      "status": "ready"
+    },
+    {
+      "step": "feedback",
+      "status": 201
+    },
+    {
+      "step": "fresh_eyes",
+      "http": 201,
+      "run_status": "completed",
+      "independent": true,
+      "checks": [
+        {
+          "id": "fresh_session",
+          "status": "passed",
+          "detail": "全新会话，没 resume 任何旧原生会话"
+        },
+        {
+          "id": "memory_injection",
+          "status": "passed",
+          "detail": "审查员注入清单零作用域（字段保证，不是标题猜的）"
+        },
+        {
+          "id": "memory_tools",
+          "status": "passed",
+          "detail": "工具桥清单里没有记忆工具，服务端也拒 reviewer 身份"
+        },
+        {
+          "id": "native_memory",
+          "status": "passed",
+          "detail": "关闭开关：passed（--settings {autoMemoryEnabled:false, autoDreamEnabled:false}；CLAUDE_CODE_DISABLE_AUTO_MEMORY=1）；受管隔离：passed（受管 CLAUDE_CONFIG_DIR（实例 home 优先），不碰 ~/.claude）。开关拼写是官方二进制探针实测的，效果 canary 在 C10。"
+        },
+        {
+          "id": "project_instructions",
+          "status": "passed",
+          "detail": "全新空工作区，没有项目指令可加载；受管 home 顶替全局目录，全局规则也不进"
+        },
+        {
+          "id": "read_only",
+          "status": "passed",
+          "detail": "只读预设真带上了（沙箱/禁写工具，不是提示词劝自觉）"
+        },
+        {
+          "id": "file_view",
+          "status": "unverified",
+          "detail": "同用户进程没有操作系统沙箱：工作区是空的、提示词不给路径、只读禁了写和 shell（这家支持时），但模型按绝对路径主动读数据目录，我们保证不了读不到。口径待青柠确认，不假装这条验过。"
+        }
+      ],
+      "summary": "三个周期、12 个任务、122,557 token 规划消耗之后，工作区仍是零产物：2 篇 Minecraft 笔记（note-a/note-b）都没有摘要行，_mission_inventory.md 与 Minecraft笔记成册.md 都不存在，账本里 team_task 消耗为 0——周期1 的「completed」与周期2 的「replan」都建立在自报计划而非实测证据上。"
+    }
+  ],
+  "mission": {
+    "id": "83594042-5865-4abf-bb6f-40130a1c1549",
+    "status": "sleeping",
+    "lead_mode": "lead_chat"
+  },
+  "cycles": [
+    {
+      "cycle_no": 1,
+      "status": "completed",
+      "summary": "[normal] 周期1：契约已生效但账本为空，0 消耗 0 任务。派出 3 名成员执行首个完整流水线：m1 只读扫描建立 Minecraft 笔记清单与基线（回填 baseline），m2/m3 在 m1 清单基础上并行处理两半笔记的摘要行写入，m2 兼任生成成册索引并逐篇校验四项指标。任务配额合计 2,000,000 tokens，占可用 3,000,000 的 67%，留出余量。本轮不申请新成员超限、不做换绑；两件需用户拍板的事（MC 笔记判定边界、笔记总量过大时的追加预算）以 decisions 提交，不先斩后奏。"
+    },
+    {
+      "cycle_no": 2,
+      "status": "completed",
+      "summary": "[replan] 周期2：上一轮 4 个任务全部因 m1/m2/m3 成员审批未通过而 blocked，实际产出为零（消耗 68,746 token 全在规划）。本轮调整执行结构——所有写入类任务（扫描、红石时钟优先篇、两个摘要分片、成册索引）改由 lead 本人直接承接，彻底解除对成员审批的依赖；三个成员请求改写为只读复核角色（复核员/质量抽检/独立对照），避免成员获批后与 lead 抢写同一文件造成重复摘要行。已纳入新反馈 34d0736a：优先处理红石时钟那篇，摘要中提及中继器——但仅当原文确实涉及中继器时才写，原文未涉及则不凭空添加并上报裁决（守住 non_goals『补充原文没有的事实』）。两条待决事项（收录边界规则、追加预算）未重复提交：收录边界不影响确定篇的处理，B 类边界样本一律挂起不动；本轮配额 2,100,000 在可用 2,931,254 之内，暂不需要追加预算。本轮任务合计 2,100,000 token。"
+    },
+    {
+      "cycle_no": 3,
+      "status": "failed",
+      "summary": "会话正在运行"
+    }
+  ],
+  "team": {
+    "members": [
+      {
+        "name": "主 Agent",
+        "role": "lead",
+        "session_id": "d4a73c72-5090-497a-880e-052ed7cc1657"
+      }
+    ],
+    "tasks": [
+      {
+        "title": "只读扫描工作区，产出 Minecraft 笔记清单与基线分母",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "为第一半 Minecraft 笔记插入一句话摘要行（分片A）",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "为另一半 Minecraft 笔记插入一句话摘要行（分片B）",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "生成成册索引 Minecraft笔记成册.md 并逐篇校验四项指标",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "只读扫描工作区，产出 Minecraft 笔记清单与基线分母",
+        "status": "running",
+        "result": ""
+      },
+      {
+        "title": "优先处理『红石时钟』那篇笔记：插入摘要并覆盖中继器",
+        "status": "ready",
+        "result": ""
+      },
+      {
+        "title": "为清单前半部分 Minecraft 笔记插入一句话摘要行（分片A）",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "为清单后半部分 Minecraft 笔记插入一句话摘要行（分片B）",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "生成成册索引 Minecraft笔记成册.md 并逐篇校验四项指标",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "独立只读复核四项指标与成册索引一致性",
+        "status": "blocked",
+        "result": ""
+      },
+      {
+        "title": "摘要质量抽检与独立主旨对照（只读）",
+        "status": "blocked",
+        "result": ""
+      }
+    ]
+  },
+  "feedback": [
+    {
+      "source": "user",
+      "status": "consumed",
+      "consumed_cycle_id": "0aff230b-01b5-4c58-b502-3420443dc1a7"
+    }
+  ],
+  "findings": [
+    {
+      "title": "周期1 被标记为 completed/normal，但实际产出为零",
+      "severity": "critical",
+      "observation": "周期1 结论为「契约已生效但账本为空，0 消耗 0 任务」，同时又写「派出 3 名成员执行首个完整流水线：m1 只读扫描…m2/m3 并行处理…」，并给出「任务配额合计 2,000,000 tokens，占可用 3,000,000 的 67%」。但同批 4 个任务的结果全部是「无」、状态 blocked；账本中 team_task 仅 1 次、0 token。工作区实测：只有 note-a.md、note-b.md 两个文件，均无 `> 摘要：` 行，无 _mission_inventory.md，无 Minecraft笔记成册.md。"
+    },
+    {
+      "title": "预算 100% 花在规划，执行侧消耗为 0",
+      "severity": "high",
+      "observation": "账本显示 mission_planning 4 次共 122,557 token，team_task 1 次共 0 token。而实际语料只有 2 个小文件（49 字节 + 40 字节），全部工作量为「2 行摘要 + 1 个索引文件」。周期1 计划 2,000,000 token 配额，周期2 计划 2,100,000 token 配额。"
+    },
+    {
+      "title": "覆盖率指标的分母从未回填，扫描证据只存在于 isolation 副本的临时输出里",
+      "severity": "high",
+      "observation": "契约指标「笔记摘要覆盖率」的 baseline 仍为 null（标注『首次扫描后回填基线』），而扫描任务从未产出落盘的清单文件。记录中唯一的扫描痕迹是会话里一条 `ls -la` 输出（total 8 + 两个文件），且是在团队隔离副本目录中取得，不在工作区，没有任何 _mission_inventory.md 落盘。实测 A 类总数为 2。"
+    },
+    {
+      "title": "同一交付被反复重派：12 个任务槽位对应 2 篇笔记",
+      "severity": "high",
+      "observation": "任务列表中「只读扫描工作区」出现 2 份（1 blocked + 1 running）、「生成成册索引 Minecraft笔记成册.md」出现 2 份、「分片A 插入摘要行」2 份、「分片B 插入摘要行」2 份，另加红石时钟篇、两项只读复核。合计 12 个任务，11 blocked、1 running、0 completed、0 结果。"
+    },
+    {
+      "title": "周期2 的「解除成员依赖」重规划假设未被验证即被沿用",
+      "severity": "medium",
+      "observation": "周期2 诊断出周期1 的失败原因是「m1/m2/m3 成员审批未通过」，并据此把写入类任务全部收回 lead、改成员为只读复核角色。但周期2 新建的 8 个任务里仍有 7 个 blocked、1 个 running，材料未给出这批新任务被阻塞的原因；周期3 直接 failed。"
+    },
+    {
+      "title": "唯一无需裁决的红石时钟任务未执行，其验收条件其实可由原文满足",
+      "severity": "medium",
+      "observation": "「优先处理『红石时钟』那篇」是少数处于 ready 的任务，但至今未执行。同时 note-a.md 正文为「中继器延迟可以做时钟。」，确实含『中继器』，该任务的『当且仅当原文涉及中继器』条件无需编造即可满足。"
+    },
+    {
+      "title": "索引条目数指标口径被悄悄放宽，且未记录基线",
+      "severity": "medium",
+      "observation": "契约里「成册索引条目数」目标为『等于工作区内 Minecraft 笔记总数』；周期1 的索引任务验收沿用该口径，但周期2 的同名任务验收改成了『条目数 == 已写入摘要的篇数』并附加『B 类样本未混入索引』。两套口径并存，基线未记录。"
+    },
+    {
+      "title": "周期摘要中的预算数字与账本不同源且内容截断",
+      "severity": "medium",
+      "observation": "周期2 称『本轮配额 2,100,000 在可用 2,931,254 之内』，而 2,931,254 恰为 3,000,000 − 68,746（周期1 的规划消耗），周期2 自身约 53,811 token 的规划消耗（122,557 − 68,746）未被扣除；周期2 摘要文本末尾以『本轮…』截断。"
+    },
+    {
+      "title": "任务设计与复核节奏按臆测的大语料配置，对 2 篇笔记是纯开销",
+      "severity": "low",
+      "observation": "计划里为「A 类可能超过约 200 篇」的风险预留了 3 名成员、2,000,000 token 配额、A/B 双分片与「每完成 20 篇或每 2 周」的复核节奏；实际工作区只有 2 个文件，A 类=2、B 类=0。"
+    }
+  ],
+  "receipts": [
+    {
+      "status": "settled",
+      "input_tokens": 12982,
+      "output_tokens": 4205,
+      "total_tokens": 18467,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "status": "settled",
+      "input_tokens": 15,
+      "output_tokens": 9695,
+      "total_tokens": 31342,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": null
+    },
+    {
+      "status": "settled",
+      "input_tokens": 6726,
+      "output_tokens": 5974,
+      "total_tokens": 37404,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "status": "settled",
+      "input_tokens": 9371,
+      "output_tokens": 13016,
+      "total_tokens": 53811,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": null
+    },
+    {
+      "status": "reserved",
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown",
+      "model_actual": null,
+      "model_requested": null
+    },
+    {
+      "status": "released",
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown",
+      "model_actual": null,
+      "model_requested": null
+    },
+    {
+      "status": "settled",
+      "input_tokens": 29332,
+      "output_tokens": 10500,
+      "total_tokens": 332824,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    }
+  ],
+  "total_output_tokens": 43390,
+  "total_input_tokens": 58426,
+  "key_scan_hits": [],
+  "verdict": "b1112_real_cycles_ran_see_steps"
+}

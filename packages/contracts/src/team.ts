@@ -226,6 +226,8 @@ export const teamTaskSchema = z.object({
   rework_count: z.number().int().optional(),
   gate: z.record(z.unknown()).nullable().optional(),
   handoff_id: z.string().nullable().optional(),
+  /** B12：lead 分配的任务硬配额（唯一预算闸真拦）；null = 没单独配额。 */
+  budget_tokens: z.number().int().nullable().optional(),
 });
 
 export type TeamTask = z.infer<typeof teamTaskSchema>;
@@ -371,6 +373,7 @@ export const createTeamTaskBodySchema = z
     task_kind: z.enum(TEAM_TASK_KINDS).optional(),
     acceptance_checks: z.array(acceptanceCheckSchema).max(32).optional(),
     include_dirty_workspace: z.boolean().optional(),
+    budget_tokens: z.number().int().positive().nullable().optional(),
   })
   .strict();
 
