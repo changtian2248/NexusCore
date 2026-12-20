@@ -7,6 +7,24 @@
 #
 # 红了不许合并靠分支保护，不靠这个文件自觉——分支保护要在 GitHub 仓库设置里
 # 真打开（需要的 check 名字和步骤见 docs/CI.md），写 workflow 不等于有门禁。
+#
+# 2026-12-21 拆步：原来 `pnpm check` 是一整步，Windows job 跑满 45 分钟
+# 被取消时，状态只说「check 没跑完」——是真慢还是某条挂住、卡在哪一套，
+# 一点证据都没有（当次完整日志的批准还没到）。现在每一套、server 的
+# 每一片、两条 smoke 各是一步、各带自己的超时，状态页本身就指名卡点。
+# 一步红了或超时，其余步照跑（if: !cancelled()），不然第一个卡点会把
+# 后面的证据全挡住，一次 CI 只够学一件事。job 还是 45 分钟没往上调：
+# 步级超时才是门禁，job 超时只是兜底，调大它只会让挂死更晚被看见。
+#
+# 超时怎么定的：Linux CI 整套 check+smoke 约 4 分钟（run 50664692937），
+# 本机负载下 server 全套 3.6 分钟、CLI 剧本单条 2.2 分钟。Windows 的
+# 子进程冷启动和 Defender 慢得多，所以每步给了几倍余量，但没给到
+# 「挂死也能混过去」的地步。哪步长期贴着超时跑，先查它为什么慢，
+# 别顺手把数字改大。
+#
+# 本地 `pnpm check` 不受影响，还是一条命令跑同一批东西；这里只决定 CI
+# 怎么切。分片覆盖由 scripts/ci-server-tests.mjs --list 那一步真验，
+# 有洞或重叠直接红，不靠人对清单。
 name: CI 门禁
 
 on:
@@ -49,15 +67,111 @@ jobs:
           cache: 'pnpm'
 
       - name: Install workspace dependencies
+        timeout-minutes: 10
         run: pnpm install --frozen-lockfile
 
-      # 一条命令，和本地 pnpm check 完全一致：typecheck -> 四套测试
-      # （contracts / server / renderer 含 .tsx 组件 / gateway）-> 构建。
-      # 干净 checkout 没有任何 dist，这一步同时验收「干净副本能跑」。
-      - name: Typecheck + 全部测试 + 构建
-        run: pnpm check
+      # 干净 checkout 没有任何 dist，下面这些步同时验收「干净副本能跑」：
+      # 各包的 pre* 钩子保证前置齐，server 的编译单独成步，分片才有东西跑。
+      - name: 类型检查
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: pnpm typecheck
+
+      - name: contracts 测试
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: pnpm --filter @nexuscore/contracts test
+
+      - name: server 测试编译
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: pnpm --filter @nexuscore/server run pretest
+
+      - name: server 分片覆盖自检
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: node scripts/ci-server-tests.mjs --list
+
+      # 分法按「哪类东西最可能在 Windows 上挂」切，理由写在
+      # scripts/ci-server-tests.mjs 头上。嫌疑最大的先跑：job 兜底超时
+      # 真到了的时候，已经拿到的证据是最值钱的那部分。
+      - name: server 测试 cli（真子进程剧本）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 11
+        run: node scripts/ci-server-tests.mjs cli
+
+      - name: server 测试 isolation（真 git 与验收命令）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: node scripts/ci-server-tests.mjs isolation
+
+      - name: server 测试 backup（ZIP 与恢复换库）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: node scripts/ci-server-tests.mjs backup
+
+      - name: server 测试 install（探测外部工具）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node scripts/ci-server-tests.mjs install
+
+      - name: server 测试 process（真进程与工具桥）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node scripts/ci-server-tests.mjs process
+
+      - name: server 测试 rest-1/4
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node scripts/ci-server-tests.mjs rest-1/4
+
+      - name: server 测试 rest-2/4
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node scripts/ci-server-tests.mjs rest-2/4
+
+      - name: server 测试 rest-3/4
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node scripts/ci-server-tests.mjs rest-3/4
+
+      - name: server 测试 rest-4/4
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: node scripts/ci-server-tests.mjs rest-4/4
+
+      - name: renderer 测试（vitest 含组件）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: pnpm --filter @nexuscore/renderer test
+
+      # gateway 的 pretest 先构建 renderer（第 8 条验真实 renderer/dist），
+      # 所以这步里含一次 vite build，超时按含构建给。
+      - name: gateway 测试（含 renderer 构建）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: pnpm --filter @nexuscore/gateway test
+
+      - name: 探针录制器测试
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: node --test scripts/probes/probes.test.mjs
+
+      - name: 构建
+        if: ${{ !cancelled() }}
+        timeout-minutes: 7
+        run: pnpm build
 
       # 真进程冒烟：server dist + Vite 代理 + 离线兜底。两个 runner 都预装
       # Chrome，浏览器渲染校验在这里会真跑（本地没浏览器时明确 SKIP）。
-      - name: 跨平台 smoke
-        run: pnpm smoke
+      # 两条各一步：smoke 起真后端加浏览器，offline 验后端不在时的兜底，
+      # 挂法完全不一样，捆在一起看不出是谁。
+      - name: smoke 真后端与浏览器
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node scripts/smoke-all.mjs smoke.mjs
+
+      - name: smoke 离线兜底
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        run: node scripts/smoke-all.mjs smoke-offline.mjs

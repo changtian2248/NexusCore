@@ -2,7 +2,9 @@
 // D17：跨平台 smoke 入口（pnpm smoke）。
 //
 // 先构建 server（smoke 起的是 apps/server/dist/main.js 真进程），再串行跑
-// smoke.mjs 和 smoke-offline.mjs。两个脚本各拿一个空闲的 Vite 端口，
+// smoke.mjs 和 smoke-offline.mjs。CI 传脚本名只跑一条
+// （node scripts/smoke-all.mjs smoke.mjs），这样两条各是一步、各带超时，
+// 哪条在 Windows 上挂住状态页直接指名；本地不传还是两条都跑。两个脚本各拿一个空闲的 Vite 端口，
 // 不和本地 dev 或并行任务抢 5173。没装浏览器时脚本内部的浏览器校验会
 // 明确打印 SKIP——CI 的 Linux/Windows runner 都预装 Chrome，那里会真跑。
 //
@@ -38,8 +40,16 @@ if (!run("pnpm --filter @nexuscore/server build")) {
   process.exit(1);
 }
 
+const ALL = ["smoke.mjs", "smoke-offline.mjs"];
+const wanted = process.argv.slice(2).filter((arg) => arg !== "--");
+for (const name of wanted) {
+  if (!ALL.includes(name)) {
+    console.error(`[FAIL] 不认识的 smoke 脚本「${name}」。有的是：${ALL.join("、")}，或不传跑全部。`);
+    process.exit(2);
+  }
+}
 let failed = false;
-for (const script of ["smoke.mjs", "smoke-offline.mjs"]) {
+for (const script of wanted.length > 0 ? wanted : ALL) {
   const vitePort = await freePort();
   const entry = path.join(ROOT, "apps", "desktop", "renderer", "scripts", script);
   console.log(`\n===== ${script}（Vite 端口 ${vitePort}）`);

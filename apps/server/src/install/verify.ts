@@ -14,6 +14,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { assembleChildEnv } from "../adapters/child-env.js";
 import { isExecutableFile } from "../adapters/common/detect.js";
+import { killTree, markRealChild, type ChildLike } from "../adapters/common/process.js";
 import { checkNpmPackage } from "./slots.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -158,18 +159,20 @@ export const defaultProbe: ProbeImpl = (command, args, options) =>
         env: options.env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+        detached: process.platform !== "win32",
       });
+      markRealChild(child);
     } catch (error) {
       output = error instanceof Error ? error.message : String(error);
       done(null);
       return;
     }
     const timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // 已经退了
-      }
+      // 整树杀再掐管道：.cmd 垫片死了、真进程还握着 stdout 的话，
+      // Promise 虽然回来了，管道会把整个服务端进程吊着不退。
+      killTree(child as unknown as ChildLike, process.platform);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
       done(null);
     }, options.timeoutMs);
     child.stdout?.on("data", (chunk: unknown) => {

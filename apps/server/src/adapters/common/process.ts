@@ -60,6 +60,16 @@ export function realSpawn(command: string, args: readonly string[], options: Spa
 }
 
 /**
+ * 自己 spawn 的真子进程也登记进来，这样 killTree 才敢整树杀它。
+ * 验收命令那条路就是漏了这一步：Windows 上超时只杀掉 cmd.exe，
+ * shell 拉起的 node 还握着 stdout 管道，'close' 永远不来，门挂到天亮。
+ * 假进程不许登记——pid 4242 是编的，真杀会杀到别人头上。
+ */
+export function markRealChild(child: object): void {
+  realChildren.add(child);
+}
+
+/**
  * 公共 spawn 选项：POSIX 独立进程组（取消时连孙进程一起收），
  * Windows 隐藏窗口。以前只有 Codex 设了 detached。
  */

@@ -117,31 +117,38 @@ export async function environmentDiagnostics(
   });
 
   const npm = findBundledNpm(nodePath);
+  // 版本各探一次。以前 runVersion 写在中英两个模板串里，loc() 的两个
+  // 参数都会求值，于是 npm --version 一次诊断真跑四遍、node 和 python
+  // 各两遍——全是同步子进程，Windows 上一次冷启动就是一两秒，诊断页
+  // 和 CLI 的 doctor 就这么白等好几秒。
+  const npmVersion = npm ? runVersion(nodePath, [npm, "--version"]) : null;
   add({
     id: "bundled_npm",
     label: localized(loc("随包 npm", "Bundled npm")),
     status: npm ? "ok" : "error",
-    detail: npm ? localized(loc(`${npm}${runVersion(nodePath, [npm, "--version"]) ? `，版本 ${runVersion(nodePath, [npm, "--version"])}` : ""}`, `${npm}${runVersion(nodePath, [npm, "--version"]) ? `, version ${runVersion(nodePath, [npm, "--version"])}` : ""}`)) : localized(loc("随包 Node 旁边没有 npm，一键安装会直接失败", "There's no npm next to the bundled Node, so one-click installs will fail outright")),
+    detail: npm ? localized(loc(`${npm}${npmVersion ? `，版本 ${npmVersion}` : ""}`, `${npm}${npmVersion ? `, version ${npmVersion}` : ""}`)) : localized(loc("随包 Node 旁边没有 npm，一键安装会直接失败", "There's no npm next to the bundled Node, so one-click installs will fail outright")),
     fix: npm ? null : localized(loc("这是打包漏带了 npm，不是你的机器缺 Node。重装最新版 NexusCore；开发环境请用官方 Node 安装（自带 npm）", "The package forgot to include npm; your machine isn't missing Node. Reinstall the latest NexusCore, or in a development setup use an official Node install (it comes with npm)")),
   });
 
   const systemNode = findOnPath(["node"], env["PATH"] ?? "", platform);
+  const systemNodeVersion = systemNode ? runVersion(systemNode, ["--version"]) : null;
   add({
     id: "system_node",
     label: localized(loc("系统 Node", "System Node")),
     status: systemNode ? "ok" : "unknown",
     detail: systemNode
-      ? localized(loc(`${runVersion(systemNode, ["--version"]) ?? "版本读不到"}（${systemNode}）`, `${runVersion(systemNode, ["--version"]) ?? "version unreadable"} (${systemNode})`))
+      ? localized(loc(`${systemNodeVersion ?? "版本读不到"}（${systemNode}）`, `${systemNodeVersion ?? "version unreadable"} (${systemNode})`))
       : localized(loc("PATH 上没有 node。NexusCore 用随包 Node，所以这本身不是问题", "No node on PATH. NexusCore uses its bundled Node, so that alone isn't a problem")),
     fix: null,
   });
 
   const python = findOnPath(platform === "win32" ? ["python", "py"] : ["python3", "python"], env["PATH"] ?? "", platform);
+  const pythonVersion = python ? runVersion(python, ["--version"]) : null;
   add({
     id: "python",
     label: "Python",
     status: python ? "ok" : "warn",
-    detail: python ? localized(loc(`${runVersion(python, ["--version"]) ?? "版本读不到"}（${python}）`, `${runVersion(python, ["--version"]) ?? "version unreadable"} (${python})`)) : localized(loc("PATH 上没有 Python 3", "No Python 3 on PATH")),
+    detail: python ? localized(loc(`${pythonVersion ?? "版本读不到"}（${python}）`, `${pythonVersion ?? "version unreadable"} (${python})`)) : localized(loc("PATH 上没有 Python 3", "No Python 3 on PATH")),
     fix: python ? null : localized(loc("只有 Hermes 的 runtime 形态需要它。装 Python 3（Ubuntu: sudo apt install python3），或者用 Hermes 官方入口形态", "Only Hermes's runtime form needs it. Install Python 3 (Ubuntu: sudo apt install python3), or use Hermes's official entry point")),
   });
 

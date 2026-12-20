@@ -15,8 +15,8 @@
  * 报错里写着命令名。
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -118,10 +118,27 @@ describe("CLI 命令表本身", () => {
 
 describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）", () => {
   let upstream: Server;
-  after(() => upstream?.close());
+  let dataDir = "";
+  after(() => {
+    // 剧本中途断言红了也要收场。CLI 拉起的服务端是分离进程，没人收
+    // 它就一直活着：占着数据目录的单实例锁和 SQLite 文件（Windows 上
+    // 后面的测试连临时目录都删不动），还握着到上游的 keep-alive 连接，
+    // upstream.close() 于是永远等不到回调。只杀 server.json 里记的
+    // 那个 pid，不碰别的进程。
+    try {
+      const runtime = JSON.parse(readFileSync(join(dataDir, "runtime", "server.json"), "utf8")) as { pid?: number };
+      if (typeof runtime.pid === "number" && runtime.pid > 0) {
+        if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(runtime.pid), "/T", "/F"], { windowsHide: true });
+        else process.kill(runtime.pid, "SIGKILL");
+      }
+    } catch { /* 服务端已经停干净了 */ }
+    upstream?.closeAllConnections();
+    upstream?.close();
+  });
 
   it("从没有服务端跑到停服务端，核心命令全过", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nxc-cli-test-"));
+    dataDir = dir;
     const { run, J } = makeRunner(dir);
     // 本机上游：拉模型目录是真 HTTP 请求，只是上游不是真供应商。
     upstream = createServer((req, res) => {

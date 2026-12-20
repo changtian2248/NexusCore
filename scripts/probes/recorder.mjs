@@ -196,6 +196,7 @@ export function startRecording({
   let resolveExited;
   const exited = new Promise((r) => (resolveExited = r));
   const timers = [];
+  let closed = false;
 
   if (child) {
     for (const name of ["stdout", "stderr"]) {
@@ -211,6 +212,7 @@ export function startRecording({
       spawnError = err;
     });
     child.on("close", (code, signal) => {
+      closed = true;
       exitCode = code;
       exitSignal = signal;
       for (const t of timers) clearTimeout(t);
@@ -222,15 +224,51 @@ export function startRecording({
     resolveExited();
   }
 
-  function killTree(signal) {
-    if (!child || child.exitCode !== null || child.signalCode !== null) return;
-    killedByUs = { signal, t_ms: now() };
-    try {
-      if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
-      else child.kill(signal);
-    } catch {
-      try { child.kill(signal); } catch {}
+  // Windows 没进程组：child.kill 只杀直系子进程。被测 CLI 常是 .cmd
+  // 垫片，垫片死了、真正的 node 还握着 stdout，'close' 就永远不来，
+  // 录制器会陪它挂下去。整树杀要 taskkill /T，杀不掉再掐管道收口。
+  function forceTreeKill() {
+    if (!child?.pid) return;
+    if (process.platform === "win32") {
+      try {
+        const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        killer.on("error", () => { try { child.kill("SIGKILL"); } catch {} });
+        return;
+      } catch { /* 落到下面的单杀 */ }
+    } else {
+      try { process.kill(-child.pid, "SIGKILL"); return; } catch { /* 组已经没了 */ }
     }
+    try { child.kill("SIGKILL"); } catch {}
+  }
+
+  function killTree(signal) {
+    if (!child || closed) return;
+    if (child.exitCode === null && child.signalCode === null) {
+      killedByUs ??= { signal, t_ms: now() };
+      try {
+        if (signal === "SIGKILL") forceTreeKill();
+        else if (process.platform !== "win32" && child.pid) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        try { child.kill(signal); } catch {}
+      }
+    }
+    // 宽限：信号发了、'close' 还不来（孙进程握着管道是典型形态），
+    // 就整树强杀并掐掉我们这头的管道。证据里 killed_by_recorder 记的
+    // 还是最初那个信号，超时本身也照记，不因为收口就装成正常退出。
+    timers.push(setTimeout(() => {
+      if (closed) return;
+      forceTreeKill();
+      timers.push(setTimeout(() => {
+        if (closed) return;
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.stdin?.destroy();
+      }, 2_000));
+    }, 5_000));
   }
 
   if (timeoutMs) {

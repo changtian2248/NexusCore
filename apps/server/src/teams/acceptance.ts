@@ -24,6 +24,7 @@ import { join, resolve, sep } from "node:path";
 import type { AcceptanceCheck } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { outOfScope } from "../isolation/scope.js";
+import { killTree, markRealChild, type ChildLike } from "../adapters/common/process.js";
 
 export interface AcceptanceRunRecord {
   id: string;
@@ -112,7 +113,9 @@ export function runAcceptanceCommand(
         shell: true,
         env: scrubbedEnv(),
         windowsHide: true,
-        // 自己成组，超时能把测试拉起的子进程一起收掉（Windows 没这个，退回单杀）。
+        // 自己成组，超时能把测试拉起的子进程一起收掉。Windows 没进程组，
+        // 那边靠 killTree 的 taskkill /T —— 以前这里退回单杀 cmd.exe，
+        // shell 拉起的 node 还握着管道，'close' 永远不来。
         detached: process.platform !== "win32",
       });
     } catch (error) {
@@ -124,23 +127,33 @@ export function runAcceptanceCommand(
       // 边收边截：测试刷屏不许把内存吃光，证据留尾部就够判案。
       if (output.length > OUTPUT_CAP * 3) output = output.slice(-OUTPUT_CAP * 2);
     };
+    markRealChild(child);
     child.stdout?.on("data", collect);
     child.stderr?.on("data", collect);
+    let grace: ReturnType<typeof setTimeout> | null = null;
     const timer = setTimeout(() => {
       timedOut = true;
-      try {
-        if (process.platform !== "win32" && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-        else child.kill("SIGKILL");
-      } catch {
-        try { child.kill("SIGKILL"); } catch { /* 已经没了 */ }
-      }
+      killTree(child as unknown as ChildLike, process.platform);
+      // 整树杀也不是万无一失：命令自己分离出去的孙进程不在组里、
+      // taskkill 也可能扑空，而它只要还握着 stdout，'close' 就不来。
+      // 宽限到了就掐掉我们这头的管道并按超时收口——验收门必须有界，
+      // 不能陪一条挂死的命令等到天亮（CI 的 Windows job 就是这么耗满的嫌疑之一）。
+      grace = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        done({ exitCode: null, output, timedOut, spawnError: null });
+      }, 3_000);
     }, timeoutMs);
-    child.on("error", (error) => {
+    const clearTimers = (): void => {
       clearTimeout(timer);
+      if (grace !== null) clearTimeout(grace);
+    };
+    child.on("error", (error) => {
+      clearTimers();
       done({ exitCode: null, output, timedOut, spawnError: error.message });
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
+      clearTimers();
       done({ exitCode: code, output, timedOut, spawnError: null });
     });
   });

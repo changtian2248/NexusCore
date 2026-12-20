@@ -13,6 +13,7 @@ import {
   type LoginAttemptView,
 } from "@nexuscore/contracts";
 import { assembleChildEnv } from "../adapters/child-env.js";
+import { killTree, markRealChild, type ChildLike } from "../adapters/common/process.js";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { redactConfigText } from "../providers/managed-config.js";
@@ -218,10 +219,17 @@ export class AuthService {
     timeoutMs: number,
   ): Promise<{ code: number | null; stdout: string; stderr: string }> {
     return new Promise((resolve) => {
-      const child = nodeSpawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      // 整树杀：官方 CLI 在 Windows 上多半是 .cmd 垫片，只杀垫片的话
+      // 真进程还活着、还握着管道（验收命令那边同款，见 teams/acceptance.ts）。
+      const child = nodeSpawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: process.platform !== "win32" });
+      markRealChild(child);
       let stdout = "";
       let stderr = "";
-      const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+      const timer = setTimeout(() => {
+        killTree(child as unknown as ChildLike, process.platform);
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, timeoutMs);
       child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
       child.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
       child.once("error", () => {
@@ -285,7 +293,9 @@ export class AuthService {
         cwd: instance.home_path ?? undefined,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+        detached: process.platform !== "win32",
       });
+      markRealChild(child);
     } catch {
       return this.transition(id, "failed", { hint: localized(loc("官方登录命令没拉起来，看诊断", "The official sign-in command didn't launch; check diagnostics")) });
     }
@@ -303,7 +313,7 @@ export class AuthService {
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killTree(child as unknown as ChildLike, process.platform);
       this.finish(id, "timed_out", null, localized(loc("登录流程超时了。官方流程通常几分钟内完成，重新点一次。", "The sign-in flow timed out. Official flows usually finish within a few minutes; try once more.")));
     }, timeoutSeconds * 1000);
     this.live.set(id, { child, timer });
@@ -340,7 +350,7 @@ export class AuthService {
     const live = this.live.get(id);
     if (live !== undefined) {
       clearTimeout(live.timer);
-      live.child.kill("SIGKILL");
+      killTree(live.child as unknown as ChildLike, process.platform);
       this.live.delete(id);
     }
     return this.finish(id, "cancelled", null, localized(loc("已取消，状态干净，可以重新开始。", "Cancelled, with clean state. You can start over.")));

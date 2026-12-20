@@ -14,7 +14,8 @@ pnpm check -- --smoke   # 最后再加跨平台 smoke
 pnpm smoke          # 单独跑 smoke（真实后端 + Vite 代理 + 离线兜底）
 ```
 
-本地和 CI 用同一个入口（`scripts/check.mjs`），不存在「CI 上跑的和本地不一样」。
+本地一条命令跑全部；CI 跑的是同一批东西，只是切成了逐套、逐片的步
+（2026-12-21 起，见下面「CI 拆步」），不存在「CI 上跑的和本地不一样」。
 干净副本（无任何 `dist/`、`dist-test/`、`node_modules/`）直接跑就行：根脚本用
 `--workspace-concurrency=1` 按拓扑串行，各包的 `pre*` 钩子保证前置齐——
 renderer/server 先构建 contracts（它的 dist 是两边的类型来源），gateway 的
@@ -27,9 +28,28 @@ pretest 先构建 renderer（第 8 条验真实 `renderer/dist`，dist 缺了直
 ## CI 跑什么
 
 `.github/workflows/ci.yml`：push（所有分支）和 PR 触发，`ubuntu-22.04` 和
-`windows-latest` 两个 runner 都跑 `pnpm check` + `pnpm smoke`，`fail-fast: false`
+`windows-latest` 两个 runner 都跑完整检查加两条 smoke，`fail-fast: false`
 （一边红了也要看另一边，平台差异正是要抓的）。两个打包 workflow
 （build-linux / build-windows）也先过 `pnpm check` 才打包，红代码不许打成安装包。
+
+### CI 拆步（2026-12-21）
+
+第四阶段合并后（cabd994）Windows job 跑满 45 分钟被取消，`pnpm check`
+是一整步，状态只说「没跑完」，卡在哪一套、是真慢还是挂死都没证据。
+现在每一套是一步，server 再分九片：`cli`（两百多个真子进程）、
+`isolation`（真 git 和验收命令）、`backup`（ZIP 和恢复换库）、
+`install`（探测外部工具）、`process`（真进程和工具桥），剩下按文件名
+连续切 `rest-1/4` 到 `rest-4/4`，两条 smoke 也各一步。每步带自己的
+超时，一步红了或超时其余照跑（`if: !cancelled()`），job 仍是 45 分钟
+兜底、没往上调。分片逻辑在 `scripts/ci-server-tests.mjs`，CI 里有一
+步真跑它的 `--list` 自检覆盖，漏文件或重叠直接红。
+
+拆步时顺手查出并修了几处 Windows 上真会挂住的子进程收口：验收命令
+超时以前只杀 cmd.exe，shell 拉起的 node 握着 stdout，`close` 永远不来
+（现在整树杀加宽限掐管道，有回归测试）；探针录制器、官方登录和槽位
+探针同款；诊断里 npm/node/python 的版本因为写在中英两个模板串里，
+一次诊断真跑四遍/两遍，现在各探一次；CLI 剧本中途红了也会收掉它拉起
+的分离服务端。
 
 ### 分支保护还没开（阻塞，如实说）
 
