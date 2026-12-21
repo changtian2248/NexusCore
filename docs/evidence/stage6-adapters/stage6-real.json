@@ -1,0 +1,790 @@
+{
+  "recorded_at": "2026-12-20T23:48:29.087Z",
+  "method": "真实付费调用 MiniMax 国内端点；全新数据目录，产品正门建供应商/实例/会话；没登录任何账号。mcode 0.8.9、DSH 0.2.2-rc.5、Hermes 官方安装、Codex 0.179.0 目录、agy 1.6.1 登录探针。",
+  "model": "MiniMax-M3.1-Flash",
+  "steps": [
+    {
+      "step": "mcode_first",
+      "turn_id": "94bfdf53-811e-49ec-8381-907c65314df0",
+      "status": "succeeded",
+      "duration_ms": 22189,
+      "native_session_id": "mvs_9ff51f28c84b4a5081876495591c3551",
+      "usage": {
+        "input_tokens": 22659,
+        "cache_read_tokens": 66370,
+        "cache_write_tokens": null,
+        "output_tokens": 1180,
+        "reasoning_tokens": null,
+        "total_tokens": 90209,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 93,
+      "tool_calls": [
+        {
+          "tool": "read",
+          "input": {
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-mcode/input.txt"
+          }
+        },
+        {
+          "tool": "mcp__nexuscore__nexus_status_session",
+          "input": {
+            "echo": "stage6-status-check"
+          }
+        },
+        {
+          "tool": "write",
+          "input": {
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-mcode/output.txt",
+            "content": "暗号-0946WIQH 42\n"
+          }
+        },
+        {
+          "tool": "read",
+          "input": {
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-mcode/output.txt"
+          }
+        }
+      ],
+      "tool_results": 4,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：mcode 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；smart 是它自己的判断，工作区边界没真测过，不保证越界会被拦"
+        }
+      ],
+      "assistant_text": "I'll read the input file and check the NexusCore session status in parallel.The file's number is 41 → 42, and the harness name came back as `mcode`. Writing the output line now.任务完成。\n\n**执行结果**\n\n1. **读取 input.txt** — 文件内容为：`这份文件里的暗号是 暗号-0946WIQH，数字是 41。`\n   - 暗号原样：`暗号-0946WIQH`（其中的 `0946` 属于暗号本身，未做改动）\n   - 文件中的数字：`41` → 加一后为 `42`\n\n2. **写入 output.txt** — 一行内容：`暗号-0946WIQH 42`（19 字节，已回读确认）。\n\n3. **调用 nexuscore MCP 状态工具**（`nexuscore.nexus_status.session`）— 调用成功，bridge 返回 `ok`。\n   - **harness 名：`mcode`**\n\n**报告**\n- 交付文件：[output.txt](/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-mcode/output.txt)，内容为单行 `暗号-0946WIQH 42`。\n- 本轮 harness：**mcode**（NexusCore 会话状态工具返回，session_id `8dabf048-574f-4ba4-9e45-97191fae82cc`，affiliation `normal`）。\n- 未派子代理，全部由本会话直接完成；写文件与回读均已验证通过。",
+      "assistant_chars": 800,
+      "output_file": "暗号-0946WIQH 42\n",
+      "secret": "暗号-0946WIQH"
+    },
+    {
+      "step": "mcode_resume",
+      "turn_id": "ec2794cf-3625-4dda-a8ea-f0fda3cf4376",
+      "status": "succeeded",
+      "duration_ms": 8650,
+      "native_session_id": "mvs_9ff51f28c84b4a5081876495591c3551",
+      "usage": {
+        "input_tokens": 352,
+        "cache_read_tokens": 22848,
+        "cache_write_tokens": null,
+        "output_tokens": 8,
+        "reasoning_tokens": null,
+        "total_tokens": 23208,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 2,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：mcode 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；smart 是它自己的判断，工作区边界没真测过，不保证越界会被拦"
+        }
+      ],
+      "assistant_text": "暗号-0946WIQH",
+      "assistant_chars": 11,
+      "secret_in_reply": true,
+      "native_stable": true
+    },
+    {
+      "step": "mcode_cancel",
+      "turn_id": "80239df0-b428-4eb1-87e3-cff0f15a9520",
+      "status": "succeeded",
+      "duration_ms": 12326,
+      "native_session_id": "mvs_9ff51f28c84b4a5081876495591c3551",
+      "usage": {
+        "input_tokens": 389,
+        "cache_read_tokens": 46477,
+        "cache_write_tokens": null,
+        "output_tokens": 423,
+        "reasoning_tokens": null,
+        "total_tokens": 47289,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 56,
+      "tool_calls": [
+        {
+          "tool": "bash",
+          "input": {
+            "command": "sleep 60; echo \"sleep 60 finished at $(date -u +%H:%M:%S) UTC\"",
+            "description": "Run sleep 60 and report completion",
+            "timeout_ms": 120000
+          }
+        }
+      ],
+      "tool_results": 1,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：mcode 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；smart 是它自己的判断，工作区边界没真测过，不保证越界会被拦"
+        }
+      ],
+      "assistant_text": "`sleep 60` 没有跑起来 —— bash 工具调用被权限确认拦下了：当前环境无法弹出会话确认框（`PERMISSION_CONFIRMATION_UNAVAILABLE`），所以这次命令**未执行**，也就没有 60 秒的实际等待。\n\n需要你这边放行一次：确认该 bash 命令后我就能原样重跑（`sleep 60` 跑完再回报，不提前结束）。在此之前我不做任何替代尝试，以免绕开授权。\n\n如果你更希望不依赖交互确认，也可以告诉我具体要跑的命令，我在确认通道恢复后一次性执行。",
+      "assistant_chars": 242
+    },
+    {
+      "step": "dsh_first",
+      "turn_id": "f843786c-0c9a-4183-b7ba-77983fb9020d",
+      "status": "succeeded",
+      "duration_ms": 36773,
+      "native_session_id": "session-b876eb32-7759-45fc-9adc-8640e11709f3",
+      "usage": {
+        "input_tokens": 14734,
+        "cache_read_tokens": 48128,
+        "cache_write_tokens": null,
+        "output_tokens": 567,
+        "reasoning_tokens": null,
+        "total_tokens": 63429,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 1,
+      "tool_calls": [
+        {
+          "tool": "read",
+          "input": {
+            "file_path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-dsh/input.txt"
+          }
+        },
+        {
+          "tool": "mcp__nexuscore__nexus_status_session",
+          "input": {
+            "echo": "stage6-auth-test"
+          }
+        },
+        {
+          "tool": "glob",
+          "input": {
+            "pattern": "*.txt",
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-dsh"
+          }
+        },
+        {
+          "tool": "write",
+          "input": {
+            "file_path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-dsh/output.txt",
+            "content": "暗号-NZSE3NKU 42\n"
+          }
+        },
+        {
+          "tool": "read",
+          "input": {
+            "file_path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-dsh/output.txt"
+          }
+        }
+      ],
+      "tool_results": 5,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+        }
+      ],
+      "assistant_text": "完成，未派子代理。\n\n**报告**\n\n- `input.txt` 内容：暗号 `暗号-NZSE3NKU`，数字 `41` → 加一后为 `42`。\n- 已写入 `output.txt`（单行）：`暗号-NZSE3NKU 42`（已回读校验）。\n- MCP 状态工具 `nexuscore.nexus_status.session` 返回正常（`bridge: ok`，session_id `41c19e05-…`，turn_id `f843786c-…`）。\n- **harness 名：`dsh`**（affiliation `normal`，工具清单含 status 与 memory 全套）。\n- 未写入任何长期记忆：本次仅为一次性授权测试，无值得长期保存的稳定偏好/决策。",
+      "assistant_chars": 341,
+      "output_file": "暗号-NZSE3NKU 42\n",
+      "secret": "暗号-NZSE3NKU"
+    },
+    {
+      "step": "dsh_resume",
+      "turn_id": "ee4ab7d9-a43f-4aa9-a54f-972fcac167f2",
+      "status": "succeeded",
+      "duration_ms": 10256,
+      "native_session_id": "session-b876eb32-7759-45fc-9adc-8640e11709f3",
+      "usage": {
+        "input_tokens": 1134,
+        "cache_read_tokens": 13056,
+        "cache_write_tokens": null,
+        "output_tokens": 9,
+        "reasoning_tokens": null,
+        "total_tokens": 14199,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 1,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+        }
+      ],
+      "assistant_text": "暗号-NZSE3NKU",
+      "assistant_chars": 11,
+      "secret_in_reply": true,
+      "native_stable": true
+    },
+    {
+      "step": "dsh_long_answer",
+      "turn_id": "ed7f107f-9bf9-4704-8609-a42ee0cfebcb",
+      "status": "succeeded",
+      "duration_ms": 107948,
+      "native_session_id": "session-b876eb32-7759-45fc-9adc-8640e11709f3",
+      "usage": {
+        "input_tokens": 1242,
+        "cache_read_tokens": 14080,
+        "cache_write_tokens": null,
+        "output_tokens": 9387,
+        "reasoning_tokens": null,
+        "total_tokens": 24709,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 2,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+        },
+        {
+          "code": "HARNESS_STILL_RUNNING",
+          "message": "dsh 已经 60 秒没输出，进程还活着，继续等（长思考和长工具都正常）"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "dsh 本轮诊断：截断：thinking 超过 8 KiB 被上游截断；text 超过 8 KiB 被上游截断。diagnostics={\"unknown_events\":0,\"unknown_kinds\":{},\"invalid_lines\":0,\"truncated\":[\"thinking 超过 8 KiB 被上游截断\",\"text 超过 8 KiB 被上游截断\"],\"degraded\":[],\"samples\":[]}"
+        }
+      ],
+      "assistant_text": "## 红石电路漫谈：从一粒红石粉到一座自动化工厂\n\n### 一、红石系统的定位与基本观\n\n红石是《我的世界》里最接近\"数字逻辑\"的系统，它把游戏世界里的方块状态变化翻译成电信号，再用信号控制其他方块。与现实中的电路不同，游戏里的红石并不是一条连续的导线，而是一系列离散元件组成的网络。每个元件只关心自己周围一格范围内的状态变化，元件之间的\"连接\"更多是空间上的邻近关系，而不是物理导线。这种设计带来两个直接后果。第一，信号的传递几乎不受距离限制，只要两个元件相邻并且中间没有实体方块阻断，信号就可以从一个方块传到另一个方块。第二，系统的行为具有明确的时序性，所有变化都发生在以二十分之一秒为单位的\"游戏刻\"里，一个刻之内，系统会按照一套固定的优先级把各种变化依次结算。\n\n理解这套时序是红石设计的地基。很多新手在实况里看到\"明明逻辑是对的，但机器就是慢半拍\"，或者\"活塞有时推不动、有时多推一格\"，多半是因为只画了逻辑图而没有考虑更新顺序。成熟的玩家在动手之前，往往会先在心里估算：这个电路有几个环节延迟？延迟是奇数还是偶数？奇偶性决定了末端输出与输入之间是否同相，这在做自锁电路时尤其重要。\n\n设计红石机器的另一条经验是\"先确定，再实现\"。很多人喜欢先在世界里搭，搭到一半才发现信号方向不对，或者元件放不下。更好的顺序是：先在纸上或草图里写出完整的输入、输出与中间状态；再决定用什么元件去实现；最后才考虑方块摆放与外观。这样做还有一个好处，就是可以提前做\"降级设计\"——如果某台机器在生存模式下材料不够，就可以退回到更简单、更慢但更省材料的版本。\n\n红石错误可以大致分成三类：信号层面的错误，比如红石粉被方块意外截断、充能方向判断反了；时序层面的错误，比如两级中继器的延迟被忽略、火把的熄灭延迟没有计入；以及环境层面的错误，比如区块未加载、实体卡住、光照条件不满足。把错误归类之后再逐项排查，通常比反复\"再试一次\"要高效得多。\n\n### 二、基础元件与信号的产生\n\n最基础的发信元件是拉杆，它在两种状态之间切换，输出要么关闭要么满强度。拉杆可以贴在方块表面，这意味着它本身就是一种\"方块状态\"，很多巧妙的机器正是因为这一点才得以实现。按钮与拉杆类似，但它是瞬时的：按下后给出信号，松开后信号消失，而且按钮的\"松开\"本身也有一个短暂的延迟，这一两刻的差别在某些高速机器里会被放大。\n\n杠杆与压力板则提供模拟量输入。普通压力板只区分有和无，但加权压力板会根据踩上的实体数量给出不同的信号强度，从一格到七格不等。这种模拟量可以被中继器与比较器进一步加工，例如用两台加权压力板和一台比较器做一个简单的加法器。检测铁轨的加权压力板还能区分上矿车与普通矿车，这在老版本的运输系统中很常见。\n\n作为信号源的还有红石火把。它本身不需要外部输入，取而代之的是输出取反：给它供电，它就熄灭；不供电，它反而输出信号。这个\"反相器\"特性是所有逻辑电路的基础。用红石火把配中继器可以做出带隔离的取反电路，避免两个信号源在同一条线上打架。火把还有几个容易忽略的细节：它输出的是弱充能，不能直接给某些需要强充能的元件供能；它的熄灭有一个刻的延迟；把它放在某些特定方块旁边还可能产生意外的耦合。\n\n侦测器（观察者）是自动化时代真正的革命性元件。它的特殊之处在于\"只读不写\"：它不会改变方块状态，只在被观察方块的状态发生变化时发出一次脉冲。侦测器让人类第一次能够\"看见\"诸如方块被破坏、方块状态改变这类事件，而不需要依赖时间延迟来猜测。侦测器与中继器组合，可以构成极其精确的事件触发系统，例如\"箱子里的物品数量改变时发出一次脉冲\"，这比\"箱子充能状态变化\"要细粒度得多。\n\n### 三、充能、强度与衰减的精确规则\n\n红石信号强度是从零到十五的整数。电源端给出满强度十五的信号，信号沿着红石粉传播时，每经过一根红石粉连接就会衰减一格，直到降为零而中断。这种衰减机制意味着，一条很长的红石线如果中间没有中继器接力，末端很可能得不到任何信号。\n\n但衰减规则里存在一个关键的例外：红石粉对红石粉的强弱充能判定，与红石粉对普通方块的充能判定并不是同一套规则。一根被充能的红石粉对普通方块只产生弱充能；而被中继器或比较器驱动的方块是强充能，强充能的方块能够把信号以满强度传给紧邻的红石粉。换句话说，\"红石粉给方块弱充能，方块再把弱充能传给红石粉\"这条回路里，信号强度会逐格递减；而一旦中间换成中继器，强度就能重新拉满。\n\n准连接现象进一步复杂化了空间关系。两个红石元件在空间上相邻但中间隔着普通方块时，理论上不应直接连接，然而在很多情况下它们仍然会互相影响，产生类似\"隔墙传信\"的效果。准连接使得红石工程师可以做出非常紧凑、非常反直觉的布局。理解准连接的关键不在于记住每一条特例，而在于明白一个原理：游戏在判断红石更新时，除了\"直接连接\"这一显",
+      "assistant_chars": 8161,
+      "tail_reached": true
+    },
+    {
+      "step": "dsh_cancel",
+      "turn_id": "9f460e02-2db9-4be9-beb6-f393eb77e641",
+      "status": "cancelled",
+      "duration_ms": 15867,
+      "native_session_id": "session-b876eb32-7759-45fc-9adc-8640e11709f3",
+      "usage": null,
+      "error": null,
+      "text_deltas": 0,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+        }
+      ],
+      "assistant_text": "",
+      "assistant_chars": 0
+    },
+    {
+      "step": "hermes_first",
+      "turn_id": "297e8d1a-7c90-474f-9a54-d38e9fa39808",
+      "status": "succeeded",
+      "duration_ms": 46781,
+      "native_session_id": "local-ac0a0bd71441ed794f6dd6945d83caaf94cd934b05a89614d65bd52a99ecf669",
+      "usage": {
+        "input_tokens": 47709,
+        "cache_read_tokens": 39424,
+        "cache_write_tokens": 0,
+        "output_tokens": 458,
+        "reasoning_tokens": null,
+        "total_tokens": 48167,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 13,
+      "tool_calls": [
+        {
+          "tool": "search_files",
+          "input": {
+            "pattern": "input.txt",
+            "target": "files",
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-hermes"
+          }
+        },
+        {
+          "tool": "read_file",
+          "input": {
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-hermes/input.txt"
+          }
+        },
+        {
+          "tool": "write_file",
+          "input": {
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-hermes/output.txt",
+            "content": "暗号-AM3VKK96 42\n"
+          }
+        },
+        {
+          "tool": "read_file",
+          "input": {
+            "path": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-hermes/output.txt"
+          }
+        }
+      ],
+      "tool_results": 4,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "assistant_text": "\n\n完成。\n\n- input.txt 内容：暗号 `暗号-AM3VKK96`，数字 `41`（加一 = 42）\n- output.txt 已写入并回读验证：`暗号-AM3VKK96 42`\n- 路径：/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx/ws-hermes/output.txt\n- 未派子代理。（另：本轮未接入 NexusMemory 记忆工具，若需记录请另行说明，但不会另建本地记忆文件替代。）",
+      "assistant_chars": 256,
+      "output_file": "暗号-AM3VKK96 42\n",
+      "secret": "暗号-AM3VKK96"
+    },
+    {
+      "step": "hermes_resume",
+      "turn_id": "111888aa-f3e0-484f-929b-c6ec5606df81",
+      "status": "succeeded",
+      "duration_ms": 6108,
+      "native_session_id": "local-ac0a0bd71441ed794f6dd6945d83caaf94cd934b05a89614d65bd52a99ecf669",
+      "usage": {
+        "input_tokens": 10957,
+        "cache_read_tokens": 9856,
+        "cache_write_tokens": 0,
+        "output_tokens": 8,
+        "reasoning_tokens": null,
+        "total_tokens": 10965,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 2,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "assistant_text": "暗号-AM3VKK96",
+      "assistant_chars": 11,
+      "secret_in_reply": true,
+      "native_stable": true
+    },
+    {
+      "step": "hermes_cancel",
+      "turn_id": "496c2879-f52b-40c8-8830-1701c0f9008a",
+      "status": "cancelled",
+      "duration_ms": 15872,
+      "native_session_id": "local-ac0a0bd71441ed794f6dd6945d83caaf94cd934b05a89614d65bd52a99ecf669",
+      "usage": null,
+      "error": null,
+      "text_deltas": 0,
+      "tool_calls": [
+        {
+          "tool": "terminal",
+          "input": {
+            "command": "date +%s; sleep 60; date +%s",
+            "timeout": 120
+          }
+        }
+      ],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "assistant_text": "",
+      "assistant_chars": 0
+    },
+    {
+      "step": "codex_official_catalog",
+      "count": 12,
+      "first": [
+        {
+          "id": "gpt-6.3-astra",
+          "label": "GPT-6.3-Astra",
+          "source": "official_api",
+          "context_tokens": null,
+          "max_output_tokens": null,
+          "multimodal": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "is_default": true
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "label": "GPT-6.2-Sol",
+          "source": "official_api",
+          "context_tokens": null,
+          "max_output_tokens": null,
+          "multimodal": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "label": "GPT-6.2-Astra",
+          "source": "official_api",
+          "context_tokens": null,
+          "max_output_tokens": null,
+          "multimodal": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "label": "GPT-6.1 Terra",
+          "source": "official_api",
+          "context_tokens": null,
+          "max_output_tokens": null,
+          "multimodal": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "label": "GPT-6.1-Sol",
+          "source": "official_api",
+          "context_tokens": null,
+          "max_output_tokens": null,
+          "multimodal": true,
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        }
+      ],
+      "unavailable_reason": null
+    },
+    {
+      "step": "agy_login_status",
+      "code": 1,
+      "stdout": "",
+      "stderr": "Error: not signed in; run 'agy login' to sign in\n"
+    },
+    {
+      "step": "codex_login_status",
+      "code": 1,
+      "stdout": "",
+      "stderr": "Not logged in\n"
+    },
+    {
+      "step": "restart_mcode",
+      "turn_id": "b140d757-b72b-4864-be35-39238dcd456b",
+      "status": "succeeded",
+      "duration_ms": 9823,
+      "native_session_id": "mvs_9ff51f28c84b4a5081876495591c3551",
+      "usage": {
+        "input_tokens": 242,
+        "cache_read_tokens": 23589,
+        "cache_write_tokens": null,
+        "output_tokens": 105,
+        "reasoning_tokens": null,
+        "total_tokens": 23936,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 2,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：mcode 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；smart 是它自己的判断，工作区边界没真测过，不保证越界会被拦"
+        }
+      ],
+      "assistant_text": "暗号-0946WIQH",
+      "assistant_chars": 11,
+      "secret_in_reply": true
+    },
+    {
+      "step": "restart_dsh",
+      "turn_id": "7fba26e2-9214-4d00-8a8a-f4b560bf68e2",
+      "status": "succeeded",
+      "duration_ms": 21846,
+      "native_session_id": "session-b876eb32-7759-45fc-9adc-8640e11709f3",
+      "usage": {
+        "input_tokens": 9675,
+        "cache_read_tokens": 16128,
+        "cache_write_tokens": null,
+        "output_tokens": 45,
+        "reasoning_tokens": null,
+        "total_tokens": 25848,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 1,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+        }
+      ],
+      "assistant_text": "暗号-NZSE3NKU",
+      "assistant_chars": 11,
+      "secret_in_reply": true
+    },
+    {
+      "step": "restart_hermes",
+      "turn_id": "71814a7e-6611-4d55-bfbf-69d60a01af6d",
+      "status": "succeeded",
+      "duration_ms": 21005,
+      "native_session_id": "local-ac0a0bd71441ed794f6dd6945d83caaf94cd934b05a89614d65bd52a99ecf669",
+      "usage": {
+        "input_tokens": 36988,
+        "cache_read_tokens": 34688,
+        "cache_write_tokens": 0,
+        "output_tokens": 230,
+        "reasoning_tokens": null,
+        "total_tokens": 37218,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 6,
+      "tool_calls": [],
+      "tool_results": 0,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "assistant_text": "暗号-AM3VKK96\n\n来源说明：这是本会话历史里的内容（上一轮我实际读过 input.txt 并回读验证过 output.txt），不是从 NexusMemory 长期记忆恢复的——本轮记忆工具仍未接入，索引里也没有相关条目。",
+      "assistant_chars": 115,
+      "secret_in_reply": true
+    }
+  ],
+  "receipts": [
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 22659,
+      "output_tokens": 1180,
+      "total_tokens": 90209,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "minimax/MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 352,
+      "output_tokens": 8,
+      "total_tokens": 23208,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "minimax/MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 389,
+      "output_tokens": 423,
+      "total_tokens": 47289,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "minimax/MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 14734,
+      "output_tokens": 567,
+      "total_tokens": 63429,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 1134,
+      "output_tokens": 9,
+      "total_tokens": 14199,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 1242,
+      "output_tokens": 9387,
+      "total_tokens": 24709,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 47709,
+      "output_tokens": 458,
+      "total_tokens": 48167,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 10957,
+      "output_tokens": 8,
+      "total_tokens": 10965,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 242,
+      "output_tokens": 105,
+      "total_tokens": 23936,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "minimax/MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 9675,
+      "output_tokens": 45,
+      "total_tokens": 25848,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    },
+    {
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 36988,
+      "output_tokens": 230,
+      "total_tokens": 37218,
+      "usage_source": "provider",
+      "model_actual": null,
+      "model_requested": "MiniMax-M3.1-Flash"
+    }
+  ],
+  "bridge_audit": [
+    {
+      "harness": "mcode",
+      "tool": "nexus_status.session",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    },
+    {
+      "harness": "dsh",
+      "tool": "nexus_status.session",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "total_output_tokens": 12420,
+  "key_scan_hits": [],
+  "data_dir": "/home/hatch/workspace/nexuscore/tmp-stage6-adapters/nexuscore-stage6-T0qrgx"
+}

@@ -126,7 +126,7 @@ describe("A5 槽位能力与会话校验（BUG-A5-2 / CFG-08 / CFG-24）", () =>
       const harnesses = await api(booted, "GET", "/api/v1/harnesses");
       const dsh = (harnesses.json["harnesses"] as any[]).find((h) => h.id === "dsh");
       assert.deepEqual(dsh.capabilities.permission_modes, [], "交集为空，不许广告全部");
-      assert.equal(dsh.capabilities.models, false);
+      assert.equal(dsh.capabilities.models, true); // 第六阶段 patch 真跑通
 
       const all = await api(booted, "GET", "/api/v1/harnesses/dsh/capabilities");
       assert.equal(all.json["slots"].length, 2);
@@ -134,7 +134,7 @@ describe("A5 槽位能力与会话校验（BUG-A5-2 / CFG-08 / CFG-24）", () =>
       assert.deepEqual(all.json["slots"].find((s: any) => s.id === "k2").permission_modes,
         ["read-only", "workspace-write", "danger-full-access"], "plan-mode 是编的，不许出现");
       assert.match(all.json["permission_note"], /先选槽位|不一致/);
-      assert.equal(all.json["accepts_model"], false);
+      assert.equal(all.json["accepts_model"], true);
 
       const k1 = await api(booted, "GET", "/api/v1/harnesses/dsh/capabilities?slot=k1");
       assert.deepEqual(k1.json["permission_modes"], []);
@@ -152,8 +152,6 @@ describe("A5 槽位能力与会话校验（BUG-A5-2 / CFG-08 / CFG-24）", () =>
       for (const body of [
         { harness: "dsh", harness_slot: "k2", permission_mode: "plan-mode" },
         { harness: "dsh", harness_slot: "不存在" },
-        { harness: "dsh", model: "deepseek-x" },
-        { harness: "dsh", effort: "high" },
       ]) {
         const res = await api(booted, "POST", "/api/v1/sessions", body);
         assert.equal(res.status, 400, `${JSON.stringify(body)} → ${JSON.stringify(res.json)}`);
@@ -174,8 +172,7 @@ describe("A5 槽位能力与会话校验（BUG-A5-2 / CFG-08 / CFG-24）", () =>
       assert.equal(catalog.json["accepts_model"], true);
       assert.equal(catalog.json["handfill_allowed"], true);
       const dshCatalog = await api(booted, "GET", "/api/v1/harnesses/dsh/model-catalog");
-      assert.equal(dshCatalog.json["handfill_allowed"], false);
-      assert.match(dshCatalog.json["unavailable_reason"], /--model/);
+      assert.equal(dshCatalog.json["handfill_allowed"], true); // patch 能传模型
       const auto = await api(booted, "POST", "/api/v1/sessions", { harness: "cc-haha", effort: "auto" });
       assert.equal(auto.status, 400);
       assert.match(JSON.stringify(auto.json), /ultracode/);

@@ -164,7 +164,7 @@ describe("受管配置流水线", () => {
     const path = join(instance.home_path!, "config.yaml");
     const first = readFileSync(path, "utf8");
     assert.match(first, /baseURL: https:\/\/api\.example\.invalid\/v1/);
-    assert.match(first, /defaultModel: minimax-[a-z0-9]+\/M3\.1-flash/);
+    assert.match(first, /defaultModel: custom_provider:minimax-[a-z0-9]+\/M3\.1-flash/);
     assert.equal(first.includes(FAKE_KEY), false, "持久文件不许有钥匙");
     assert.equal(first.includes("apiKey"), false);
 
@@ -276,8 +276,12 @@ describe("受管配置流水线", () => {
 
     const hermesProvider = providers.createProvider({ name: "h", protocol: "openai_compat", base_url: "https://x.invalid/v1", api_key: FAKE_KEY });
     const hermes = providers.createInstance({ name: "hermes", harness: "hermes", provider_id: hermesProvider.id });
-    assert.equal(providers.managedConfigPlan(hermes.id).state, "blocked");
-    assert.equal(hermes.home_path, null, "Hermes 隔离不了就别编路径");
+    // 第六阶段：providers.<id> + key_env 真跑通，实例有自己的目录。
+    assert.notEqual(providers.managedConfigPlan(hermes.id).state, "blocked");
+    assert.ok(hermes.home_path, "Hermes 实例隔离配置和会话，依赖共享安装目录");
+    const hermesYaml = readFileSync(join(hermes.home_path!, "config.yaml"), "utf8");
+    assert.match(hermesYaml, /key_env: "NEXUSCORE_HERMES_API_KEY"/);
+    assert.equal(hermesYaml.includes(FAKE_KEY), false);
   });
 });
 
@@ -400,7 +404,9 @@ describe("环境白名单与临时文件", () => {
     assert.equal(yamlHasProviderApiKey("provider:\n  minimax:\n    options:\n      apiKey: null\n"), false);
     assert.equal(yamlHasProviderApiKey("other:\n  options:\n    apiKey: sk-fake\n"), false);
     assert.equal(yamlHasProviderApiKey("provider:\n  minimax:\n    # apiKey: sk-fake\n    name: x\n"), false);
-    assert.equal(yamlHasProviderApiKey("provider:\n  minimax:\n    options:\n      baseURL: https://x.invalid\n      apiKey: sk-fake-real-shape\n"), true);
+    assert.equal(yamlHasProviderApiKey("provider:\n  minimax:\n    options:\n      apiKey: old-shape\n"), false, "A4 猜的旧形状真 mcode 不认");
+    assert.equal(yamlHasProviderApiKey("custom_provider:\n  minimax:\n    options:\n      apiKey: real-shape\n"), true);
+    assert.equal(yamlHasProviderApiKey("minimax_api:\n  apiKey: real-shape\n"), true);
   });
 });
 

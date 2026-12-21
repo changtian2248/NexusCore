@@ -193,13 +193,13 @@ describe("服务端文案跟请求语言走", () => {
       assert.equal(models.status, 200, JSON.stringify(models.json).slice(0, 300));
       const dsh = (models.json.harnesses as Json[]).find((h) => h.harness === "dsh");
       assert.equal(typeof dsh.catalog_note, "string");
-      assert.match(dsh.catalog_note, /can't pick a model/);
+      assert.match(dsh.catalog_note, /provider/);
       assert.doesNotMatch(JSON.stringify(models.json), /[一-鿿]/);
 
       const providers = await api(b, "/api/v1/provider-support", "en");
       assert.equal(providers.status, 200);
       const hermes = (providers.json.harnesses as Json[]).find((h) => h.harness === "hermes");
-      assert.match(hermes.blocked_reason, /command-line arguments/);
+      assert.equal(hermes.blocked_reason, null); assert.match(JSON.stringify(hermes), /key_env/);
       assert.doesNotMatch(JSON.stringify(providers.json), /[一-鿿]/);
 
       const auth = await api(b, "/api/v1/harnesses/codex/auth-methods", "en").catch(() => null);
@@ -215,7 +215,7 @@ describe("服务端文案跟请求语言走", () => {
       // 中文默认仍是原文，声明的诚实状态不因语言变化。
       const zhModels = await api(b, "/api/v1/model-support");
       const zhDsh = (zhModels.json.harnesses as Json[]).find((h) => h.harness === "dsh");
-      assert.match(zhDsh.catalog_note, /选不了模型/);
+      assert.match(zhDsh.catalog_note, /自定义供应商/);
       assert.equal(dsh.accepts_model, zhDsh.accepts_model);
       assert.equal(dsh.evidence, zhDsh.evidence);
     } finally {

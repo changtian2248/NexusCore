@@ -115,7 +115,7 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
     protocols: ["openai_compat", "anthropic_compat"],
     custom_base_url: {
       state: "supported",
-      note: loc("config.yaml 的 provider.<slug>.options.baseURL（S1 键名实测）。自定义供应商在真实 mcode 上跑通待真实调用确认。", "provider.<slug>.options.baseURL in config.yaml (key names measured in S1). A custom provider running end to end on real mcode still needs a real call to confirm."),
+      note: loc("真二进制自己写出的形状：MiniMax 端点走官方 minimax_api，别的走 custom_provider.<slug>.options.baseURL。A4 的 provider.<slug> 是猜的、真 mcode 不认，第六阶段已纠正并真跑通 MiniMax 链路。只有自定义供应商还不够，exec 要求数据目录先有 MiniMax 登录或官方 API Key。", "The shape the real binary writes itself: MiniMax endpoints use the official minimax_api, everything else uses custom_provider.<slug>.options.baseURL. A4 guessed provider.<slug>, which real mcode does not recognize; stage six corrected it and ran the MiniMax chain for real. A custom provider alone is not enough — exec wants a MiniMax sign-in or official API key in the data directory first."),
     },
     credential_channel: "restricted_file_per_run",
     managed_config: {
@@ -123,10 +123,10 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: "config.yaml",
       preserves_comments: true,
       preserves_unknown_fields: true,
-      note: loc("行级拼接：只替换 NexusCore 管的那几个块（provider.<slug>、defaultModel），文件其余部分逐字保留，所以注释和未知字段都在。流式映射（provider: {x: ...}）和锚点这种形态会明确拒绝，不猜。", "Line-level splicing: only the blocks NexusCore manages get replaced (provider.<slug>, defaultModel), and the rest of the file stays character for character, comments and unknown fields included. Flow mappings (provider: {x: ...}) and anchors get refused plainly rather than guessed at."),
+      note: loc("行级拼接：只替换 NexusCore 管的那几个块和 defaultModel，文件其余部分逐字保留，所以注释和未知字段都在。流式映射和锚点这种形态会明确拒绝，不猜。", "Line-level splicing: only the blocks NexusCore manages and defaultModel get replaced, and the rest of the file stays character for character, comments and unknown fields included. Flow mappings and anchors get refused plainly rather than guessed at."),
     },
     isolation: "data_dir",
-    evidence: "official_docs",
+    evidence: "probed",
     blocked_reason: null,
   },
   codex: {
@@ -152,10 +152,10 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
   dsh: {
     harness: "dsh",
     kind: "api_key_only",
-    protocols: ["openai_compat"],
+    protocols: ["openai_compat", "anthropic_compat", "local"],
     custom_base_url: {
-      state: "unknown",
-      note: loc("模型/供应商走 cordis patch，写法待真实调用验证（A2）。现在只有 DEEPSEEK_API_KEY env 这条，带自定义 Base URL 会被明确拒绝。", "Models and providers go through a cordis patch, and the syntax needs a real call to verify (A2). DEEPSEEK_API_KEY in env is the only path right now; a custom Base URL gets refused plainly."),
+      state: "supported",
+      note: loc("每轮现生成 Cordis patch：llm-pi-ai 的命名供应商（apiKeyEnv 只写变量名）加 agent-default-model 钉路由，2026-12-21 真二进制真调用验过。没填 Base URL 就走 DeepSeek 官方路由和 DEEPSEEK_API_KEY。", "A Cordis patch generated fresh each turn: a named llm-pi-ai provider (apiKeyEnv holds only the variable name) plus agent-default-model pinning the route, verified with a real call on 2026-12-21. Without a Base URL it uses DeepSeek own route and DEEPSEEK_API_KEY."),
     },
     credential_channel: "env",
     managed_config: {
@@ -163,32 +163,33 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       relative_path: null,
       preserves_comments: false,
       preserves_unknown_fields: false,
-      note: loc("patch 写法没验过之前不生成配置文件，免得生成一份看起来对、实际被忽略的配置。", "No configuration file gets generated until the patch syntax is verified — a file that looks right and gets ignored would be worse."),
+      note: loc("没有持久受管配置：patch 是每轮的受限临时文件，轮末删掉，不动槽位 profile 的 cordis.patch.yml，所以也没有漂移可检。", "No persistent managed configuration: the patch is a restricted per-turn file deleted at turn end, and the slot profile cordis.patch.yml is never touched, so there is no drift to check."),
     },
     isolation: "env_home",
-    evidence: "official_docs",
+    evidence: "probed",
     blocked_reason: null,
   },
   hermes: {
     harness: "hermes",
     kind: "multi_provider",
-    protocols: ["openai_compat", "anthropic_compat"],
+    protocols: ["openai_compat", "anthropic_compat", "local"],
     custom_base_url: {
-      state: "unknown",
-      note: loc("A2 验通的是 --provider custom --base-url --api-key，但密钥进 argv 是 C5 明令禁止的（同机任何进程列进程表就读得到）。config.yaml / .env 的等价形态还没验，验完之前自定义供应商明确拒绝。", "What A2 verified was --provider custom --base-url --api-key, but C5 flatly forbids keys in argv (any process on the machine can read them from the process table). The config.yaml / .env equivalent isn't verified yet, and custom providers stay refused until it is."),
+      state: "supported",
+      note: loc("config.yaml 的 providers.<id> 加 key_env，官方示例里的正路，2026-12-21 真调用验过：密钥只在子进程环境里，不进 argv 也不进文件。Anthropic 协议要 Hermes 自己装好 anthropic 包，缺着会当场 ImportError。", "providers.<id> in config.yaml plus key_env, the official example route, verified with a real call on 2026-12-21: the key lives only in the child environment, never in argv or a file. The Anthropic protocol needs Hermes to have its anthropic package; missing it means an ImportError on the spot."),
     },
     credential_channel: "env",
     managed_config: {
-      format: "none",
-      relative_path: null,
-      preserves_comments: false,
-      preserves_unknown_fields: false,
-      note: loc("原生形态待验，见 custom_base_url。", "The native form still needs verifying; see custom_base_url."),
+      format: "yaml",
+      relative_path: "config.yaml",
+      preserves_comments: true,
+      preserves_unknown_fields: true,
+      note: loc("行级拼接 providers.<id>、model 和 memory 三段，其余逐字保留。memory 段归 NexusCore 管且关着，不然每轮记忆接管会和漂移检测打架。", "Line-level splicing of providers.<id>, model, and memory, with everything else kept character for character. The memory section belongs to NexusCore and stays off, or each turn memory takeover would fight the drift check."),
     },
+    // 配置/会话隔离，依赖共享安装目录。枚举里没有这一档，
+    // install_per_home 是最接近的实话，细节在隔离说明里。
     isolation: "install_per_home",
     evidence: "probed",
-    blocked_reason:
-      loc("Hermes 已验通的自定义供应商路径要把密钥放进命令行参数，NexusCore 不这么干。等 config.yaml/.env 形态验完再放行；现在请用 Hermes 自己已配置好的供应商。", "The custom-provider path verified for Hermes puts the key in command-line arguments, and NexusCore won't do that. It opens once the config.yaml/.env form is verified; for now, use a provider Hermes already configured."),
+    blocked_reason: null,
   },
   antigravity: {
     harness: "antigravity",
@@ -206,7 +207,8 @@ export const HARNESS_PROVIDER_SUPPORT: Readonly<Record<string, HarnessProviderSu
       preserves_unknown_fields: false,
       note: loc("配置面是官方登录和模型目录，不是 Base URL。", "The configuration surface is the official sign-in and the model catalog, not a Base URL."),
     },
-    isolation: "unknown",
+    // Linux 实测认 HOME；Windows 的 USERPROFILE 没真机验过。
+    isolation: "env_home",
     evidence: "probed",
     blocked_reason: null,
   },

@@ -149,7 +149,7 @@ export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 30_000,
     auth_files: ["auth.json"],
-    note: loc("未登录退出码 3、stderr 一行人话（A2）。冷启动能到 20 秒，探测超时按家放宽。", "Not signed in means exit code 3 and one human line on stderr (A2). Cold starts can reach 20 seconds, so probe timeouts loosen per executor."),
+    note: loc("未登录退出码 3、stderr 一行人话。login 有 --region cn|global 和 --no-browser；真账号登录还没跑，NexusCore 不替你登。", "Not signed in means exit code 3 and one human line on stderr. login offers --region cn|global and --no-browser; no real account sign-in has run, and NexusCore will not sign in for you."),
   },
   {
     harness: "mcode",
@@ -163,7 +163,7 @@ export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
     probe_argv: null,
     probe_timeout_ms: 30_000,
     auth_files: [],
-    note: loc("config.yaml 的 provider.<slug>.options.apiKey，轮次期间物化、用完 scrub。", "provider.<slug>.options.apiKey in config.yaml, materialized during the turn and scrubbed after."),
+    note: loc("MiniMax 端点走官方 minimax_api（真调用验过），别的端点走 custom_provider.<slug>；都只在轮次期间物化、用完 scrub。只有自定义供应商还不够，exec 要 MiniMax 登录或官方 Key 打底。", "MiniMax endpoints use the official minimax_api, verified with a real call; other endpoints use custom_provider.<slug>. Both materialize only during the turn and get scrubbed after. A custom provider alone is not enough — exec wants a MiniMax sign-in or official key first."),
   },
   {
     harness: "antigravity",
@@ -174,10 +174,10 @@ export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
     flow_evidence: "pending_real_call",
     login_argv: ["agy", "login"],
     logout_argv: ["agy", "logout"],
-    probe_argv: ["agy", "models"],
+    probe_argv: ["agy", "login", "--status"],
     probe_timeout_ms: 15_000,
     auth_files: [],
-    note: loc("只认 Google 账号。agy models 无登录立刻退出，是便宜探针；认证文件位置没验过，所以不靠文件判登录。青柠的账号之前被 403 过，这家可能长期停在待真实账号。", "Google accounts only. agy models exits immediately without a sign-in, which makes a cheap probe; the auth file location isn't verified, so sign-in isn't judged from files. This account has seen a 403 before, and this executor may stay waiting on a real account for a long time."),
+    note: loc("只认 Google 账号。便宜探针是 agy login --status（1.6.1 实测未登录退出 1 并直说 not signed in），比 agy models 干净。登录跑在受管 HOME 里，不碰你原来的目录。账号之前被 403 过，这家可能长期停在待真实账号。", "Google accounts only. The cheap probe is agy login --status, which on 1.6.1 exits 1 and says not signed in — cleaner than agy models. Sign-in runs inside the managed HOME. This account has seen a 403 before, and this executor may stay waiting on a real account for a long time."),
   },
   {
     harness: "dsh",
@@ -197,7 +197,7 @@ export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
     harness: "hermes",
     id: "hermes_own_config",
     kind: "api_key",
-    label: loc("Hermes 自己已配置的供应商", "A provider Hermes already configured"),
+    label: loc("供应商 API Key（key_env）", "Provider API key (key_env)"),
     command_evidence: "probed",
     flow_evidence: "pending_real_call",
     login_argv: null,
@@ -205,7 +205,7 @@ export const HARNESS_AUTH_METHODS: readonly LocalizedHarnessAuthMethod[] = [
     probe_argv: ["hermes", "status"],
     probe_timeout_ms: 30_000,
     auth_files: [],
-    note: loc("status 无凭据退出码 0 可当探针；doctor 90 秒没跑完，不进健康检查。自定义供应商等非 argv 形态验完。", "status exits 0 without credentials and works as a probe; doctor didn't finish in 90 seconds, so it stays out of health checks. Custom providers wait on verifying a form that isn't argv."),
+    note: loc("命名供应商加 key_env 已真跑通，密钥不进 argv。status 无凭据退出码 0 可当探针；doctor 90 秒没跑完，不进健康检查。", "Named providers plus key_env ran for real, and the key never enters argv. status exits 0 without credentials and works as a probe; doctor did not finish in 90 seconds, so it stays out of health checks."),
   },
 ];
 

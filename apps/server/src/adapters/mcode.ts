@@ -1,9 +1,9 @@
 import type { SpawnOptions } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { yamlHasProviderApiKey } from "../providers/yaml-lite.js";
+import { spliceYamlBlock, yamlHasProviderApiKey } from "../providers/yaml-lite.js";
 import {
   composeMemoryInjectionText,
   manifestBase,
@@ -45,6 +45,7 @@ import {
   type AdapterRunInput,
   type HarnessAdapter,
   type HarnessDescriptor,
+  type ToolChannelHandle,
   type Usage,
 } from "@nexuscore/contracts";
 import { loc } from "@nexuscore/contracts";
@@ -148,9 +149,74 @@ function numberOrNull(value: unknown): number | null {
 /** 把「有新数据」收成一个可等待的门，避免漏掉 await 之前发生的事件。 */
 
 
+
+/**
+ * 第六阶段黑盒实测（0.8.9）：mcode 自己播种的 config.yaml 就带原生
+ * 记忆开关，旧结论「没有已验关闭开关」不成立。记忆接管轮次每轮都
+ * 把四键关上——供应商物化的轮末还原会把上一轮的改动一起带走，
+ * 只关一次不够。行级拼接只动这四键，文件其余部分（包括本轮物化
+ * 的凭据）原样保留；写回保持 0600，因为轮次期间它可能含 Key。
+ */
+export function ensureMcodeNativeMemoryOff(dataDir: string): string[] {
+  const file = join(dataDir, "config.yaml");
+  mkdirSync(dataDir, { recursive: true });
+  let text = "";
+  try { text = readFileSync(file, "utf8"); } catch { text = ""; }
+  const switches: [string[], string[]][] = [
+    [["memory", "enabled"], ["  enabled: false"]],
+    [["memory", "v2_enabled"], ["  v2_enabled: false"]],
+    [["memory", "v2", "writeEnabled"], ["    writeEnabled: false"]],
+    [["memory", "v2", "recallEnabled"], ["    recallEnabled: false"]],
+  ];
+  for (const [path, lines] of switches) text = spliceYamlBlock(text, path, lines);
+  writeFileSync(file, text, { encoding: "utf8", mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* Windows ACL 是打包阶段的事 */ }
+  return ["memory.enabled=false", "memory.v2_enabled=false", "memory.v2.writeEnabled=false", "memory.v2.recallEnabled=false"];
+}
+
+/**
+ * 工具桥走数据目录的 mcp.json（真调用验过：mcp__nexuscore__*，
+ * stdio server 继承 exec 的环境）。文件里只写命令和 shim 路径，
+ * 轮次 capability 只在 exec 环境的 NEXUSCORE_TOOL_BRIDGE_CONFIG
+ * 指向的 0600 文件里，所以并发轮次各吃自己的桥，不会串身份。
+ * 别人的 server 原样保留；坏 JSON 明确抛错，不悄悄覆盖。
+ * 没有工具通道的轮次把 nexuscore 条目摘掉，免得 shim 因缺配置
+ * 在启动时抛错拖慢这一轮。
+ */
+export function syncMcodeToolBridge(dataDir: string, channel: ToolChannelHandle | null): void {
+  const file = join(dataDir, "mcp.json");
+  let root: Record<string, unknown> = {};
+  if (existsSync(file)) {
+    const raw = readFileSync(file, "utf8");
+    if (raw.trim() !== "") {
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch {
+        throw new Error("mcp.json 不是合法 JSON，NexusCore 不会覆盖它");
+      }
+      const rec = asRecord(parsed);
+      if (!rec) throw new Error("mcp.json 顶层不是对象，NexusCore 不会覆盖它");
+      root = rec;
+    }
+  }
+  const servers = asRecord(root["mcpServers"]) ?? {};
+  if (channel) {
+    servers[channel.server_name] = { command: channel.node_path, args: [channel.shim_path] };
+  } else if (!("nexuscore" in servers)) {
+    return;
+  } else {
+    delete servers["nexuscore"];
+  }
+  root["mcpServers"] = servers;
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(file, `${JSON.stringify(root, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* 同上 */ }
+}
+
 export class McodeAdapter implements HarnessAdapter {
   readonly id = "mcode";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  // 第六阶段真调用验过：数据目录 mcp.json + 环境继承的 stdio 桥。
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly platform: NodeJS.Platform;
   private readonly spawnImpl: SpawnImpl;
@@ -182,7 +248,7 @@ export class McodeAdapter implements HarnessAdapter {
       id: "mcode",
       name: "minimax-code",
       description:
-        localized(loc("minimax-code（mcode exec）。权限 smart / full / off；--model 是否被 exec 接受【待真测】，可在 config.json 设 omit_model_flag。", "minimax-code (mcode exec). Permissions are smart / full / off; whether exec accepts --model still needs a real run, and omit_model_flag can be set in config.json.")),
+        localized(loc("minimax-code（mcode exec）。权限 smart / full / off；MiniMax 官方 Key 链路和 MCP 工具桥已真跑通，真账号登录还没跑。", "minimax-code (mcode exec). Permissions are smart / full / off; the official MiniMax key chain and the MCP tool bridge ran for real, while a real account sign-in has not.")),
       capabilities: CAPABILITIES,
       models,
     };
@@ -475,15 +541,26 @@ export class McodeAdapter implements HarnessAdapter {
     }
 
     const cwd = this.resolveCwd(input);
-    // C10：统一记忆走 exec 的正式旗 --append-system-prompt-file（0.8.9
-    // --help 核过，三个入口里只有 exec 是适配器在用的）。原生记忆没有
-    // 已验的关闭开关，--mode lightweight 是砍工具的轻量模式，不拿它
-    // 假装关了记忆——这家的状态因此封顶「原生记忆冲突」，模板里的
-    // 「不要写原生记忆」只是君子协定。
+    // C10/第六阶段：统一记忆走 --append-system-prompt-file，原生记忆
+    // 四键每轮关上（它自己播种的 config.yaml 就有开关）。
     const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
     const memoryText = memoryControl ? composeMemoryInjectionText(input.memory_injection!) : "";
     if (memoryText !== "") {
       state.systemPromptFile = writeRestrictedTemp(this.dataDirOf(), "mcode-memory.txt", memoryText);
+    }
+    const effectiveDir = input.instance_run?.home_path ?? (input.harness_slot ? entry.home : null) ?? this.effectiveDataDir(config);
+    let disabledSwitches: string[] = [];
+    if (effectiveDir !== null && effectiveDir !== undefined) {
+      try {
+        if (memoryControl) disabledSwitches = ensureMcodeNativeMemoryOff(effectiveDir);
+        syncMcodeToolBridge(effectiveDir, input.tool_channel ?? null);
+      } catch (error) {
+        throw new NxcError(
+          ERROR_CODES.HARNESS_BLOCKED,
+          localized(loc(`mcode 数据目录的受管配置没写成：${error instanceof Error ? error.message : String(error)}`, `The managed configuration in the mcode data directory could not be written: ${error instanceof Error ? error.message : String(error)}`)),
+          localized(loc("修好数据目录里的 config.yaml / mcp.json 再发，NexusCore 不会覆盖坏文件", "Fix config.yaml / mcp.json in the data directory, then send again; NexusCore will not overwrite a broken file")),
+        );
+      }
     }
     // A2 证实 --model 是 exec 的正式选项；omit_model_flag 逃生门留着兼容旧配置。
     const args = [
@@ -497,6 +574,8 @@ export class McodeAdapter implements HarnessAdapter {
       "stream-json",
       "--permission",
       permission,
+      // 默认 PTC 会把工具调用包进代码执行，事件里就没直接工具调用了。
+      "--no-ptc",
       ...(input.harness_session_id ? ["--session", input.harness_session_id] : []),
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.model && !config.omitModelFlag ? ["--model", input.model] : []),
@@ -531,7 +610,7 @@ export class McodeAdapter implements HarnessAdapter {
           method: memoryText === "" ? "managed_data_dir" : "append_system_prompt_file",
           injection: input.memory_injection ?? null,
           injectionText: memoryText,
-          disabledSwitches: [],
+          disabledSwitches,
           isolation: effective
             ? { mechanism: "managed_home", path: effective, user_global_config_untouched: true }
             : { mechanism: "none", path: null, user_global_config_untouched: true },
@@ -540,7 +619,7 @@ export class McodeAdapter implements HarnessAdapter {
         original_hash: null,
         generated_hash: sha256Hex(memoryText),
         global_config_touched: false,
-        restore_action: { kind: "ephemeral", note: "临时系统提示文件轮末删除；原生记忆无已验关闭开关（S3 pending）" },
+        restore_action: { kind: "ephemeral", note: "临时系统提示文件轮末删除；原生记忆四键每轮确保关闭（0.8.9 实测）" },
       });
       if (warning !== null) yield manifestWarningEvent(warning);
     }
@@ -548,10 +627,10 @@ export class McodeAdapter implements HarnessAdapter {
 
     let sawSession: string | null = input.harness_session_id;
     let sawSuccess = false;
-    let textN = 0;
-    let reasoningN = 0;
     let toolN = 0;
     const toolSeen = new Set<string>();
+    const toolDone = new Set<string>();
+    const streamed = new Map<string, string>();
 
     const queue: AdapterEvent[] = [];
     let failure: NxcError | null = null;
@@ -626,6 +705,8 @@ export class McodeAdapter implements HarnessAdapter {
           : typeof item["id"] === "string" && item["id"] !== ""
             ? item["id"]
             : String(toolN++);
+      if (toolDone.has(callId)) return;
+      toolDone.add(callId);
       const errored = toolErrored(tool);
       const error = errored ? errorText(tool["error"]) || (typeof tool["status"] === "string" ? tool["status"] : null) : null;
       queue.push({
@@ -675,33 +756,45 @@ export class McodeAdapter implements HarnessAdapter {
       return present ? mapped : null;
     };
 
-    const handleItem = (record: Record<string, unknown>, started: boolean): void => {
+    /**
+     * 真帧序（0.8.9 捕获）：工具先来 status 4/5 的预告帧（只有 id 和
+     * 名字），status 1 才带真入参，status 2 带输出，item.completed
+     * 再重复一份完成帧。旧代码在预告帧就发 tool_call 并记账，真入参
+     * 反而被挡住，结果还发两遍。文本/推理有稳定 item.id，增量必须
+     * 同 id 累积；completed 的全文只补没流到的尾巴。
+     */
+    const handleItem = (record: Record<string, unknown>, completed: boolean): void => {
       const item = asRecord(record["item"]);
       if (!item || typeof item["type"] !== "string") return;
-      if (item["type"] === "reasoning") {
-        if (typeof item["contentDelta"] !== "string") return;
+      if (item["type"] === "reasoning" || item["type"] === "agent_message") {
+        const kind = item["type"] === "reasoning" ? "reasoning" : "text";
+        const native = typeof item["id"] === "string" && item["id"] !== "" ? item["id"] : kind;
+        const itemId = `${input.turn_id}:${kind}:${native}`;
+        let delta = "";
+        if (typeof item["contentDelta"] === "string") delta = item["contentDelta"];
+        else if (completed && typeof item["content"] === "string") {
+          const seen = streamed.get(itemId) ?? "";
+          delta = item["content"].startsWith(seen) ? item["content"].slice(seen.length) : seen === "" ? item["content"] : "";
+          if (delta === "" && seen !== "" && item["content"] !== seen) {
+            diagnostics.unknown("item.completed 全文和增量对不上", "");
+          }
+        }
+        if (delta === "") return;
+        streamed.set(itemId, (streamed.get(itemId) ?? "") + delta);
         queue.push({
-          type: "item.reasoning.delta",
-          data: { item_id: `${input.turn_id}:reasoning:${reasoningN++}`, delta: item["contentDelta"] },
-        });
-        return;
-      }
-      if (item["type"] === "agent_message") {
-        if (typeof item["contentDelta"] !== "string") return;
-        queue.push({
-          type: "item.text.delta",
-          data: { item_id: `${input.turn_id}:text:${textN++}`, delta: item["contentDelta"] },
-        });
+          type: kind === "reasoning" ? "item.reasoning.delta" : "item.text.delta",
+          data: { item_id: itemId, delta },
+        } as AdapterEvent);
         return;
       }
       if (item["type"] === "tool_call") {
         const tool = asRecord(item["toolCall"]);
         if (!tool) return;
-        if (started) emitToolCall(item, tool);
-        else if (!toolSeen.has(typeof tool["id"] === "string" ? tool["id"] : "")) emitToolCall(item, tool);
-        if (!started && (toolOutput(tool) !== null || tool["status"] !== undefined || tool["error"] !== undefined)) {
-          emitToolResult(item, tool);
-        }
+        const status = tool["status"];
+        const hasInput = tool["input"] !== undefined || tool["arguments"] !== undefined || tool["args"] !== undefined;
+        const finished = status === 2 || status === "2" || status === "finished" || tool["error"] !== undefined && tool["error"] !== null;
+        if (hasInput || finished || completed) emitToolCall(item, tool);
+        if (finished || (completed && toolOutput(tool) !== null)) emitToolResult(item, tool);
       }
     };
 
@@ -727,12 +820,11 @@ export class McodeAdapter implements HarnessAdapter {
         return;
       }
       if (type === "item.started" || type === "item.updated") {
-        handleItem(record, type === "item.started");
+        handleItem(record, false);
         return;
       }
       if (type === "item.completed") {
-        // content 是全文，不重复发文本/推理；工具结果只在这里取。
-        handleItem(record, false);
+        handleItem(record, true);
         return;
       }
       if (type === "turn.failed") {
@@ -830,6 +922,7 @@ export class McodeAdapter implements HarnessAdapter {
       injected: {
         ...(input?.instance_run?.env ?? {}),
         ...(effective !== null && effective !== undefined ? { MINIMAX_DATA_DIR: effective } : {}),
+        ...(input?.tool_channel ? { NEXUSCORE_TOOL_BRIDGE_CONFIG: input.tool_channel.bridge_config_file } : {}),
       },
     });
   }

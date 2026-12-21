@@ -85,7 +85,7 @@ describe("A10 Linux 探测（BUG-A10-1 的回归）", () => {
     const agy = await new AntigravityAdapter({ homeDir: dir.home, dataDir: dir.data, envPath: dir.bin, platform: "linux" }).describe();
     assert.equal(agy.installed, true);
     assert.equal(agy.detection?.source, "path");
-    assert.match(agy.unavailable_reason ?? "", /没有隔离方式/);
+    assert.match(agy.unavailable_reason ?? "", /受管 HOME/);
   });
 
   it("没可执行位的同名文件不算安装", { skip: !posix }, async () => {

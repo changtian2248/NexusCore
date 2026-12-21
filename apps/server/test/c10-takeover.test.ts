@@ -124,7 +124,7 @@ describe("C10 声明与五态", () => {
     assert.equal(TAKEOVER_DECLARATIONS.length, 7);
   });
 
-  it("没跑 canary 的家到不了 full；mcode/agy 封顶原生记忆冲突", () => {
+  it("没跑 canary 的家到不了 full；agy 封顶原生记忆冲突，mcode 四键关上后只差 canary", () => {
     const dir = scratch();
     const kv = new Map<string, string>();
     const svc = new MemoryTakeoverService(
@@ -136,7 +136,7 @@ describe("C10 声明与五态", () => {
       models: [],
     });
     assert.equal(svc.statusOf({ harness: "claude-code", descriptor: desc("claude-code") })!.state, "limited");
-    assert.equal(svc.statusOf({ harness: "mcode", descriptor: desc("mcode") })!.state, "native_conflict");
+    assert.equal(svc.statusOf({ harness: "mcode", descriptor: desc("mcode") })!.state, "limited");
     assert.equal(svc.statusOf({ harness: "antigravity", descriptor: desc("antigravity") })!.state, "native_conflict");
     // 没登录没实例 = 未授权，而且说清要登什么
     const noAuth = { ...desc("codex"), auth_state: "missing" as const };

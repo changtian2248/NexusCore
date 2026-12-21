@@ -35,7 +35,7 @@ import {
   type FaultInjector,
   type FileWrite,
 } from "./managed-config.js";
-import { effectiveModel, extractExternalChanges, generateNativeConfig, mcodeProviderSlug } from "./native-config.js";
+import { effectiveModel, extractExternalChanges, generateNativeConfig, isMinimaxEndpoint, mcodeModelRef, mcodeProviderSlug, providerNativeId } from "./native-config.js";
 import { ensureProviderSchema } from "./schema.js";
 import { defaultCcHahaProvidersPath, parseCcHahaProviders, type CcHahaImportPreview } from "./cc-haha-import.js";
 import { scanYamlKeys, yamlProblems } from "./yaml-lite.js";
@@ -51,11 +51,31 @@ import { localized } from "../locale.js";
  * 适配器，子进程收到的 env 和配置文件里查得到。服务层有 API 但模型
  * 用不上，正是上一轮的病，这里不重犯。
  *
- * 没验过的注入路径明确拒绝（Hermes 的 argv 密钥、Codex 的自定义端点、
- * dsh 的 patch），不悄悄忽略配置然后跑到官方端点上。
+ * 没验过的注入路径明确拒绝（现在只剩 Codex 的自定义端点），
+ * 不悄悄忽略配置然后跑到官方端点上。Hermes 和 DSH 在第六阶段
+ * 都找到不破规矩的官方路径并真跑通了。
  */
 
 export const CONFIG_HISTORY_KEEP = 30;
+
+/**
+ * 工具自己播种的块不算用户漂移。Hermes 首跑会往 config.yaml 追加
+ * plugins / _default_plugins_installed（第六阶段真测：第二轮直接
+ * 被漂移闸拦死）。哈希前把这两段摘掉；用户改供应商、模型、记忆
+ * 或任何别的键，漂移照样发现。
+ */
+export function configHash(harness: string, content: string): string {
+  if (harness !== "hermes") return sha256(content);
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of content.split("\n")) {
+    if (/^(plugins|_default_plugins_installed):/.test(line)) { skipping = true; continue; }
+    if (skipping && /^(\s|$)/.test(line)) continue;
+    skipping = false;
+    kept.push(line);
+  }
+  return sha256(kept.join("\n").replace(/\n*$/,"\n"));
+}
 
 /** 官方订阅种子。dsh/Hermes 没有订阅概念，不给它们编一个。 */
 const OFFICIAL_SUBSCRIPTIONS: { harness: string; name: LocalizedText }[] = [
@@ -995,12 +1015,16 @@ export class ProviderService {
   }
 
   /**
-   * 实例 home 解析。隔离不了的家回 null，不编一个假路径让 UI 以为隔离了：
-   * Hermes 的依赖绑在安装 home（A2 实测换 home 直接 ModuleNotFoundError），
-   * AG 的隔离方式没验过，dsh 的 home 由槽位决定。
+   * 实例 home 解析。dsh 的 home 由槽位决定，回 null。
+   *
+   * Hermes 和 agy 第六阶段都有真结论了，所以不再回 null：
+   * Hermes 的配置/会话能隔离，Python 依赖绑在安装 home，
+   * 适配器启动前把 tools/installs 软链过去（共享的那半在界面明说）；
+   * agy 在 Linux 上认 HOME，配置真落进受管目录，代价是子进程
+   * 看不见你原来的 HOME（git 配置之类），这点也明说。
    */
   resolveHomePath(id: string, harness: string, home: InstanceHome, depth = 0): string | null {
-    if (harness === "hermes" || harness === "antigravity" || harness === "dsh") return null;
+    if (harness === "dsh") return null;
     if (home.mode === "external") return home.path;
     if (home.mode === "shared_with") {
       if (depth > 5) return null;
@@ -1315,7 +1339,7 @@ export class ProviderService {
         .get(instance.id, relative) as { baseline_hash: string } | undefined;
       const path = instance.home_path === null ? null : join(instance.home_path, relative);
       const current = path !== null && existsSync(path) ? readFileSync(path, "utf8") : null;
-      const currentHash = current === null ? null : sha256(current);
+      const currentHash = current === null ? null : configHash(instance.harness, current);
       const drift =
         baseline === undefined
           ? current !== null && instance.home.mode !== "managed"
@@ -1566,6 +1590,7 @@ export class ProviderService {
     reason: string,
   ): number {
     const version = this.recordHistory(instanceId, files, reason);
+    const harness = this.getInstance(instanceId).harness;
     for (const file of files) {
       this.store.db
         .prepare(
@@ -1574,7 +1599,7 @@ export class ProviderService {
            ON CONFLICT(instance_id, relative_path) DO UPDATE SET
              baseline_hash = excluded.baseline_hash, version = excluded.version, applied_at = excluded.applied_at`,
         )
-        .run(instanceId, file.relative_path, sha256(file.content), version, this.now());
+        .run(instanceId, file.relative_path, configHash(harness, file.content), version, this.now());
     }
     return version;
   }
@@ -1770,20 +1795,56 @@ export class ProviderService {
           break;
         }
         case "dsh": {
-          if (provider.base_url !== null) {
+          if (provider.base_url === null) {
+            // DeepSeek 官方路由：密钥走它自己的变量，模型选中了就由
+            // 适配器的 patch 钉 agent-default-model，没选沿用 profile。
+            if (secret !== null) env["DEEPSEEK_API_KEY"] = secret;
+          } else {
+            if (model === null) {
+              throw new HttpError(
+                ERROR_CODES.PROVIDER_INVALID,
+                loc("这个 DSH 实例没选模型", "This DSH instance has no model selected"),
+                loc("自定义供应商的 Cordis patch 必须声明模型并钉默认路由，不然 DSH 会拿 DeepSeek 的默认模型去打你的端点。请给供应商设默认模型或在会话里选一个。", "The Cordis patch for a custom provider has to declare a model and pin the default route, or DSH would send DeepSeek's default model to your endpoint. Set a default model for the provider, or pick one in the session."),
+              );
+            }
+            if (secret !== null) env["NEXUSCORE_DSH_API_KEY"] = secret;
+          }
+          break;
+        }
+        case "hermes": {
+          if (provider.base_url === null) {
             throw new HttpError(
-              ERROR_CODES.PROVIDER_UNSUPPORTED_FOR_HARNESS,
-              loc("dsh 的自定义端点还没验通，这一轮不跑", "dsh's custom endpoint hasn't been verified to work, so this turn won't run"),
-              loc("模型和供应商走 cordis patch，写法待真实调用验证。现在只有 DEEPSEEK_API_KEY 这条。", "The model and provider go through a cordis patch whose shape still needs a real call to verify it. Right now there's only the DEEPSEEK_API_KEY route."),
+              ERROR_CODES.PROVIDER_INVALID,
+              loc("Hermes 的命名供应商要 Base URL", "A named Hermes provider needs a Base URL"),
+              loc("config.yaml 的 providers.<id> 没有官方端点可猜。请给供应商填 Base URL（OpenAI 兼容端点优先，Anthropic 协议要 Hermes 自己装好 anthropic 包）。", "providers.<id> in config.yaml has no official endpoint to guess. Give the provider a Base URL — OpenAI-compatible first, since the Anthropic protocol needs Hermes to have its anthropic package installed."),
             );
           }
-          if (secret !== null) env["DEEPSEEK_API_KEY"] = secret;
-          notes.push(localized(loc("dsh 的模型由槽位 profile 决定，实例默认模型还没法传进去（patch 写法待验）。", "dsh's slot profile decides its model, and the instance default model can't get in yet (the patch syntax still needs verifying).")));
+          if (model === null) {
+            throw new HttpError(
+              ERROR_CODES.PROVIDER_INVALID,
+              loc("这个 Hermes 实例没选模型", "This Hermes instance has no model selected"),
+              loc("请给供应商设默认模型或在会话里选一个，不然 Hermes 会拿它自己记的模型去打这个端点。", "Set a default model for the provider, or pick one in the session, or Hermes will send whatever model it remembers to this endpoint."),
+            );
+          }
+          if (secret !== null) env["NEXUSCORE_HERMES_API_KEY"] = secret;
+          if (provider.protocol === "anthropic_compat") {
+            notes.push(localized(loc("Anthropic 协议要 Hermes 自己装好 anthropic 包；缺着的话它会当场报 ImportError，NexusCore 不替它装依赖。", "The Anthropic protocol needs Hermes to have its anthropic package installed. If it's missing, Hermes fails with ImportError on the spot, and NexusCore won't install its dependencies for it.")));
+          }
           break;
         }
         case "mcode": {
+          // 区域不带，国内 Key 会被它拿到国际端点去验，直接 401
+          // （第六阶段真测抓到）。Base URL 的主机名就是区域证据。
+          try {
+            const host = provider.base_url ? new URL(provider.base_url).hostname.toLowerCase() : "";
+            if (host.endsWith("minimaxi.com")) env["MAVIS_REGION"] = "cn";
+            else if (host.endsWith("minimax.io") || host.endsWith("minimax.chat")) env["MAVIS_REGION"] = "global";
+          } catch { /* 坏 URL 在供应商校验那层已经拦了 */ }
           if (secret !== null && instance.home_path !== null) {
             dispose = this.materializeMcodeSecret(instance, provider, secret);
+          }
+          if (!isMinimaxEndpoint(provider)) {
+            notes.push(localized(loc("mcode exec 还要求这个数据目录先有 MiniMax 登录或官方 API Key 打底，只有自定义供应商它会退出码 3。报错会原样摆出来，NexusCore 不绕这个门槛。", "mcode exec also wants this data directory to already hold a MiniMax sign-in or an official API key; with only a custom provider it exits 3. The error shows as it came, and NexusCore doesn't work around that gate.")));
           }
           break;
         }
@@ -1819,9 +1880,18 @@ export class ProviderService {
         home_path: instance.home_path,
         env,
         model:
-          instance.harness === "mcode" && model !== null && !provider.official && !model.includes("/")
-            ? `${mcodeProviderSlug(provider)}/${model}`
+          instance.harness === "mcode" && model !== null && !provider.official
+            ? mcodeModelRef(provider, model)
             : model,
+        provider_run: {
+          provider_id: provider.id,
+          name: provider.name,
+          protocol: provider.protocol,
+          base_url: provider.base_url,
+          official: provider.official,
+          native_id: instance.harness === "mcode" ? mcodeProviderSlug(provider) : providerNativeId(provider),
+          models: provider.models,
+        },
         config_files: configFiles,
         notes,
         run_timeout_ms: overrides.timeout_ms,
@@ -1888,7 +1958,9 @@ export class ProviderService {
   }
 
   /**
-   * 启动时 scrub 崩溃留下的物化密钥：受管 slug 块里的 apiKey 行删掉。
+   * 启动时 scrub 崩溃留下的物化密钥：受管块里的 apiKey 行删掉
+   * （custom_provider.<slug>，MiniMax 实例还有 minimax_api，
+   * 外加 A4 旧形状 provider.<slug> 一起收拾）。
    * 用户自己在别的供应商块里写的 Key 不动——那是他的文件内容，
    * 漂移检测会把它摆出来问，不该由启动代码悄悄删。
    */
@@ -1900,11 +1972,12 @@ export class ProviderService {
       if (provider === undefined || provider.official === 1) continue;
       const path = join(instance.home_path, "config.yaml");
       if (!existsSync(path)) continue;
-      const slug = mcodeProviderSlug(this.providerView(provider));
+      const view = this.providerView(provider);
+      const slug = mcodeProviderSlug(view);
       const text = readFileSync(path, "utf8");
-      const entries = scanYamlKeys(text).filter(
-        (entry) => entry.path.join(".") === `provider.${slug}.options.apiKey`,
-      );
+      const managed = new Set([`custom_provider.${slug}.options.apiKey`, `provider.${slug}.options.apiKey`]);
+      if (isMinimaxEndpoint(view)) managed.add("minimax_api.apiKey");
+      const entries = scanYamlKeys(text).filter((entry) => managed.has(entry.path.join(".")));
       if (entries.length === 0) continue;
       const lines = text.split(/\r?\n/);
       for (const entry of [...entries].reverse()) lines.splice(entry.line, 1);

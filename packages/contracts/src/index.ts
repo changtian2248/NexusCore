@@ -300,6 +300,7 @@ export type {
   AdapterEvent,
   AdapterRunInput,
   InstanceRunContext,
+  ProviderRunContext,
   AdapterRun,
   HarnessAdapter,
   ToolChannelHandle,

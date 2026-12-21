@@ -86,18 +86,22 @@ export function scanYamlKeys(text: string): YamlKeyEntry[] {
 }
 
 /**
- * BUG-A4-1 的正确判据：存在 provider.<slug>.options.apiKey 且值非空。
- * 注释行、空值、别的段落里的 apiKey 都不算。值不离开这个函数，
- * 其实连这个函数都没拿到值——扫描器只给布尔。
+ * BUG-A4-1 的判据，第六阶段拿真二进制纠正过：mcode 自己写的形状是
+ * `minimax_api.apiKey`（官方 API Key）和
+ * `custom_provider.<slug>.options.apiKey`（自定义供应商）。
+ * 旧的 `provider.<slug>` 是 A4 猜的，真 mcode 不认，继续认它只会把
+ * 一份跑不了的配置报成已登录。注释行、空值、别的段落里的 apiKey
+ * 都不算；扫描器只给布尔，值从头到尾没被取出来过。
  */
 export function yamlHasProviderApiKey(text: string): boolean {
   return scanYamlKeys(text).some(
     (entry) =>
-      entry.path.length === 4 &&
-      entry.path[0] === "provider" &&
-      entry.path[2] === "options" &&
-      entry.path[3] === "apiKey" &&
-      entry.has_value,
+      entry.has_value &&
+      ((entry.path.length === 2 && entry.path[0] === "minimax_api" && entry.path[1] === "apiKey") ||
+        (entry.path.length === 4 &&
+          entry.path[0] === "custom_provider" &&
+          entry.path[2] === "options" &&
+          entry.path[3] === "apiKey")),
   );
 }
 

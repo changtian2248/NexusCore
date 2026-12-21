@@ -210,7 +210,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       install_state: "installed_unconfigured",
       availability: "not_configured",
       unavailable_reason:
-        localized(loc("已找到 agy，但登录状态探测不到（可能未登录或账号受限），版本也读不到（单二进制没版本文件）。这家没有隔离方式，它用自己的全局目录，NexusCore 管不着；真实调用未验证", "agy is there, but the sign-in state can't be probed (you may not be signed in, or the account may be restricted) and the version can't be read either (a single binary has no version file). This one has no isolation story — it uses its own global directory and NexusCore can't manage that. Real calls are unverified")),
+        localized(loc("已找到 agy，但登录状态探测不到（可能未登录或账号受限），版本也读不到（单二进制没版本文件）。实例跑在受管 HOME 里（Linux 实测），真链路等 Google 账号登录；真实调用未验证", "agy is there, but the sign-in state can't be probed (you may not be signed in, or the account may be restricted) and the version can't be read either (a single binary has no version file). Instances run in a managed HOME (measured on Linux); the real chain waits on a Google sign-in. Real calls are unverified")),
     };
   }
 
@@ -378,8 +378,15 @@ export class AntigravityAdapter implements HarnessAdapter {
     try {
       child = this.spawnImpl(exe, args, childSpawnOptions(this.platform, {
         cwd,
-        // A4：白名单组装。AG 没有已验的隔离方式，所以只有实例声明变量，没有 home 注入。
-        env: assembleChildEnv({ injected: { ...(input.instance_run?.env ?? {}) } }),
+        // 第六阶段：HOME 隔离在 Linux 实测成立（agy 真把配置写进
+        // $HOME/.gemini）。代价是子进程看不见原来的 HOME，git 配置
+        // 之类不在里面；Windows 对应 USERPROFILE，没真机验过。
+        env: assembleChildEnv({ injected: { ...(input.instance_run?.env ?? {}), ...(() => {
+          const home = input.instance_run?.home_path;
+          if (!home) return {};
+          mkdirSync(home, { recursive: true });
+          return this.platform === "win32" ? { USERPROFILE: home, HOME: home } : { HOME: home };
+        })() } }),
         stdio: ["pipe", "pipe", "pipe"],
       }));
     } catch (error) {
@@ -397,14 +404,15 @@ export class AntigravityAdapter implements HarnessAdapter {
           injection: input.memory_injection ?? null,
           injectionText: memoryText,
           disabledSwitches: ["--disable-slash-commands"],
-          // 没隔离就是没隔离：agy 用自己的全局目录，我们管不着。
-          isolation: { mechanism: "none", path: null, user_global_config_untouched: true },
+          isolation: input.instance_run?.home_path
+            ? { mechanism: "managed_home", path: input.instance_run.home_path, user_global_config_untouched: true }
+            : { mechanism: "none", path: null, user_global_config_untouched: true },
         }),
         target_paths: ["argv:agy --disable-slash-commands；注入+正文走 stdin stream-json"],
         original_hash: null,
         generated_hash: sha256Hex(memoryText),
         global_config_touched: false,
-        restore_action: { kind: "ephemeral", note: "仅启动参数；agy 全局目录我们没动，也隔离不了" },
+        restore_action: { kind: "ephemeral", note: "仅启动参数；实例在受管 HOME 里跑，你原来的目录没动" },
       });
       if (warning !== null) yield manifestWarningEvent(warning);
     }
@@ -620,16 +628,8 @@ export class AntigravityAdapter implements HarnessAdapter {
         }
         return;
       }
-      if (event === "finish" || event === "finished" || event === "done") {
-        const message = errorText(record["error"]);
-        if (message !== "") {
-          failure = classifiedError(
-            { harness: "antigravity", exit_code: 1, stdout: trimmed, stderr: "", message },
-            redact(clip(message, MESSAGE_LIMIT)),
-          );
-        } else sawResult = true;
-        return;
-      }
+      // finish/finished/done 是猜的终局，没录制证实过，第六阶段删了：
+      // 认不出的事件进诊断，绝不冒充成功。
       diagnostics.unknown(event, trimmed);
     };
 
@@ -652,7 +652,7 @@ export class AntigravityAdapter implements HarnessAdapter {
           // A2：没登录时 print 模式照样弹 OAuth 链接等满 60 秒。
           // 一看见特征串就杀并报未登录，不陪它等那一分钟。
           stderrWatch: [
-            { pattern: /Authentication required|Waiting for authentication/i, reason: "没登录，正在等 OAuth（已提前结束，没等满 60 秒）" },
+            { pattern: /Authentication required|Waiting for authentication|not signed in/i, reason: "没登录，正在等 OAuth（已提前结束，没等满 60 秒）" },
           ],
           isDone: () => sawResult,
         },

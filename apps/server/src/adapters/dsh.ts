@@ -36,6 +36,8 @@ import {
 } from "./common/process.js";
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
+import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
+import { yamlScalar } from "../providers/yaml-lite.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -119,6 +121,7 @@ interface Slot {
 
 interface RunState {
   child: SpawnedProcess | null;
+  patchFile: string | null;
   aborted: boolean;
   settled: boolean;
   finishAbort: (() => void) | null;
@@ -138,10 +141,10 @@ const BASE_CAPABILITIES = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  models: true,
   slots: true,
   profiles: true,
-  efforts: [] as string[],
+  efforts: ["low", "medium", "high", "max"],
 };
 
 function fileStat(path: string): Stats | null {
@@ -234,9 +237,11 @@ function addUsage(acc: UsageAcc, step: Usage): void {
     "cache_read_tokens",
     "cache_write_tokens",
     "reasoning_tokens",
-    "total_tokens",
   ] as const;
   acc.seen = true;
+  // step 的 totalTokens 是单请求上下文总量（input+cache+output），
+  // 跨 step 累加会把历史上下文重复计数。最终 total 由 usageEvent
+  // 从累加分量现算，不吃上游这个数。
   for (const key of keys) {
     const value = step[key];
     if (value === null) continue;
@@ -245,21 +250,72 @@ function addUsage(acc: UsageAcc, step: Usage): void {
 }
 
 function usageEvent(acc: UsageAcc, final: boolean): Usage {
+  const parts = [acc.input_tokens, acc.output_tokens, acc.cache_read_tokens, acc.cache_write_tokens];
   return {
     input_tokens: acc.input_tokens,
     output_tokens: acc.output_tokens,
     cache_read_tokens: acc.cache_read_tokens,
     cache_write_tokens: acc.cache_write_tokens,
     reasoning_tokens: acc.reasoning_tokens,
-    total_tokens: acc.total_tokens,
+    total_tokens: parts.some((v) => v !== null) ? parts.reduce<number>((a, v) => a + (v ?? 0), 0) : null,
     source: "provider",
     final,
   };
 }
 
+
+/**
+ * 每轮 Cordis patch（2026-12-21 真二进制验过）。DSH 没有 --model，
+ * 供应商和模型都靠这份 patch：llm-pi-ai 命名供应商（apiKeyEnv 只写
+ * 变量名，密钥在子进程环境）加 agent-default-model 钉路由。工具桥
+ * 走官方 `- insert:` 插 @deepseek-ai/dsh-mcp-client——直接写新 id
+ * 会被 patch 校验拒。stdio 桥接器启动前会清掉凭据样的环境变量，
+ * 所以桥配置路径必须显式进 config.env。没供应商也没桥就回 null，
+ * DSH 沿用槽位 profile 自己的配置。
+ */
+export function buildDshPatch(input: AdapterRunInput, cwd: string): string | null {
+  const provider = input.instance_run?.provider_run ?? null;
+  const model = input.model ?? input.instance_run?.model ?? null;
+  const channel = input.tool_channel ?? null;
+  const lines: string[] = [];
+  if (provider && !provider.official && provider.base_url && model) {
+    const api = provider.protocol === "anthropic_compat" ? "anthropic-messages" : "openai-completions";
+    const entry = provider.models.find((m) => m.id === model);
+    const efforts = entry && entry.efforts.length > 0 ? entry.efforts : ["low", "medium", "high", "max"];
+    lines.push("- id: llm-pi-ai", "  config:", "    providers:", `      ${provider.native_id}:`);
+    lines.push("        apiKeyEnv: NEXUSCORE_DSH_API_KEY", `        api: ${api}`, `        baseURL: ${yamlScalar(provider.base_url)}`);
+    if (api === "openai-completions") {
+      // 官方文档：OpenAI 兼容网关常不认 developer role 和新 max 字段。
+      lines.push("        compat:", "          supportsDeveloperRole: false", "          maxTokensField: max_tokens");
+    }
+    if (input.effort) lines.push(`        reasoning: ${yamlScalar(input.effort)}`);
+    lines.push("        models:", `          - id: ${yamlScalar(model)}`);
+    lines.push(`            contextWindow: ${entry?.context_tokens ?? 262144}`);
+    lines.push(`            maxTokens: ${entry?.max_output_tokens ?? 16384}`);
+    if (entry?.multimodal) lines.push("            input: [text, image]");
+    lines.push("            reasoningEfforts:");
+    for (const level of efforts) if (level !== "off") lines.push(`              ${level}: ${yamlScalar(level)}`);
+    lines.push("- id: agent-default-model", "  config:", `    provider: ${provider.native_id}`, `    model: ${yamlScalar(model)}`);
+  } else if (provider && !provider.official && !provider.base_url && model) {
+    // DeepSeek 官方路由只钉模型，密钥走 DEEPSEEK_API_KEY。
+    lines.push("- id: agent-default-model", "  config:", "    provider: deepseek-official", `    model: ${yamlScalar(model)}`);
+    if (input.effort) lines.push("- id: llm-deepseek", "  config:", `    reasoningEffort: ${yamlScalar(input.effort)}`);
+  }
+  if (channel) {
+    lines.push("- insert:", "    - id: nexuscore-mcp", '      name: "@deepseek-ai/dsh-mcp-client"', "      config:");
+    lines.push("        transport: stdio", `        serverName: ${yamlScalar(channel.server_name)}`);
+    lines.push(`        command: ${yamlScalar(channel.node_path)}`);
+    lines.push(`        args: [${JSON.stringify(channel.shim_path)}]`);
+    lines.push(`        env: { NEXUSCORE_TOOL_BRIDGE_CONFIG: ${JSON.stringify(channel.bridge_config_file)} }`);
+    lines.push(`        cwd: ${yamlScalar(cwd)}`, "        toolCallTimeoutMs: 120000", "        closeTimeoutMs: 5000", "        expandTemplates: false", "        failOnStartupError: true");
+  }
+  return lines.length ? `${lines.join("\n")}\n` : null;
+}
+
 export class DshAdapter implements HarnessAdapter {
   readonly id = "dsh";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly platform: NodeJS.Platform;
   private readonly spawnImpl: SpawnImpl;
@@ -292,8 +348,8 @@ export class DshAdapter implements HarnessAdapter {
     const notes = [...this.detectionNotes(usable), ...this.skipNotes(skipped)];
     const tail = notes.length > 0 ? notes.join("") : "";
     const description = first
-      ? localized(loc(`dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`, `dsh multi-version slots (${usable.length}: ${versions}). Capabilities come from features inside each slot's package; managed configuration for model and effort isn't connected yet, and real calls are unverified.${tail}`))
-      : localized(loc(`dsh 多版本槽位。能力按槽位包内特征识别；模型与 effort 的受管配置还没接通，真实调用未验证。${tail}`, `dsh multi-version slots. Capabilities come from features inside each slot's package; managed configuration for model and effort isn't connected yet, and real calls are unverified.${tail}`));
+      ? localized(loc(`dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征识别；模型、effort 和 MCP 工具桥走每轮 Cordis patch，自定义供应商已真跑通；DeepSeek 官方路由等真 Key。${tail}`, `dsh multi-version slots (${usable.length}: ${versions}). Capabilities come from features inside each slot's package; model, effort, and the MCP tool bridge go through a per-turn Cordis patch; a custom provider ran for real, while the DeepSeek official route still waits on a real key.${tail}`))
+      : localized(loc(`dsh 多版本槽位。能力按槽位包内特征识别；模型、effort 和 MCP 工具桥走每轮 Cordis patch，自定义供应商已真跑通；DeepSeek 官方路由等真 Key。${tail}`, `dsh multi-version slots. Capabilities come from features inside each slot's package; model, effort, and the MCP tool bridge go through a per-turn Cordis patch; a custom provider ran for real, while the DeepSeek official route still waits on a real key.${tail}`));
     return {
       id: "dsh",
       name: "dsh",
@@ -366,6 +422,7 @@ export class DshAdapter implements HarnessAdapter {
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
+      patchFile: null,
       aborted: input.signal.aborted,
       settled: false,
       finishAbort: null,
@@ -567,10 +624,14 @@ export class DshAdapter implements HarnessAdapter {
 
     const cwd = this.resolveCwd(input);
     const profile = input.harness_profile ?? slot.defaultProfile;
+    const patch = buildDshPatch(input, cwd);
+    if (patch !== null) state.patchFile = writeRestrictedTemp(this.dataDirOf(), "dsh-patch.yml", patch);
     const args = [
       slot.bin,
       "--profile",
       profile,
+      // --patch 是根命令的旗，放在 --json 后面它直接报 unknown option。
+      ...(state.patchFile ? ["--patch", state.patchFile] : []),
       "--json",
       ...(input.harness_session_id ? ["--session-id", input.harness_session_id] : []),
       // A7（BUG-A7-2）：探到的 approval-policy/add-dir 特征真用上。
@@ -655,6 +716,9 @@ export class DshAdapter implements HarnessAdapter {
     let reasoningN = 0;
     let toolN = 0;
     let sawText = false;
+    let lastText = "";
+    let lastTextId = "";
+    let lastTextTruncated = false;
     const usageAcc = emptyUsage();
     let usageStepN = 0;
 
@@ -731,10 +795,10 @@ export class DshAdapter implements HarnessAdapter {
       if (type === "text") {
         if (typeof record["text"] !== "string") return;
         sawText = true;
-        queue.push({
-          type: "item.text.delta",
-          data: { item_id: `${input.turn_id}:text:${textN++}`, delta: record["text"] },
-        });
+        lastText = record["text"];
+        lastTextTruncated = record["truncated"] === true;
+        lastTextId = `${input.turn_id}:text:${textN++}`;
+        queue.push({ type: "item.text.delta", data: { item_id: lastTextId, delta: record["text"] } });
         return;
       }
       if (type === "tool_call") {
@@ -750,7 +814,7 @@ export class DshAdapter implements HarnessAdapter {
       if (type === "tool_result") {
         const callId =
           typeof record["callId"] === "string" && record["callId"] !== "" ? record["callId"] : String(toolN++);
-        const errored = record["status"] === "error";
+        const errored = record["status"] !== undefined && record["status"] !== "completed" && record["status"] !== "ok";
         queue.push({
           type: "item.tool_result",
           data: {
@@ -802,12 +866,21 @@ export class DshAdapter implements HarnessAdapter {
           );
         }
         if (typeof record["sessionId"] === "string") pushSession(record["sessionId"]);
-        if (!sawText && typeof record["text"] === "string" && record["text"] !== "") {
-          sawText = true;
-          queue.push({
-            type: "item.text.delta",
-            data: { item_id: `${input.turn_id}:text:${textN++}`, delta: record["text"] },
-          });
+        if (typeof record["text"] === "string" && record["text"] !== "") {
+          // BUG-A12-1：final.text 是最后一 step 全文。step 文本被 8 KiB
+          // 截断时旧代码因为 sawText 为真把全文丢了；现在补发差额。
+          // final 自己也被截断时补不回来，诊断里留着 truncated，不装完整。
+          const full = record["text"];
+          if (!sawText) {
+            sawText = true;
+            queue.push({ type: "item.text.delta", data: { item_id: `${input.turn_id}:text:${textN++}`, delta: full } });
+          } else if (full.startsWith(lastText) && full.length > lastText.length) {
+            queue.push({ type: "item.text.delta", data: { item_id: lastTextId, delta: full.slice(lastText.length) } });
+            lastText = full;
+          } else if (lastTextTruncated && record["truncated"] !== true && full !== lastText) {
+            // 截断标记可能改了尾巴，前缀对不上就别猜着拼，诊断说清。
+            diagnostics.truncated("DSH step 文本被截断且 final 全文前缀对不上，尾巴没补");
+          }
         }
         if (usageAcc.seen) queue.push({ type: "usage", data: { usage: usageEvent(usageAcc, true) } });
         return;
@@ -859,6 +932,8 @@ export class DshAdapter implements HarnessAdapter {
     } finally {
       state.settled = true;
       state.finishAbort = null;
+      if (state.patchFile) removeTempFile(this.dataDirOf(), state.patchFile, "dsh patch");
+      state.patchFile = null;
     }
   }
 

@@ -76,8 +76,8 @@ const RPC_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 30 * 60_000;
 
 // A5：补 max——2026-12-18 历史真测用的就是 max，界面里却选不到。
-// xhigh 没在探针里确认过，先不广告。
-const EFFORTS = ["low", "medium", "high", "max"] as const;
+// 0.179.0 的 model/list 逐模型给了 xhigh；ultra/persistent 语义特殊，先不广告。
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 /** codex 的 sandbox 模式。审批策略由 A7 预设决定，不再写死 never。 */
 const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"] as const;
@@ -215,6 +215,8 @@ function numberOrNull(value: unknown): number | null {
 export class CodexAdapter implements HarnessAdapter {
   readonly id = "codex";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  // -c mcp_servers 握手和工具列举已真验；真模型调用等账号登录。
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly homeDir: string;
   private readonly platform: NodeJS.Platform;
@@ -1022,6 +1024,66 @@ export class CodexAdapter implements HarnessAdapter {
     send({ id: message.id, error: { code: -32601, message: `Unsupported method: ${method}` } });
   }
 
+
+  /**
+   * 官方目录没登录也能拉（0.179.0 实测，旧说法错了）。短命
+   * app-server：initialize → model/list → 杀掉。目录在不等于能跑，
+   * 真链路仍等账号；拉不到就回空加原因，设置页继续允许手填。
+   */
+  async official_model_catalog(): Promise<{ entries: import("@nexuscore/contracts").ModelCatalogEntry[]; unavailable_reason: string | null }> {
+    const entry = this.resolveEntry();
+    if (!entry) return { entries: [], unavailable_reason: localized(loc("没装 Codex，官方目录拉不到；手填模型 ID 仍能用。", "Codex isn't installed, so the official catalog can't be fetched; hand-entered model IDs still work.")) };
+    const home = this.isolatedHome ?? join(this.dataDirOf(), "harness", "codex", "catalog-home");
+    mkdirSync(home, { recursive: true });
+    const launched = this.launchSpec(entry, home, false);
+    let child: CodexSpawned;
+    try { child = this.spawnImpl(launched.command, launched.args, { ...launched.options, env: { ...launched.options.env, CODEX_HOME: home } }); }
+    catch { return { entries: [], unavailable_reason: localized(loc("Codex app-server 没起来，官方目录这回没拉到。", "The Codex app-server didn't start, so the official catalog wasn't fetched this time.")) }; }
+    try {
+      const tracked = trackRpcChild(child, new RunDiagnostics());
+      const send = (o: Record<string, unknown>) => { try { child.stdin?.write(`${JSON.stringify(o)}\n`); } catch { /* 关了 */ } };
+      const wait = async (id: number): Promise<RpcMessage | null> => {
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline) {
+          const msg = await tracked.channel.next(Math.max(1, deadline - Date.now()), () => false);
+          if (!msg) return null;
+          if (msg.id === id) return msg;
+        }
+        return null;
+      };
+      send({ id: 1, method: "initialize", params: { clientInfo: { name: "nexuscore", title: "NexusCore", version: "0.1" }, capabilities: {} } });
+      if (!(await wait(1))) throw new Error("initialize");
+      send({ method: "initialized", params: {} });
+      send({ id: 2, method: "model/list", params: {} });
+      const reply = await wait(2);
+      const data = asRecord(reply?.result)?.["data"];
+      if (!Array.isArray(data)) throw new Error(reply?.error?.message ?? "model/list");
+      const entries = data.flatMap((raw) => {
+        const m = asRecord(raw);
+        const id = typeof m?.["id"] === "string" ? m["id"] : typeof m?.["model"] === "string" ? m["model"] : null;
+        if (!m || !id || m["hidden"] === true) return [];
+        const efforts = Array.isArray(m["supportedReasoningEfforts"])
+          ? m["supportedReasoningEfforts"].flatMap((e) => { const v = typeof e === "string" ? e : asRecord(e)?.["reasoningEffort"]; return typeof v === "string" && (EFFORTS as readonly string[]).includes(v) ? [v] : []; })
+          : [...EFFORTS];
+        return [{
+          id,
+          label: typeof m["displayName"] === "string" ? m["displayName"] : id,
+          source: "official_api" as const,
+          context_tokens: numberOrNull(m["contextWindow"]),
+          max_output_tokens: null,
+          multimodal: Array.isArray(m["inputModalities"]) ? m["inputModalities"].includes("image") : null,
+          efforts,
+          ...(m["isDefault"] === true ? { is_default: true } : {}),
+        }];
+      });
+      return { entries, unavailable_reason: entries.length ? null : localized(loc("官方目录回了空清单；手填仍能用。", "The official catalog came back empty; hand-entry still works.")) };
+    } catch (error) {
+      return { entries: [], unavailable_reason: localized(loc(`官方目录这回没拉到（${error instanceof Error ? error.message : "未知"}）；手填模型 ID 仍能用。`, `The official catalog wasn't fetched this time (${error instanceof Error ? error.message : "unknown"}); hand-entered model IDs still work.`)) };
+    } finally {
+      try { child.kill("SIGKILL"); } catch { /* 已退 */ }
+    }
+  }
+
   private launchSpec(
     entry: ResolvedEntry,
     cwd: string,
@@ -1031,6 +1093,18 @@ export class CodexAdapter implements HarnessAdapter {
     const logical = [...entry.prefix, "app-server"];
     // 受管关闭原生记忆：只在临时启动参数里加开关，绝不修改 ~/.codex/config.toml。
     if (memoryControl) logical.push(...CODEX_MEMORY_OFF_FLAGS);
+    const channel = input?.tool_channel ?? null;
+    if (channel) {
+      // 工具桥只进启动参数，不污染 CODEX_HOME 的 config.toml。TOML
+      // 基本字符串和 JSON 字符串同形（路径里的反斜杠/引号都转义）。
+      // capability 不进 argv：env 里只有 0600 桥配置文件的路径。
+      const name = channel.server_name;
+      logical.push(
+        "-c", `mcp_servers.${name}.command=${JSON.stringify(channel.node_path)}`,
+        "-c", `mcp_servers.${name}.args=[${JSON.stringify(channel.shim_path)}]`,
+        "-c", `mcp_servers.${name}.env={NEXUSCORE_TOOL_BRIDGE_CONFIG=${JSON.stringify(channel.bridge_config_file)}}`,
+      );
+    }
     // A4：白名单组装。实例 home 优先，其次 D-042 的受管 home，最后旧配置。
     // CODEX_HOME 必须预先存在（A2 实测），mkdir 是必需不是保险。
     const instanceHome = input?.instance_run?.home_path ?? null;
