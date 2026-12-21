@@ -3,7 +3,7 @@ name = "nexuscore-desktop"
 version = "0.1.0"
 edition = "2021"
 publish = false
-license = "GPL-3.0-only"
+license-file = "../../../LICENSE"
 
 [[bin]]
 name = "nexuscore-desktop"

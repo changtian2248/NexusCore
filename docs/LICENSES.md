@@ -1,6 +1,6 @@
 # NexusCore 依赖与许可清单（v0.1.0）
 
-> **项目自身许可证**：GNU General Public License v3.0（GPL-3.0-only），完整条款见仓库根目录 `LICENSE`。
+> **项目自身许可证**：MIT + NO CLAUDE（见根目录 LICENSE，NO CLAUDE 为硬条款），完整条款见仓库根目录 `LICENSE`。
 > 本清单为**人工整理**，用于说明 NexusCore 0.1.0 安装包/便携包中随附或使用的第三方组件及其许可证（第三方组件仍适用其各自许可证）。
 > **以各包自身 `LICENSE` / `NOTICE` 原文为准**；发布前建议用 `license-checker`（npm）或 `cargo-about`/`cargo-deny`（Rust）对实际锁文件复核。
 > 版本号取自当前 `pnpm-lock.yaml` 与 `apps/desktop/src-tauri/Cargo.toml` 口径（M6-BE-01）；许可证字段以各包 `package.json` / crate 元数据为准。

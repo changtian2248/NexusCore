@@ -50,8 +50,8 @@ VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
 VIAddVersionKey "FileDescription" "NexusCore 安装程序（Windows x64，未签名）"
 VIAddVersionKey "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 NexusCore contributors. GPL-3.0-only."
-VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source under GPL-3.0."
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 NexusCore contributors. MIT + NO CLAUDE."
+VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Licensed under MIT + NO CLAUDE."
 
 ; ---- 现代品牌界面（MUI2，简体中文） ----
 !define MUI_ICON "${ASSET_DIR}\installer.ico"
@@ -64,7 +64,7 @@ VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source 
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ASSET_DIR}\unwelcome.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 ${PRODUCT_DISPLAY_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "版本 ${PRODUCT_VERSION}（Windows x64）· 开源 GPL-3.0$\r$\n$\r$\n本地优先的多 Harness AI 协作工作台：会话、团队、持续思考使命、NexusMemory 统一记忆、可替换 UI 包、通知与决策中心、预算与备份。$\r$\n$\r$\n本安装包未进行代码签名：首次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，请选择“更多信息 → 仍要运行”。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；会创建桌面与开始菜单快捷方式。用户数据保存在 %USERPROFILE%\.nexuscore，与安装目录分离，卸载时默认保留。$\r$\n$\r$\n运行需要 Windows 10/11 x64 与 WebView2 运行时（Windows 11 及已更新的 Windows 10 通常已内置）。$\r$\n$\r$\n点击“下一步”继续。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${PRODUCT_VERSION}（Windows x64）· MIT + NO CLAUDE$\r$\n$\r$\n本地优先的多 Harness AI 协作工作台：会话、团队、持续思考使命、NexusMemory 统一记忆、可替换 UI 包、通知与决策中心、预算与备份。$\r$\n$\r$\n本安装包未进行代码签名：首次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，请选择“更多信息 → 仍要运行”。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；会创建桌面与开始菜单快捷方式。用户数据保存在 %USERPROFILE%\.nexuscore，与安装目录分离，卸载时默认保留。$\r$\n$\r$\n运行需要 Windows 10/11 x64 与 WebView2 运行时（Windows 11 及已更新的 Windows 10 通常已内置）。$\r$\n$\r$\n点击“下一步”继续。"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY

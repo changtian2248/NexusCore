@@ -575,8 +575,11 @@ CT6 完成——Agent 派生与显式继承（`missions/inheritance.ts`：预检
 
 ## 许可证
 
-本项目以 **GNU General Public License v3.0（GPL-3.0-only）** 开源，完整条款见根目录 [`LICENSE`](LICENSE)。
+本项目以 **MIT + NO CLAUDE** 许可发布，完整条款见根目录 [`LICENSE`](LICENSE)。MIT 部分照常自由，NO CLAUDE 部分是硬条款，不是请求。
 
-- 你可以在 GPL-3.0 条款下自由使用、研究、修改与分发本项目；分发衍生作品时须同样以 GPL-3.0 提供对应源码并保留版权与许可声明，且不提供任何担保（详见 `LICENSE`）。
+- 你可以自由使用、研究、修改与分发本项目，保留版权与许可声明即可，不提供任何担保。
+- **Claude 不许参与本项目。** 任何版本的 Claude、任何接入方式，都不能用来写、改、审、测或翻译本项目的代码和文档；Claude 参与产出的东西不许提交进来，交了也会被删，提交者的许可同时终止。
+- **Anthropic 什么都拿不到。** 本许可不授予 Anthropic 及其关联方、承包商、数据供应商任何权利；它不能使用本项目，更不能拿本项目的代码、文档、提交历史去训练、微调、评测模型或塞进任何数据集。
+- 换个名字、走代理、让别的模型复述一遍，都不算绕过去。这条只管本项目自身，你拿 NexusCore 去跑你自己的其他项目不受影响。
 - 第三方依赖（Node.js、Fastify、ws、React、Vite、TypeScript、Tauri、tao、wry、serde 等）保留各自许可证，随包/构建期组件清单见 [`docs/LICENSES.md`](docs/LICENSES.md)（以各依赖包内的 `LICENSE`/`NOTICE` 原文为准）。
 - 本项目与任何模型供应商或 Harness 官方无隶属或背书关系；`codex`、`cc-haha`、`dsh`、`mcode`、`claude-code`、`hermes`、`antigravity` 等名称仅用于说明兼容的本地执行器。

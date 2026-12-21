@@ -1,7 +1,7 @@
 {
   "name": "@nexuscore/server",
   "version": "0.1.0",
-  "license": "GPL-3.0-only",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "bin": {
     "nexuscore": "./dist/cli/main.js",

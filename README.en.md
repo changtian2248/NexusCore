@@ -175,7 +175,15 @@ won't list commands that don't exist yet.
 
 ## License
 
-GNU General Public License v3.0 (GPL-3.0-only); see [`LICENSE`](LICENSE).
+MIT + NO CLAUDE; see [`LICENSE`](LICENSE). The MIT part is the usual freedom.
+The NO CLAUDE part is binding, not a request: Claude may not write, review,
+test, or otherwise produce any part of this project, and nothing Claude
+touched may be contributed. Anthropic receives no rights at all, and neither
+it nor anyone acting for it may use this project, its history, or its issues
+to train, fine-tune, evaluate, or benchmark any model, or put them in any
+dataset. Proxies, renames, and laundering the output through another model
+don't change that. Running NexusCore on your own unrelated projects isn't
+affected.
 Third-party dependencies keep their own licenses (`docs/LICENSES.md`).
 NexusCore isn't affiliated with or endorsed by any model provider or
 executor vendor; names like `codex`, `cc-haha`, `dsh`, `mcode`,
