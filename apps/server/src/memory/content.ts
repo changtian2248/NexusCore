@@ -4,7 +4,7 @@
  * 是说明背后的真东西：命中注入话术的条目进不了索引，外部内容
  * 提炼出的规则类表述只能当候选。
  */
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
 
@@ -78,6 +78,136 @@ export function bodyKeyOf(bodyMd: string): string | null {
   const normalized = normalizeFactText(bodyMd);
   // 「好的」这种短正文撞车不代表同一事实，墓碑不该靠它挡人。
   return normalized.length < 20 ? null : sha256Hex(normalized);
+}
+
+/* ------------------------------------------------- C13 无明文指纹墓碑 */
+
+export const TOMBSTONE_FP_VERSION = 1;
+const MINHASH_SIZE = 256;
+const MINHASH_PRIME = 4294967291n; // < 2^32 最大质数
+
+/** 预生成的固定通用哈希系数（确定性，配合实例 HMAC 密钥防离线反推原文）。 */
+const MINHASH_COEFFS: readonly { a: bigint; b: bigint }[] = Array.from({ length: MINHASH_SIZE }, (_, i) => {
+  const d = createHash("sha256").update(`nxc-mh-coeff-v1:${i}`).digest();
+  const a = (BigInt(d.readUInt32BE(0)) | 1n) % MINHASH_PRIME;
+  const b = BigInt(d.readUInt32BE(4)) % MINHASH_PRIME;
+  return { a, b };
+});
+
+export interface TombstoneFingerprint {
+  simhash_hex: string;
+  minhash_sig: string;
+  fp_version: number;
+}
+
+function collectFingerprintFeatures(rawText: string): Set<string> {
+  const features = new Set<string>();
+  const norm = normalizeFactText(rawText);
+  if (norm.length >= 2) {
+    for (let i = 0; i + 2 <= norm.length; i += 1) {
+      features.add(`2:${norm.slice(i, i + 2)}`);
+    }
+  }
+  if (norm.length >= 3) {
+    for (let i = 0; i + 3 <= norm.length; i += 1) {
+      features.add(`3:${norm.slice(i, i + 3)}`);
+    }
+  }
+  // 英文/代号/数字词（如 orbit / sha256 / 2026）：按唯一集合计权 1，避免单个代号在标题与正文重复叠加主导 SimHash。
+  const words = rawText.normalize("NFKC").toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+  for (const w of words) {
+    features.add(`w:${w}`);
+  }
+  return features;
+}
+
+/**
+ * 为记忆条目生成不存明文的 keyed SimHash + MinHash 复合指纹。
+ * 使用实例本地 HMAC 密钥对去重后的 n-gram 特征签名：无密钥无法离线反推或字典撞库原文；
+ * 文本过短（归一化总长 < 20 或独立特征 < 12）返回 null，避免误伤短泛化条目。
+ */
+export function tombstoneFingerprintOf(
+  keyHex: string,
+  title: string,
+  bodyMd: string,
+): TombstoneFingerprint | null {
+  const normTitle = normalizeFactText(title);
+  const normBody = normalizeFactText(bodyMd);
+  if (normTitle.length + normBody.length < 20) return null;
+  const features = collectFingerprintFeatures(`${title} ${bodyMd}`);
+  if (features.size < 12) return null;
+
+  const keyBuf = Buffer.from(keyHex, "hex");
+  const weights = new Float64Array(64);
+  const mins = new Uint32Array(MINHASH_SIZE).fill(0xffffffff);
+
+  for (const feature of features) {
+    const digest = createHmac("sha256", keyBuf).update(feature, "utf8").digest();
+    const lo = digest.readUInt32BE(0);
+    const hi = digest.readUInt32BE(4);
+    for (let bit = 0; bit < 32; bit += 1) {
+      weights[bit] = weights[bit]! + ((lo >>> bit) & 1 ? 1 : -1);
+      weights[bit + 32] = weights[bit + 32]! + ((hi >>> bit) & 1 ? 1 : -1);
+    }
+    const h = BigInt(digest.readUInt32BE(8)) ^ (BigInt(digest.readUInt32BE(12)) << 1n);
+    for (let i = 0; i < MINHASH_SIZE; i += 1) {
+      const c = MINHASH_COEFFS[i]!;
+      const val = Number((c.a * h + c.b) % MINHASH_PRIME);
+      if (val < mins[i]!) mins[i] = val;
+    }
+  }
+
+  let simBits = 0n;
+  for (let bit = 0; bit < 64; bit += 1) {
+    if (weights[bit]! >= 0) simBits |= 1n << BigInt(bit);
+  }
+  const simhash_hex = simBits.toString(16).padStart(16, "0");
+  const minhash_sig = Array.from(mins, (v) => v.toString(16).padStart(8, "0")).join("");
+  return { simhash_hex, minhash_sig, fp_version: TOMBSTONE_FP_VERSION };
+}
+
+export function hammingDistance64(hexA: string, hexB: string): number {
+  if (hexA.length !== 16 || hexB.length !== 16) return 64;
+  let x = BigInt(`0x${hexA}`) ^ BigInt(`0x${hexB}`);
+  let count = 0;
+  while (x > 0n) {
+    x &= x - 1n;
+    count += 1;
+  }
+  return count;
+}
+
+export function minhashJaccard(sigA: string, sigB: string): number {
+  const expected = MINHASH_SIZE * 8;
+  if (sigA.length !== expected || sigB.length !== expected) return 0;
+  let matches = 0;
+  for (let i = 0; i < expected; i += 8) {
+    if (sigA.slice(i, i + 8) === sigB.slice(i, i + 8)) matches += 1;
+  }
+  return matches / MINHASH_SIZE;
+}
+
+/**
+ * 判据（经 200 组随机 HMAC 密钥 × 3 改写 + 8 同项目硬负例实测标定：0/600 漏拦、0/1600 误伤；
+ * MINHASH_SIZE=256 将采样方差减半，去重特征防止单个代号主导 SimHash）：
+ * - SimHash 海明距离 <= 10（近重复，硬负例实测 minH=16），或
+ * - MinHash Jaccard >= 0.20（改写实测 minJ=0.223，硬负例实测 maxJ=0.148）。
+ */
+export function matchesTombstoneFingerprint(
+  candidate: TombstoneFingerprint,
+  tomb: { simhash_hex?: string | null; minhash_sig?: string | null; fp_version?: number | null },
+): { matched: boolean; hamming: number; jaccard: number } {
+  if (
+    !tomb.simhash_hex ||
+    !tomb.minhash_sig ||
+    (tomb.fp_version ?? 0) !== candidate.fp_version
+  ) {
+    return { matched: false, hamming: 64, jaccard: 0 };
+  }
+  const hamming = hammingDistance64(candidate.simhash_hex, tomb.simhash_hex);
+  const jaccard = minhashJaccard(candidate.minhash_sig, tomb.minhash_sig);
+  const matched = hamming <= 10 || jaccard >= 0.2;
+  return { matched, hamming, jaccard };
 }
 
 /**

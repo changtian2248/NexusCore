@@ -1,6 +1,8 @@
+import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { nestedTransaction, openGuardedDatabase } from "../db-guard.js";
+import { matchesTombstoneFingerprint, type TombstoneFingerprint } from "./content.js";
 
 /** SQLite 可写入的标量类型。 */
 type SqlValue = string | number | bigint | Uint8Array | null;
@@ -112,6 +114,10 @@ export interface MemoryTombstoneRow {
   fact_key?: string | null;
   body_key?: string | null;
   policy?: string;
+  /** C13 v7 无明文 keyed simhash/minhash 指纹（拦改写标题/正文的复活副本）。 */
+  simhash_hex?: string | null;
+  minhash_sig?: string | null;
+  fp_version?: number | null;
 }
 
 /** 规则提案行（memory_rules_proposals）。 */
@@ -400,6 +406,30 @@ const MIGRATIONS: { version: number; sql: string; apply?: (db: DatabaseSync) => 
       }
     },
   },
+  {
+    version: 7,
+    sql: "",
+    apply: (db) => {
+      const tables = new Set(
+        (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as unknown as { name: string }[]).map((r) => r.name),
+      );
+      if (tables.has("memory_tombstones")) {
+        const cols = new Set(
+          (db.prepare("PRAGMA table_info(memory_tombstones)").all() as unknown as { name: string }[]).map((r) => r.name),
+        );
+        if (!cols.has("simhash_hex")) db.exec("ALTER TABLE memory_tombstones ADD COLUMN simhash_hex TEXT");
+        if (!cols.has("minhash_sig")) db.exec("ALTER TABLE memory_tombstones ADD COLUMN minhash_sig TEXT");
+        if (!cols.has("fp_version")) db.exec("ALTER TABLE memory_tombstones ADD COLUMN fp_version INTEGER");
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memory_internal_secrets (
+          name TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 const SCOPE_COLUMNS = ["id", "kind", "owner", "name", "access_policy", "created_at", "updated_at"] as const;
@@ -510,6 +540,9 @@ const TOMBSTONE_COLUMNS = [
   "fact_key",
   "body_key",
   "policy",
+  "simhash_hex",
+  "minhash_sig",
+  "fp_version",
 ] as const;
 const PROPOSAL_COLUMNS = [
   "id",
@@ -1275,22 +1308,56 @@ export class MemoryStore {
       .get(scopeId, factKey) as unknown as MemoryEntryRow | undefined;
   }
 
-  /** 内容级墓碑：内容哈希、事实键、正文键任一命中就算「这条删过」。 */
+  /** 实例内部密钥（绝不经 API/视图对外暴露），供 keyed 墓碑指纹使用。 */
+  getOrCreateInternalSecret(name: string, now: string): string {
+    const existing = this.db
+      .prepare("SELECT value FROM memory_internal_secrets WHERE name = ?")
+      .get(name) as unknown as { value: string } | undefined;
+    if (existing !== undefined) return existing.value;
+    const generated = randomBytes(32).toString("hex");
+    this.db
+      .prepare("INSERT OR IGNORE INTO memory_internal_secrets (name, value, created_at) VALUES (?, ?, ?)")
+      .run(name, generated, now);
+    const row = this.db
+      .prepare("SELECT value FROM memory_internal_secrets WHERE name = ?")
+      .get(name) as unknown as { value: string };
+    return row.value;
+  }
+
+  /** 内容级墓碑：先走索引精确匹配，未命中再做无明文 keyed SimHash/MinHash 指纹比对。 */
   findContentTombstone(
     scopeId: string,
-    keys: { contentHash?: string | null; factKey?: string | null; bodyKey?: string | null },
+    keys: {
+      contentHash?: string | null;
+      factKey?: string | null;
+      bodyKey?: string | null;
+      fingerprint?: TombstoneFingerprint | null;
+    },
   ): MemoryTombstoneRow | undefined {
     const clauses: string[] = [];
     const params: SqlValue[] = [scopeId];
     if (keys.contentHash) { clauses.push("content_hash = ?"); params.push(keys.contentHash); }
     if (keys.factKey) { clauses.push("fact_key = ?"); params.push(keys.factKey); }
     if (keys.bodyKey) { clauses.push("body_key = ?"); params.push(keys.bodyKey); }
-    if (clauses.length === 0) return undefined;
-    return this.db
-      .prepare(
-        `SELECT * FROM memory_tombstones WHERE scope_id = ? AND (${clauses.join(" OR ")}) ORDER BY created_at DESC LIMIT 1`,
-      )
-      .get(...params) as unknown as MemoryTombstoneRow | undefined;
+    if (clauses.length > 0) {
+      const exact = this.db
+        .prepare(
+          `SELECT * FROM memory_tombstones WHERE scope_id = ? AND (${clauses.join(" OR ")}) ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(...params) as unknown as MemoryTombstoneRow | undefined;
+      if (exact !== undefined) return exact;
+    }
+    if (keys.fingerprint) {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM memory_tombstones WHERE scope_id = ? AND simhash_hex IS NOT NULL AND minhash_sig IS NOT NULL ORDER BY created_at DESC LIMIT 500",
+        )
+        .all(scopeId) as unknown as MemoryTombstoneRow[];
+      for (const row of rows) {
+        if (matchesTombstoneFingerprint(keys.fingerprint, row).matched) return row;
+      }
+    }
+    return undefined;
   }
 
   deleteMemoryRevisions(entryId: string): number {

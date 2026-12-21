@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { createApp, type AppHandle } from "../src/app.js";
 import { buildInjection } from "../src/memory/injection.js";
-import { estimateTokens } from "../src/memory/content.js";
+import { estimateTokens, matchesTombstoneFingerprint, tombstoneFingerprintOf } from "../src/memory/content.js";
 import type { MemoryModelRequest, MemoryModelRunner } from "../src/memory/model-runner.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -468,5 +468,125 @@ describe("C16 透明度", () => {
     assert.deepEqual(archived.json.archived, [unused.entry.id]);
     assert.equal(archived.json.skipped[0].reason, "not_found");
     assert.equal(b.app.memory.store.getMemoryEntry(unused.entry.id)?.status, "archived");
+  });
+
+  it("C13 无明文 keyed SimHash/MinHash 指纹墓碑：拦改写复活并控制误伤率", async () => {
+    const b = await boot();
+    const secretTitle = "项目代号 ORBIT-2026 与校验规则";
+    const secretBody = "仓库发布包必须保留 ORBIT-2026 代号标记，并且每个制品都用 SHA256 清单做完整性校验后再交付验收。";
+    const created = add(b.app, USER, secretTitle, { body_md: secretBody, summary: "ORBIT-2026 SHA256 规则" });
+    const forgetRes = await api(b, "POST", `/api/v1/memory/scopes/${USER}/entries/${created.entry.id}/forget`, {
+      mode: "delete", reason: "用户要求彻底遗忘",
+    });
+    assert.equal(forgetRes.status, 200);
+    // 墓碑行里绝不含任何原文词，只存 keyed 指纹与哈希
+    const tombRow = b.app.memory.store.db
+      .prepare("SELECT * FROM memory_tombstones WHERE entry_id = ?")
+      .get(created.entry.id) as Json;
+    assert.ok(typeof tombRow.simhash_hex === "string" && tombRow.simhash_hex.length === 16);
+    assert.ok(typeof tombRow.minhash_sig === "string" && tombRow.minhash_sig.length === 2048);
+    const serializedTomb = JSON.stringify(tombRow);
+    assert.ok(!serializedTomb.includes("ORBIT-2026"));
+    assert.ok(!serializedTomb.includes("SHA256"));
+    assert.ok(!serializedTomb.includes("仓库发布包"));
+    // API 视图也不暴露指纹签名或内部密钥
+    assert.equal(forgetRes.json.tombstone.simhash_hex, undefined);
+    assert.equal(forgetRes.json.tombstone.minhash_sig, undefined);
+
+    // 改写标题 + 调整正文语序与措辞的复活副本：后台写入必须拦下
+    const rewrites = [
+      {
+        title: "ORBIT-2026 制品校验要求",
+        body_md: "每个制品交付验收前都要用 SHA256 清单核验完整性，且发布包必须继续保留 ORBIT-2026 代号标记。",
+      },
+      {
+        title: "发布包 ORBIT-2026 的 SHA256 验收",
+        body_md: "关于 ORBIT-2026 项目代号标记，发布包在交付验收之前都必须附带 SHA256 完整性校验清单。",
+      },
+      {
+        title: "制品交付与代号规范",
+        body_md: "交付验收时发布包须保留代号 ORBIT-2026，同时附带 SHA256 校验清单确认完整性。",
+      },
+    ];
+    for (const rw of rewrites) {
+      assert.throws(
+        () => add(b.app, USER, rw.title, { body_md: rw.body_md, summary: "改写摘要" }, { auto: true }),
+        (err: unknown) => {
+          const e = err as { details?: { tombstoned?: boolean } };
+          return e.details?.tombstoned === true;
+        },
+        `应拦下改写复活：${rw.title}`,
+      );
+    }
+
+    // 误伤率评估：50 条不同主题的软件工程记忆（同库、同项目语境），误伤必须为 0%
+    const keyHex = b.app.memory.store.getOrCreateInternalSecret("tombstone_fp_key", "2026-12-21T00:00:00.000Z");
+    const targetFp = tombstoneFingerprintOf(keyHex, secretTitle, secretBody)!;
+    const unrelatedSamples: [string, string][] = [
+      ["用户语言偏好设置", "所有对话与代码提交说明统一使用简体中文回复，避免混杂多余英文寒暄。"],
+      ["前端配色主题规范", "暗色模式主背景使用深石板灰，按钮悬停态对比度必须满足 WCAG AA 标准。"],
+      ["数据库备份策略", "每日凌晨三点执行增量 SQLite 快照并上传至离线冷备存储目录。"],
+      ["单元测试临时目录", "所有测试产生的临时文件必须落在操作系统 tmpdir 仓库外路径并在结束后清理。"],
+      ["HTTP 超时重试参数", "外部接口调用默认超时设为十五秒，仅对 502 和 503 执行最多两次指数退避重试。"],
+      ["登录令牌刷新周期", "访问令牌有效期一小时，刷新令牌在客户端闲置七天后自动失效要求重新认证。"],
+      ["日志脱敏检查规则", "任何包含认证令牌或密钥字段名的数据在落盘前必须替换为固定占位符。"],
+      ["移动端键盘避让", "底部输入框聚焦时动态读取 visualViewport 高度，避免软键盘遮挡发送按钮。"],
+      ["CI 并发缓存键", "pnpm 依赖缓存键绑定操作系统架构与 lockfile 摘要，禁止跨平台混用缓存。"],
+      ["团队任务验收门禁", "代码类任务必须先运行类型检查与目标测试，确认退出码为零后方可进入审查。"],
+      ["Git 分支命名约定", "功能分支统一以 feat/ 开头，紧急修复以 hotfix/ 开头，禁止直接推送主分支。"],
+      ["音频采样率要求", "语音录制默认采用 16kHz 单声道 PCM 编码以平衡识别准确率与带宽开销。"],
+      ["邮件通知节流阈值", "同类告警在十分钟窗口内最多发送一封聚合邮件，避免凌晨告警风暴。"],
+      ["WebSocket 心跳配置", "客户端每二十五秒发送一次 ping 帧，连续两次未收到 pong 即触发指数重连。"],
+      ["图标资产管理规则", "界面图标优先使用 Lucide 线性风格，统一线宽为 1.75px 并随文本继承颜色。"],
+      ["分页接口默认上限", "列表查询默认每页五十条，调用方传入超过五百时服务端自动截断并返回提示。"],
+      ["错误码国际化映射", "所有后端错误响应携带稳定英文错误码与中英文双语文案，供界面直接渲染。"],
+      ["Docker 镜像瘦身", "生产阶段镜像仅拷贝编译产物与运行时依赖，不包含 TypeScript 源码与测试夹具。"],
+      ["定时任务漏跑补齐", "宿主机休眠醒来后检测错过的调度窗口，仅补跑最近一次任务并去重防止连发。"],
+      ["搜索分词索引策略", "短查询走子串模糊匹配，长查询结合全文索引并按更新时间戳加权排序。"],
+      ["代理认证凭据隔离", "HTTP 代理密码只保存在加密凭据库，仅在启动受管子进程瞬间按需注入环境变量。"],
+      ["静态资源缓存头", "带内容哈希的 JS/CSS 资源设置一年 immutable 缓存，HTML 入口设为 no-cache。"],
+      ["代码评审响应时长", "普通改动优先在一个工作日内完成评审，涉及安全边界的改动需双人复核。"],
+      ["附件上传大小限制", "单张图片附件不超过 10MB，文本文件内联前超过阈值自动截断并保留原始路径。"],
+      ["额度冷却自动恢复", "供应商触发限流进入冷却期间挂起排队消息，倒计时归零后自动释放续跑。"],
+      ["Linux 沙箱隔离策略", "执行不可信审查命令时启用 bubblewrap 命名空间隔离并默认只读挂载工作区。"],
+      ["Windows 路径兼容性", "glob 匹配与工作区归属比较前统一将反斜杠转为正斜杠并处理盘符大小写。"],
+      ["Ed25519 发布签名", "二进制制品发布时生成分离式 .sig 签名文件，客户端安装前强制验签。"],
+      ["会话归档只读约束", "已归档会话禁止继续发送新消息或修改模型绑定，但仍允许浏览历史与导出。"],
+      ["模型能力矩阵维护", "能力等级必须绑定真实录制的样本夹具与版本号，未实测项标为未知并写解锁条件。"],
+      ["并发锁冲突处置", "两个后台任务同时修改同一作用域记忆时通过 revision CAS 拒绝后者避免静默覆盖。"],
+      ["Markdown 渲染安全", "禁用原始 HTML 执行与 javascript: 协议链接，外链默认新窗口打开带 noopener。"],
+      ["GPU 加速回退选项", "老旧核显环境渲染卡顿时允许在设置里手动关闭硬件加速并在下次重启生效。"],
+      ["本地端口绑定原则", "默认仅监听 127.0.0.1 回环地址，局域网共享必须显式开启并配访问令牌。"],
+      ["事件流 tail 分页", "打开长会话时默认从尾部拉取最近两百条事件，向上滚动再按 before_seq 补拉。"],
+      ["插件目录扫描规则", "发现原生 skills 或 plugins 后仅做幂等只读登记，不擅自修改用户全局配置。"],
+      ["审批超时安全默认值", "高危操作审批挂起超过时限后自动按拒绝处置，绝不因无人值守而默认放行。"],
+      ["CSV 导出编码处理", "面向电子表格软件导出的 CSV 文件前置 UTF-8 BOM 并转义开头等于号防公式注入。"],
+      ["数据库升级前快照", "每次主版本 schema 迁移启动前自动拍摄一致性快照，失败时支持原样无损回滚。"],
+      ["诊断包脱敏清单", "导出排障压缩包前剔除环境变量明文、令牌与会话正文，仅留结构化错误与统计。"],
+      ["多标签页状态同步", "浏览器端通过 BroadcastChannel 同步语言与主题切换，避免各标签显示不一致。"],
+      ["快捷键冲突检测", "自定义全局快捷键注册前校验是否与系统保留组合键冲突并给出替代建议。"],
+      ["SQLite WAL 模式", "所有主库与记忆库打开时开启 WAL 日志与五秒 busy_timeout 以降低并发写锁报错。"],
+      ["依赖升级审查节奏", "每周集中检查安全公告并单独提交 lockfile 变更，避免与业务重构混在同一提交。"],
+      ["暗色弹窗层级规范", "遮罩层与抽屉统一使用语义化 z-index 变量，禁止在组件内硬编码 9999。"],
+      ["无障碍焦点陷阱", "模态框打开时锁定键盘 Tab 焦点环，按 Escape 关闭后焦点准确归还触发按钮。"],
+      ["图表纵轴刻度取整", "用量折线图纵轴刻度按 1/2/5 序列向上取整，无数据时显示明确空态文案。"],
+      ["时区显示约定", "后端持久化一律使用 UTC ISO-8601 字符串，界面渲染阶段按用户系统时区转换。"],
+      ["子进程环境变量", "拉起外部 CLI 前按最小白名单重组 env，默认剥离 SSH_AUTH_SOCK 与服务端密钥。"],
+      ["卸载保留用户数据", "执行软件包 remove 或 purge 时严禁静默删除用户数据目录，仅提示手工清理路径。"],
+      // 同项目硬负例（共享 ORBIT-2026 / SHA256 / 发布包词汇但不是同一被删事实）
+      ["ORBIT-2026 演示环境端口", "ORBIT-2026 测试集群使用 18443 端口暴露内部诊断接口，严禁绑定公网网卡。"],
+      ["SHA256 性能基准测试", "在 Linux x64 机器上用 Node crypto 计算 1GB 文件 SHA256 摘要平均耗时 1.4 秒。"],
+      ["发布包版本号规则", "桌面安装包版本号采用语义化格式，预发布构建自动附带 git 短哈希与构建时间戳。"],
+      ["ORBIT-2026 团队周会时间", "ORBIT-2026 项目组每周三下午三点同步阻塞项与下周发布排期，会议纪要归档到共享文档。"],
+    ];
+    let falsePositives = 0;
+    for (const [t, body] of unrelatedSamples) {
+      const fp = tombstoneFingerprintOf(keyHex, t, body);
+      if (fp && matchesTombstoneFingerprint(fp, targetFp).matched) falsePositives += 1;
+      const inserted = add(b.app, USER, t, { body_md: body, summary: t }, { auto: true });
+      assert.ok(inserted.entry.id, `无关条目被误伤拦截：${t}`);
+    }
+    const fpr = falsePositives / unrelatedSamples.length;
+    assert.equal(fpr, 0, `误伤率应为 0（实测 ${falsePositives}/${unrelatedSamples.length}）`);
   });
 });

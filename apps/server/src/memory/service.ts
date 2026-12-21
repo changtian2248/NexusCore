@@ -96,6 +96,8 @@ import {
   factKeyOf,
   isStale,
   isSuspiciousContent,
+  tombstoneFingerprintOf,
+  type TombstoneFingerprint,
 } from "./content.js";
 import type {
   MemoryEntryFlag,
@@ -478,7 +480,7 @@ export class MemoryService {
     });
   }
 
-  /** 墓碑视图：只输出契约字段，不含内部 idempotency_key。 */
+  /** 墓碑视图：只输出契约字段，不含内部 idempotency_key 与指纹密钥/签名。 */
   tombstoneView(row: MemoryTombstoneRow): MemoryTombstone {
     return memoryTombstoneSchema.parse({
       id: row.id,
@@ -1211,11 +1213,14 @@ export class MemoryService {
     // C13 内容级墓碑：删过的事实不许原样回来，换幂等键、换标点都认得。
     // 唯一的出口是用户本人明确确认「这条之前删过，我就是要重新记」；
     // 后台写入连这个出口都没有。
+    const tombstoneFp = this.tombstoneFingerprint(body.title, body.body_md);
     const tomb =
       (body.idempotency_key !== undefined
         ? this.store.findTombstoneByIdempotency(body.scope_id, body.idempotency_key)
         : undefined) ??
-      this.store.findContentTombstone(body.scope_id, { contentHash: hash, factKey, bodyKey });
+      this.store.findContentTombstone(body.scope_id, {
+        contentHash: hash, factKey, bodyKey, fingerprint: tombstoneFp,
+      });
     let previouslyForgotten = false;
     if (tomb !== undefined) {
       if (options.auto === true || body.confirm_previously_forgotten !== true || actor.kind !== "owner") {
@@ -1420,7 +1425,10 @@ export class MemoryService {
     // C13：把一条活条目改成删过的事实，同样是复活。后台写入直接挡。
     if (options.auto === true && newHash !== entry.content_hash) {
       const tomb = this.store.findContentTombstone(scopeId, {
-        contentHash: newHash, factKey: factKeyOf(newType, newTitle), bodyKey: bodyKeyOf(newBody),
+        contentHash: newHash,
+        factKey: factKeyOf(newType, newTitle),
+        bodyKey: bodyKeyOf(newBody),
+        fingerprint: this.tombstoneFingerprint(newTitle, newBody),
       });
       if (tomb !== undefined && tomb.entry_id !== entryId) {
         this.recordAccess(actor, "upsert", scopeId, entryId, "conflict", "tombstoned_content");
@@ -1569,6 +1577,7 @@ export class MemoryService {
       // 原文在 job payload 里躺着，删了等于没删。
       let cleanup = { jobs_scrubbed: 0, dream_snapshots_scrubbed: 0, revisions_deleted: 0, views_removed: 0 };
       this.store.transaction(() => {
+        const fp = this.tombstoneFingerprint(entry.title, entry.body_md);
         this.store.insertMemoryTombstone({
           id: this.newId(),
           scope_id: scopeId,
@@ -1581,6 +1590,9 @@ export class MemoryService {
           fact_key: entry.fact_key ?? factKeyOf(entry.type, entry.title),
           body_key: entry.body_key ?? bodyKeyOf(entry.body_md),
           policy: "block_auto",
+          simhash_hex: fp?.simhash_hex ?? null,
+          minhash_sig: fp?.minhash_sig ?? null,
+          fp_version: fp?.fp_version ?? null,
         });
         cleanup.revisions_deleted = this.store.deleteMemoryRevisions(entryId);
         this.store.deleteMemoryEntry(entryId);
@@ -1652,6 +1664,11 @@ export class MemoryService {
       revision: newRevision,
       forgotten: true,
     };
+  }
+
+  private tombstoneFingerprint(title: string, bodyMd: string): TombstoneFingerprint | null {
+    const keyHex = this.store.getOrCreateInternalSecret("tombstone_fp_key", this.now());
+    return tombstoneFingerprintOf(keyHex, title, bodyMd);
   }
 
   /**
