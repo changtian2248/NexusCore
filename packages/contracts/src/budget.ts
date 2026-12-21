@@ -285,6 +285,8 @@ export const MODEL_CALL_ENTRIES = [
   "mission_planning",
   "background_memory",
   "review",
+  // B13 定时唤醒。后台车道：唤醒不许吃交互保留区，秘密扫描也按内部提示词走（没人在旁边应答 409）。
+  "scheduled_wake",
 ] as const;
 export type ModelCallEntry = (typeof MODEL_CALL_ENTRIES)[number];
 
@@ -306,6 +308,7 @@ export const DEFAULT_ENTRY_RESERVE_TOKENS: Record<ModelCallEntry, number> = {
   mission_planning: 200_000,
   background_memory: 200_000,
   review: 500_000,
+  scheduled_wake: 200_000,
 };
 
 /* ------------------------------------------------ A4 供给：订阅账号与额度池 */

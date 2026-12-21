@@ -12,7 +12,6 @@ import type {
 import { cycleView, triggerView, type MissionService } from "./service.js";
 import { EmergencyStop } from "../security/emergency-stop.js";
 import { approvedIncreaseTokens, ensureMissionPeriod, ensureMissionPool, usageInScope } from "../budget/ledger.js";
-import { emergencyStopActive } from "../scheduling/ops.js";
 
 /** MissionWorker 构造参数。 */
 export interface MissionWorkerOptions {
@@ -182,7 +181,6 @@ export class MissionWorker {
     if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
-      if (emergencyStopActive(this.store)) return;
       this.refreshBudgetBlocked();
       this.promoteDueSchedules();
       await this.processTriggers();

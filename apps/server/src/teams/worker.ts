@@ -46,7 +46,6 @@ import {
   type TeamService,
   type TeamSessionPort,
 } from "./service.js";
-import { emergencyStopActive } from "../scheduling/ops.js";
 
 /** B8 并发上限：十个团队不许在一个 tick 里拉起几十个 Harness 进程。 */
 export function concurrencyLimits(store: Store): { global: number; per_harness: number } {
@@ -514,9 +513,6 @@ export class TeamWorker {
     if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
-      // B15 紧急停止：旗子立着就不派单、不投递、不启动。收尾也不做，
-      // 状态原样留着对账，恢复后下一 tick 自然接上。
-      if (emergencyStopActive(this.store)) return;
       for (const team of this.store.listTeams()) {
         if (team.status !== "active") continue;
         try {

@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **294 条 `/api/v1` 路由注册**，命令表有
-**299 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **304 条 `/api/v1` 路由注册**，命令表有
+**308 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 274 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 283 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -29,13 +29,14 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 脚本化适配器，所以 A 证明的是 CLI 到服务端的接线，不是任何一家真实执行器
 的端到端。
 
-## 没有命令的路由（3 条）
+## 没有命令的路由（4 条）
 
 - `POST /api/v1/memory/tools/:tool`
+- `POST /api/v1/ui-packs/:id/credential`
 - `GET /api/v1/ui-packs/_sdk/nexus-ui.js`
 - `GET /api/v1/ui-packs/:id/files/*`
 
-`POST /api/v1/memory/tools/:tool` 是轮次内工具桥给执行器用的，靠轮次 capability 鉴权，人不该在终端里调它——人调的是 `memory` 那组命令。静态 UI 包文件、SDK 脚本和 WebSocket 同样没做成命令：前两个是给浏览器喂的资源，
+`POST /api/v1/memory/tools/:tool` 是轮次内工具桥给执行器用的，靠轮次 capability 鉴权，人不该在终端里调它——人调的是 `memory` 那组命令。`POST /api/v1/ui-packs/:id/credential` 是宿主桥给 UI 包签短期凭据的口，凭据不该出现在终端输出和 shell 历史里，故意不做命令（确认能力有 `ui-pack confirm-capabilities`）。静态 UI 包文件、SDK 脚本和 WebSocket 同样没做成命令：前两个是给浏览器喂的资源，
 事件走 REST 轮询（`nexuscore events`），脚本里反而更好用。
 
 ## 只属于界面的东西
@@ -312,6 +313,15 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore ui-pack activate` | 切到这个 UI 包 | `POST /api/v1/ui-packs/{pack-id}/activate` | A |  |
 | `nexuscore ui-pack reload` | 重新加载 UI 包 | `POST /api/v1/ui-packs/{pack-id}/reload` | A |  |
 | `nexuscore ui-pack delete` | 删 UI 包 | `DELETE /api/v1/ui-packs/{pack-id}` | A |  |
+| `nexuscore ui-pack capabilities` | UI 包能申请的全部能力（逐项含义和风险），和任何能力都给不了的事 | `GET /api/v1/ui-packs/capabilities` | A |  |
+| `nexuscore ui-pack confirm-capabilities` | 确认这个包声明的能力（必须原样提交你看到的完整清单；没确认激活不了） | `POST /api/v1/ui-packs/{pack-id}/confirm-capabilities` | A |  |
+| `nexuscore security stop status` | 紧急停止闸现在开没开，加上此刻在跑什么 | `GET /api/v1/security/emergency-stop` | A |  |
+| `nexuscore security stop engage` | 按下紧急停止：取消全部在跑轮次，停派单停唤醒，重启后闸还在 | `POST /api/v1/security/emergency-stop/engage` | A |  |
+| `nexuscore security stop release` | 解除紧急停止，派单和唤醒恢复 | `POST /api/v1/security/emergency-stop/release` | A |  |
+| `nexuscore security running` | 此刻在跑的轮次、任务、周期和后台活 | `GET /api/v1/security/running` | A |  |
+| `nexuscore security audit` | 统一安全审计：审批决定、身份拒绝、策略判定、秘密扫描、紧急停止 | `GET /api/v1/security/audit` | A |  |
+| `nexuscore security secret-allowlist` | 秘密扫描的误报名单（只有指纹，没有原文） | `GET /api/v1/security/secret-scan/allowlist` | A |  |
+| `nexuscore security secret-allowlist-remove` | 把一条误报移出名单，之后同一串会再拦 | `DELETE /api/v1/security/secret-scan/allowlist/{fingerprint}` | A |  |
 | `nexuscore instance native-import-plan` | 计划导入原生资产（只看不动） | `POST /api/v1/instances/{instance-id}/native-assets/import/plan` | A |  |
 | `nexuscore instance auth-import-plan` | 计划导入登录态（服务端不自己扫你的 home） | `POST /api/v1/instances/{instance-id}/auth-import/plan` | A |  |
 | `nexuscore import-plan confirm-native` | 确认导入计划里勾中的原生资产 | `POST /api/v1/native-import/{plan-id}/confirm` | A |  |

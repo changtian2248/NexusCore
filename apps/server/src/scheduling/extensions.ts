@@ -41,6 +41,11 @@ export class ExtensionService {
 
   private view(r: ExtensionRow): Record<string, unknown> {
     const config = JSON.parse(r.config_json) as Record<string, unknown>;
+    // MCP 的 env 常带真 Key。主人面也只给键名不给值——CLI 列表、
+    // 截图和日志都不该顺手把钥匙带出去。
+    if (config["env"] && typeof config["env"] === "object") {
+      config["env"] = Object.fromEntries(Object.keys(config["env"] as Record<string, unknown>).map((k) => [k, "••••••"]));
+    }
     return {
       id: r.id, kind: r.kind, name: r.name, harness: r.harness,
       workspace_path: r.workspace_path, enabled: r.enabled === 1, config,
@@ -75,6 +80,11 @@ export class ExtensionService {
     if (!["mcp", "skill", "plugin", "rule"].includes(body.kind) || !body.name) {
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("kind 和 name 必填", "kind and name are required"), loc("kind 取 mcp/skill/plugin/rule", "kind is mcp/skill/plugin/rule"));
     }
+    if (body.kind === "mcp" && body.name.replace(/[^A-Za-z0-9_-]/g, "_") === "nexuscore") {
+      // 受管 server 和内置桥同名，合并 MCP 配置时后写的会把工具桥
+      // 整个顶掉——团队和记忆工具无声消失，模型还以为那就是桥。
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("nexuscore 是内置工具桥的名字，不能用", "nexuscore is the built-in bridge's name and can't be reused"), loc("换个名字", "Pick another name"));
+    }
     if (body.kind === "mcp" && typeof (body.config?.["command"]) !== "string") {
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("MCP server 需要 config.command", "An MCP server needs config.command"), loc("比如 {\"command\":\"node\",\"args\":[\"server.mjs\"]}", "For example {\"command\":\"node\",\"args\":[\"server.mjs\"]}"));
     }
@@ -101,7 +111,10 @@ export class ExtensionService {
     const r = this.row(id);
     const config = { ...JSON.parse(r.config_json), ...(body.config ?? {}), ...(body.content !== undefined ? { content: body.content } : {}), ...(body.priority !== undefined ? { priority: body.priority } : {}) };
     // 改了命令就得重新批：启用状态不许跟着新命令偷渡。
-    const commandChanged = body.config?.["command"] !== undefined || body.config?.["args"] !== undefined;
+    const commandChanged = body.config?.["command"] !== undefined || body.config?.["args"] !== undefined || body.config?.["env"] !== undefined;
+    if (r.kind === "mcp" && body.name !== undefined && body.name.replace(/[^A-Za-z0-9_-]/g, "_") === "nexuscore") {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("nexuscore 是内置工具桥的名字，不能用", "nexuscore is the built-in bridge's name and can't be reused"), loc("换个名字", "Pick another name"));
+    }
     this.store.db.prepare("UPDATE managed_extensions SET config_json=?, name=?, enabled=?, updated_at=? WHERE id=?")
       .run(JSON.stringify(config), body.name ?? r.name, commandChanged && r.kind === "mcp" ? 0 : r.enabled, this.now(), id);
     return this.get(id);
@@ -206,7 +219,7 @@ export function probeMcp(command: string, args: string[], env: Record<string, st
 export function enabledMcpServers(store: Store, harness: string, workspace: string | null): Array<{ name: string; command: string; args: string[]; env?: Record<string, string>; tools: string[] | null }> {
   if (!MCP_WIRED_HARNESSES.includes(harness)) return [];
   const rows = store.db.prepare("SELECT * FROM managed_extensions WHERE kind='mcp' AND enabled=1").all() as unknown as ExtensionRow[];
-  return rows.filter((r) => (r.harness === null || r.harness === harness) && (r.workspace_path === null || r.workspace_path === workspace))
+  return rows.filter((r) => r.name.replace(/[^A-Za-z0-9_-]/g, "_") !== "nexuscore" && (r.harness === null || r.harness === harness) && (r.workspace_path === null || r.workspace_path === workspace))
     .map((r) => { const c = JSON.parse(r.config_json); return { name: r.name.replace(/[^A-Za-z0-9_-]/g, "_"), command: c.command, args: c.args ?? [], env: c.env, tools: r.tools_json ? JSON.parse(r.tools_json) : null }; });
 }
 

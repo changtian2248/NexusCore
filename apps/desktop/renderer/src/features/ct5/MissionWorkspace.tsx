@@ -16,6 +16,7 @@ import { ActivityIcon, Loading, Notice, Retry, useCardData } from "./WorkspaceUI
 import { DecisionCenter, ReviewCenter } from "./MissionReviews.js";
 import { MissionFeedbackPanel, MissionIntakePanel, leadModeLabel, rehearsalTag } from "./MissionEntrance.js";
 import { commonText } from "../../i18n/common.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface MissionWorkspaceProps {
   readonly focusMissionId?: string | null;
@@ -318,7 +319,7 @@ function PresenceBanner() {
   const [presence, setPresence] = useState<{ warning: string; active_missions: number; active_wakes: number; background_service: boolean } | null>(null);
   useEffect(() => {
     let alive = true;
-    fetch("/api/v1/runtime/presence").then((r) => r.json()).then((j) => { if (alive) setPresence(j); }).catch(() => undefined);
+    fetchWithLocale("/api/v1/runtime/presence").then((r) => r.json()).then((j) => { if (alive) setPresence(j); }).catch(() => undefined);
     return () => { alive = false; };
   }, []);
   if (!presence || presence.background_service) return null;

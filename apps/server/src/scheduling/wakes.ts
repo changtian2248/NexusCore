@@ -21,6 +21,8 @@ import { ERROR_CODES, loc } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { localized } from "../locale.js";
+import { EmergencyStop } from "../security/emergency-stop.js";
+import { redactText } from "../tool-bridge/redact.js";
 
 export type WakeOwnerKind = "mission" | "session" | "system";
 export type WakeKind = "once" | "interval" | "daily" | "weekly" | "monitor";
@@ -109,7 +111,7 @@ export class WakeService {
   recordUserRequest(sessionId: string | null, text: string): string {
     const id = this.newId();
     this.store.db.prepare("INSERT INTO user_request_records (id, session_id, text, created_at) VALUES (?,?,?,?)")
-      .run(id, sessionId, text, this.now());
+      .run(id, sessionId, redactText(text), this.now());
     return id;
   }
 
@@ -165,7 +167,9 @@ export class WakeService {
       interval_seconds: body.interval_seconds ?? null, time_of_day: body.time_of_day ?? null,
       weekday: body.weekday ?? null,
       monitor_json: body.monitor ? JSON.stringify({ ...body.monitor, baseline_mtime: body.monitor.path && existsSync(body.monitor.path) ? statSync(body.monitor.path).mtimeMs : null }) : null,
-      prompt: body.prompt ?? null, reason: body.reason ?? null, user_request_id: requestId,
+      // C5：提示词落库前脱敏。触发时内部提示词本来就会脱敏后继续，
+      // 明文留在库里只会让「数据目录搜不到假 Key」变成假话。
+      prompt: body.prompt ? redactText(body.prompt) : null, reason: body.reason ? redactText(body.reason) : null, user_request_id: requestId,
       catchup: body.catchup ?? "once", missed_count: 0, last_fired_at: null, last_result: null,
       created_at: this.now(), updated_at: this.now(),
     };
@@ -177,7 +181,8 @@ export class WakeService {
 
   list(filter: { owner_kind?: string; owner_id?: string; status?: string } = {}): WakeRow[] {
     const clauses: string[] = []; const args: string[] = [];
-    for (const [k, v] of Object.entries(filter)) if (v) { clauses.push(`${k} = ?`); args.push(v); }
+    // 列名只认白名单：路由把 query 原样递进来，键名不能进 SQL。
+    for (const k of ["owner_kind", "owner_id", "status"] as const) { const v = filter[k]; if (v) { clauses.push(`${k} = ?`); args.push(v); } }
     return this.store.db.prepare(
       `SELECT * FROM wake_schedules ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY next_wake_at IS NULL, next_wake_at, created_at`,
     ).all(...args) as unknown as WakeRow[];
@@ -193,7 +198,7 @@ export class WakeService {
     const row = this.get(id);
     if (body.status && !["active", "paused", "cancelled"].includes(body.status)) throw this.bad("status 只能是 active/paused/cancelled", "status must be active/paused/cancelled");
     this.store.db.prepare("UPDATE wake_schedules SET status=?, prompt=?, reason=?, catchup=?, next_wake_at=?, updated_at=? WHERE id=?")
-      .run(body.status ?? row.status, body.prompt ?? row.prompt, body.reason ?? row.reason,
+      .run(body.status ?? row.status, body.prompt ? redactText(body.prompt) : row.prompt, body.reason ? redactText(body.reason) : row.reason,
         body.catchup ?? row.catchup, body.at ? new Date(Date.parse(body.at)).toISOString() : row.next_wake_at, this.now(), id);
     return this.get(id);
   }
@@ -236,13 +241,28 @@ export class WakeService {
   }
 
   /** 一轮调度。返回真触发的条数。时钟可注入，虚拟时钟测试直接调它。 */
-  async tick(): Promise<{ fired: number; checked: number }> {
+  async tick(): Promise<{ fired: number; checked: number; emergency_stop?: boolean }> {
+    // C6：闸关着整轮冻结，不推进任何计划。以前只有 app 的定时器查
+    // 闸，POST /wakes/tick 绕得过去——一次性唤醒撞上 postMessage 的
+    // 拒绝还会被标成 fired，解除后永远不会补。冻结才是对的语义：
+    // 解除后按错过补一次的规矩走。
+    if (new EmergencyStop(this.store).engaged()) return { fired: 0, checked: 0, emergency_stop: true };
     const ts = this.now(); const nowMs = Date.parse(ts);
     const due = this.store.db.prepare(
       "SELECT * FROM wake_schedules WHERE status='active' AND next_wake_at IS NOT NULL AND next_wake_at <= ? ORDER BY next_wake_at",
     ).all(ts) as unknown as WakeRow[];
     let fired = 0;
     for (const row of due) {
+      if (row.owner_kind === "mission") {
+        const mission = this.store.getMission(row.owner_id);
+        if (!mission || ["archived", "completed"].includes(mission.status)) {
+          this.store.db.prepare("UPDATE wake_schedules SET status='cancelled', last_result='mission_ended', updated_at=? WHERE id=?").run(ts, row.id);
+          continue;
+        }
+        // 暂停的使命唤醒冻结不消费：触发塞进队列等恢复后立刻开跑，
+        // 和「暂停真停」的承诺对不上；恢复后下一 tick 自然触发。
+        if (mission.status === "paused") continue;
+      }
       if (row.kind === "monitor" && !this.monitorHit(row)) {
         const a = this.advance(row, nowMs);
         this.store.db.prepare("UPDATE wake_schedules SET next_wake_at=?, last_result='monitor_no_hit', updated_at=? WHERE id=?")
@@ -292,7 +312,7 @@ export class WakeService {
       const prompt = row.prompt ?? row.reason ?? "到你排的唤醒时间了，看一下现在的情况。";
       await this.runtime.postMessage(row.owner_id,
         `[NexusCore 唤醒${missed > 0 ? `，期间错过了 ${missed} 次，只补这一次` : ""}] ${prompt}`,
-        { entry: "interactive" });
+        { entry: "scheduled_wake" });
       return;
     }
     // system：只记结果（比如摘要生成由 B15 的 digest 按需算），不调模型。

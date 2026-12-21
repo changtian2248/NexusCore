@@ -1,24 +1,25 @@
 /**
  * B15 停得下来：在跑清单、紧急停止、通知节奏与放学摘要。
  *
- * 和 C6 的接缝（另一线在做进程/凭据侧）：这里定产品面接口——
- * `running()` 出统一条目形状（kind/id/label/session_id/instance/
- * tokens/started_at/stoppable），`stopOne()` 按 kind 分发，进程组
- * 真清理在适配器公共运行时（A9 process.ts）里，C6 补齐孙进程后
- * 不用改这里的形状。紧急停止的旗子存 app_kv，两个 worker 每 tick
- * 都查；C6 若要加「杀全部子进程树」，挂在 emergencyStop 的
- * cancelled 之后即可。
+ * 和 C6 的接缝（合并时收口）：这里定产品面接口——`running()` 出
+ * 统一条目形状，`stopOne()` 按 kind 分发。紧急停止只有一扇闸，
+ * 就是 C6 的 EmergencyStop（security.emergency_stop，带审计、
+ * 重启还在、postMessage 入口也查它）。B15 原来自己有一面旗子
+ * （b15.emergency_stop），两线碰到一起就是两个开关各停一半：
+ * ops 按下停不了交互轮次，security 按下摘要还说没停。现在
+ * ops 的 emergency-stop/resume 只是同一扇闸的另一个入口。
  */
 import { loc } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { localized } from "../locale.js";
+import { EmergencyStop } from "../security/emergency-stop.js";
+import { SecurityAudit } from "../security/audit.js";
 
-export const ESTOP_KEY = "b15.emergency_stop";
 export const NOTIFY_PREFS_KEY = "b15.notification_prefs";
 
+/** 唯一的那扇闸（C6）。读不出来时往停的方向倒，见 EmergencyStop.state。 */
 export function emergencyStopActive(store: Store): boolean {
-  try { return JSON.parse(store.getKv(ESTOP_KEY) ?? "null")?.active === true; }
-  catch { return false; }
+  return new EmergencyStop(store).engaged();
 }
 
 export interface RunningItem {
@@ -48,7 +49,7 @@ export const DEFAULT_PREFS: NotifyPrefs = {
 export class OpsService {
   constructor(
     private readonly store: Store,
-    private readonly runtime: { cancel(id: string): Promise<unknown> },
+    private readonly runtime: { cancel(id: string): Promise<unknown>; cancelAll?: () => Promise<{ cancelled: { session_id: string; turn_id: string }[]; failed: { session_id: string; error: string }[] }> },
     private readonly now: () => string = () => new Date().toISOString(),
   ) {}
 
@@ -99,8 +100,7 @@ export class OpsService {
         tokens_reserved: 0, tokens_settled: 0, started_at: String(j["created_at"]),
         elapsed_ms: elapsed(String(j["created_at"])), status: String(j["status"]) });
     }
-    let estop: unknown = null;
-    try { estop = JSON.parse(this.store.getKv(ESTOP_KEY) ?? "null"); } catch { /* 坏了当没停 */ }
+    const estop = new EmergencyStop(this.store).state();
     return { items, emergency_stop: estop, generated_at: this.now() };
   }
 
@@ -116,27 +116,34 @@ export class OpsService {
   }
 
   /**
-   * 紧急停止：先落旗（两个 worker 下一 tick 起不派单不唤醒），再取消
-   * 所有在跑轮次。顺序不能反——先取消的话 worker 可能立刻又派一轮。
-   * 状态全留着可对账，预留由正常收尾结算/释放，不在这里手删账。
+   * 紧急停止：按 C6 那扇闸（先落闸再取消、落审计、重启还在）。
+   * 这里只把在跑清单的条目数补进结果，形状对 ops 客户端保持不变。
    */
   async emergencyStop(reason = "user"): Promise<Record<string, unknown>> {
-    const ts = this.now();
-    this.store.setKv(ESTOP_KEY, JSON.stringify({ active: true, at: ts, reason }), ts);
     const before = this.running().items;
-    const sessions = [...new Set(before.map((i) => i.session_id).filter((x): x is string => !!x))];
-    let cancelled = 0;
-    for (const id of sessions) {
-      try { await this.runtime.cancel(id); cancelled += 1; } catch { /* 已结束 */ }
-    }
-    return { active: true, at: ts, cancelled_turns: cancelled, was_running: before.length,
+    const gate = new EmergencyStop(this.store, new SecurityAudit(this.store), this.now);
+    const result = await gate.engage({
+      by: "owner",
+      reason,
+      cancelAll: async () => {
+        if (this.runtime.cancelAll) return this.runtime.cancelAll();
+        const cancelled: { session_id: string; turn_id: string }[] = [];
+        const failed: { session_id: string; error: string }[] = [];
+        for (const id of [...new Set(before.map((i) => i.session_id).filter((x): x is string => !!x))]) {
+          try { await this.runtime.cancel(id); cancelled.push({ session_id: id, turn_id: "" }); }
+          catch (e) { failed.push({ session_id: id, error: e instanceof Error ? e.message : String(e) }); }
+        }
+        return { cancelled, failed };
+      },
+    });
+    return { active: true, at: result.state.engaged_at, cancelled_turns: result.cancelled.length,
+      cancel_failures: result.failed, was_running: before.length, state: result.state,
       note: localized(loc("已停止派单和唤醒并取消在跑轮次。状态保留可对账；恢复要你显式点恢复，不会自动继续花钱。", "Dispatch and wakes are stopped and running turns cancelled. State is kept for reconciliation; resuming takes an explicit action, spending won't restart on its own.")) };
   }
 
   resume(): Record<string, unknown> {
-    const ts = this.now();
-    this.store.setKv(ESTOP_KEY, JSON.stringify({ active: false, at: ts }), ts);
-    return { active: false, at: ts };
+    const state = new EmergencyStop(this.store, new SecurityAudit(this.store), this.now).release("owner");
+    return { active: false, at: state.released_at, state };
   }
 
   prefs(): NotifyPrefs {

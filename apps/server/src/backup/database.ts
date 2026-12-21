@@ -26,6 +26,7 @@ export const EXCLUDED_TABLES: Record<string, LocalizedText> = {
   tool_bridge_credentials: loc("轮次级工具桥凭据，本机身份", "Per-turn tool-bridge credentials, local identity"),
   install_jobs: loc("本机安装状态，带着源机路径", "Local install state, carrying source-machine paths"),
   auth_login_attempts: loc("本机登录尝试", "Local sign-in attempts"),
+  tool_call_log: loc("轮次工具幂等账，本机运行状态；搬过去会让新机器的同号调用误认旧结果", "Per-turn tool idempotency ledger, local state; carrying it over would make the new machine mistake old results for its own"),
   auth_import_plans: loc("本机导入计划，带着源机路径", "Local import plans, carrying source-machine paths"),
   schema_migrations: loc("schema 版本由目标机程序决定", "The target machine's program decides the schema version"),
   memory_migrations: loc("schema 版本由目标机程序决定", "The target machine's program decides the schema version"),
@@ -220,6 +221,18 @@ export function restoreDatabase(
       if (names.has("schedules")) {
         const result = db.prepare("UPDATE schedules SET status='paused', next_wake_at=NULL WHERE status='active'").run();
         report.paused_schedules = Number(result.changes);
+      }
+      if (names.has("wake_schedules")) {
+        // B13 的多态唤醒和旧 schedules 同一条规矩：恢复后一律暂停。
+        // 不然一恢复，错过的一次性唤醒就在没装齐的环境里自己开跑。
+        const result = db.prepare("UPDATE wake_schedules SET status='paused' WHERE status='active'").run();
+        report.paused_schedules += Number(result.changes);
+      }
+      if (names.has("managed_extensions")) {
+        // 受管 MCP 是任意命令执行面。源机器上批过，不等于这台机器
+        // 批过——命令路径、环境全变了。恢复后停用，用户逐个重新批；
+        // 规则/技能是文本，保持原样。
+        db.exec("UPDATE managed_extensions SET enabled=0 WHERE kind='mcp'");
       }
       if (names.has("trigger_events")) {
         db.exec("UPDATE trigger_events SET status='skipped' WHERE status IN ('pending','claimed')");

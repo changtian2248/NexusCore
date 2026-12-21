@@ -499,6 +499,8 @@ export class ToolBridgeService {
     instanceId: string | null = null,
     /** A7：这一轮需要逐动作审批时，runtime 把权限询问处理函数挂进来。 */
     permissionPrompt?: (args: Record<string, unknown>) => Promise<unknown>,
+    /** 第六阶段接缝：这一轮解析好的权限预设。只读轮次不进受管 MCP。 */
+    permissionPreset?: string | null,
   ): Promise<PreparedTurnChannel> {
     const { credential, capability } = this.issueCredential(session, turnId, { instanceId });
     if (permissionPrompt !== undefined) {
@@ -541,7 +543,14 @@ export class ToolBridgeService {
     // strict-mcp-config 挡的是外部原配置，受管覆盖层是用户在
     // NexusCore 里亲手批的，该进来。工具名来自真诊断；没诊断过的
     // 只进配置不放行工具，模型调了会被权限层拒——先诊断再用。
-    const managed = enabledMcpServers(this.db, session.harness, session.workspace_path);
+    // 接缝：盲审和内部会话一律不进受管 MCP——审查员手里多一个任意
+    // 命令的 server，C11 的「独立」就只剩文案；记忆自动化同理。
+    // 只读预设也不进：MCP 工具的副作用没人声明过，放行等于只读
+    // 会话能写。用户批 MCP 时批的是「模型能调」，不是「只读也行」。
+    const affiliationKind = this.affiliationOf(session).kind;
+    const managed = affiliationKind === "reviewer" || affiliationKind === "internal" || permissionPreset === "read_only"
+      ? []
+      : enabledMcpServers(this.db, session.harness, session.workspace_path);
     const extraAllowed = managed.flatMap((m) => (m.tools ?? []).map((t) => `mcp__${m.name}__${t}`));
     writeRestricted(
       mcpConfig,

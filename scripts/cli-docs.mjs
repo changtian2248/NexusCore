@@ -186,7 +186,7 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 
 ${uncovered.length ? uncovered.map((r) => `- \`${r.method} ${r.path}\``).join("\n") : "没有。"}
 
-\`POST /api/v1/memory/tools/:tool\` 是轮次内工具桥给执行器用的，靠轮次 capability 鉴权，人不该在终端里调它——人调的是 \`memory\` 那组命令。静态 UI 包文件、SDK 脚本和 WebSocket 同样没做成命令：前两个是给浏览器喂的资源，
+\`POST /api/v1/memory/tools/:tool\` 是轮次内工具桥给执行器用的，靠轮次 capability 鉴权，人不该在终端里调它——人调的是 \`memory\` 那组命令。\`POST /api/v1/ui-packs/:id/credential\` 是宿主桥给 UI 包签短期凭据的口，凭据不该出现在终端输出和 shell 历史里，故意不做命令（确认能力有 \`ui-pack confirm-capabilities\`）。静态 UI 包文件、SDK 脚本和 WebSocket 同样没做成命令：前两个是给浏览器喂的资源，
 事件走 REST 轮询（\`nexuscore events\`），脚本里反而更好用。
 
 ## 只属于界面的东西

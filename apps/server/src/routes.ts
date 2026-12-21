@@ -429,13 +429,20 @@ export async function registerRoutes(
     item: runtime.approvals.getItem(request.params.id),
   }));
 
-  app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => {
-    const body = parseBody(approvalDecideBodySchema, request.body);
+  // 第六阶段接缝：单条和批量共用这一条路。以前批量直接调
+  // decideBatch 只改镜像状态——使命决策批量批准后决策本身还
+  // pending、MCP 批了没启用，攒批处理就是假批准。现在批量逐条
+  // 过这里，高风险不进批量批准的规矩保留在批量入口。
+  const decideOne = async (
+    id: string,
+    body: { decision: string; action_hash: string; version: number; reason?: string | null | undefined; modified_input?: Record<string, unknown> | undefined },
+    actor: Actor,
+  ): Promise<Record<string, unknown>> => {
     // B10：使命决策/增额在收件箱里决定，真调决策状态机（回流、触发、
     // 增额放款都走同一条路），不只改镜像的状态。哈希/版本先在这里验，
     // 批的必须是看见的那一份。modified_input 可带 option_id 和
     // approved_amount_tokens（部分批准）。
-    const peek = runtime.approvals.getItem(request.params.id);
+    const peek = runtime.approvals.getItem(id);
     if ((peek.kind === "mission_decision" || peek.kind === "budget_increase") && ct2?.decisions && peek.mission_id) {
       if (body.action_hash !== peek.action_hash || body.version !== peek.version) {
         throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
@@ -453,10 +460,25 @@ export async function registerRoutes(
         option_id: typeof extra["option_id"] === "string" ? extra["option_id"] : (detail["recommended_option_id"] as string | null) ?? null,
         conditions: body.reason ?? null,
         ...(typeof extra["approved_amount_tokens"] === "number" ? { approved_amount_tokens: extra["approved_amount_tokens"] } : {}),
-      }, actorOf(request as { nxcActor?: Actor }));
+      }, actor);
       return { item: runtime.approvals.getItem(peek.id), decision: result.decision };
     }
-    const item = runtime.approvals.decide(request.params.id, body);
+    // 接缝：MCP 批准前核对命令还是申请时那一份。patch 改命令会停用，
+    // 但挂着的旧审批还在——不核对的话，批的是旧命令、启用的却是
+    // 没人看过的新命令。
+    if (peek.kind === "mcp_enable" && body.decision !== "deny" && c1?.store) {
+      const action = peek.detail as { extension_id?: string; command?: string; args?: string[]; harness?: string | null };
+      const ext = typeof action.extension_id === "string"
+        ? c1.store.db.prepare("SELECT config_json, harness FROM managed_extensions WHERE id=?").get(action.extension_id) as { config_json: string; harness: string | null } | undefined
+        : undefined;
+      const config = ext ? JSON.parse(ext.config_json) as { command?: string; args?: string[] } : {};
+      if (!ext || config.command !== action.command || JSON.stringify(config.args ?? []) !== JSON.stringify(action.args ?? []) || ext.harness !== (action.harness ?? null)) {
+        throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
+          loc("这个 MCP 的命令在申请之后改过，旧审批批不了新命令", "This MCP command changed after the request, so the old approval can't enable the new one"),
+          loc("拒绝这条，再从扩展页重新申请启用", "Reject this one and request enabling again from the extensions page"));
+      }
+    }
+    const item = runtime.approvals.decide(id, body as never);
     if (item.kind === "mcp_enable" && item.status === "approved") {
       const extId = (item.detail as Record<string, unknown>)["extension_id"];
       if (typeof extId === "string" && c1?.store) {
@@ -476,23 +498,30 @@ export async function registerRoutes(
       return { item, execution };
     }
     return { item };
+  };
+
+  app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => {
+    const body = parseBody(approvalDecideBodySchema, request.body);
+    return decideOne(request.params.id, body, actorOf(request as { nxcActor?: Actor }));
   });
 
   app.post("/api/v1/approvals/batch-decide", async (request) => {
-    const results = runtime.approvals.decideBatch(
-      parseBody(approvalBatchDecideBodySchema, request.body).items,
-    );
-    // C2：批量批准的团队条目（使命任务/记忆）也要真执行，逐条报
-    // 执行结果——批了却没建任务，攒批处理就成了假批准。
+    const items = parseBody(approvalBatchDecideBodySchema, request.body).items;
+    const actor = actorOf(request as { nxcActor?: Actor });
+    const results: Array<Record<string, unknown>> = [];
     const executions: Record<string, unknown> = {};
-    for (const result of results) {
-      if (!result.ok || result.item?.kind !== "team_approval" || result.item.status !== "approved" || teams === undefined) continue;
-      const teamId = (result.item.detail as Record<string, unknown>)["team_id"];
-      if (typeof teamId !== "string") continue;
+    for (const entry of items) {
       try {
-        executions[result.id] = await teams.resolveApproval(teamId, result.id, true);
+        const peek = runtime.approvals.getItem(entry.id);
+        if (entry.decision !== "deny" && (peek.risk === "high" || peek.risk === "critical")) {
+          results.push({ id: entry.id, ok: false, error: localized(loc("高风险条目不进批量批准，逐条看清再批", "High-risk items don't go through batch approval; look at each one first")) });
+          continue;
+        }
+        const out = await decideOne(entry.id, entry, actor);
+        results.push({ id: entry.id, ok: true, item: out["item"], ...(out["decision"] ? { decision: out["decision"] } : {}) });
+        if (out["execution"] !== undefined) executions[entry.id] = out["execution"];
       } catch (error) {
-        executions[result.id] = { error: error instanceof Error ? error.message : String(error) };
+        results.push({ id: entry.id, ok: false, error: error instanceof Error ? error.message : String(error) });
       }
     }
     return { results, executions };

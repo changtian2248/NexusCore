@@ -2419,6 +2419,12 @@ export class Store {
       // 那种会话上面就被 mission_id 拦住了，进不到这里。
       this.db.prepare("DELETE FROM mission_intakes WHERE session_id = ? AND mission_id IS NULL").run(sessionId);
       this.db.prepare("DELETE FROM turns WHERE session_id = ?").run(sessionId);
+      // 第六阶段新表连带清：会话唤醒不留孤儿（触发时只会撞不存在的
+      // 会话），请求记录/预飞/工具幂等账都是这个会话的痕迹。
+      this.db.prepare("DELETE FROM wake_schedules WHERE owner_kind = 'session' AND owner_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM user_request_records WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM preflight_estimates WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM tool_call_log WHERE session_id = ?").run(sessionId);
       this.deleteIdentityCredentials("session", sessionId);
       this.db
         .prepare("UPDATE agent_bindings SET session_id = NULL WHERE session_id = ?")

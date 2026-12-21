@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (274 of them). Commands that exist without that
+test suite** (283 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -493,6 +493,8 @@ nexuscore session send <session-id> <text...> [options]
 | <text> | required | The message; remaining arguments are joined, and - reads stdin |
 | `--wait` |  | Wait for the turn to finish |
 | `--wait-timeout <number>` | = 1800 | Seconds to wait at most |
+| `--allow-secret <csv>` |  | Allow fingerprints the secret scan stopped (comma-separated; the error gives them to you) |
+| `--remember-secret` |  | Remember this as a false alarm so the same string isn't stopped again |
 
 ```sh
 nexuscore session send <session-id> --wait 'explain this repo'
@@ -2619,6 +2621,7 @@ nexuscore mission pause <mission-id> [options]
 | --- | --- | --- |
 | <mission-id> | required | Mission id |
 | `--reason <string>` |  | Reason, recorded in the mission events |
+| `--finish-current-turn <boolean>` |  | Let running turns finish this turn first (default: cancel at once) |
 
 ```sh
 nexuscore mission pause <mission-id>
@@ -4397,6 +4400,140 @@ Deletes or rewrites state; non-interactive use needs `--yes`.
 
 ```sh
 nexuscore ui-pack delete <pack-id> --yes
+```
+
+#### `nexuscore ui-pack capabilities`
+
+Every capability a UI pack may ask for, with meaning and risk, plus what no capability grants.
+
+```sh
+nexuscore ui-pack capabilities
+```
+
+```sh
+nexuscore ui-pack capabilities
+```
+
+#### `nexuscore ui-pack confirm-capabilities`
+
+Confirm a pack's declared capabilities (submit the full list you reviewed; unconfirmed packs can't activate).
+
+```sh
+nexuscore ui-pack confirm-capabilities <pack-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <pack-id> | required | Pack id |
+| `--capabilities <csv>` | required | Capabilities, comma-separated |
+
+```sh
+nexuscore ui-pack confirm-capabilities <pack-id> --capabilities read-sessions,storage
+```
+
+
+### security
+
+#### `nexuscore security stop status`
+
+Whether the emergency stop is engaged, and what is running right now.
+
+```sh
+nexuscore security stop status
+```
+
+```sh
+nexuscore security stop status
+```
+
+#### `nexuscore security stop engage`
+
+Engage the emergency stop: cancel every running turn, halt dispatch and wake-ups; the gate survives restarts.
+
+```sh
+nexuscore security stop engage [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--reason <string>` |  | Why you stopped it (goes into the audit) |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore security stop engage --reason 'something looks wrong' --yes
+```
+
+#### `nexuscore security stop release`
+
+Release the emergency stop; dispatch and wake-ups resume.
+
+```sh
+nexuscore security stop release
+```
+
+```sh
+nexuscore security stop release
+```
+
+#### `nexuscore security running`
+
+Turns, tasks, cycles and background jobs running right now.
+
+```sh
+nexuscore security running
+```
+
+```sh
+nexuscore security running
+```
+
+#### `nexuscore security audit`
+
+Unified security audit: approval decisions, identity denials, policy calls, secret scans, emergency stops.
+
+```sh
+nexuscore security audit [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--limit <number>` |  | Maximum entries, 1..500 |
+| `--actor <string>` |  | Filter by actor |
+| `--action <string>` |  | Filter by action |
+| `--result <string>` |  | Filter by result |
+| `--object <string>` |  | Filter by object id |
+
+```sh
+nexuscore security audit --limit 50
+```
+
+#### `nexuscore security secret-allowlist`
+
+Secret-scan false-alarm list (fingerprints only, never the originals).
+
+```sh
+nexuscore security secret-allowlist
+```
+
+```sh
+nexuscore security secret-allowlist
+```
+
+#### `nexuscore security secret-allowlist-remove`
+
+Remove a false alarm; the same string gets stopped again afterwards.
+
+```sh
+nexuscore security secret-allowlist-remove <fingerprint>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <fingerprint> | required | Fingerprint |
+
+```sh
+nexuscore security secret-allowlist-remove <fingerprint>
 ```
 
 

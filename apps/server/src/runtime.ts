@@ -777,6 +777,7 @@ export class SessionRuntime {
                   return promptReplyOf(outcome, request.params);
                 }
               : undefined,
+            permission.preset,
           );
           startedChannel = channel;
         } catch {
@@ -847,7 +848,12 @@ export class SessionRuntime {
       // 全新会话照样什么都不知道。
       const handoff = fresh.pending_handoff ?? null;
       // B9：受管规则真进运行（首轮和交接轮），优先级在配置面可配。
-      const rules = ordinal === 1 || handoff !== null ? managedRulesText(this.store, fresh.workspace_path) : "";
+      // 接缝：盲审和内部会话不注入。用户的全局规则进了审查员的
+      // 上下文，C11 核验里 clean_profile 的 unverified 就又多一条
+      // 真泄漏；记忆提取也不该被聊天风格规则改写。
+      const rulesHeld = (fresh.kind ?? "user_chat") === "internal"
+        || this.store.findReviewRunByReviewerSession(fresh.id) !== undefined;
+      const rules = !rulesHeld && (ordinal === 1 || handoff !== null) ? managedRulesText(this.store, fresh.workspace_path) : "";
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
