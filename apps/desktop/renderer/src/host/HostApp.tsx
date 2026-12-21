@@ -99,7 +99,9 @@ export function HostApp() {
     void runFetchActive("boot");
   }, [runFetchActive]);
   useEffect(() => {
-    const timer = window.setInterval(pollActive, 1500);
+    // D13：1.5 秒轮询活跃 UI 包太密了。聚焦和切回来都会立刻拉，
+    // 定时器只当兜底，窗口藏着时不拉。
+    const timer = window.setInterval(() => { if (!document.hidden) pollActive(); }, 10_000);
     const onFocus = () => pollActive();
     const onVisibility = () => { if (document.visibilityState === "visible") pollActive(); };
     window.addEventListener("focus", onFocus); document.addEventListener("visibilitychange", onVisibility);

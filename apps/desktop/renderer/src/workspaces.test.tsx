@@ -54,8 +54,9 @@ describe("renderer workspaces SSR", () => {
     const html = render(createElement(App));
 
     const tabs = [...html.matchAll(/<button\b[^>]*\brole="tab"[^>]*>/g)];
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(6);
     for (const [workspace, label] of [
+      ["desk", "工作台"],
       ["sessions", "会话"],
       ["missions", "使命"],
       ["memory", "记忆"],

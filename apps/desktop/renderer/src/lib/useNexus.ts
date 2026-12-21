@@ -72,6 +72,10 @@ export interface NexusHook {
   readonly cancelTurn: (id: string) => Promise<boolean>;
   /** 订阅团队事件；返回取消订阅函数。 */
   readonly onTeamEvent: (listener: (event: TeamEvent) => void) => () => void;
+  /** D13：按需拉一个会话的历史（分屏的另一半也走它）。已拉过就不重拉。 */
+  readonly ensureHistory: (sessionId: string) => void;
+  /** 历史状态：loading / error 文案。空会话和没读成必须分得开。 */
+  readonly historyState: Readonly<Record<string, "loading" | "loaded" | string>>;
 }
 
 export function useNexus(): NexusHook {
@@ -91,6 +95,44 @@ export function useNexus(): NexusHook {
   const toastSeqRef = useRef(0);
   const [retryNonce, setRetryNonce] = useState(0);
   const teamListenersRef = useRef<Set<(event: TeamEvent) => void>>(new Set());
+  // D13：历史按会话懒加载。拉历史期间到达的实时事件先攒着，
+  // 拉完和历史一起按 seq 去重重建，不然半条轮次会重复或丢增量。
+  const historyRef = useRef(new Map<string, { status: "loading" | "loaded"; buffered: NexusEvent[] }>());
+  const [historyState, setHistoryState] = useState<Record<string, string>>({});
+  const markHistory = useCallback((id: string, value: string) => {
+    setHistoryState((h) => (h[id] === value ? h : { ...h, [id]: value }));
+  }, []);
+  const ensureHistory = useCallback((sessionId: string) => {
+    if (historyRef.current.has(sessionId)) return;
+    const entry = { status: "loading" as const, buffered: [] as NexusEvent[] };
+    historyRef.current.set(sessionId, entry);
+    markHistory(sessionId, "loading");
+    void (async () => {
+      try {
+        const events: NexusEvent[] = [];
+        let after = 0;
+        for (let page = 0; page < MAX_PAGES; page += 1) {
+          const result = await api.listEvents(after, 1000, sessionId);
+          events.push(...result.events);
+          if (!result.has_more || result.events.length === 0) break;
+          after = result.last_seq;
+        }
+        // 同步收口：取缓冲和 dispatch 之间没有 await，WS 事件插不进来。
+        const buffered = historyRef.current.get(sessionId)?.buffered ?? [];
+        historyRef.current.set(sessionId, { status: "loaded", buffered: [] });
+        dispatch({ type: "session.history", sessionId, events: [...events, ...buffered] });
+        markHistory(sessionId, "loaded");
+      } catch (error) {
+        // 失败要能重试，也不能显示成空会话。
+        historyRef.current.delete(sessionId);
+        markHistory(sessionId, toApiError(error).message);
+      }
+    })();
+  }, [markHistory]);
+  // 选中的会话自动拉历史；其余会话只占侧栏一行摘要。
+  useEffect(() => {
+    if (selectedSessionId !== null && phase === "ready") ensureHistory(selectedSessionId);
+  }, [selectedSessionId, phase, ensureHistory]);
 
   const onTeamEvent = useCallback((listener: (event: TeamEvent) => void) => {
     teamListenersRef.current.add(listener);
@@ -106,6 +148,7 @@ export function useNexus(): NexusHook {
 
   const forgetSessionLocally = useCallback(
     (id: string) => {
+      historyRef.current.delete(id);
       dispatch({ type: "session.remove", sessionId: id });
       if (selectedIdRef.current === id) selectSession(null);
     },
@@ -173,7 +216,34 @@ export function useNexus(): NexusHook {
       for (const event of events) {
         if (event.seq > cursor) cursor = event.seq;
       }
-      dispatch({ type: "events", events });
+      // 正在拉历史的会话：实时事件先攒着，别让半条轮次先进时间线。
+      const live: NexusEvent[] = [];
+      for (const event of events) {
+        const entry = historyRef.current.get(event.session_id);
+        if (entry?.status === "loading") entry.buffered.push(event);
+        else live.push(event);
+      }
+      if (live.length > 0) dispatch({ type: "events", events: live });
+      // 全被攒住时游标也要推进，不然重连会把它们再拉一遍。
+      else dispatch({ type: "cursor", lastSeq: cursor });
+    };
+
+    // D13：流式事件按帧合并。模型一秒能吐几十个增量，逐个 dispatch 就是
+    // 几十次整树渲染；攒到下一帧一次进 reducer，眼睛看不出区别，CPU 差一个量级。
+    let frameQueue: NexusEvent[] = [];
+    let frameHandle: number | null = null;
+    const flushFrame = (): void => {
+      frameHandle = null;
+      const queued = frameQueue;
+      frameQueue = [];
+      applyEvents(queued);
+    };
+    const applyLive = (event: NexusEvent): void => {
+      frameQueue.push(event);
+      if (frameHandle !== null) return;
+      frameHandle = typeof requestAnimationFrame === "function"
+        ? requestAnimationFrame(flushFrame)
+        : (setTimeout(flushFrame, 16) as unknown as number);
     };
 
     const fetchHistory = async (): Promise<void> => {
@@ -216,6 +286,7 @@ export function useNexus(): NexusHook {
         chooseDefaultSelection(sessions);
         // 兜底：若服务端 head_seq 仍高于本地游标（例如重放与连接之间的间隙），补拉缺失事件。
         if (headSeq > cursor) {
+          flushFrame();
           await fetchHistory();
         }
         void refreshHarnessesSilently();
@@ -249,16 +320,26 @@ export function useNexus(): NexusHook {
         dispatch({ type: "sessions.snapshot", sessions });
         chooseDefaultSelection(sessions);
 
-        // 2. 分页回放历史事件，重建所有会话的时间线
-        cursor = Math.max(cursor, storeRef.current.lastSeq);
-        await fetchHistory();
-        if (disposed) return;
+        // 2. D13：只问头在哪。以前这里分页回放全部会话的全部事件才进 ready，
+        //    用得越久冷启动越慢，而且只有选中的会话真需要时间线。
+        //    现在列表是摘要，历史在打开会话时按会话拉（ensureHistory）。
+        if (cursor === 0 && storeRef.current.lastSeq === 0) {
+          const head = await api.listEvents(0, 1);
+          if (disposed) return;
+          cursor = head.head_seq;
+          dispatch({ type: "cursor", lastSeq: cursor });
+        } else {
+          // 重连：游标之后是增量，量小，照常补。
+          cursor = Math.max(cursor, storeRef.current.lastSeq);
+          await fetchHistory();
+          if (disposed) return;
+        }
 
         // 3. 建立 WebSocket：after_seq = 已应用的最大 seq，之后只补增量
         setPhase("ready");
         const link = new NexusSocket({
           getLastSeq: () => Math.max(storeRef.current.lastSeq, cursor),
-          onEvent: (event) => applyEvents([event]),
+          onEvent: (event) => applyLive(event),
           onReady: (info) => {
             setHasConnectedOnce(true);
             void resyncAfterReady(info.head_seq);
@@ -293,6 +374,7 @@ export function useNexus(): NexusHook {
 
     return () => {
       disposed = true;
+      if (frameHandle !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameHandle);
       clearTimers();
       if (socket !== null) {
         socket.stop();
@@ -426,5 +508,7 @@ export function useNexus(): NexusHook {
     sendMessage,
     cancelTurn,
     onTeamEvent,
+    ensureHistory,
+    historyState,
   };
 }

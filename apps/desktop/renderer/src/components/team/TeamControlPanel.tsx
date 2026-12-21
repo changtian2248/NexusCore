@@ -3,6 +3,7 @@ import type { Team, TeamMember, TeamTask } from "@nexuscore/contracts";
 import { api } from "../../lib/api.js";
 import { teamControlText } from "./TeamControlPanel.strings.js";
 import { commonText } from "../../i18n/common.js";
+import { deskText } from "../../features/desk/strings.js";
 
 /**
  * B4/B5 主人面：讨论放行、超授权审批、review/failed 裁决、移除成员、收尾清单。
@@ -16,6 +17,7 @@ export function TeamControlPanel({ teamId, detail, applyAction }: {
   const { team, members, tasks } = detail;
   const [approvals, setApprovals] = useState<Array<Record<string, unknown>>>([]);
   const [closeout, setCloseout] = useState<Record<string, unknown> | null>(null);
+  const [messageCap, setMessageCap] = useState(String(team.max_messages));
   const [budget, setBudget] = useState(String((team as unknown as Record<string, unknown>)["discussion_turn_budget"] ?? 40));
   const reload = () => { void api.listTeamApprovals(teamId).then(setApprovals).catch(() => setApprovals([])); };
   useEffect(reload, [teamId, team.updated_at]);
@@ -34,6 +36,20 @@ export function TeamControlPanel({ teamId, detail, applyAction }: {
           onClick={() => void applyAction(() => api.patchTeam(teamId, { discussion_turn_budget: Number(budget) || 40 }), teamControlText.discussionLimitUpdated)}>{teamControlText.saveLimit}</button>
         <button type="button" className="btn btn-primary btn-sm" data-testid="team-release-discussion"
           onClick={() => void applyAction(() => api.patchTeam(teamId, { release_discussion: true }), teamControlText.discussionReleased)}>{teamControlText.letTheDiscussionContinue}</button>
+      </div>
+
+      <h2>{deskText.wizard.messageCap}</h2>
+      <p className="form-note">{deskText.wizard.messageCapNote}</p>
+      <label className="field"><span className="field-label">{deskText.wizard.messageCap}</span>
+        <input className="text-input" type="number" min={1} max={100000} value={messageCap}
+          onChange={(e) => setMessageCap(e.target.value)} data-testid="team-message-cap" />
+      </label>
+      <div className="team-confirm-actions">
+        <button type="button" className="btn btn-secondary btn-sm"
+          disabled={!(Number(messageCap) >= 1)}
+          onClick={() => void applyAction(
+            () => api.patchTeam(teamId, { max_messages: Math.min(100000, Math.trunc(Number(messageCap))) }),
+            deskText.wizard.messageCapSaved)}>{deskText.wizard.saveMessageCap}</button>
       </div>
 
       <h2>{teamControlText.overAuthorizationApprovals}</h2>

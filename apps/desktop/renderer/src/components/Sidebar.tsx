@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { HarnessDescriptor, SessionView, Team } from "@nexuscore/contracts";
+import { deskText } from "../features/desk/strings.js";
 import { fmt, copy } from "../i18n/index.js";
 import { availabilityLabel, formatRelativeTime, harnessTone, sessionStatusLabel } from "../lib/format.js";
 import { honestStateOf, installAxisLabel, isRunnable, verificationAxisLabel, visibleHarnesses } from "../lib/honestState.js";
@@ -37,6 +39,10 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
   onRefreshHarnesses, onOpenHarnessDetails, connection, theme, nowMs, teams = [], teamsLoading = false,
   selectedTeamId = null, onSelectTeam, onNewTeam, collapsed = false, onToggleCollapsed, onOpenCommands }: SidebarProps) {
   const { filter, setFilter, filtering, filteredSessions, filteredTeams, pins, togglePin } = useSidebarLists(sessions, teams);
+  // D13：五百个会话不全进 DOM。筛选仍然搜全部，只是渲染开窗口。
+  const [sessionWindow, setSessionWindow] = useState(80);
+  const visibleSessions = filteredSessions.slice(0, sessionWindow);
+  const visibleTeams = filteredTeams.slice(0, 40);
   const themeModeLabel = copy.theme[theme.preference];
   const themeSwitchLabel = fmt(copy.theme.switchLabel, { mode: themeModeLabel });
   return (
@@ -52,7 +58,7 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
         <SidebarFilter value={filter} onChange={setFilter} />
         <header className="section-head"><span className="section-title">{copy.sidebar.sessions}</span><span className="section-count">{filteredSessions.length}</span></header>
         <nav className="session-nav" aria-label={copy.sidebar.sessionsAria}>
-          {filteredSessions.length ? <ul className="session-list">{filteredSessions.map((session) => {
+          {filteredSessions.length ? <ul className="session-list">{visibleSessions.map((session) => {
             const status = session.status;
             const selected = session.id === selectedSessionId;
             const pinned = pins.has(session.id);
@@ -79,6 +85,11 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
           })}</ul> : filtering ? <p className="nc-filter-empty">{copy.shell.noSessions}</p> : (
             <div className="sidebar-empty"><p className="sidebar-empty-title">{copy.sidebar.emptyTitle}</p><p className="sidebar-empty-hint">{copy.sidebar.emptyHint}</p></div>
           )}
+          {filteredSessions.length > visibleSessions.length && (
+            <button type="button" className="text-btn" onClick={() => setSessionWindow((n) => n + 160)}>
+              {deskText.common.more(String(filteredSessions.length - visibleSessions.length))}
+            </button>
+          )}
         </nav>
         <section className="team-sidebar" aria-label={copy.team.sidebar.aria}>
           <div className="section-head section-head-tight">
@@ -88,7 +99,7 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
           </div>
           {!filteredTeams.length ? (
             <p className="team-empty">{teamsLoading ? copy.team.sidebar.loading : filtering ? copy.shell.noTeams : copy.team.sidebar.emptyTitle}</p>
-          ) : <ul className="team-list">{filteredTeams.map((team) => {
+          ) : <ul className="team-list">{visibleTeams.map((team) => {
             const selected = team.id === selectedTeamId;
             return (
               <li key={team.id}>

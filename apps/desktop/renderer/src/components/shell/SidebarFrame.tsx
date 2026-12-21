@@ -96,15 +96,26 @@ export function SessionPin({ pinned, onToggle }: { pinned: boolean; onToggle: ()
   );
 }
 
+/**
+ * D13：人数没有汇总端点（记在 docs/STAGE7_UI.md 的服务端缺口里），
+ * 所以这里能做的是缓存加去重：同一个团队同一个 updated_at 只拉一次，
+ * 侧栏也只渲染窗口内的团队。以前每次挂载每个团队都发一遍。
+ */
+const memberCountCache = new Map<string, Promise<number>>();
 export function TeamMemberCount({ team }: { team: Team }) {
   const [count, setCount] = useState<number | null | undefined>(undefined);
   useEffect(() => {
     let active = true;
-    void api.getTeamDetail(team.id).then(({ members }) => {
-      if (active) setCount(members.length);
-    }).catch(() => {
-      if (active) setCount(null);
-    });
+    const key = `${team.id}@${team.updated_at}`;
+    let pending = memberCountCache.get(key);
+    if (!pending) {
+      pending = api.getTeamDetail(team.id).then(({ members }) => members.length);
+      memberCountCache.set(key, pending);
+      // 失败不缓存，下次还能试。
+      pending.catch(() => memberCountCache.delete(key));
+    }
+    void pending.then((n) => { if (active) setCount(n); })
+      .catch(() => { if (active) setCount(null); });
     return () => { active = false; };
   }, [team.id, team.updated_at]);
 

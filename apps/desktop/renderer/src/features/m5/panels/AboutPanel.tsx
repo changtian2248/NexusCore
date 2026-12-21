@@ -2,13 +2,9 @@ import { useEffect, useState } from "react";
 import {
   ABOUT_SHORTCUTS,
   ABOUT_VERSION, m5Notes } from "../logic.js";
-import {
-  MEASURE_TARGET_P95_MS,
-  runLocalPerfSelfTest,
-  type LocalPerfSelfTestResult,
-} from "../perf.js";
+import { deskText } from "../../desk/strings.js";
+import { OPEN_WIZARD_EVENT } from "../OnboardingWizard.js";
 import { aboutText } from "./AboutPanel.strings.js";
-import { commonText } from "../../../i18n/common.js";
 import { fetchWithLocale } from "../../../i18n/locale.js";
 
 interface BuildInfoView {
@@ -19,18 +15,13 @@ interface BuildInfoView {
   platform: string;
 }
 
-function msLabel(value: number | null): string {
-  return value === null ? "—" : `${value.toFixed(2)} ms`;
-}
-
 /**
  * 关于与帮助面板：
- * - NexusCore 版本 0.1.0、数据目录说明、能力矩阵与已知限制摘要（文档路径以文字给出，不外链）；
- * - 本地性能自测：连续 30 次纯本地逻辑计时，展示 P50/P95/Max/Mean 与是否 < 150ms（仅前端自测参考）；
- * - 快捷键说明（Ctrl+1..4）与主题切换说明（侧栏主题按钮）。
+ * - 版本和 commit 从服务端读、数据目录说明、能力矩阵与已知限制摘要（文档路径以文字给出，不外链）；
+ * - 性能指向真测量记录（假的 30 次格式化自测 D13 删了），向导能从这里重开；
+ * - 快捷键说明（Ctrl+1..6，工作台占 1）与主题切换说明（侧栏主题按钮）。
  */
 export function AboutPanel() {
-  const [result, setResult] = useState<LocalPerfSelfTestResult | null>(null);
   // D19：版本和 commit 从服务端现读（它读安装包里的 build-info.json），
   // 不再靠前端硬编码一个 0.1.0。读不到就退回常量，并如实说开发构建。
   const [build, setBuild] = useState<BuildInfoView | null | undefined>(undefined);
@@ -42,10 +33,6 @@ export function AboutPanel() {
       .catch(() => { if (alive) setBuild(null); });
     return () => { alive = false; };
   }, []);
-
-  const handleSelfTest = (): void => {
-    setResult(runLocalPerfSelfTest(30));
-  };
 
   return (
     <section className="m5-panel" aria-label={aboutText.aboutHelp}>
@@ -101,49 +88,13 @@ export function AboutPanel() {
 
       <article className="m5-card">
         <div className="m5-card-head">
-          <h4 className="m5-card-title">{aboutText.localPerformanceSelfTest}</h4>
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleSelfTest}>
-            {aboutText.runTheLocalPerformanceSelf}
+          <h4 className="m5-card-title">{deskText.wizard.perfHeading}</h4>
+          <button type="button" className="btn btn-secondary btn-sm"
+            onClick={() => window.dispatchEvent(new Event(OPEN_WIZARD_EVENT))}>
+            {deskText.wizard.reopen}
           </button>
         </div>
-        <p className="m5-hint">
-          {aboutText.times30RunsOfPurely}{MEASURE_TARGET_P95_MS}{aboutText.msThisIsOnlyA}
-        </p>
-        {result !== null && (
-          <>
-            <div className="m5-stat-grid">
-              <div className="m5-stat">
-                <span>{aboutText.iterations}</span>
-                <strong>{result.iterations}</strong>
-              </div>
-              <div className="m5-stat">
-                <span>P50</span>
-                <strong>{msLabel(result.p50)}</strong>
-              </div>
-              <div className="m5-stat">
-                <span>P95</span>
-                <strong>{msLabel(result.p95)}</strong>
-              </div>
-              <div className="m5-stat">
-                <span>Max</span>
-                <strong>{msLabel(result.max)}</strong>
-              </div>
-              <div className="m5-stat">
-                <span>Mean</span>
-                <strong>{msLabel(result.mean)}</strong>
-              </div>
-              <div className="m5-stat">
-                <span>{aboutText.targetP95}{result.targetMs}{`ms${commonText.closeParen}`}</span>
-                <strong>{result.passed ? aboutText.passed : aboutText.overTarget}</strong>
-              </div>
-            </div>
-            <p className={result.passed ? "m5-success-text" : "m5-warn-text"}>
-              {result.passed
-                ? aboutText.p95MsTheLocal(msLabel(result.p95), result.targetMs)
-                : aboutText.p95MsNotMet(msLabel(result.p95), result.targetMs)}
-            </p>
-          </>
-        )}
+        <p className="m5-hint">{deskText.wizard.perfNote}</p>
       </article>
 
       <article className="m5-card">

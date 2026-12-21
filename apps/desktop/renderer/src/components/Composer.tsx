@@ -11,6 +11,7 @@ import { fmt, copy } from "../i18n/index.js";
 import { AlertTriangleIcon, ArrowUpIcon, StopIcon } from "./Icons.js";
 import { honestStateOf, isRunnable } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
+import { PreflightButton } from "../features/desk/Preflight.js";
 
 const MOCK_TOKENS = ["[slow]", "[fail]", "[notool]"] as const;
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -21,6 +22,7 @@ export interface ComposerProps {
   readonly harnessName: string;
   readonly descriptor: HarnessDescriptor | undefined;
   readonly running: boolean;
+  readonly sessionId?: string | undefined;
   readonly onSend: (text: string) => Promise<boolean>;
   readonly onCancel: () => Promise<boolean>;
 }
@@ -34,6 +36,7 @@ export function Composer({
   harnessName,
   descriptor,
   running,
+  sessionId,
   onSend,
   onCancel,
 }: ComposerProps) {
@@ -204,6 +207,9 @@ export function Composer({
             </div>
           ) : (
             <span className="composer-chips-spacer" aria-hidden="true" />
+          )}
+          {sessionId !== undefined && available && !running && (
+            <PreflightButton sessionId={sessionId} draft={value} />
           )}
 
           <div className="composer-actions">

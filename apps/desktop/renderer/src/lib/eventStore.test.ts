@@ -664,3 +664,70 @@ describe("eventStore：事件回放与 reducer", () => {
     expect(isSessionRunning(state, "s1")).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// D13：历史按会话懒加载。冷启动游标跳到头，打开会话才重建它的时间线。
+// ---------------------------------------------------------------------------
+
+describe("D13 历史重建", () => {
+  const seed = (): EventStoreState => {
+    let state = createInitialEventState();
+    state = eventStoreReducer(state, { type: "sessions.snapshot", sessions: [
+      sessionView("s1", { title: "新标题", status: "idle", updated_at: T5 }),
+      sessionView("s2"),
+    ] });
+    return eventStoreReducer(state, { type: "cursor", lastSeq: 100_000 });
+  };
+
+  it("游标跳到头之后，历史照样进得来（增量路径会把它们全丢掉）", () => {
+    const state = eventStoreReducer(seed(), {
+      type: "session.history", sessionId: "s1", events: fullTurnEvents("s1", 2),
+    });
+    expect(state.sessions["s1"]?.turns).toHaveLength(1);
+    expect(state.lastSeq).toBe(100_000);
+    // 对照：同样的事件走增量路径一条都进不来，这就是要重建的原因。
+    const incremental = eventStoreReducer(seed(), { type: "events", events: fullTurnEvents("s1", 2) });
+    expect(incremental.sessions["s1"]?.turns ?? []).toHaveLength(0);
+  });
+
+  it("拉历史期间缓冲的实时事件不丢，重复 seq 不重复拼文本", () => {
+    const history = fullTurnEvents("s1", 2);
+    const live = [
+      // 和历史重叠的一条（服务端分页和 WS 会撞上）
+      history[6]!,
+      ev(100_001, "user.message", "s1", null, { item_id: "u-2", text: "第二问" }),
+      ev(100_002, "turn.started", "s1", "turn-2", {
+        turn_id: "turn-2", ordinal: 2, harness: "mock", model: "mock-fast",
+        effort: null, permission_mode: null }),
+      ev(100_003, "item.text.delta", "s1", "turn-2", { item_id: "turn-2:text:0", delta: "实时增量" }),
+    ];
+    const state = eventStoreReducer(seed(), {
+      type: "session.history", sessionId: "s1", events: [...history, ...live, ...live],
+    });
+    const turns = state.sessions["s1"]?.turns ?? [];
+    expect(turns).toHaveLength(2);
+    expect(JSON.stringify(turns[1])).toContain("实时增量");
+    // 重叠的那条只拼一次
+    expect(JSON.stringify(turns[0]).match(/你好，世界。/g)).toHaveLength(1);
+    expect(state.lastSeq).toBe(100_003);
+  });
+
+  it("旧的 session.updated 不回退新视图，别的会话不受影响", () => {
+    const state = eventStoreReducer(seed(), {
+      type: "session.history", sessionId: "s1",
+      events: [...fullTurnEvents("s1", 2), ...fullTurnEvents("s2", 50)],
+    });
+    expect(state.sessions["s1"]?.view?.title).toBe("新标题");
+    expect(state.sessions["s1"]?.view?.updated_at).toBe(T5);
+    expect(state.sessions["s2"]?.turns ?? []).toHaveLength(0);
+    expect(state.order).toContain("s1");
+  });
+
+  it("空历史也是已加载的空，不是报错；游标只前进", () => {
+    let state = eventStoreReducer(seed(), { type: "session.history", sessionId: "s1", events: [] });
+    expect(state.sessions["s1"]?.turns).toEqual([]);
+    expect(state.sessions["s1"]?.view?.title).toBe("新标题");
+    state = eventStoreReducer(state, { type: "cursor", lastSeq: 10 });
+    expect(state.lastSeq).toBe(100_000);
+  });
+});

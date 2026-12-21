@@ -1,14 +1,20 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionView } from "@nexuscore/contracts";
 import { copy } from "../i18n/index.js";
 import type { SessionEventState } from "../lib/eventStore.js";
 import { AlertTriangleIcon, ArrowDownIcon, LogoMark, XIcon } from "./Icons.js";
 import { TurnBlock, UserBubble } from "./TurnBlock.js";
 import { MemoryEventLine } from "./MemoryEventLine.js";
+import { deskText } from "../features/desk/strings.js";
+
+/** D13：默认只渲染最近这么多轮。两万事件的会话整条进 DOM，浏览器光布局就卡。 */
+export const TIMELINE_WINDOW = 60;
 
 export interface MessageListProps {
   readonly session: SessionView;
   readonly sessionState: SessionEventState | undefined;
+  /** 历史状态：loading / loaded / 错误文案。 */
+  readonly history?: string | undefined;
 }
 
 const PIN_THRESHOLD_PX = 56;
@@ -24,7 +30,7 @@ function prefersReducedMotion(): boolean {
  * 消息时间线：按 turn 分组渲染；
  * 贴底时自动滚动跟随新内容，用户上翻阅读历史时不强行拉回，出现「回到底部」按钮。
  */
-export function MessageList({ session, sessionState }: MessageListProps) {
+export function MessageList({ session, sessionState, history }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const pinnedRef = useRef(true);
   const [pinned, setPinned] = useState(true);
@@ -95,6 +101,22 @@ export function MessageList({ session, sessionState }: MessageListProps) {
     });
   };
 
+  // 窗口：新轮次进来时窗口跟着尾巴走；用户展开过更早的就不缩回去。
+  const [windowSize, setWindowSize] = useState(TIMELINE_WINDOW);
+  const hidden = Math.max(0, turns.length - windowSize);
+  const visibleTurns = hidden > 0 ? turns.slice(hidden) : turns;
+  // 记忆事件先分组。以前每轮都 filter 全表，长会话是 O(轮次 × 记忆事件)。
+  const memoryByTurn = useMemo(() => {
+    const map = new Map<string, typeof sessionState extends undefined ? never[] : NonNullable<typeof sessionState>["memoryEvents"][number][]>();
+    for (const e of sessionState?.memoryEvents ?? []) {
+      if (e.turnId === null) continue;
+      const list = map.get(e.turnId) ?? [];
+      list.push(e); map.set(e.turnId, list);
+    }
+    return map;
+  }, [sessionState?.memoryEvents]);
+  const turnIds = useMemo(() => new Set(turns.map((t) => t.id)), [turns]);
+  const looseMemory = (sessionState?.memoryEvents ?? []).filter((e) => e.turnId === null || !turnIds.has(e.turnId));
   const hasContent = turns.length > 0 || pending.length > 0;
   const isDraft = session.status === "draft";
 
@@ -109,7 +131,22 @@ export function MessageList({ session, sessionState }: MessageListProps) {
         tabIndex={0}
       >
         <div className="timeline-content">
-          {!hasContent && (
+          {history === "loading" && (
+            <div className="timeline-earlier" role="status"><span className="spinner spinner-xs" aria-hidden="true" />{deskText.timeline.historyLoading}</div>
+          )}
+          {history !== undefined && history !== "loading" && history !== "loaded" && (
+            <div className="timeline-earlier" role="alert">{deskText.timeline.historyFailed(history)}</div>
+          )}
+          {hidden > 0 && (
+            <div className="timeline-earlier">
+              <span>{deskText.timeline.earlier(String(hidden))}</span>
+              <button type="button" className="btn btn-secondary btn-sm"
+                onClick={() => setWindowSize((n) => n + TIMELINE_WINDOW)}>{deskText.timeline.showEarlier}</button>
+              <button type="button" className="btn btn-ghost btn-sm"
+                onClick={() => setWindowSize(turns.length)}>{deskText.timeline.showAll}</button>
+            </div>
+          )}
+          {!hasContent && history !== "loading" && (
             <div className="timeline-intro">
               <span className="timeline-intro-logo" aria-hidden="true">
                 <LogoMark size={30} />
@@ -123,18 +160,17 @@ export function MessageList({ session, sessionState }: MessageListProps) {
             </div>
           )}
 
-          {turns.map((turn) => (
-            <div key={turn.id}>
-              {(sessionState?.memoryEvents ?? []).filter((e) => e.turnId === turn.id && e.kind === "injected")
-                .map((e) => <MemoryEventLine key={e.seq} event={e} />)}
-              <TurnBlock turn={turn} />
-              {(sessionState?.memoryEvents ?? []).filter((e) => e.turnId === turn.id && e.kind !== "injected")
-                .map((e) => <MemoryEventLine key={e.seq} event={e} />)}
-            </div>
-          ))}
-          {(sessionState?.memoryEvents ?? [])
-            .filter((e) => e.turnId === null || !turns.some((turn) => turn.id === e.turnId))
-            .map((e) => <MemoryEventLine key={e.seq} event={e} />)}
+          {visibleTurns.map((turn) => {
+            const memory = memoryByTurn.get(turn.id) ?? [];
+            return (
+              <div key={turn.id} className="timeline-turn">
+                {memory.filter((e) => e.kind === "injected").map((e) => <MemoryEventLine key={e.seq} event={e} />)}
+                <TurnBlock turn={turn} />
+                {memory.filter((e) => e.kind !== "injected").map((e) => <MemoryEventLine key={e.seq} event={e} />)}
+              </div>
+            );
+          })}
+          {looseMemory.map((e) => <MemoryEventLine key={e.seq} event={e} />)}
 
           {pending.map((message) => (
             <div className="turn turn-pending" key={message.itemId}>

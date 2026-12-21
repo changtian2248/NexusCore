@@ -482,7 +482,7 @@ export interface NexusApi {
   patchSession(id: string, body: PatchSessionBody): Promise<SessionView>;
   postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }): Promise<PostMessageResult>;
   cancelSession(id: string): Promise<CancelResult>;
-  listEvents(afterSeq: number, limit?: number): Promise<EventsPage>;
+  listEvents(afterSeq: number, limit?: number, sessionId?: string): Promise<EventsPage>;
   // ---- A7 审批收件箱 ----
   listApprovals(opts?: { status?: string; sessionId?: string }): Promise<ApprovalItem[]>;
   decideApproval(id: string, body: ApprovalDecideBody): Promise<ApprovalItem>;
@@ -644,10 +644,12 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
       return { turn_id: raw["turn_id"] };
     },
 
-    async listEvents(afterSeq: number, limit = 500): Promise<EventsPage> {
+    async listEvents(afterSeq: number, limit = 500, sessionId?: string): Promise<EventsPage> {
       const params = new URLSearchParams({
         after_seq: String(Math.max(0, Math.trunc(afterSeq))),
         limit: String(limit),
+        // D13：服务端一直支持 session_id，界面之前没用，冷启动把所有会话全拉了。
+        ...(sessionId ? { session_id: sessionId } : {}),
       });
       const raw = await request(`/api/v1/events?${params.toString()}`);
       return readEventsPage(raw);

@@ -49,11 +49,12 @@ export const APPEARANCE_DENSITIES = localized("m5.APPEARANCE_DENSITIES", [
 
 export const SHORTCUT_HELP = localized("m5.SHORTCUT_HELP", [
   { keys: "Ctrl/Cmd+K", label: "打开命令面板" },
-  { keys: "Ctrl/Cmd+1", label: "会话工作空间" },
-  { keys: "Ctrl/Cmd+2", label: "使命工作空间" },
-  { keys: "Ctrl/Cmd+3", label: "记忆工作空间" },
-  { keys: "Ctrl/Cmd+4", label: "演化工作空间" },
-  { keys: "Ctrl/Cmd+5", label: "设置工作空间" },
+  { keys: "Ctrl/Cmd+1", label: "工作台" },
+  { keys: "Ctrl/Cmd+2", label: "会话工作空间" },
+  { keys: "Ctrl/Cmd+3", label: "使命工作空间" },
+  { keys: "Ctrl/Cmd+4", label: "记忆工作空间" },
+  { keys: "Ctrl/Cmd+5", label: "演化工作空间" },
+  { keys: "Ctrl/Cmd+6", label: "设置工作空间" },
   { keys: "Ctrl+Shift+U", label: "打开或关闭宿主管理器（宿主窗口）" },
   { keys: "?", label: "打开快捷键帮助" },
   { keys: "Enter", label: "发送当前输入" },

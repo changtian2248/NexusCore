@@ -16,7 +16,7 @@ export const zhCN = {
   shell: {
     workspace: "工作空间",
     tabs: "工作空间切换",
-    pages: { sessions: "会话", missions: "使命", memory: "记忆", evolution: "演化", settings: "设置" },
+    pages: { desk: "工作台", sessions: "会话", missions: "使命", memory: "记忆", evolution: "演化", settings: "设置" },
     collapse: "收起侧栏",
     expand: "展开侧栏",
     filter: "筛选会话和团队",
