@@ -346,18 +346,20 @@ export class MemoryAutomationService {
     configured: boolean;
     harness: string | null;
     model: string | null;
+    instance_id: string | null;
     source: "settings" | "automation_default" | "none";
   } {
     const settings = this.getSettings();
     const chosen = kind === "extract" ? settings.extract_harness : settings.dream_harness;
     const model = kind === "extract" ? settings.extract_model : settings.dream_model;
+    const instanceId = (kind === "extract" ? settings.extract_instance_id : settings.dream_instance_id) ?? null;
     if (chosen !== null && chosen !== "") {
-      return { configured: true, harness: chosen, model, source: "settings" };
+      return { configured: true, harness: chosen, model, instance_id: instanceId, source: "settings" };
     }
     if (this.defaultHarness !== null) {
-      return { configured: true, harness: this.defaultHarness, model, source: "automation_default" };
+      return { configured: true, harness: this.defaultHarness, model, instance_id: instanceId, source: "automation_default" };
     }
-    return { configured: false, harness: null, model, source: "none" };
+    return { configured: false, harness: null, model, instance_id: null, source: "none" };
   }
 
   modelStatus(): { extract: ReturnType<MemoryAutomationService["modelSelection"]>; dream: ReturnType<MemoryAutomationService["modelSelection"]> } {
@@ -1238,6 +1240,7 @@ export class MemoryAutomationService {
           cycleId: null,
           harnessId: selection.harness,
           model: selection.model,
+          ...(selection.instance_id ? { instanceId: selection.instance_id } : {}),
           jobId: job.id,
           scopeId,
           budgetReceiptId: budgetEntryId,
@@ -1413,6 +1416,7 @@ export class MemoryAutomationService {
         cycleId: null,
         harnessId: selection.harness,
         model: selection.model,
+        ...(selection.instance_id ? { instanceId: selection.instance_id } : {}),
         jobId: job.id,
         scopeId,
         budgetReceiptId: budgetEntryId,

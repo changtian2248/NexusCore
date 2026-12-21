@@ -544,6 +544,7 @@ async function createAppInner(
   const innerAutomationRunner = new RuntimeMemoryModelRunner({
     runtime,
     store,
+    bindInstance: (sessionId, instanceId) => providers.bindSession(sessionId, instanceId),
     ...(memoryHarness !== null ? { defaultHarness: memoryHarness } : {}),
   });
   const automationRunner: MemoryModelRunner = automationRunnerOption ?? innerAutomationRunner;

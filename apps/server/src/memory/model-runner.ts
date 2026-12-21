@@ -21,6 +21,8 @@ export interface MemoryModelRequest {
   cycleId: string | null;
   harnessId: string | null;
   model: string | null;
+  /** 可选执行器实例 ID：绑定后子进程自动拿到供应商 Base URL / 凭据 / 代理。 */
+  instanceId?: string | null;
   jobId: string;
   scopeId: string;
   /** B3：自动化先向闸预留的收据；runtime 认领它，不再预留第二遍。 */
@@ -46,6 +48,7 @@ export interface RuntimeMemoryModelRunnerOptions {
   runtime: SessionRuntime;
   store: Store;
   defaultHarness?: string;
+  bindInstance?: (sessionId: string, instanceId: string) => void;
   turnTimeoutMs?: number;
   pollIntervalMs?: number;
 }
@@ -84,6 +87,7 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
   private readonly runtime: SessionRuntime;
   private readonly store: Store;
   private readonly defaultHarness: string | undefined;
+  private readonly bindInstance: ((sessionId: string, instanceId: string) => void) | undefined;
   private readonly turnTimeoutMs: number;
   private readonly pollIntervalMs: number;
 
@@ -91,6 +95,7 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
     this.runtime = options.runtime;
     this.store = options.store;
     this.defaultHarness = options.defaultHarness;
+    this.bindInstance = options.bindInstance;
     this.turnTimeoutMs = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   }
@@ -112,8 +117,15 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
         permission_mode: "read_only",
         workspace_path: null,
       },
-      { kind: "internal", ...(req.missionId !== null ? { missionId: req.missionId } : {}) },
+      {
+        kind: "internal",
+        ...(req.missionId !== null ? { missionId: req.missionId } : {}),
+        ...(req.instanceId ? { allowNotConfigured: true } : {}),
+      },
     );
+    if (req.instanceId && this.bindInstance) {
+      this.bindInstance(session.id, req.instanceId);
+    }
     const posted = await this.runtime.postMessage(
       session.id,
       `${req.systemPrompt}\n\n${req.userPrompt}`,

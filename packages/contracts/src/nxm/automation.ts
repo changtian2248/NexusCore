@@ -43,6 +43,8 @@ export const memoryAutomationSettingsSchema = z
     extract_model: z.string().nullable(),
     dream_harness: z.string().nullable(),
     dream_model: z.string().nullable(),
+    extract_instance_id: z.string().min(1).nullable().optional(),
+    dream_instance_id: z.string().min(1).nullable().optional(),
     extract_reserve_tokens: z.number().int().min(0),
     dream_reserve_tokens: z.number().int().min(0),
     /**
@@ -87,6 +89,8 @@ export const memoryAutomationSettingsPatchSchema = z
     extract_model: z.string().nullable().optional(),
     dream_harness: z.string().nullable().optional(),
     dream_model: z.string().nullable().optional(),
+    extract_instance_id: z.string().min(1).nullable().optional(),
+    dream_instance_id: z.string().min(1).nullable().optional(),
     extract_reserve_tokens: z.number().int().min(0).optional(),
     dream_reserve_tokens: z.number().int().min(0).optional(),
     extract_min_chars: z.number().int().min(200).max(100000).optional(),
@@ -113,6 +117,7 @@ export const memorySettingsResponseSchema = z
             configured: z.boolean(),
             harness: z.string().nullable(),
             model: z.string().nullable(),
+            instance_id: z.string().nullable().optional(),
             source: z.enum(["settings", "automation_default", "none"]),
           })
           .strict(),
@@ -121,6 +126,7 @@ export const memorySettingsResponseSchema = z
             configured: z.boolean(),
             harness: z.string().nullable(),
             model: z.string().nullable(),
+            instance_id: z.string().nullable().optional(),
             source: z.enum(["settings", "automation_default", "none"]),
           })
           .strict(),
