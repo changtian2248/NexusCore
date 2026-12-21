@@ -5,6 +5,7 @@
   "version": "1.0.0",
   "author": "NexusCore",
   "entry": "index.html",
+  "icon": "icon.png",
   "ui_protocol": 1,
   "theme_role": "theme",
   "theme": {

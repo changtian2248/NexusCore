@@ -91,13 +91,6 @@ function onStorage(e: StorageEvent): void {
 function subscribe(listener: () => void): () => void {
   if (!listeners.size) window.addEventListener("storage", onStorage);
   listeners.add(listener);
-  if (!requested) {
-    requested = true;
-    const start = snapshot;
-    void fetchUiPreference("appearance").then((value) => {
-      if (snapshot === start) publish(value === undefined ? start.value : parseAppearance(value));
-    });
-  }
   return () => {
     listeners.delete(listener);
     if (!listeners.size) window.removeEventListener("storage", onStorage);
@@ -123,7 +116,17 @@ function update(patch: Partial<AppearancePreference>): void {
   if (!saving) void flush();
 }
 
-export function useAppearance() {
+export function useAppearance(canFetch = true) {
+  // 等活动包成功取回再读偏好。网关早于本地服务启动时，502 不能被误判成默认音量。
+  useEffect(() => {
+    if (canFetch && !requested) {
+      requested = true;
+      const start = snapshot;
+      void fetchUiPreference("appearance").then((value) => {
+        if (snapshot === start) publish(value === undefined ? start.value : parseAppearance(value));
+      });
+    }
+  }, [canFetch]);
   const { value, ready } = useSyncExternalStore(subscribe, get, get);
   const osReduced = useSyncExternalStore(listenReduced, systemReduced, () => false);
   const reduced = value.reduceMotion || osReduced;

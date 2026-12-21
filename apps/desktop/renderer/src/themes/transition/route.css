@@ -18,3 +18,24 @@
   27% { opacity:.76; }
   100% { opacity:0; transform:translate(-56%,40vh) rotate(-35deg); }
 }
+
+.route-scan::before {
+  content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 2px;
+  background: linear-gradient(90deg, #ff7a29, #ffc24d 47%, #fff2ca 68%, #ff812a);
+  box-shadow: 0 0 10px #ff892da6, 0 -5px 28px #ff6a1d7d;
+  animation: ember-scan 280ms linear both;
+}
+.route-scan > span {
+  position: absolute; font: 500 11px/1.1 var(--font-mono); color: #ffc78e;
+  letter-spacing: .08em; text-shadow: 0 0 8px #ff7d36;
+  animation: ember-fragment linear both;
+}
+@keyframes ember-scan {
+  0% { opacity: .2; transform: translateY(0); }
+  12%, 66% { opacity: .96; }
+  100% { opacity: 0; transform: translateY(392px); }
+}
+@keyframes ember-fragment {
+  0%, 100% { opacity: 0; }
+  22%, 68% { opacity: .81; }
+}

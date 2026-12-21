@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useSkin } from "../../lib/themePack.js";
 import { useInterfaceSound } from "../../lib/interfaceSounds.js";
+import { words } from "../ember/atmosphere.js";
 import "./route.css";
 
 type Plan = {
@@ -9,6 +10,11 @@ type Plan = {
   effect?: "warp" | "scan";
 };
 export function routePlan(skin: ReturnType<typeof useSkin>, level: number): Plan | undefined {
+  if (skin === "ember") {
+    if (!level) return { duration: 120, exit: 60, old: {}, next: {} };
+    const edge = { transform: "scale(.98)", filter: "blur(2px)" };
+    return { duration: 280, exit: 120, old: edge, next: edge, ...(level > 1 ? { effect: "scan" } as const : {}) };
+  }
   if (skin === "abyss") {
     if (!level) return { duration: 150, exit: 75, old: {}, next: {} };
     return {
@@ -25,6 +31,18 @@ function decorate(node: HTMLElement, plan: Plan) {
   overlay.className = "route-effect route-" + plan.effect;
   overlay.ariaHidden = "true";
   overlay.style.cssText = `left:${node.offsetLeft}px;top:${node.offsetTop}px;width:${node.clientWidth}px;height:${node.clientHeight}px`;
+  if (plan.effect === "scan") {
+    const count = 3 + Math.floor(Math.random()*3);
+    const offset = Math.floor(Math.random()*words.length);
+    for (let i=0; i<count; i++) {
+      const piece = document.createElement("span");
+      const start = Math.round(29 + i*150/(count-1) + Math.random()*19);
+      const duration = 60 + Math.floor(Math.random()*31);
+      piece.textContent = words[(offset+i*7)%words.length]!;
+      piece.style.cssText = `left:${9+Math.random()*74}%;top:${Math.round(start*1.4)}px;animation-delay:${start}ms;animation-duration:${duration}ms`;
+      overlay.append(piece);
+    }
+  }
   node.parentElement.append(overlay);
   return overlay;
 }

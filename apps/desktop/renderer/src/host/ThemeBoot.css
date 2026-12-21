@@ -14,3 +14,29 @@
 .theme-skip:hover { background: rgb(74 80 114 / 38%); }
 .theme-skip:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .theme-hold { left: 50%; transform: translateX(-50%); }
+
+.theme-boot[data-intro="ember"] {
+  background: #000;
+  animation: none;
+}
+.ember-film, .ember-film :is(.ember-hold, video) {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  pointer-events: none;
+}
+.ember-film .ember-hold, .ember-film video { opacity: 0; }
+.ember-film[data-state="playing"] video,
+.ember-film:is([data-state="hold"],[data-state="fallback"]) img { opacity: 1; }
+.theme-boot[data-intro="ember"][data-variant="short"] .ember-film {
+  animation: intro-arrive .15s ease-out both;
+}
+.theme-boot[data-intro="ember"] :is(.theme-skip,.theme-hold) { color: #d6cdc4; }
+.theme-boot[data-intro="ember"] .theme-skip { border: 1px solid #ffeddd33; border-radius: 6px; }
+.theme-boot[data-intro="ember"] .theme-skip:hover { background: #ff7a2926; border-color: #ff7a2985; }
+
+.theme-boot[data-intro="ember"][data-variant="short"] .ember-film[data-state="loading"] .ember-hold { opacity: 1; }
+.ember-wait {
+  display: flex; position: absolute; inset: 0; align-items: center; justify-content: center;
+  flex-direction: column; gap: 12px; color: #b7ada5; font-size: 13px;
+  animation: ember-wait .25s .45s ease-out both;
+}
+@keyframes ember-wait { from { opacity: 0; } to { opacity: 1; } }

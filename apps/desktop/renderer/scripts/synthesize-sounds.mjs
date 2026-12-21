@@ -51,3 +51,46 @@ if (!selected || selected === "abyss") {
     + .45 * sine(233*t) * env(t,.115,.007,.08)) * env(t,.22,.004,.19));
   sound("abyss", "tab-switch", .065, -18, t => sine(500*t)*env(t,.025,.003,.021), [[.04,.24]]);
 }
+
+if (!selected || selected === "ember") {
+  // 指数扫频用频率的积分求相位。低通后的锯齿叠在基音下，留出冲击声的空间。
+  const grit = noise(4458);
+  const sweep = lowpass(3450);
+  const impact = lowpass(2000);
+  const k = Math.log(1800 / 200) / 1.2;
+  sound("ember", "boot", 1.2, -8, t => {
+    const turns = 200 * Math.expm1(k * t) / k;
+    const rising = sweep(2 * (turns % 1) - 1 + .32 * grit());
+    return .73 * sine(80 * t) * env(t, .15, .004, .135)
+      + (.21 * sine(turns) + .24 * rising) * env(t, 1.18, .34, .23)
+      + .84 * impact(grit()) * env(t - 1.14, .06, .0015, .054);
+  });
+  const square = x => Math.tanh(4 * x);
+  // WebKitGTK 的独立短音流偶尔在输出端尚未就绪时就 ended。
+  // 保留原始包络，前后各留 30ms 无声保护，给设备建流及排空缓冲区的时间。
+  function transient(id, duration, db, synth) {
+    const tone = render(duration, synth);
+    const pad = seconds(.03);
+    sound("ember", id, duration + .06, db, (_, i) => tone[i-pad] ?? 0);
+  }
+  transient("click", .035, -12, t => {
+    const tone = sine(740 * t);
+    const mix = .83 * tone + .17 * square(tone);
+    return (.46 * Math.round(mix * 32) / 32 + .54 * mix) * env(t, .035, .008, .020);
+  });
+  transient("hover", .018, -22, t => sine(1100 * t) * env(t, .018, .002, .015));
+  sound("ember", "notify", .2, -10, t => sine(660 * t) * env(t, .09, .006, .068)
+    + sine(880 * (t - .11)) * env(t - .11, .09, .006, .074));
+  sound("ember", "success", .21, -9, t => [523, 659, 784].reduce((sum, f, i) => {
+    const u = t - i * .07;
+    return sum + sine(u * f) * env(u, i < 2 ? .08 : .07, .01, i < 2 ? .01 : .05);
+  }, 0));
+  sound("ember", "error", .26, -11, t => {
+    const u = t < .13 ? t : t - .13;
+    const tone = sine((t < .13 ? 415 : 392) * u);
+    return (.84 * tone + .16 * square(tone)) * env(u, .13, .006, t < .13 ? .045 : .115);
+  });
+  const hiss = lowpass(1600);
+  transient("tab-switch", .025, -16, t => (sine(line(t, 900, 500, .025))
+    + .28 * hiss(grit())) * env(t, .025, .002, .021));
+}

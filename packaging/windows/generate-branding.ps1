@@ -33,26 +33,10 @@ function Fill-Gradient($c, [string]$hex1, [string]$hex2, [float]$angle) {
   $b.Dispose()
 }
 
-function Draw-HexLogo($c, [float]$cx, [float]$cy, [float]$r, [float]$penW, [float]$fontSize) {
-  $pts = @()
-  for ($i = 0; $i -lt 6; $i++) {
-    $ang = (-90 + 60 * $i) * [Math]::PI / 180.0
-    $pts += New-Object System.Drawing.PointF([float]($cx + $r * [Math]::Cos($ang)), [float]($cy + $r * [Math]::Sin($ang)))
-  }
-  $pen = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml('#3BA8FF'), $penW)
-  $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
-  $c.g.DrawPolygon($pen, $pts)
-  $pen.Dispose()
-  if ($fontSize -gt 0) {
-    $f = New-Object System.Drawing.Font('Segoe UI', $fontSize, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
-    $sf = New-Object System.Drawing.StringFormat
-    $sf.Alignment = [System.Drawing.StringAlignment]::Center
-    $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-    $b = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::White)
-    $rect = New-Object System.Drawing.RectangleF([float]($cx - $r), [float]($cy - $r), [float](2 * $r), [float](2 * $r))
-    $c.g.DrawString('N', $f, $b, $rect, $sf)
-    $b.Dispose(); $sf.Dispose(); $f.Dispose()
-  }
+function Draw-Mark($c, [float]$cx, [float]$cy, [int]$size) {
+  $mark = [System.Drawing.Image]::FromFile((Resolve-Path (Join-Path $scriptDir '..\..\apps\desktop\src-tauri\icons\nexus-n.png')).Path)
+  try { $c.g.DrawImage($mark, [int]($cx-$size/2), [int]($cy-$size/2), $size, $size) }
+  finally { $mark.Dispose() }
 }
 
 function Draw-Text($c, [string]$text, [string]$fontName, [float]$size, [string]$hex, [float]$x, [float]$y, [float]$w, [string]$align = 'center') {
@@ -77,40 +61,40 @@ function Save-Asset($c, [string]$name) {
 
 # ---- welcome / finish sidebar: 164 x 314 ----
 $w = New-Canvas 164 314
-Fill-Gradient $w '#0B0F14' '#101B2D' 90
+Fill-Gradient $w '#07080A' '#1E120E' 90
 # subtle glow
-$glow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(40, 59, 168, 255))
+$glow = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(20, 255, 122, 41))
 $w.g.FillEllipse($glow, 22, 38, 120, 120)
 $glow.Dispose()
-Draw-HexLogo $w 82 98 34 4.0 30
+Draw-Mark $w 82 98 88
 Draw-Text $w 'NexusCore' 'Segoe UI' 20 '#FFFFFF' 0 148 164
-Draw-Text $w $T_SUBTITLE 'Microsoft YaHei' 12.5 '#A9CCFF' 0 178 164
-$line = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml('#2B3D57'), 1)
+Draw-Text $w $T_SUBTITLE 'Microsoft YaHei' 12.5 '#FFBA85' 0 178 164
+$line = New-Object System.Drawing.Pen([System.Drawing.ColorTranslator]::FromHtml('#855337'), 1)
 $w.g.DrawLine($line, 42, 210, 122, 210)
 $line.Dispose()
-Draw-Text $w ($T_VERSION + ' 0.1.0') 'Microsoft YaHei' 9 '#8FA7C7' 0 218 164
-Draw-Text $w $T_TAGLINE 'Microsoft YaHei' 8 '#7C92B0' 0 268 164
-Draw-Text $w ('MIT + NO ANTHROPIC ' + $DOT + ' No Claude') 'Segoe UI' 8 '#5E7593' 0 288 164
+Draw-Text $w ($T_VERSION + ' 0.1.0') 'Microsoft YaHei' 9 '#DBC6B8' 0 218 164
+Draw-Text $w $T_TAGLINE 'Microsoft YaHei' 8 '#C9B2A6' 0 268 164
+Draw-Text $w ('MIT + NO ANTHROPIC ' + $DOT + ' No Claude') 'Segoe UI' 8 '#B29989' 0 288 164
 Save-Asset $w 'welcome'
 
 # ---- inner-page header: 150 x 57 (left aligned) ----
 $h = New-Canvas 150 57
-Fill-Gradient $h '#0E1624' '#13233A' 0
-Draw-HexLogo $h 26 28 12.5 2.2 12
+Fill-Gradient $h '#0A0B0D' '#23140F' 0
+Draw-Mark $h 26 28 32
 Draw-Text $h 'NexusCore' 'Segoe UI' 13 '#FFFFFF' 44 10 104 'left'
-Draw-Text $h ($T_SUBTITLE + ' ' + $DOT + ' Setup') 'Microsoft YaHei' 8.2 '#9DC6FF' 45 28 103 'left'
+Draw-Text $h ($T_SUBTITLE + ' ' + $DOT + ' Setup') 'Microsoft YaHei' 8.2 '#FFBA85' 45 28 103 'left'
 Save-Asset $h 'header'
 
 # ---- uninstaller sidebar: 164 x 314 (reuse welcome visual) ----
 $u = New-Canvas 164 314
-Fill-Gradient $u '#0B0F14' '#101B2D' 90
-$glow2 = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(40, 59, 168, 255))
+Fill-Gradient $u '#07080A' '#1E120E' 90
+$glow2 = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(20, 255, 122, 41))
 $u.g.FillEllipse($glow2, 22, 38, 120, 120)
 $glow2.Dispose()
-Draw-HexLogo $u 82 98 34 4.0 30
+Draw-Mark $u 82 98 88
 Draw-Text $u 'NexusCore' 'Segoe UI' 20 '#FFFFFF' 0 148 164
-Draw-Text $u $T_SUBTITLE 'Microsoft YaHei' 12.5 '#A9CCFF' 0 178 164
-Draw-Text $u $T_TAGLINE 'Microsoft YaHei' 8 '#7C92B0' 0 268 164
+Draw-Text $u $T_SUBTITLE 'Microsoft YaHei' 12.5 '#FFBA85' 0 178 164
+Draw-Text $u $T_TAGLINE 'Microsoft YaHei' 8 '#C9B2A6' 0 268 164
 Save-Asset $u 'unwelcome'
 
 # ---- installer icon (copy Tauri icon) ----

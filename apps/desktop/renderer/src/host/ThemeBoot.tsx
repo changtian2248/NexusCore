@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { UiPackActive } from "@nexuscore/contracts";
+import { UI_PACK_THEME_IDS, type UiPackActive } from "@nexuscore/contracts";
 import type { useAppearance } from "../lib/appearance.js";
 import { skinOf } from "../lib/themePack.js";
 import { AbyssBoot } from "../themes/abyss/AbyssBoot.js";
+import { EmberBoot } from "../themes/ember/EmberBoot.js";
 import type { AudioEngine } from "./AudioEngine.js";
 import { hostText } from "./HostApp.strings.js";
 import "./ThemeBoot.css";
@@ -16,37 +17,49 @@ export function introVariant(skin: AnimatedSkin, settings: Pick<Settings, "bootM
   return settings.bootMode === "first" && settings.bootSeen.includes(skin) ? "short" : "full";
 }
 
+// 桌面外壳只在数据目录尚不存在时给首次打开的主窗口这个提示。
+// 有任何历史数据都等活动包和偏好，避免抢播到 Plain、静音或关闭动画的用户面前。
+function freshWindow(): boolean {
+  return (window as Window & { __NEXUSCORE_FRESH__?: boolean }).__NEXUSCORE_FRESH__ === true;
+}
+
 /** 每个宿主文档只做一次启动决定。CLI 激活、热重载和设置更新都不能重播。 */
 export function useThemeBoot(active: UiPackActive | null, settings: Settings, blocked: boolean) {
-  const decided = useRef(false);
-  const [startup, setStartup] = useState<Startup | null>(null);
+  const decided = useRef(freshWindow());
+  const [startup, setStartup] = useState<Startup | null>(() =>
+    decided.current && !blocked && introVariant("ember", settings)
+      ? { id: UI_PACK_THEME_IDS.ember, skin: "ember", short: false } : null);
+  const [seen, setSeen] = useState<AnimatedSkin | null>(null);
   const skin = skinOf(active);
   useLayoutEffect(() => {
     if (!active || !settings.ready || decided.current) return;
     decided.current = true;
-    if (blocked || skin !== "abyss") return;
+    if (blocked || (skin !== "abyss" && skin !== "ember")) return;
     const variant = introVariant(skin, settings);
     if (variant) setStartup({ skin, id: active.id, short: variant === "short" });
   }, [active, settings, skin, blocked]);
   useLayoutEffect(() => {
-    if (startup && (startup.id !== active?.id || !settings.intensity || blocked || settings.bootMode === "off")) {
+    if (startup && ((active && startup.id !== active.id) || !settings.intensity || blocked || settings.bootMode === "off")) {
       setStartup(null);
     }
   }, [startup, active, settings.intensity, blocked, settings.bootMode]);
-  const { update, bootSeen } = settings;
+  const { update, bootSeen, ready } = settings;
+  // 用户可能在服务返回前已跳过。先保留决定，拿到真实偏好后再合并，防止覆盖已有设置。
+  useEffect(() => {
+    if (seen && active && ready && !bootSeen.includes(seen)) update({ bootSeen: [...bootSeen, seen] });
+  }, [seen, active, ready, update, bootSeen]);
   const dismiss = useCallback(() => {
-    if (startup && !bootSeen.includes(startup.skin)) update({ bootSeen: [...bootSeen, startup.skin] });
+    if (startup) setSeen(startup.skin);
     setStartup(null);
-  }, [startup, update, bootSeen]);
+  }, [startup]);
   return { startup, dismiss };
 }
 
-export function ThemeBoot({ startup, active, audio, ready, dismiss }: {
-  startup: Startup; active: UiPackActive; audio: AudioEngine; ready: boolean; dismiss: () => void;
+export function ThemeBoot({ startup, active, audio, ready, reveal, dismiss }: {
+  startup: Startup; active: UiPackActive | null; audio: AudioEngine; ready: boolean; reveal: () => void; dismiss: () => void;
 }) {
   const { skin, short } = startup;
-  const duration = short ? 900 : 6000;
-  const fade = short ? 160 : 400;
+  const fade = skin === "ember" ? 400 : short ? 160 : 400;
   const [ending, setEnding] = useState(false);
   const [held, setHeld] = useState(false);
   const dismissed = useRef(false);
@@ -56,6 +69,7 @@ export function ThemeBoot({ startup, active, audio, ready, dismiss }: {
     audio.stopIntro();
     dismiss();
   }, [audio, dismiss]);
+  const filmEnded = useCallback(() => { setEnding(true); setHeld(true); }, []);
   useLayoutEffect(() => {
     const skip = (e: KeyboardEvent) => {
       e.stopImmediatePropagation();
@@ -63,14 +77,12 @@ export function ThemeBoot({ startup, active, audio, ready, dismiss }: {
       done();
     };
     window.addEventListener("keydown", skip, true);
-    const timeout = setTimeout(done, active.manifest?.boot?.timeout_ms ?? 9000);
-    return () => {
-      window.removeEventListener("keydown", skip, true);
-      clearTimeout(timeout);
-    };
-  }, [done, active]);
+    return () => window.removeEventListener("keydown", skip, true);
+  }, [done]);
   useEffect(() => {
-    const m = active.manifest;
+    if (skin !== "abyss") return;
+    const duration = short ? 900 : 6000;
+    const m = active?.manifest;
     const sound = m?.schema_version === 2 && m.boot?.sound;
     const play = setTimeout(() => {
       if (short) audio.play("boot");
@@ -82,16 +94,17 @@ export function ThemeBoot({ startup, active, audio, ready, dismiss }: {
       clearTimeout(play); clearTimeout(end); clearTimeout(hold);
       audio.stopIntro();
     };
-  }, [active, short, audio, duration, fade]);
+  }, [active, skin, short, audio, fade]);
   useEffect(() => {
     if (!ending || !ready) return;
+    reveal();
     const timer = setTimeout(done, fade);
     return () => clearTimeout(timer);
-  }, [ending, ready, done, fade]);
+  }, [ending, ready, done, fade, reveal]);
   return <div className="theme-boot" role="dialog" aria-modal="true" aria-label={hostText.startup}
     data-variant={short ? "short" : "full"} data-intro={skin} data-fading={ending && ready}
     style={{ transitionDuration: fade + "ms" }} onClick={done}>
-    <AbyssBoot short={short}/>
+    {skin === "ember" ? <EmberBoot short={short} active={active} audio={audio} onEnd={filmEnded} /> : <AbyssBoot short={short}/>}
     {held && !ready && <p className="theme-hold" role="status">{hostText.loadingTheInterface}</p>}
     <button className="theme-skip" type="button" autoFocus>{hostText.skip}</button>
   </div>;

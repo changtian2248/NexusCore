@@ -31,6 +31,7 @@ for (const [name, id] of Object.entries(UI_PACK_THEME_IDS)) {
   mkdirSync(dir, { recursive: true });
   const assets = join(source, "assets");
   if (existsSync(assets)) cpSync(assets, dir, { recursive: true });
+  cpSync(join(root, "src/assets/nexus.png"), join(dir, "icon.png"));
   const html = `<!doctype html>
 <html lang="en" data-skin="${name}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; img-src data:">

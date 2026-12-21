@@ -1017,7 +1017,8 @@
 
 .m5-onboarding-head { align-items: center; }
 .m5-onboarding-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.m5-onboarding-mark { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 auto; border: 1px solid var(--accent-border); border-radius: 13px; background: var(--accent-gradient); color: var(--text-primary); font-size: 22px; font-weight: 800; }
+.m5-onboarding-mark { flex: none; }
+.m5-about-brand { display: flex; align-items: center; gap: 10px; }
 .m5-wizard-progress { width: 104px; height: 5px; overflow: hidden; border-radius: 999px; background: var(--surface-inset); }
 .m5-wizard-progress span { display: block; height: 100%; background: var(--accent-gradient); transition: width 180ms ease; }
 .m5-wizard-status { color: var(--text-secondary); font-size: 11px; }

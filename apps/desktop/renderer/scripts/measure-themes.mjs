@@ -11,7 +11,9 @@ import { testDesktop } from "./_theme-browser.mjs";
 
 const out = path.resolve(process.env.NEXUSCORE_THEME_EVIDENCE);
 const skin = process.env.NEXUSCORE_THEME || "plain";
-const saver = process.env.NEXUSCORE_TIER !== "A";
+// auto 用真实的双核亲和性触发自动降级，不勾选省电。
+const tier = process.env.NEXUSCORE_TIER || "B";
+const saver = tier !== "A" && tier !== "auto";
 const setup = (cli) => {
   cli("theme", "set", skin);
   cli("preference", "set", "appearance", "--value", JSON.stringify({ bootMode: "off", powerSaver: saver }));
@@ -108,11 +110,36 @@ await testDesktop(async ({ browser: b }) => {
   const idle = await profile(b);
   const cadence = await trace(b);
   const results = { ...info, idle, cadence };
+  // 独立于 CPU 和合成探针，旁听一条真实光轨的位置变化。
+  if (skin === "ember") {
+    results.signals = await b.frame(`new Promise(resolve => {
+      const nodes = document.querySelectorAll(".ember-signal");
+      const begin = performance.now();
+      let changes = 0;
+      const observer = new MutationObserver(() => changes++);
+      observer.observe(nodes[0], { attributes: true, attributeFilter: ["style"] });
+      setTimeout(() => {
+        observer.disconnect();
+        const seconds = (performance.now()-begin)/1000;
+        resolve({ count:nodes.length, changes, seconds, updatesPerSecond:changes/seconds,
+          spacing:document.querySelector(".ember-base").dataset.spacing });
+      },5000);
+    })`);
+    results.pointerLayers = await b.eval("document.querySelectorAll('.ember-light canvas').length");
+  }
   console.log(JSON.stringify(results, null, 2));
   fs.writeFileSync(path.join(out, "metrics.json"), JSON.stringify(results, null, 2));
   await b.shot(path.join(out, "idle.png"));
   assert.deepEqual(b.errors, []);
-  if (saver) {
+  if (tier === "auto") assert.ok(info.hardwareConcurrency <= 2, "Bind the browser to two CPUs for automatic mode");
+  if (saver || tier === "auto") {
+    if (skin === "ember") {
+      assert.equal(info.background.mode,"low");
+      assert.equal(results.signals.count,3);
+      assert.equal(results.signals.spacing,"48");
+      assert.equal(results.pointerLayers,0);
+      assert.ok(results.signals.updatesPerSecond > 0 && results.signals.updatesPerSecond <= 30);
+    }
     assert.ok(idle.browserCpuPercentOneCore <= 8, "Above the 8% single-core idle CPU target");
     assert.ok(cadence.minOneSecondHz >= 30, "Page rAF cadence below 30 Hz");
   }

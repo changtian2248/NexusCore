@@ -353,6 +353,8 @@ fn run() -> Result<(), String> {
                 shutdown_gateway(&state_for_setup);
                 std::process::exit(1);
             };
+            // 仅用目录是否存在判断全新安装。已有数据或路径不可读时，等宿主读取主题偏好。
+            let fresh = matches!(layout.data_dir.try_exists(), Ok(false));
             let mut child = match spawn_gateway(&layout) {
                 Ok(child) => child,
                 Err(err) => fail(err),
@@ -390,14 +392,16 @@ fn run() -> Result<(), String> {
                     webview_data_dir.display()
                 ));
             }
-            if let Err(err) =
+            let mut window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::External(final_url))
                     .title("NexusCore · 枢核工作台")
                     .inner_size(1280.0, 820.0)
                     .min_inner_size(960.0, 640.0)
-                    .data_directory(webview_data_dir)
-                    .build()
-            {
+                    .data_directory(webview_data_dir);
+            if fresh {
+                window = window.initialization_script(include_str!("first-window.js"));
+            }
+            if let Err(err) = window.build() {
                 fail(format!("创建主窗口失败：{err}"));
             }
             Ok(())

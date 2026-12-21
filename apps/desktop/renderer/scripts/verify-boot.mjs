@@ -25,13 +25,19 @@ const beforeOpen = async (b) => {
     }`});
 };
 async function screenshotAt(b, ms, label) {
-  const left = await b.eval(`${ms}-(performance.now()-bootLog[0].at)`);
-  if (left > 0) await delay(left);
+  if (skin === "ember") {
+    // 以媒体时钟取样，软件解码的等待和截图开销不能算成影片内容。
+    await b.wait(`document.querySelector(".ember-film video")?.currentTime >= ${ms/1000}`);
+  } else {
+    const left = await b.eval(`${ms}-(performance.now()-bootLog[0].at)`);
+    if (left > 0) await delay(left);
+  }
   await b.shot(path.join(out, label + ".png"));
 }
 async function verifyPlayback(b, short) {
   const variant = short ? "short" : "full";
   assert.equal(await b.eval("bootLog[0]?.variant"), variant);
+  if (skin === "ember" && !short) assert.equal(await b.frame("document.documentElement.dataset.renderMode"), "static");
   if (short) await screenshotAt(b, 370, "short");
   else for (const ms of skin === "abyss" ? [650,1930,3140,3910,4600,5310,5790] : [650,2620,5930,8270,11400]) {
     await screenshotAt(b, ms, "full-" + ms);
@@ -45,10 +51,31 @@ async function verifyPlayback(b, short) {
   const rejected = mediaLog.some(e => e.type === "NotAllowedError");
   console.log(variant, elapsed + "ms", playing.map(e => e.file + (e.muted ? " (muted)" : "") + " at " + e.time.toFixed(2) + "s"), "policy denied", rejected);
   const target = short ? shortDuration : fullDuration;
-  assert.ok(elapsed >= target - 120 && elapsed < target + 1400);
+  assert.ok(elapsed >= target - 120);
+  if (skin !== "ember") assert.ok(elapsed < target + 1400);
   assert.ok(!allowed || playing.some(e => !e.muted && e.volume > 0), "No audible track at media element");
   assert.ok(playing.length || rejected);
   assert.ok(!mediaLog.some(e=>e.type==="error"), "Decode failed");
+  if (skin === "ember") {
+    const played = playing[0];
+    assert.equal(played?.file, "Ember");
+    assert.equal(played.width, 1920);
+    assert.equal(played.startMs, short ? "10800" : "0");
+    assert.ok(Math.abs(played.duration*1000 - target)<30);
+    const ends = mediaLog.filter(e=>e.type==="ended");
+    assert.equal(ends.length,1);
+    const [end] = ends;
+    const startupMs = Math.round(played.at-log.bootLog[0].at);
+    const playbackMs = Math.round(end.at-played.at);
+    const fadeMs = Math.round(log.bootLog[1].at-end.at);
+    console.log("Ember", { startupMs, playbackMs, fadeMs, mediaSeconds:end.time,
+      totalFrames:end.totalFrames, droppedFrames:end.droppedFrames, within1400msOverhead:elapsed < target+1400 });
+    assert.ok(Math.abs(end.time*1000 - target)<30, "Video ended early");
+    assert.ok(startupMs < 5000 && playbackMs >= target-120 && playbackMs < target*1.5+300, "Slow or truncated playback");
+    assert.ok(fadeMs >= 360 && fadeMs < 1000, "Missing or stalled fade");
+    const mode = await b.frame("navigator.hardwareConcurrency <= 2 ? 'low' : 'full'");
+    assert.equal(await b.frame("document.documentElement.dataset.renderMode"),mode);
+  }
   if (skin === "abyss" && playing.length) assert.equal(playing[0].file, short ? "boot.ogg" : "intro.ogg");
   assert.equal(await b.eval("!!document.querySelector('.host-workbench[inert]')"), false);
   assert.deepEqual(b.errors, []);

@@ -150,19 +150,13 @@ cp "$TAURI_BIN" "$APP_INSTALL/NexusCore"
 chmod 0755 "$APP_INSTALL/NexusCore"
 cp -R "$RES" "$APP_INSTALL/resources"
 
-# 图标来自 M6-BE-01 产物（apps/desktop/src-tauri/icons）
-ICON_SRC=""
-for cand in "apps/desktop/src-tauri/icons/128x128.png" "apps/desktop/src-tauri/icons/icon.png" "apps/desktop/src-tauri/icons/32x32.png"; do
-  if [ -f "$cand" ]; then
-    ICON_SRC="$cand"
-    break
-  fi
+# 给不同缩放比例的桌面提供原生尺寸。
+for size in 32 64 128 256 512; do
+  src="apps/desktop/src-tauri/icons/${size}x${size}.png"
+  if [ "$size" = 512 ]; then src="apps/desktop/src-tauri/icons/icon.png"; fi
+  install -Dm0644 "$src" "$DEB_ROOT/usr/share/icons/hicolor/${size}x${size}/apps/nexuscore.png"
 done
-[ -n "$ICON_SRC" ] || die "no Tauri icon found under apps/desktop/src-tauri/icons (128x128.png / icon.png); finish M6-BE-01 icons first"
-log "using icon $ICON_SRC"
-cp "$ICON_SRC" "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps/nexuscore.png"
-cp "packaging/linux/nexuscore.desktop" "$DEB_ROOT/usr/share/applications/nexuscore.desktop"
-chmod 0644 "$DEB_ROOT/usr/share/applications/nexuscore.desktop" "$DEB_ROOT/usr/share/icons/hicolor/128x128/apps/nexuscore.png"
+install -m0644 packaging/linux/nexuscore.desktop "$DEB_ROOT/usr/share/applications/nexuscore.desktop"
 
 # /usr/bin/nexuscore 是 CLI，桌面是 nexuscore-desktop。装完桌面、开个新终端敲
 # nexuscore 就得能用，这是产品要求，不是锦上添花；以前这个名字被桌面启动脚本
