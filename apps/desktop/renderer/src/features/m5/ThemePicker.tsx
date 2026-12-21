@@ -55,7 +55,15 @@ export function ThemePicker() {
   };
   return <section className="theme-picker" aria-label={sc.themes}>
     <h4 className="m5-card-title">{sc.themes}</h4>
-    <div className="theme-options" role="group" aria-label={sc.themes} aria-busy={!!pending}>
+    <div className="theme-options" role="group" aria-label={sc.themes} aria-busy={!!pending || (!list && !error)}>
+      {!list && !error && Object.values(UI_PACK_THEME_IDS).map(id => {
+        const [title, hint] = previewCopy(id);
+        return <span className="theme-option" key={id} aria-hidden="true">
+          <span className="theme-palette" />
+          <span className="theme-option-title">{title}</span>
+          <span className="theme-hint">{hint}</span>
+        </span>;
+      })}
       {list?.packs.filter((pack) => pack.builtin && pack.theme_role === "theme").map((pack) => {
         const selected = (active?.id ?? list.active_id) === pack.id;
         const [title, hint] = previewCopy(pack.id);

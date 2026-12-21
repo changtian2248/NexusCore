@@ -3,6 +3,7 @@
  * 没有离线叙事，只有账本和状态表当下能证明的事。
  */
 import type { HarnessDescriptor } from "@nexuscore/contracts";
+import { CpuIcon, GaugeIcon, MessageSquareIcon, RefreshIcon } from "../../components/Icons.js";
 import { commonText } from "../../i18n/common.js";
 import { honestStateOf, installAxisLabel, isRunnable, verificationAxisLabel, visibleHarnesses } from "../../lib/honestState.js";
 import { deskApi, type BreakerState, type Digest, type RuntimePresence, type RunningList } from "./api.js";
@@ -27,9 +28,9 @@ export function HealthList({ harnesses, breakers }: { harnesses: readonly Harnes
                 <Tag tone={verified ? "ok" : "warn"}>{verificationAxisLabel(h)}</Tag>
                 {open.map((b) => <Tag key={b.key} tone="bad">{t.dispatch.breakerStates[b.state] ?? b.state}</Tag>)}
               </p>
-              <p className="desk-meta">{installAxisLabel(h)}
-                {!isRunnable(h) && h.unavailable_reason ? ` · ${h.unavailable_reason}` : ""}
-                {honest.run_warning && isRunnable(h) ? ` · ${honest.run_warning}` : ""}</p>
+              {!isRunnable(h) && h.unavailable_reason
+                ? <details className="desk-meta"><summary>{installAxisLabel(h)}</summary>{h.unavailable_reason}</details>
+                : <p className="desk-meta">{installAxisLabel(h)}{honest.run_warning ? ` · ${honest.run_warning}` : ""}</p>}
               {open.map((b) => (
                 <p key={b.key} className="desk-meta tone-bad">{b.reason ?? b.last_class ?? ""}
                   {b.recover_at ? ` · ${t.overview.recoverAt(when(b.recover_at))}` : ""}</p>
@@ -51,17 +52,17 @@ export function OverviewView({ ctx, digest, running, presence, breakers }: {
       {digest.emergency_stop && <div className="desk-error" role="alert">{t.overview.estopOn}
         <button type="button" className="btn btn-secondary btn-sm" onClick={() => ctx.go("running")}>{t.overview.goRunning}</button></div>}
       <div className="desk-stats">
-        <Stat label={t.overview.runningNow} value={String(running.items.length)}
+        <Stat icon={<CpuIcon size={17} />} label={t.overview.runningNow} value={String(running.items.length)}
           note={running.items.length ? running.items.slice(0, 2).map((i) => i.label).join(" · ") : t.overview.nothingRunning}
           onClick={() => ctx.go("running")} actionLabel={t.overview.goRunning} />
-        <Stat label={t.overview.pending} value={String(digest.pending_count)}
+        <Stat icon={<MessageSquareIcon size={17} />} label={t.overview.pending} value={String(digest.pending_count)}
           tone={digest.pending_count ? "warn" : undefined}
           note={digest.pending_approvals[0]?.summary ?? t.overview.nothingPending}
           onClick={() => ctx.go("inbox")} actionLabel={t.overview.goInbox} />
-        <Stat label={t.overview.spend24} value={compact(digest.spend.tokens)}
+        <Stat icon={<GaugeIcon size={17} />} label={t.overview.spend24} value={compact(digest.spend.tokens)}
           note={`${t.overview.output} ${compact(digest.spend.output_tokens)} · ${t.common.calls(String(digest.spend.calls))}`}
           onClick={() => ctx.go("budget")} actionLabel={t.overview.goBudget} />
-        <Stat label={t.overview.nextWake} value={presence.next_wake_at ? when(presence.next_wake_at) : "—"}
+        <Stat icon={<RefreshIcon size={17} />} label={t.overview.nextWake} value={presence.next_wake_at ? when(presence.next_wake_at) : "—"}
           note={presence.next_wake_at ? t.overview.wakesActive(String(digest.wakes.active), String(digest.wakes.missed_total)) : t.overview.noWake}
           onClick={() => ctx.go("wakes")} actionLabel={t.overview.goWakes} />
       </div>

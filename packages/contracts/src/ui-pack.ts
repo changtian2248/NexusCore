@@ -28,6 +28,8 @@ export const uiAppearanceSchema = z.object({
   soundVolume: z.number().min(0).max(1).optional(),
   hoverSound: z.boolean().optional(),
   plainSoundEnabled: z.boolean().optional(),
+  plainDensity: z.enum(["comfortable", "compact"]).optional(),
+  bootSeen: z.array(z.enum(["abyss", "ember"])).max(2).optional(),
   motionIntensity: motionIntensitySchema.optional(),
   reduceMotion: z.boolean().optional(),
   powerSaver: z.boolean().optional(),
@@ -556,6 +558,8 @@ export const uiPackHostContextSchema = z
         reduceMotion: z.boolean().default(false),
         motionIntensity: motionIntensitySchema.default(2),
         soundEnabled: z.boolean().default(true),
+        powerSaver: z.boolean().optional(),
+        meteors: z.boolean().optional(),
       })
       .strict(),
     generation: z.number().int().min(1),

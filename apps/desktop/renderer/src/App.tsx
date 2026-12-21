@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useThemedRoute } from "./themes/transition/route.js";
 import type { SessionView } from "@nexuscore/contracts";
 import { HarnessDetailPanel } from "./components/HarnessDetailPanel.js";
 import { NewSessionPanel } from "./components/NewSessionPanel.js";
@@ -115,8 +116,9 @@ export function App() {
   return <Workbench theme={theme} />;
 }
 
-export function Workbench({ theme }: { theme: ThemeState }) {
+export function Workbench({ theme, onReadyChange }: { theme: ThemeState; onReadyChange?: (ready: boolean) => void }) {
   const nexus = useNexus();
+  useEffect(() => { onReadyChange?.(nexus.phase === "ready"); }, [nexus.phase, onReadyChange]);
   // 订阅语言：切换时整树重渲染，文案活代理随即落到新字典，不刷新页面。
   const { locale } = useLocale();
   const nowMs = useNow(30_000);
@@ -124,7 +126,7 @@ export function Workbench({ theme }: { theme: ThemeState }) {
   const [harnessDetailsOpen, setHarnessDetailsOpen] = useState(false);
   // D12：冷启动第一屏是工作台总览，不是上次停的会话。
   const [route] = useState(initialRoute);
-  const [workspace, setWorkspace] = useState<Workspace>(route.workspace);
+  const [workspace, setWorkspace, workspaceRef] = useThemedRoute<Workspace>(route.workspace);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -192,7 +194,7 @@ export function Workbench({ theme }: { theme: ThemeState }) {
     // 离开使命页后不在下次挂载时重放创建请求。
     if (next !== "missions") setMissionCreateRequest(0);
     setWorkspace(next);
-  }, []);
+  }, [setWorkspace]);
   const openOverlay = useCallback((next: Overlay) => {
     setNotificationsOpen(false);
     setOverlay(next);
@@ -231,8 +233,8 @@ export function Workbench({ theme }: { theme: ThemeState }) {
   };
   // 使命页自行维护选中项；消费后允许再次跳转到同一个 ID。
   useEffect(() => {
-    if (missionFocusId !== null) setMissionFocusId(null);
-  }, [missionFocusId]);
+    if (missionFocusId !== null && workspace === "missions") setMissionFocusId(null);
+  }, [missionFocusId, workspace]);
 
   return (
     <div className="app-shell" data-phase={nexus.phase}>
@@ -280,6 +282,7 @@ export function Workbench({ theme }: { theme: ThemeState }) {
         </WorkspaceBar>
         <div
           className="main-area"
+          ref={workspaceRef}
           id={`workspace-${workspace}`}
           role="tabpanel"
           aria-label={copy.shell.pages[workspace]}

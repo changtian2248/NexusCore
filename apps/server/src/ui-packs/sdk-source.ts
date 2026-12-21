@@ -195,9 +195,12 @@ export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capa
         if (context && context.host) {
           context.host.reduceMotion = m.reduceMotion;
           context.host.motionIntensity = m.motionIntensity;
+          if (typeof m.meteors === "boolean") context.host.meteors = m.meteors;
+          if (typeof m.powerSaver === "boolean") context.host.powerSaver = m.powerSaver;
         }
         for (var mi = 0; mi < motionCallbacks.length; mi++) {
-          try { motionCallbacks[mi]({ reduceMotion: m.reduceMotion, motionIntensity: m.motionIntensity }); } catch (err) {}
+          try { motionCallbacks[mi]({ reduceMotion: m.reduceMotion, motionIntensity: m.motionIntensity,
+            powerSaver: context && context.host.powerSaver, meteors: context && context.host.meteors }); } catch (err) {}
         }
         break;
       }

@@ -3,6 +3,8 @@ import type { MotionIntensity, UiPackHostContext } from "@nexuscore/contracts";
 export interface Motion {
   reduceMotion: boolean;
   motionIntensity: MotionIntensity;
+  powerSaver?: boolean | undefined;
+  meteors?: boolean | undefined;
 }
 interface ThemeSdk {
   ready(): Promise<UiPackHostContext>;

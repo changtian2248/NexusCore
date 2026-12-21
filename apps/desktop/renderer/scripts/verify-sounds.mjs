@@ -42,7 +42,7 @@ await testDesktop(async ({ browser: b, cli }) => {
     assert.equal(muted, false);
     assert.ok(volume > 0 && volume <= cap && duration > 0 && duration < 2);
     assert.ok(file.startsWith(key + "."));
-    console.log("PASS ", key, "playing → ended", file, Math.round(duration * 1000) + "ms", "volume", volume.toFixed(3));
+    console.log("PASS ", key, "playing → ended", file, Math.round((events.find(e=>e.type==="ended")?.time ?? duration) * 1000) + "ms", "volume", volume.toFixed(3));
   };
   if (skin === "plain") {
     assert.equal(await b.eval("document.documentElement.dataset.density"), "compact");

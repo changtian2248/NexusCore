@@ -259,3 +259,7 @@ textarea.desk-input { resize: vertical; line-height: 1.6; }
 .team-board-card .desk-dot.is-idle { background: var(--text-tertiary); }
 .team-board-card .desk-dot.is-live { background: var(--success); }
 .desk :is(.desk-health, .desk-rows, .desk-bars) { padding-left: 0; }
+.desk-stat-icon { display: none; }
+.desk-health summary { cursor: pointer; }
+.desk-health details[open] summary { color: var(--text-primary); margin-bottom: 4px; }
+.desk-health li > div { min-width: 0; flex: 1; }

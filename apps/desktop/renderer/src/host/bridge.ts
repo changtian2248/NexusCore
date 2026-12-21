@@ -71,6 +71,8 @@ export interface HostBridgeOptions {
     reduceMotion?: boolean;
     motionIntensity?: MotionIntensity;
     soundEnabled?: boolean;
+    powerSaver?: boolean;
+    meteors?: boolean;
   };
   deps: HostBridgeDeps;
   onStatus?: (status: HostBridgeStatus) => void;
@@ -287,6 +289,8 @@ export class HostBridge {
         reduceMotion: options.host.reduceMotion ?? false,
         motionIntensity: options.host.reduceMotion ? 0 : options.host.motionIntensity ?? 2,
         soundEnabled: options.host.soundEnabled ?? true,
+        ...(options.host.powerSaver === undefined ? {} : { powerSaver: options.host.powerSaver }),
+        ...(options.host.meteors === undefined ? {} : { meteors: options.host.meteors }),
       },
       generation: options.pack.generation ?? 1,
       entryUrl: options.pack.entry_url ?? "",
@@ -374,12 +378,15 @@ export class HostBridge {
     this.postToPackSafe({ source: "nexus-host", type: "nexus:deactivate" });
   }
 
-  notifyMotion(reduceMotion: boolean, intensity: MotionIntensity): void {
+  notifyMotion(reduceMotion: boolean, intensity: MotionIntensity, effects: { powerSaver?: boolean; meteors?: boolean } = {}): void {
     const motionIntensity = reduceMotion ? 0 : intensity;
     const host = this.context.host;
-    if (host.reduceMotion === reduceMotion && host.motionIntensity === motionIntensity) return;
-    this.context = { ...this.context, host: { ...host, reduceMotion, motionIntensity } };
-    this.postToPackSafe({ source: "nexus-host", type: "nexus:motion", reduceMotion, motionIntensity });
+    if (host.reduceMotion === reduceMotion && host.motionIntensity === motionIntensity &&
+        (effects.powerSaver === undefined || effects.powerSaver === host.powerSaver) &&
+        (effects.meteors === undefined || effects.meteors === host.meteors)) return;
+    const motion = { reduceMotion, motionIntensity, ...effects };
+    this.context = { ...this.context, host: { ...host, ...motion } };
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:motion", ...motion });
   }
 
   notifyTheme(theme: "light" | "dark", themeTokens: Record<string, string> | null, soundEnabled = this.context.host.soundEnabled): void {

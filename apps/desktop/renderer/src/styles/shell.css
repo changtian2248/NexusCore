@@ -514,3 +514,10 @@
   .m5-ws-header .m5-ws-header-main { flex: 1 1 310px; }
   .m5-ws-header .a5-search { flex: 0 1 300px; }
 }
+@container workspace (max-width: 1060px) {
+  :root[lang="en"] .ct5-workspace-bar :is(.ct5-workspace-tab, .nc-tool) { gap: 4px; }
+  :root[lang="en"] .ct5-workspace-bar .nc-tools { gap: 2px; }
+}
+@container workspace (max-width: 985px) {
+  :root[lang="en"] .nc-tools .nc-launch span { display: none; }
+}

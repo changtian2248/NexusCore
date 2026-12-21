@@ -10,6 +10,9 @@ export interface AppearancePreference {
   reduceMotion: boolean;
   motionIntensity: MotionIntensity;
   powerSaver: boolean;
+  meteors: boolean;
+  bootMode: "first" | "always" | "off";
+  bootSeen: ("abyss" | "ember")[];
   soundEnabled: boolean;
   soundVolume: number;
   hoverSound: boolean;
@@ -25,6 +28,9 @@ export function parseAppearance(raw: unknown): AppearancePreference {
     reduceMotion: v.reduceMotion === true,
     motionIntensity: v.motionIntensity === 0 || v.motionIntensity === 1 || v.motionIntensity === 3 ? v.motionIntensity : 2,
     powerSaver: v.powerSaver === true,
+    meteors: v.meteors !== false,
+    bootMode: v.bootMode === "always" || v.bootMode === "off" ? v.bootMode : "first",
+    bootSeen: Array.isArray(v.bootSeen) ? [...new Set(v.bootSeen.filter(id => id === "abyss" || id === "ember"))] : [],
     soundEnabled: v.soundEnabled !== false,
     soundVolume: typeof v.soundVolume === "number" && v.soundVolume >= 0 && v.soundVolume <= 1 ? v.soundVolume : .8,
     hoverSound: v.hoverSound === true,

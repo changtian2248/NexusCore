@@ -6,7 +6,10 @@
  * 是它的子页签；预飞不进这里——它属于发送那一刻，挂在输入框上。
  * 每个页签一个 ErrorBoundary，崩一块不塌整页。
  */
-import { useState, type KeyboardEvent } from "react";
+import { useThemedRoute } from "../../themes/transition/route.js";
+import { type KeyboardEvent } from "react";
+import { Orbit } from "../../themes/abyss/Orbit.js";
+import { useSkin } from "../../lib/themePack.js";
 import { ErrorBoundary } from "../../components/ErrorBoundary.js";
 import { AuditPanel, DispatchPanel } from "./DispatchAudit.js";
 import { BudgetPanel } from "./Budget.js";
@@ -23,10 +26,10 @@ export const DESK_TABS: DeskTab[] = ["overview", "inbox", "running", "wakes", "b
 export function DeskWorkspace({ ctx: base, initialTab }: {
   ctx: Omit<DeskContext, "go">; initialTab?: DeskTab;
 }) {
-  const [tab, setTab] = useState<DeskTab>(initialTab ?? "overview");
+  const skin = useSkin();
+  const [tab, go, panel] = useThemedRoute<DeskTab>(initialTab ?? "overview");
   // D12 的验收是冷启动第一屏能回答在跑/花了/等批，所以页签故意不记：
   // 每次打开都回总览。布局记忆（D15）管侧栏折叠、分屏和外观，不抢这一屏。
-  const go = setTab;
   const ctx: DeskContext = { ...base, go };
 
   const move = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -44,6 +47,7 @@ export function DeskWorkspace({ ctx: base, initialTab }: {
   return (
     <div className="desk" data-testid="desk-workspace">
       <header className="desk-head">
+        {skin === "abyss" && <Orbit />}
         <div className="desk-head-line" aria-hidden="true"><i /></div>
         <h2>{t.title}</h2>
         <nav className="desk-tabs" role="tablist" aria-label={t.title}>
@@ -56,7 +60,7 @@ export function DeskWorkspace({ ctx: base, initialTab }: {
           ))}
         </nav>
       </header>
-      <div className="desk-body" role="tabpanel" data-desk-panel={tab} aria-label={t.tabs[tab]}>
+      <div className="desk-body" ref={panel} role="tabpanel" data-desk-panel={tab} aria-label={t.tabs[tab]}>
         <ErrorBoundary key={tab} label={t.tabs[tab]}>
           {tab === "overview" ? <OverviewPanel ctx={ctx} />
             : tab === "inbox" ? <InboxPanel ctx={ctx} />

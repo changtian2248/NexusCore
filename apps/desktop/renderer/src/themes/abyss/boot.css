@@ -1,0 +1,14 @@
+.abyss-intro { position:absolute; inset:0; background: radial-gradient(ellipse 53% 70% at 50% 43%, #171e45, #0c1025 57%, #080a18); }
+.abyss-intro canvas {
+  position:absolute; width:min(680px, 100vw, 116vh); height:auto; aspect-ratio:68/54;
+  left:50%; top:43%; transform:translate(-50%, -57.4074%);
+}
+.abyss-title {
+  position:absolute; width:100%; top:calc(43% + min(180px,26.47vw,30.7vh));
+  display:flex; flex-direction:column; align-items:center; gap:7px;
+  animation: abyss-rise 450ms 4s ease-out both;
+}
+.abyss-title strong { font:700 clamp(26px,4.3vw,42px)/1.15 var(--font-display); letter-spacing:-.045em; color:#f2f4ff; }
+.abyss-title span { font-size:clamp(12px,1.45vw,16px); letter-spacing:.29em; padding-left:.29em; color:#b0b7e1; }
+.theme-boot[data-variant="short"] .abyss-title { animation:abyss-rise 240ms ease-out both; }
+@keyframes abyss-rise { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }

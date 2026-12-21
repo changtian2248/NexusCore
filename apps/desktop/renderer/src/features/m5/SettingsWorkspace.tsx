@@ -97,7 +97,7 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
   return (
     <div className="m5-workspace" data-testid="m5-settings-workspace">
       <header className="m5-ws-header">
-        <div className="m5-ws-header-main"><span className="m5-eyebrow">NEXUSCORE · PREFERENCES</span><h2 className="m5-ws-title">{sc.title}</h2><p className="m5-ws-subtitle">{sc.subtitle}</p></div>
+        <div className="m5-ws-header-main"><span className="m5-eyebrow">{sc.eyebrow}</span><h2 className="m5-ws-title">{sc.title}</h2><p className="m5-ws-subtitle">{sc.subtitle}</p></div>
         <div className="a5-search">
           <input className="m5-input" value={query} placeholder={sc.searchPlaceholder} aria-label={sc.searchLabel}
             onChange={(event) => setQuery(event.target.value)}

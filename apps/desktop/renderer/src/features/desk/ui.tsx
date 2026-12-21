@@ -72,13 +72,14 @@ export function Card({ title, sub, action, children, span }: {
   );
 }
 
-export function Stat({ label, value, note, tone, onClick, actionLabel }: {
+export function Stat({ label, value, note, tone, onClick, actionLabel, icon }: {
+  icon?: ReactNode;
   label: string; value: string; note?: string | undefined; tone?: "warn" | "bad" | "ok" | undefined;
   onClick?: () => void; actionLabel?: string;
 }) {
   const body = (
     <>
-      <span className="desk-stat-label">{label}</span>
+      <span className="desk-stat-label">{label}{icon && <span className="desk-stat-icon" aria-hidden="true">{icon}</span>}</span>
       <span className="desk-stat-value">{value}</span>
       {note && <span className="desk-stat-note">{note}</span>}
       {actionLabel && <span className="desk-stat-action">{actionLabel} →</span>}

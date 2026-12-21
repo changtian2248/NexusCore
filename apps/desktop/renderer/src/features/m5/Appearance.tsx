@@ -100,13 +100,28 @@ export function AppearanceSettings({
           <div className="m5-actions" role="group" aria-label={sc.motion}>
             {([0, 1, 2, 3] as const).map((n) => (
               <button type="button" className={`btn btn-sm ${appearance.intensity === n ? "btn-primary" : "btn-secondary"}`}
-                key={n} aria-pressed={appearance.intensity === n} disabled={appearance.reduced}
+                key={n} data-motion-level={n} aria-pressed={appearance.intensity === n} disabled={appearance.reduced}
                 onClick={() => appearance.update({ motionIntensity: n })}>{sc.motionLevels[n]}</button>
             ))}
           </div>
           <p className="m5-hint">{appearance.reduced ? sc.forcedStatic : sc.motionHint}</p>
-          <label className="m5-appearance-check"><input type="checkbox" checked={appearance.powerSaver}
+          <label className="m5-appearance-check"><input type="checkbox" data-power-saver checked={appearance.powerSaver}
             onChange={(event) => appearance.update({ powerSaver: event.target.checked })} />{sc.powerSaver}</label>
+          {skin === "abyss" && <label className="m5-appearance-check">
+            <input type="checkbox" data-meteors checked={appearance.meteors}
+              disabled={appearance.intensity < 2 || appearance.powerSaver}
+              onChange={(event) => appearance.update({ meteors: event.target.checked })} />{sc.meteors}
+          </label>}
+        </article>}
+        {(skin === "abyss" || skin === "ember") && <article className="m5-card">
+          <h4 className="m5-card-title">{sc.boot}</h4>
+          <div className="m5-actions" role="group" aria-label={sc.boot}>
+            {(["first", "always", "off"] as const).map(mode =>
+              <button type="button" key={mode} data-boot-mode={mode} aria-pressed={appearance.bootMode === mode}
+                className={`btn btn-sm ${appearance.bootMode === mode ? "btn-primary" : "btn-secondary"}`}
+                onClick={() => appearance.update({ bootMode: mode })}>{sc.bootModes[mode]}</button>)}
+          </div>
+          <p className="m5-hint">{sc.bootHint}</p>
         </article>}
       </div>
       <ShortcutHelp />

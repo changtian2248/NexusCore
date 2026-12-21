@@ -10,6 +10,8 @@ import { useTheme } from "../lib/theme.js";
 import { ActivePack, OPEN_MANAGER, PACK_CHANGE, skinOf } from "../lib/themePack.js";
 import { LogoMark } from "../components/Icons.js";
 import { Workbench } from "../App.js";
+import { ThemeBoot, useThemeBoot } from "./ThemeBoot.js";
+import { soundFor } from "./workbenchSounds.js";
 import { AudioEngine } from "./AudioEngine.js";
 import { hostText } from "./HostApp.strings.js";
 import { fetchWithLocale } from "../i18n/locale.js";
@@ -66,6 +68,8 @@ export function HostApp() {
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatusView>("idle");
   const [recovery, setRecovery] = useState(false);
   const [managerOpen, setManagerOpen] = useState(initialManagerOpen);
+  const [workbenchReady, setWorkbenchReady] = useState(false);
+  const { startup, dismiss } = useThemeBoot(active, settings, managerOpen || recovery);
   const [localReloadNonce, setLocalReloadNonce] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const activeRef = useRef<UiPackActive | null>(null);
@@ -188,7 +192,7 @@ export function HostApp() {
     return () => { iframe.removeEventListener("load", attach); detach(); };
   }, [active, appearance.ready, localReloadNonce, openManager]);
   useEffect(() => {
-    const retry = () => audio.retry();
+    const retry = () => { if (!document.querySelector(".theme-boot")) audio.retry(); };
     window.addEventListener("pointerdown", retry, true);
     window.addEventListener("keydown", retry, true);
     return () => {
@@ -231,6 +235,7 @@ export function HostApp() {
       host: {
         version: UI_PACK_HOST_VERSION, locale, theme: resolved, themeTokens: manifest?.theme?.tokens ?? null,
         reduceMotion: appearance.reduced, motionIntensity: appearance.intensity, soundEnabled: appearance.soundEnabled,
+        powerSaver: appearance.powerSaver, meteors: appearance.meteors,
       },
       isBuiltin: false,
       deps: {
@@ -301,8 +306,10 @@ export function HostApp() {
   // 偏好变化不能销毁桥、重播启动声或中断在途调用。
   useLayoutEffect(() => { audio.update(appearance); }, [audio, appearance]);
   useEffect(() => {
-    bridgeRef.current?.notifyMotion(appearance.reduced, appearance.intensity);
-  }, [appearance.reduced, appearance.intensity]);
+    bridgeRef.current?.notifyMotion(appearance.reduced, appearance.intensity, {
+      powerSaver: appearance.powerSaver, meteors: appearance.meteors,
+    });
+  }, [appearance.reduced, appearance.intensity, appearance.powerSaver, appearance.meteors]);
   useEffect(() => {
     bridgeRef.current?.notifyTheme(resolved, active?.manifest?.theme?.tokens ?? null, appearance.soundEnabled);
   }, [resolved, active, appearance.soundEnabled]);
@@ -312,11 +319,14 @@ export function HostApp() {
   return <div className="host-root" data-bridge-status={bridgeStatus} data-pack={active?.id}>
     {active && appearance.ready && <iframe key={frameKey} ref={iframeRef} className="host-frame" aria-hidden={skin ? true : undefined} tabIndex={skin ? -1 : undefined} title={active.name} src={resolveIframeSrc(active)} sandbox={isRecovery(active) ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!isRecovery(active)) setRecovery(true); }} />}
     {skin && appearance.ready && <ActivePack.Provider value={active}>
-      <div className="host-workbench" inert={managerOpen}>
-        <InterfaceSounds.Provider value={playSound}><Workbench theme={theme} /></InterfaceSounds.Provider>
+      <div className="host-workbench" inert={managerOpen || !!startup}
+        onClickCapture={e => { const key = soundFor(e); if (key) audio.play(key); }}
+        onMouseOver={appearance.hoverSound ? e => { const key = soundFor(e); if (key) audio.play(key); } : undefined}>
+        <InterfaceSounds.Provider value={playSound}><Workbench theme={theme} onReadyChange={setWorkbenchReady} /></InterfaceSounds.Provider>
       </div>
     </ActivePack.Provider>}
     {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><LogoMark size={42} /><p className="host-overlay-text">{hostText.loadingTheInterface}</p></div>}
+    {startup && active && <ThemeBoot startup={startup} active={active} audio={audio} ready={workbenchReady && bridgeStatus === "ready"} dismiss={dismiss} />}
     {fatalError && <div className="host-overlay host-fatal" role="alert"><h1 className="host-fatal-title">{hostText.canTReachTheNexusCore}</h1><p className="host-fatal-detail">{fatalError}</p><p className="host-fatal-hint">{hostText.makeSureTheLocalService}</p><div className="host-fatal-actions"><button type="button" className="host-btn host-btn-primary" onClick={() => { void runFetchActive("boot"); }}>{hostText.retry}</button><button type="button" className="host-btn" onClick={openManager}>{hostText.openTheUiManager}</button></div></div>}
     {recovery && fatalError === null && active && !isRecovery(active) && <div className="host-bar" role="alert"><span className="host-bar-text">{hostText.theCurrentInterfacePackDidn}</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>{hostText.openTheUiManager}</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetchWithLocale("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>{hostText.restoreTheDefaultInterface}</button></div></div>}
     {managerOpen && <div className="host-manager" role="dialog" aria-modal="true" aria-label={hostText.interfaceManager} onKeyDown={handleManagerKeyDown}><div className="host-manager-panel"><button className="host-manager-close" type="button" onClick={closeManager} aria-label={hostText.closeTheManager}>{hostText.close}</button><UiPackCenter /></div></div>}

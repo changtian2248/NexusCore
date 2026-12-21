@@ -1,0 +1,20 @@
+:root[data-skin] :is(main.main-area, .desk) { position: relative; }
+:root[data-skin] .desk-body { animation: none; }
+.route-effect { position:absolute; overflow:hidden; z-index:41; pointer-events:none; isolation:isolate; }
+.route-warp::before {
+  content:""; display:block; position:absolute; inset:0;
+  background:radial-gradient(ellipse 64% 65%, transparent 25%, rgb(2 2 16 / .84));
+  animation:warp-eclipse 320ms ease-in-out both;
+}
+.route-warp::after {
+  content:""; position:absolute; top:0; right:12%; width:46%; height:2px; border-radius:50%;
+  background:linear-gradient(90deg, #f4f5ff, #a0abff 14%, transparent);
+  box-shadow:0 0 17px #6c7bff;
+  animation:warp-flash 170ms 150ms cubic-bezier(.16,1,.3,1) both;
+}
+@keyframes warp-eclipse { 0%,100% { opacity:0; } 47% { opacity:1; } }
+@keyframes warp-flash {
+  0% { opacity:0; transform:translate(70%,0) rotate(-35deg); }
+  27% { opacity:.76; }
+  100% { opacity:0; transform:translate(-56%,40vh) rotate(-35deg); }
+}

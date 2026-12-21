@@ -1,0 +1,16 @@
+.theme-boot {
+  position: absolute; inset: 0; z-index: 9100; overflow: hidden; isolation: isolate;
+  color: #e6e8f7; background: #070814; cursor: pointer; transition-property: opacity;
+  animation: intro-arrive .85s ease-out both;
+}
+.theme-boot[data-variant="short"] { animation-duration: .15s; }
+.theme-boot[data-fading="true"] { opacity: 0; animation: none; }
+@keyframes intro-arrive { from { opacity: .1; } to { opacity: 1; } }
+.theme-hold, .theme-skip { position: absolute; z-index: 1; bottom: 24px; font: 13px/1.55 var(--font-sans); color: #d6d8ec; }
+.theme-skip {
+  right: 28px; min-height: 32px; padding: 5px 14px; border-radius: 20px;
+  background: rgb(0 0 0 / 24%); border: 1px solid rgb(227 230 255 / 18%);
+}
+.theme-skip:hover { background: rgb(74 80 114 / 38%); }
+.theme-skip:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.theme-hold { left: 50%; transform: translateX(-50%); }

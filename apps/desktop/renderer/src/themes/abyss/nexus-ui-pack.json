@@ -17,6 +17,39 @@
   },
   "boot": {
     "timeout_ms": 9000,
-    "background": "#0A0D1C"
+    "background": "#0A0D1C",
+    "sound": "intro"
+  },
+  "audio": {
+    "skip_auto_boot": true,
+    "assets": {
+      "intro": "sounds/intro.ogg",
+      "boot": "sounds/boot.ogg",
+      "click": "sounds/click.ogg",
+      "hover": "sounds/hover.ogg",
+      "notify": "sounds/notify.ogg",
+      "success": "sounds/success.ogg",
+      "error": "sounds/error.ogg",
+      "tab-switch": "sounds/tab-switch.ogg"
+    },
+    "fallbacks": {
+      "intro": "sounds/intro.mp3",
+      "boot": "sounds/boot.mp3",
+      "click": "sounds/click.mp3",
+      "hover": "sounds/hover.mp3",
+      "notify": "sounds/notify.mp3",
+      "success": "sounds/success.mp3",
+      "error": "sounds/error.mp3",
+      "tab-switch": "sounds/tab-switch.mp3"
+    },
+    "bindings": {
+      "boot": "boot",
+      "click": "click",
+      "hover": "hover",
+      "notify": "notify",
+      "success": "success",
+      "error": "error",
+      "tab-switch": "tab-switch"
+    }
   }
 }
