@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "id": "nexus-theme-abyss",
+  "name": "Abyss",
+  "version": "1.0.0",
+  "author": "NexusCore",
+  "entry": "index.html",
+  "ui_protocol": 1,
+  "theme_role": "theme",
+  "theme": {
+    "tokens": {
+      "--bg-app": "#0A0D1C",
+      "--accent": "#6E7BFF",
+      "--accent-end": "#B26BFF",
+      "--text-primary": "#E6E8F7"
+    }
+  },
+  "boot": {
+    "timeout_ms": 9000,
+    "background": "#0A0D1C"
+  }
+}

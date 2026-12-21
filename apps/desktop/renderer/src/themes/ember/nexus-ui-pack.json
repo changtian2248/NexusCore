@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "id": "nexus-theme-ember",
+  "name": "Ember",
+  "version": "1.0.0",
+  "author": "NexusCore",
+  "entry": "index.html",
+  "ui_protocol": 1,
+  "theme_role": "theme",
+  "theme": {
+    "tokens": {
+      "--bg-app": "#07080A",
+      "--accent": "#FF7A29",
+      "--accent-end": "#FFC24D",
+      "--text-primary": "#F5EDE3"
+    }
+  },
+  "boot": {
+    "timeout_ms": 15000,
+    "background": "#07080A"
+  }
+}

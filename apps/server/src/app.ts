@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import {
   memoryInjectionSchema,
   type HarnessAdapter,
@@ -431,6 +432,7 @@ async function createAppInner(
   decisionsRef = decisions;
   // D-045：可替换 UI 包服务（索引 <dataDir>/ui-packs/index.json，包文件在 packs/ 下）。
   const uiPacks = new UiPackService({
+    builtinRoot: fileURLToPath(new URL("./ui-packs/themes/", import.meta.url)),
     dataDir: config.dataDir,
     audit: securityAudit,
     ...(options?.uiPacks ?? {}),

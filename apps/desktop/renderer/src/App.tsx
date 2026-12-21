@@ -16,7 +16,7 @@ import { copy, fmt, useLocale } from "./i18n/index.js";
 import { inline } from "./i18n/inline.js";
 import { toApiError } from "./lib/api.js";
 import { selectOrderedSessions } from "./lib/eventStore.js";
-import { useTheme } from "./lib/theme.js";
+import { useTheme, type ThemeState } from "./lib/theme.js";
 import { useNexus } from "./lib/useNexus.js";
 import { useTeams } from "./lib/useTeams.js";
 import { useNow } from "./lib/useNow.js";
@@ -111,8 +111,12 @@ function ReconnectBanner() {
 }
 
 export function App() {
-  const nexus = useNexus();
   const theme = useTheme();
+  return <Workbench theme={theme} />;
+}
+
+export function Workbench({ theme }: { theme: ThemeState }) {
+  const nexus = useNexus();
   // 订阅语言：切换时整树重渲染，文案活代理随即落到新字典，不刷新页面。
   const { locale } = useLocale();
   const nowMs = useNow(30_000);
@@ -231,7 +235,7 @@ export function App() {
   }, [missionFocusId]);
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-phase={nexus.phase}>
       <Sidebar
         sessions={sessions}
         selectedSessionId={teamView === null ? nexus.selectedSessionId : null}
@@ -407,7 +411,7 @@ export function App() {
               onNewSession={openNewSession}
               onNewTeam={openNewTeam}
               onNewMission={openNewMission}
-              onTheme={theme.cycle}
+              onTheme={theme.fixed ? undefined : theme.cycle}
               onPacks={() => openOverlay("packs")}
               onManager={() => {
                 try {

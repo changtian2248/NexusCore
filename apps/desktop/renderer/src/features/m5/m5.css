@@ -984,15 +984,14 @@
 .m5-tabs {
   align-self: stretch;
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
   padding: 5px;
   border-radius: 12px;
   background: var(--surface-2);
 }
-.m5-tab { height: var(--control-h, 36px); display: inline-flex; align-items: center; gap: 8px; }
-.m5-tab-index { color: var(--text-tertiary); font: 10px var(--font-mono); opacity: .65; }
-.m5-tab.is-active .m5-tab-index { color: var(--accent); opacity: 1; }
+.m5-tab { min-height: var(--control-h, 36px); height: auto; padding: 3px 10px; display: inline-flex; align-items: center; gap: 8px; white-space: normal; }
+.m5-tab-index { display: none; color: var(--text-tertiary); font: 10px var(--font-mono); opacity: .65; }
+.m5-tab.is-active .m5-tab-index { display: none; color: var(--accent); opacity: 1; }
 .m5-tab-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 2px 14px; }
 .m5-panel { gap: var(--space, 20px); }
 .m5-card { padding: 16px; border-radius: 16px; }

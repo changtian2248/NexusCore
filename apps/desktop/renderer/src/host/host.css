@@ -29,3 +29,11 @@
 .host-manager-close { position:sticky; z-index:5; top:12px; float:right; min-height:30px; margin:12px 12px -42px 0; padding:0 12px; border:1px solid var(--border-default); border-radius:999px; color:var(--text-secondary); background:var(--surface-2); cursor:pointer; }
 @media (max-width:960px) { .host-btn { min-height:30px; } .host-manager-panel { max-height:96vh; } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.01ms!important; transition-duration:.01ms!important; } }
+
+/* UI 包掌管视觉层，业务操作始终留在宿主可信 React 树。 */
+.host-workbench {
+  position: relative; height: 100%; isolation: isolate;
+  font: var(--fs-base)/1.55 var(--font-sans); color: var(--text-primary);
+}
+:root[data-skin] .host-frame { pointer-events: none; }
+:root[data-skin] :is(.app-shell, .main-area, .ct5-session-wrap) { background: transparent; }

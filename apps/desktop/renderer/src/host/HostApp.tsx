@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { BUILTIN_UI_PACK_ID, UI_PACK_CREDENTIAL_HEADER, UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, uiPackCredentialResponseSchema, type UiPackActive } from "@nexuscore/contracts";
+import { BUILTIN_UI_PACK_ID, UI_PACK_PREVIEW_TOKENS, UI_PACK_CREDENTIAL_HEADER, UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, uiPackCredentialResponseSchema, type UiPackActive } from "@nexuscore/contracts";
 import { HostBridge, describeError, isManagerHotkey, resolveIframeSrc, type HostBridgeStatus } from "./bridge.js";
 import { createHostEventSource, type HostEventSource } from "./events.js";
 import { UiPackCenter } from "../features/packs/UiPackCenter.js";
 import { useLocale } from "../i18n/locale.js";
 import { useAppearance } from "../lib/appearance.js";
 import { useTheme } from "../lib/theme.js";
+import { ActivePack, OPEN_MANAGER, PACK_CHANGE, skinOf } from "../lib/themePack.js";
+import { Workbench } from "../App.js";
 import { AudioEngine } from "./AudioEngine.js";
 import { hostText } from "./HostApp.strings.js";
 import { fetchWithLocale } from "../i18n/locale.js";
@@ -34,9 +36,26 @@ export function HostApp() {
   const [audio] = useState(() => new AudioEngine());
   const appearance = useAppearance();
   const { locale } = useLocale();
-  const { resolved } = useTheme();
   const bridgeRef = useRef<HostBridge | null>(null);
   const [active, setActive] = useState<UiPackActive | null>(null);
+  const skin = skinOf(active);
+  const theme = useTheme(skin === "ember" || skin === "abyss" ? "dark" : undefined);
+  const { resolved } = theme;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (skin) root.dataset["skin"] = skin;
+    // 社区主题只允许四个校验过的十六进制颜色影响工作台，禁止导入任意 CSS。
+    if (skin === "custom") {
+      for (const name of UI_PACK_PREVIEW_TOKENS) {
+        const value = active?.manifest?.theme?.tokens?.[name];
+        if (value && /^#[a-f0-9]{6}$/i.test(value)) root.style.setProperty(name, value);
+      }
+    }
+    return () => {
+      delete root.dataset["skin"];
+      if (skin === "custom") for (const name of UI_PACK_PREVIEW_TOKENS) root.style.removeProperty(name);
+    };
+  }, [active, skin]);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeStatusView>("idle");
@@ -63,7 +82,7 @@ export function HostApp() {
     bridgeRef.current?.deactivate();
     activeRef.current = next;
     setActive(next);
-    if (!same) { clearLoadTimer(); setRecovery(false); setLoading(true); setBridgeStatus(isRecovery(next) ? "builtin" : "idle"); }
+    if (!same) { clearLoadTimer(); setRecovery(false); setLoading(!skinOf(prev) || !skinOf(next)); setBridgeStatus(isRecovery(next) ? "builtin" : "idle"); }
   }, [clearLoadTimer]);
   const loadActive = useCallback(async () => {
     const response = await fetchWithLocale("/api/v1/ui-packs/active", { cache: "no-store" });
@@ -110,15 +129,29 @@ export function HostApp() {
     void runFetchActive("boot");
   }, [runFetchActive]);
   useEffect(() => {
-    // D13：1.5 秒轮询活跃 UI 包太密了。聚焦和切回来都会立刻拉，
-    // 定时器只当兜底，窗口藏着时不拉。
-    const timer = window.setInterval(() => { if (!document.hidden) pollActive(); }, 10_000);
+    // 设置和包管理器走即时刷新。可见时给 CLI 激活留出 1.5s 内完成的余量。
+    const timer = window.setInterval(() => { if (!document.hidden) pollActive(); }, 1200);
     const onFocus = () => pollActive();
     const onVisibility = () => { if (document.visibilityState === "visible") pollActive(); };
     window.addEventListener("focus", onFocus); document.addEventListener("visibilitychange", onVisibility);
     return () => { window.clearInterval(timer); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onVisibility); };
   }, [pollActive]);
   useEffect(() => clearLoadTimer, [clearLoadTimer]);
+  useEffect(() => {
+    const refresh = () => { void runFetchActive("action"); };
+    const fromRecovery = (event: MessageEvent) => {
+      if (event.origin === window.location.origin && event.source === iframeRef.current?.contentWindow &&
+          activeRef.current && isRecovery(activeRef.current) && event.data?.type === PACK_CHANGE) refresh();
+    };
+    window.addEventListener(PACK_CHANGE, refresh);
+    window.addEventListener(OPEN_MANAGER, openManager);
+    window.addEventListener("message", fromRecovery);
+    return () => {
+      window.removeEventListener(PACK_CHANGE, refresh);
+      window.removeEventListener(OPEN_MANAGER, openManager);
+      window.removeEventListener("message", fromRecovery);
+    };
+  }, [openManager, runFetchActive]);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && managerOpen) { event.preventDefault(); closeManager(); }
@@ -271,8 +304,13 @@ export function HostApp() {
   useEffect(() => { bridgeRef.current?.notifyLocale(locale); }, [locale]);
 
   const frameKey = active ? `${active.id}:${active.generation}:${localReloadNonce}` : "";
-  return <div className="host-root" data-bridge-status={bridgeStatus}>
-    {active && appearance.ready && <iframe key={frameKey} ref={iframeRef} className="host-frame" title={active.name} src={resolveIframeSrc(active)} sandbox={isRecovery(active) ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!isRecovery(active)) setRecovery(true); }} />}
+  return <div className="host-root" data-bridge-status={bridgeStatus} data-pack={active?.id}>
+    {active && appearance.ready && <iframe key={frameKey} ref={iframeRef} className="host-frame" aria-hidden={skin ? true : undefined} tabIndex={skin ? -1 : undefined} title={active.name} src={resolveIframeSrc(active)} sandbox={isRecovery(active) ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!isRecovery(active)) setRecovery(true); }} />}
+    {skin && appearance.ready && <ActivePack.Provider value={active}>
+      <div className="host-workbench" inert={managerOpen}>
+        <Workbench theme={theme} />
+      </div>
+    </ActivePack.Provider>}
     {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><span className="host-spinner" aria-hidden="true" /><p className="host-overlay-text">{hostText.loadingTheInterface}</p>{active && <p className="host-overlay-pack">{active.name}</p>}</div>}
     {fatalError && <div className="host-overlay host-fatal" role="alert"><h1 className="host-fatal-title">{hostText.canTReachTheNexusCore}</h1><p className="host-fatal-detail">{fatalError}</p><p className="host-fatal-hint">{hostText.makeSureTheLocalService}</p><div className="host-fatal-actions"><button type="button" className="host-btn host-btn-primary" onClick={() => { void runFetchActive("boot"); }}>{hostText.retry}</button><button type="button" className="host-btn" onClick={openManager}>{hostText.openTheUiManager}</button></div></div>}
     {recovery && fatalError === null && active && !isRecovery(active) && <div className="host-bar" role="alert"><span className="host-bar-text">{hostText.theCurrentInterfacePackDidn}</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>{hostText.openTheUiManager}</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetchWithLocale("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>{hostText.restoreTheDefaultInterface}</button></div></div>}

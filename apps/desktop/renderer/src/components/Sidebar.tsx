@@ -51,7 +51,7 @@ export function Sidebar({ sessions, selectedSessionId, onSelectSession, onNewSes
         <span className="brand-logo"><span className="brand-logo-inner" aria-hidden="true"><LogoMark size={25} /></span></span>
         {!collapsed && <span className="brand-text"><b>{copy.app.name}</b><i>·</i><span>{copy.app.tagline}</span></span>}
         <button type="button" className="nc-brand-search" title={copy.shell.shortcutHint} aria-label={copy.shell.palette} onClick={onOpenCommands}><ShellSearchIcon size={15} /></button>
-        <button type="button" className="icon-btn theme-btn" onClick={theme.cycle} aria-label={themeSwitchLabel} title={themeSwitchLabel}><ThemeIcon preference={theme.preference} /></button>
+        {!theme.fixed && <button type="button" className="icon-btn theme-btn" onClick={theme.cycle} aria-label={themeSwitchLabel} title={themeSwitchLabel}><ThemeIcon preference={theme.preference} /></button>}
       </header>
       {!collapsed && <>
         <button type="button" className="new-session-btn btn btn-primary" onClick={onNewSession}><PlusIcon size={16} />{copy.sidebar.newSession}</button>

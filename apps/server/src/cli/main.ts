@@ -10,6 +10,7 @@
  * 真需要逻辑的命令（等一轮跑完、审批先取凭据、二进制导出）。业务规则
  * 一条都不在这里重写。
  */
+import { UI_PACK_THEME_IDS, type UiPackListResponse, type UiPackActiveResponse, type UiThemeName } from "@nexuscore/contracts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { SERVER_VERSION } from "../config.js";
@@ -809,6 +810,28 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
       json: { path: out, bytes: bytes.length },
       ...(context.globals.json ? {} : { text: `${pick(context.locale, STRINGS.wrote)} ${out} (${bytes.length} bytes)` }),
     };
+  },
+
+  theme: async (parsed, context) => {
+    const key = parsed.args["theme"];
+    if (key !== undefined && !Object.hasOwn(UI_PACK_THEME_IDS, key)) {
+      throw usageError(context.locale, { zh: "请选择内置主题", en: "Choose a built-in theme" }, "ember | plain | abyss");
+    }
+    const connection = await context.connection();
+    const path = key === undefined ? routeOf(parsed) :
+      `/api/v1/ui-packs/${UI_PACK_THEME_IDS[key as UiThemeName]}/activate`;
+    const { json } = await request(connection, context.options, parsed.command.method!, path);
+    const nameOf = (id: string) => Object.entries(UI_PACK_THEME_IDS).find(([, value]) => id === value)?.[0] ?? id;
+    if (parsed.command.path[1] === "list") {
+      const list = json as UiPackListResponse;
+      const packs = list.packs.filter((pack) => pack.builtin && pack.theme_role === "theme");
+      const text = packs.map((pack) =>
+        `${list.active_id === pack.id ? "*" : " "} ${nameOf(pack.id).padEnd(7)} ${pack.id}`,
+      ).join("\n");
+      return { json: { active_id: list.active_id, packs }, text };
+    }
+    const { active } = json as UiPackActiveResponse;
+    return { json, text: `${nameOf(active.id)}  (${active.id})` };
   },
 
   "ui-pack-import": async (parsed, context) => {

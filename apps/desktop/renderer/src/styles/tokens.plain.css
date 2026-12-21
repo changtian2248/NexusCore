@@ -1,0 +1,6 @@
+:root[data-skin="plain"] {
+  --bg-app: #FAFAFA;
+  --accent: #2563EB;
+  --accent-end: #2563EB;
+  --text-primary: #18181B;
+}

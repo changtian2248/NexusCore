@@ -669,6 +669,22 @@ export const REST_COMMANDS: CommandDef[] = [
     example: "nexuscore agent activate <agent-id> --instance <instance-id>",
   },
   {
+    path: ["theme", "list"], method: "GET", route: "/api/v1/ui-packs", handler: "theme",
+    summary: { zh: "列出内置主题和当前选择", en: "List built-in themes and the current selection" },
+    example: "nexuscore theme list",
+  },
+  {
+    path: ["theme", "current"], method: "GET", route: "/api/v1/ui-packs/active", handler: "theme",
+    summary: { zh: "查看当前主题或正在使用的其他界面包", en: "Show the current theme or other active UI pack" },
+    example: "nexuscore theme current",
+  },
+  {
+    path: ["theme", "set"], method: "POST", route: "/api/v1/ui-packs/{pack-id}/activate", handler: "theme",
+    args: [arg("theme", "主题名，选 ember、plain 或 abyss", "Theme name, one of ember, plain or abyss")],
+    summary: { zh: "立即切换并记住内置主题", en: "Switch to a built-in theme and remember it" },
+    example: "nexuscore theme set plain",
+  },
+  {
     path: ["ui-pack", "list"], method: "GET", route: "/api/v1/ui-packs",
     summary: { zh: "装了的 UI 包", en: "Installed UI packs" },
     example: "nexuscore ui-pack list",

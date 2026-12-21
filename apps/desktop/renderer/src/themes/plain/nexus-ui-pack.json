@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "id": "nexus-theme-plain",
+  "name": "Plain",
+  "version": "1.0.0",
+  "author": "NexusCore",
+  "entry": "index.html",
+  "ui_protocol": 1,
+  "theme_role": "theme",
+  "theme": {
+    "tokens": {
+      "--bg-app": "#FAFAFA",
+      "--accent": "#2563EB",
+      "--accent-end": "#2563EB",
+      "--text-primary": "#18181B"
+    }
+  },
+  "boot": {
+    "timeout_ms": 15000,
+    "background": "#FAFAFA"
+  }
+}

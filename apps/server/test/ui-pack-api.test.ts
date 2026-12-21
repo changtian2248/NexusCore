@@ -297,21 +297,32 @@ describe("UI 包管理 API", () => {
     }
   });
 
-  it("2. 默认列表与激活：nexus-default、active_id 与 entry_url", async () => {
+  it("2. 首次使用 Ember，四个内置包与恢复入口", async () => {
     const b = await bootApp();
     try {
       const listRes = await requestJson(b.base, "GET", "/api/v1/ui-packs");
       assert.equal(listRes.status, 200);
       const list = uiPackListResponseSchema.parse(listRes.json);
-      assert.equal(list.active_id, "nexus-default");
+      assert.equal(list.active_id, "nexus-theme-ember");
+      assert.deepEqual(list.packs.filter((p) => p.builtin && p.theme_role === "theme").map((p) => p.id),
+        ["nexus-theme-ember", "nexus-theme-plain", "nexus-theme-abyss"]);
       assert.ok(list.packs.some((item) => item.id === "nexus-default" && item.builtin));
 
       const activeRes = await requestJson(b.base, "GET", "/api/v1/ui-packs/active");
       assert.equal(activeRes.status, 200);
       const active = uiPackActiveResponseSchema.parse(activeRes.json);
-      assert.equal(active.active.id, "nexus-default");
-      assert.equal(active.active.entry_url, "/index.html");
-      assert.equal(active.active.manifest, null);
+      assert.equal(active.active.id, "nexus-theme-ember");
+      assert.equal(active.active.entry_url, "/api/v1/ui-packs/nexus-theme-ember/files/index.html?gen=1");
+      assert.equal(active.active.manifest?.schema_version, 2);
+      for (const pack of list.packs.filter((p) => p.builtin)) {
+        const del = await requestJson(b.base, "DELETE", "/api/v1/ui-packs/" + pack.id);
+        assert.equal(del.status, 400);
+      }
+      const fallback = await requestJson(b.base, "POST", "/api/v1/ui-packs/nexus-default/activate");
+      const { active: restored } = uiPackActiveResponseSchema.parse(fallback.json);
+      assert.equal(restored.id, "nexus-default");
+      assert.equal(restored.entry_url, "/index.html");
+      assert.equal(restored.manifest, null);
     } finally {
       await b.app.close();
     }

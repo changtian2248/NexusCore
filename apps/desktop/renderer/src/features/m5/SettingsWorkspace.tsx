@@ -142,7 +142,7 @@ export function SettingsWorkspace({ theme, connectionLabel, onToast }: SettingsW
         {tab === "diagnostics" && <DiagnosticsPanel refreshNonce={refreshNonce} onToast={onToast} />}
         {tab === "security" && <SecurityPanel />}
         {tab === "about" && <AboutPanel />}
-        {tab === "ui-pack" && <><section className="m5-panel" aria-label={sc.uiPackTab}><div className="m5-panel-head"><div><h3 className="m5-panel-title">{sc.uiPackTab}</h3><p className="m5-hint">{sc.uiPackHint}</p></div></div><UiPackCenter /></section><AppearanceSettings appearance={appearance} theme={theme} /><SystemInfoCard connectionLabel={connectionLabel} /></>}
+        {tab === "ui-pack" && <><AppearanceSettings appearance={appearance} theme={theme} /><section className="m5-panel" aria-label={sc.uiPackTab}><div className="m5-panel-head"><div><h3 className="m5-panel-title">{sc.uiPackTab}</h3><p className="m5-hint">{sc.uiPackHint}</p></div></div><UiPackCenter /></section><SystemInfoCard connectionLabel={connectionLabel} /></>}
       </div>
     </div>
   );

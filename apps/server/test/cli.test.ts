@@ -430,6 +430,12 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     const packDir = join(dir, "pack"); mkdirSync(packDir, { recursive: true });
     writeFileSync(join(packDir, "nexus-ui-pack.json"), JSON.stringify({ schema_version: 1, id: "com.example.cli", name: "CLI Pack", version: "1.0.0", entry: "index.html", ui_protocol: 1 }));
     writeFileSync(join(packDir, "index.html"), "<!doctype html><title>x</title>");
+    const themes = (await J("theme list", ["theme", "list"])).json;
+    assert.deepEqual(themes.packs.map((p: { id: string }) => p.id), ["nexus-theme-ember", "nexus-theme-plain", "nexus-theme-abyss"]);
+    assert.equal((await J("theme current", ["theme", "current"])).json.active.id, "nexus-theme-ember");
+    assert.equal((await J("theme set", ["theme", "set", "plain"])).json.active.id, "nexus-theme-plain");
+    assert.match((await run("theme current en", ["--lang", "en", "theme", "current"])).stdout, /nexus-theme-plain/);
+    await run("theme set invalid", ["theme", "set", "lime"], { expect: 2 });
     await J("ui-pack list", ["ui-pack", "list"]);
     await J("ui-pack import dir", ["ui-pack", "import", "--directory", packDir]);
     await J("ui-pack activate", ["ui-pack", "activate", "com.example.cli"]);

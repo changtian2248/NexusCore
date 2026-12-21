@@ -29,7 +29,7 @@ interface CommandsProps {
   onNewSession: () => void;
   onNewTeam: () => void;
   onNewMission: () => void;
-  onTheme: () => void;
+  onTheme: (() => void) | undefined;
   onPacks: () => void;
   onManager: () => void;
   onClose: () => void;
@@ -61,7 +61,7 @@ export function CommandPalette(props: CommandsProps) {
       { key: "new-session", Icon: PlusIcon, label: copy.sidebar.newSession, run: props.onNewSession },
       { key: "new-team", Icon: ShellTeamIcon, label: copy.team.sidebar.newTeam, run: props.onNewTeam },
       { key: "new-mission", Icon: ShellMissionIcon, label: t.newMission, run: props.onNewMission },
-      { key: "theme", Icon: SunIcon, label: t.cycleTheme, run: props.onTheme },
+      ...(props.onTheme ? [{ key: "theme", Icon: SunIcon, label: t.cycleTheme, run: props.onTheme }] : []),
       { key: "preferences", Icon: ShellSettingsIcon, label: t.openSettings, run: () => props.onNavigate("settings") },
       { key: "packs", Icon: ShellPackIcon, label: t.openPacks, run: props.onPacks },
       { key: "manager", Icon: ServerIcon, label: t.openManager, run: props.onManager },

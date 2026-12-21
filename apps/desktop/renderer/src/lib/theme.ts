@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { fetchUiPreference, saveUiPreference } from "./ui-preferences.js";
 
 /** 主题偏好：默认跟随系统，可手动切换并记住（localStorage）。 */
@@ -45,9 +45,10 @@ export interface ThemeState {
   readonly preference: ThemePreference;
   readonly resolved: ResolvedTheme;
   readonly cycle: () => void;
+  readonly fixed?: boolean;
 }
 
-export function useTheme(): ThemeState {
+export function useTheme(fixed?: ResolvedTheme): ThemeState {
   const [preference, setPreference] = useState<ThemePreference>(() => readThemePreference());
   const [resolved, setResolved] = useState<ResolvedTheme>(() =>
     typeof window === "undefined" ? "dark" : applyTheme(readThemePreference()),
@@ -58,9 +59,9 @@ export function useTheme(): ThemeState {
       if (isThemePreference(value)) setPreference(value);
     });
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const update = (): void => {
-      setResolved(applyTheme(preference));
+      setResolved(applyTheme(fixed ?? preference));
     };
     update();
     if (typeof window.matchMedia !== "function") return;
@@ -70,7 +71,7 @@ export function useTheme(): ThemeState {
     };
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
-  }, [preference]);
+  }, [preference, fixed]);
 
   const cycle = useCallback(() => {
     setPreference((previous) => {
@@ -85,5 +86,5 @@ export function useTheme(): ThemeState {
     });
   }, []);
 
-  return { preference, resolved, cycle };
+  return { preference, resolved: fixed ?? resolved, cycle, fixed: !!fixed };
 }
