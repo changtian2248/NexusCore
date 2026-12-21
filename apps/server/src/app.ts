@@ -66,6 +66,7 @@ import { ExtensionService } from "./scheduling/extensions.js";
 import { OpsService } from "./scheduling/ops.js";
 import { BudgetFaceService } from "./scheduling/budget-face.js";
 import type { SchedulingServices } from "./scheduling/routes.js";
+import { WorkService } from "./work/service.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -131,6 +132,8 @@ export interface AppHandle {
   securityAudit: SecurityAudit;
   emergencyStop: EmergencyStop;
   scheduling: SchedulingServices;
+  /** 第七阶段线一：项目/输入/交接/生命周期/产物。 */
+  work: WorkService;
   close(): Promise<void>;
 }
 
@@ -278,6 +281,9 @@ async function createAppInner(
       prepare: (sessionId) => providers.prepareSessionRun(sessionId),
     },
     budgetGate,
+    // D5：项目注册表认记忆绑定器发的 id；绑定器晚建，闭包晚绑定。
+    memoryProject: (path) => binderRef?.projectForWorkspace(path) ?? null,
+    privateSessionIds: () => memoryRef?.backupExcludedSessionIds() ?? new Set<string>(),
     // C7：会话一出生就绑作用域（绑定器建好之后；之前建的访问时对账补）。
     onSessionCreated: (session) => {
       binderRef?.bindSession(session.id);
@@ -707,6 +713,13 @@ async function createAppInner(
       providers.bindSession(sessionId, instanceId);
     },
   });
+  const work = new WorkService(store, runtime, {
+    memoryProject: (path) => memoryScopeBinder.projectForWorkspace(path),
+    privateSessionIds: () => memory.backupExcludedSessionIds(),
+    bindInstance: (sessionId, instanceId) => providers.bindSession(sessionId, instanceId),
+  });
+  // D5：旧会话/团队/使命按真实目录归组。目录没了的留 null。
+  work.backfill();
   const scheduling: SchedulingServices = {
     wakes: new WakeService(store, runtime, clockNow),
     extensions: new ExtensionService(store),
@@ -745,6 +758,7 @@ async function createAppInner(
     toolBridge,
     security: { audit: securityAudit, emergencyStop },
     scheduling,
+    work,
   });
   return {
     server,
@@ -787,6 +801,7 @@ async function createAppInner(
     securityAudit,
     emergencyStop,
     scheduling,
+    work,
     close: async () => {
       if (wakeTimer) clearInterval(wakeTimer);
       stopMissionWorker?.();

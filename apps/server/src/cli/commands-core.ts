@@ -13,6 +13,7 @@ const sessionFields = (requiredHarness: boolean) => [
   opt("permission-mode", `权限预设（${PERMISSION_PRESETS.join("/")}）或这家的原生模式`, `Permission preset (${PERMISSION_PRESETS.join("/")}) or the harness's native mode`),
   opt("confirm-full-access", "选了完全放行时必须带上，服务端不认顺手点过去", "Required with full access; the server refuses an unconfirmed grant", { type: "flag" }),
   opt("workspace", "工作区路径", "Workspace path", { field: "workspace_path" }),
+  opt("project", "项目 id（给了就以项目目录为准）", "Project id (the project folder wins when given)", { field: "project_id" }),
   opt("slot", "执行器安装槽位", "Harness install slot", { field: "harness_slot" }),
   opt("profile", "执行器配置档", "Harness profile", { field: "harness_profile" }),
 ];
@@ -135,7 +136,7 @@ export const CORE_COMMANDS: CommandDef[] = [
   {
     path: ["session", "list"], method: "GET", route: "/api/v1/sessions",
     summary: { zh: "会话列表", en: "List sessions" },
-    options: [opt("include-mission", "连使命内部会话一起列", "Include sessions that belong to missions", { type: "flag", query: true, field: "include_mission" })],
+    options: [opt("archived", "1=只看归档，all=全带（缺省不带归档）", "1 for archived only, all for everything", { query: true }), opt("project", "只看这个项目", "One project", { query: true, field: "project_id" }), opt("include-mission", "连使命内部会话一起列", "Include sessions that belong to missions", { type: "flag", query: true, field: "include_mission" })],
     columns: ["id", "title", "harness", "model", "status", "updated_at"],
     example: "nexuscore session list",
   },
@@ -167,6 +168,9 @@ export const CORE_COMMANDS: CommandDef[] = [
       opt("wait", "等这一轮结束", "Wait for the turn to finish", { type: "flag" }),
       opt("wait-timeout", "最多等多少秒", "Seconds to wait at most", { type: "number", default: 1800 }),
       opt("allow-secret", "放行被秘密扫描拦下的指纹（逗号分隔；报错里会给你指纹）", "Allow fingerprints the secret scan stopped (comma-separated; the error gives them to you)", { type: "csv" }),
+      opt("file", "附件文件，可重复（图片或 UTF-8 文本，先上传再发）", "Attachment file, repeatable (an image or UTF-8 text, uploaded first)", { list: true }),
+      opt("attachment", "已有附件 id，逗号分隔", "Existing attachment ids", { type: "csv" }),
+      opt("no-queue", "会话忙就直接报错，别排队（缺省进队列，轮次结束按序自动发）", "Fail if the session is busy instead of queueing (by default it queues and goes out in order)", { type: "flag" }),
       opt("remember-secret", "把这次放行记成误报，以后同一串不再拦", "Remember this as a false alarm so the same string isn't stopped again", { type: "flag" }),
     ],
     example: "nexuscore session send <session-id> --wait 'explain this repo'",

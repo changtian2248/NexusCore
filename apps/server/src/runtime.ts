@@ -39,6 +39,13 @@ import { localized } from "./locale.js";
 import { estimateTokens } from "./memory/content.js";
 import { EmergencyStop } from "./security/emergency-stop.js";
 import { redactDeep, redactText } from "./tool-bridge/redact.js";
+import { captureBaseline, recordTurnArtifacts } from "./work/artifacts.js";
+import {
+  assertAttachmentsSendable, enqueue, getAttachments, listQueue, prepareAttachments, queueView,
+  type AttachmentRow,
+} from "./work/input.js";
+import { ensureProject, getProjectRow, touchProject, type MemoryProjectFn } from "./work/projects.js";
+import { indexTurn } from "./work/search.js";
 
 /** A8：注入 provider 拿到的本轮工具事实（null = 这家没接通工具桥）。 */
 export interface TurnToolFacts {
@@ -55,6 +62,7 @@ export interface CreateSessionInput {
   /** A7：完全放行要显式确认（预设和原生 bypass/danger 都算）。 */
   confirm_full_access?: boolean | undefined;
   workspace_path?: string | null | undefined;
+  project_id?: string | null | undefined;
   harness_slot?: string | null | undefined;
   harness_profile?: string | null | undefined;
 }
@@ -158,6 +166,8 @@ function toView(row: SessionRow, lastSeq: number): SessionView {
     last_seq: lastSeq,
     mission_id: row.mission_id ?? null,
     kind: (row.kind ?? "user_chat") as SessionKind,
+    project_id: row.project_id ?? null,
+    archived_at: row.archived_at ?? null,
   };
 }
 
@@ -226,6 +236,10 @@ export class SessionRuntime {
        * runtime（单测）保持旧行为，app 永远接。
        */
       takeover?: MemoryTakeoverService;
+      /** D5：记忆绑定器发的项目 id/作用域。项目注册表认同一套，不另发。 */
+      memoryProject?: MemoryProjectFn;
+      /** D2：私有/关记忆的会话不进全文索引。 */
+      privateSessionIds?: () => Set<string>;
     },
   ) {
     // 没注入就自己建：闸不是可选配件，单测里裸建 runtime 也照样过闸。
@@ -318,7 +332,15 @@ export class SessionRuntime {
     return { models: descriptor.models, source: "adapter" };
   }
 
-  listSessions(): SessionView[] {
+  listSessions(opts: { archived?: boolean; projectId?: string } = {}): SessionView[] {
+    return this.store.listSessions()
+      .filter((row) => opts.archived === true ? Boolean(row.archived_at) : opts.archived === false || opts.archived === undefined ? !row.archived_at : true)
+      .filter((row) => opts.projectId === undefined || row.project_id === opts.projectId)
+      .map((row) => toView(row, this.store.lastSeqForSession(row.id)));
+  }
+
+  /** 含归档的普通会话（生命周期中心和搜索对账用）。 */
+  listSessionsIncludingArchived(): SessionView[] {
     return this.store.listSessions().map((row) => toView(row, this.store.lastSeqForSession(row.id)));
   }
 
@@ -360,6 +382,20 @@ export class SessionRuntime {
     // 清选错了哪一项，再说这家还没登录，不然用户修完登录才发现组合是错的。
     validateSelection(descriptor, entry.adapter, input);
     this.assertRunnable(descriptor, internal?.allowNotConfigured === true);
+    // D5：项目一等引用。给了 project_id 就以项目目录为准；只给了
+    // 路径就按路径归到同一个项目（目录真存在才归，内部路径不因为
+    // 一个临时目录没了就建不出来）。workspace_path 保留为兼容字段。
+    let projectId: string | null = null;
+    let workspacePath = input.workspace_path ?? null;
+    if (input.project_id) {
+      const project = getProjectRow(this.store, input.project_id);
+      projectId = project.id;
+      workspacePath = project.path;
+      touchProject(this.store, project.id);
+    } else if (workspacePath) {
+      const project = ensureProject(this.store, workspacePath, this.options?.memoryProject ?? null);
+      if (project) projectId = project.id; // 路径原样留：worktree 认亲到同一项目，但会话得真在那个 worktree 里跑
+    }
     const now = new Date().toISOString();
     const row: SessionRow = {
       id: randomUUID(),
@@ -372,7 +408,8 @@ export class SessionRuntime {
       model: input.model === undefined ? defaultModel(descriptor) : input.model,
       effort: input.effort ?? null,
       permission_mode: input.permission_mode ?? null,
-      workspace_path: input.workspace_path ?? null,
+      workspace_path: workspacePath,
+      project_id: projectId,
       status: "draft",
       adapter_protocol_version: ADAPTER_PROTOCOL_VERSION,
       created_at: now,
@@ -385,6 +422,14 @@ export class SessionRuntime {
       kind: internal?.kind ?? (internal?.missionId !== undefined ? "mission_member" : "user_chat"),
     };
     this.store.insertSession(row);
+    // D1：记住上次选择，新建会话预填。只记普通会话，内部会话的配置
+    // 不是用户的偏好。
+    if ((row.kind ?? "user_chat") === "user_chat") {
+      this.store.setKv("d1.last_selection", JSON.stringify({
+        harness: row.harness, project_id: projectId, workspace_path: workspacePath,
+        model: row.model, effort: row.effort, permission_mode: row.permission_mode,
+      }), now);
+    }
     // C7：绑定失败不该让会话建不出来（记忆库抖一下不等于产品不能用），
     // 下一次记忆访问前对账会补上；但也别静默——注入降级标签会看得见。
     try {
@@ -411,7 +456,7 @@ export class SessionRuntime {
         throw new HttpError(
           ERROR_CODES.SESSION_HARNESS_LOCKED,
           loc("会话已有原生上下文或成功轮次，不能更换执行器", "The session already has native context or a successful turn, so the executor can't change"),
-          loc("新建会话以使用别的执行器", "Create a new session to use another executor"),
+          loc("用显式交接换到别的执行器（交接包带约束和进度），或者新建会话", "Hand off explicitly to another executor (the package carries constraints and progress), or create a new session"),
         );
       }
       const entry = this.requireAdapter(patch.harness);
@@ -431,10 +476,10 @@ export class SessionRuntime {
       // 不再是 A3 时的「只能查支不支持」。
       validateSelection(descriptor, entry.adapter, patch);
       this.assertRunnable(descriptor);
-    } else if (row.harness_session_id !== null) {
-      // BUG-A3-3：原生会话已经存在，槽位/Profile 决定它住哪个 home。直接改
-      // 会让下一轮拿旧 id 去新 home resume。显式迁移（新原生会话+交接）还没
-      // 建（契约 v2 草案 §3），现在先拒绝并指路，不许静默串会话。
+    } else if (row.harness_session_id !== null || row.harness_locked === 1) {
+      // BUG-A3-3 + D1 复核：首轮成立后实例/槽位/Profile 一并锁。以前只看
+      // 原生 ID——有的家成功轮次不回 ID，上下文照样在，槽位却还能随便
+      // 换。换执行环境走显式交接（POST /sessions/:id/handoff）。
       const slotChanged =
         patch.harness_slot !== undefined && patch.harness_slot !== row.harness_slot;
       const profileChanged =
@@ -443,7 +488,7 @@ export class SessionRuntime {
         throw new HttpError(
           ERROR_CODES.SESSION_HARNESS_LOCKED,
           loc("会话已有原生上下文，不能直接换槽位或 Profile", "The session already has native context, so the slot or profile can't just be swapped"),
-          loc("新建会话，或等显式迁移（新原生会话加交接）落地", "Create a new session, or wait for explicit migration (a new native session plus a handoff) to land"),
+          loc("用显式交接开新会话（交接包会带上约束和进度），或者直接新建", "Use an explicit handoff to open a new session (the package carries constraints and progress), or just start fresh"),
         );
       }
     }
@@ -472,8 +517,33 @@ export class SessionRuntime {
     if (patch.workspace_path !== undefined) next.workspace_path = patch.workspace_path;
     if (patch.harness_slot !== undefined) next.harness_slot = patch.harness_slot;
     if (patch.harness_profile !== undefined) next.harness_profile = patch.harness_profile;
+    // D5/D1：改项目就以项目目录为准；只改路径也重新归组。工作目录
+    // 可以改，但按目录索引会话的家（Claude 族）可能续不上——改动
+    // 落事件并明说，不悄悄发生。
+    if (patch.project_id !== undefined) {
+      if (patch.project_id === null) { next.project_id = null; }
+      else {
+        const project = getProjectRow(this.store, patch.project_id);
+        next.project_id = project.id;
+        next.workspace_path = project.path;
+        touchProject(this.store, project.id);
+      }
+    } else if (patch.workspace_path) {
+      const project = ensureProject(this.store, patch.workspace_path, this.options?.memoryProject ?? null);
+      if (project) next.project_id = project.id; // 同上：隔离临时切的 worktree 不能被项目主路径盖掉
+    }
+    const workspaceChanged = next.workspace_path !== undefined && next.workspace_path !== row.workspace_path;
 
     this.store.updateSession(id, next);
+    if (workspaceChanged && row.harness_session_id !== null) {
+      this.emit(id, null, "adapter.warning", {
+        code: "WORKSPACE_CHANGED_AFTER_NATIVE",
+        message: localized(loc(
+          `工作目录从 ${row.workspace_path ?? "（无）"} 改成了 ${next.workspace_path ?? "（无）"}。这个会话已经有原生上下文，按目录索引会话的执行器可能续不上旧会话；续不上时 NexusCore 会带结构化交接新建，并明说，不会假装恢复了`,
+          `The workspace changed from ${row.workspace_path ?? "(none)"} to ${next.workspace_path ?? "(none)"}. This session already has native context, and executors that index sessions by directory may not resume it. If that happens, NexusCore starts fresh with a structured handoff and says so`,
+        )),
+      });
+    }
     // B4：成员会话不是没锁的门。用户直接改成员会话的模型/槽位/权限，
     // 写回当前成员行——派单读的和执行读的必须是同一份。工作区不回写
     // 成员行（隔离会临时切它），成员行本来也没这个字段。
@@ -504,7 +574,7 @@ export class SessionRuntime {
     id: string,
     text: string,
     context: ModelCallContext = {},
-    opts: { turnId?: string; secretScanAllow?: readonly string[]; secretScanRemember?: boolean } = {},
+    opts: { turnId?: string; secretScanAllow?: readonly string[]; secretScanRemember?: boolean; attachmentIds?: readonly string[] } = {},
   ): Promise<{ turn_id: string; user_item_id: string; session: SessionView; budget_receipt_id: string }> {
     // C6：所有模型调用都从这里过，紧急停止的闸就装在最前面——
     // 交互、团队唤醒、使命 lead、记忆自动化、canary 一视同仁，
@@ -567,6 +637,11 @@ export class SessionRuntime {
       }
     }
     const row = this.requireSession(id);
+    // D3：附件在建轮次之前全验完（归属、大小、这家的探针能力、文本
+    // 里的秘密）。不支持图片就当场拦，不许悄悄丢掉附件只发文本。
+    const attachmentRows: AttachmentRow[] =
+      opts.attachmentIds && opts.attachmentIds.length > 0 ? getAttachments(this.store, id, opts.attachmentIds) : [];
+    if (attachmentRows.length > 0) assertAttachmentsSendable(this.store, row, attachmentRows, opts.secretScanAllow ?? []);
     // B4：团队暂停/归档后成员会话不许照常跑。lead 例外——它就是父会话
     // 本人，团队暂停了用户照样要跟它聊天商量。worker 只处理 active
     // 团队，所以这里拦的主要是用户/API 的直接介入。
@@ -703,8 +778,20 @@ export class SessionRuntime {
       });
 
       this.budgetGate.bindTurn(receiptId, turnId);
+      // D5：运行前 Git 基线（分支/HEAD/脏文件哈希）。跑完靠它判产物
+      // 和「用户的脏文件没被动」。
+      captureBaseline(this.store, fresh, turnId);
+      const preparedAttachments = attachmentRows.length > 0 ? prepareAttachments(this.store, fresh, attachmentRows) : null;
+      if (preparedAttachments) {
+        for (const d of preparedAttachments.deliveries) {
+          this.store.db.prepare("INSERT OR REPLACE INTO turn_attachments (turn_id,attachment_id,delivery) VALUES (?,?,?)")
+            .run(turnId, d.attachment_id, d.delivery);
+          this.store.db.prepare("UPDATE attachments SET turn_id = ? WHERE id = ?").run(turnId, d.attachment_id);
+        }
+      }
       const session = this.viewOf(this.requireSession(id));
-      this.emit(id, null, "user.message", { item_id: userItemId, text }, now);
+      this.emit(id, null, "user.message", { item_id: userItemId, text,
+        ...(preparedAttachments ? { attachments: preparedAttachments.views } : {}) }, now);
       this.emit(
         id,
         turnId,
@@ -858,7 +945,8 @@ export class SessionRuntime {
         session_id: id,
         turn_id: turnId,
         ordinal,
-        text: [rules, handoff, text].filter((x) => x).join("\n\n---\n\n"),
+        text: [rules, handoff, text + (preparedAttachments?.promptSuffix ?? "")].filter((x) => x).join("\n\n---\n\n"),
+        ...(preparedAttachments && preparedAttachments.native.length > 0 ? { attachments: preparedAttachments.native } : {}),
         harness_session_id: fresh.harness_session_id,
         // 实例层算好的模型优先（mcode 要 slug/model，cc-haha 不能落到写死的 grok）。
         model: prepared?.context.model ?? fresh.model,
@@ -916,6 +1004,96 @@ export class SessionRuntime {
         void startedChannel?.close().catch(() => undefined);
       }
       this.posting.delete(id);
+    }
+  }
+
+  /**
+   * D3 消息队列（同时关掉 B1 的父会话排队）：交互消息撞上正在跑的
+   * 轮次不再硬拒，进队列，轮次结束按序自动发。内部入口（团队唤醒、
+   * 使命、记忆）照旧拿 SESSION_BUSY——它们的重试和退避靠这个信号，
+   * 悄悄替它们排队会把两套状态机搅在一起。
+   *
+   * steer 如实标：五家在 NexusCore 的运行方式里都没有中途插话通道
+   * （探针证据在 docs/evidence/stage7-attachments/），所以这里只有
+   * 排队，不假装插进去了。
+   */
+  async sendMessage(
+    id: string,
+    text: string,
+    opts: { attachmentIds?: readonly string[]; queue?: boolean; secretScanAllow?: readonly string[]; secretScanRemember?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
+    const row = this.requireSession(id);
+    if (row.archived_at) {
+      throw new HttpError(ERROR_CODES.SESSION_BUSY,
+        loc("这个会话归档了，先恢复再发", "This session is archived; restore it before sending"),
+        loc("归档不是删除，恢复后历史和原生上下文都还在", "Archiving isn't deleting — history and native context come back with it"));
+    }
+    const busy = row.status === "running" || this.live.has(id) || this.posting.has(id);
+    if (busy && opts.queue !== false) {
+      // 排队前照样全验：附件不支持、文本里有秘密，现在就说，别等
+      // 半小时后自动发送时才失败给空气看。秘密扫描的文本半边借
+      // postMessage 的规则——这里只拦附件和明显的文本命中。
+      const findings = scanPromptSecrets(text);
+      const remembered = new Set(
+        (this.store.db.prepare("SELECT fingerprint FROM secret_scan_allowlist").all() as unknown as { fingerprint: string }[]).map((r) => r.fingerprint),
+      );
+      const blocked = findings.filter((f) => !remembered.has(f.fingerprint) && !(opts.secretScanAllow ?? []).includes(f.fingerprint));
+      if (findings.length > 0 && blocked.length === 0) {
+        // 放行过的秘密也不能进队列：队列要落库等轮次，秘密不许在
+        // 库里躺着。等会话空了直接发，事件库里存的始终是脱敏版。
+        throw new HttpError(ERROR_CODES.SESSION_BUSY,
+          loc("这条消息里有你放行过的秘密，不能进队列落库", "This message holds a secret you released, so it can't sit in the queue on disk"),
+          loc("等本轮结束直接发；或者把秘密拿掉再排队", "Send it directly once this turn ends, or take the secret out and queue it"));
+      }
+      if (blocked.length > 0) {
+        throw new HttpError(ERROR_CODES.RUNTIME_SECRET_SCAN_BLOCKED,
+          loc("这条要排队的消息里有疑似秘密，先拦下来问你", "This message you wanted to queue contains something that looks like a secret, so it's paused for your call"),
+          loc("确认放行后重新发送", "Confirm the release, then send again"), { findings: blocked });
+      }
+      if (opts.attachmentIds && opts.attachmentIds.length > 0) {
+        assertAttachmentsSendable(this.store, row, getAttachments(this.store, id, opts.attachmentIds), opts.secretScanAllow ?? []);
+      }
+      const item = enqueue(this.store, id, text, opts.attachmentIds ?? []);
+      return {
+        queued: true, queue_item: queueView(item),
+        queue: listQueue(this.store, id).map(queueView),
+        session: this.getSession(id),
+        note: localized(loc(
+          "会话正在跑，这条进了队列。轮次结束会按序自动发；这家没有中途插话通道，所以它不会插进正在跑的轮次里",
+          "The session is running, so this joined the queue. It goes out in order when the turn ends; this executor has no mid-turn channel, so it won't slip into the running turn",
+        )),
+      };
+    }
+    const result = await this.postMessage(id, text, {}, {
+      ...(opts.attachmentIds ? { attachmentIds: opts.attachmentIds } : {}),
+      ...(opts.secretScanAllow ? { secretScanAllow: opts.secretScanAllow } : {}),
+      ...(opts.secretScanRemember !== undefined ? { secretScanRemember: opts.secretScanRemember } : {}),
+    });
+    return { queued: false, ...result };
+  }
+
+  /**
+   * 轮次结束后排空队列。取消的轮次不自动续发（用户按取消多半是想
+   * 停下来看看，队列留着，界面上有「继续发送」）；紧急停止期间整
+   * 队冻结。发送失败的那条标 failed 并停下，不跳过去发后面的——
+   * 顺序就是用户说话的顺序。
+   */
+  async drainQueue(id: string): Promise<{ sent: string | null; reason?: string }> {
+    if (new EmergencyStop(this.store).engaged()) return { sent: null, reason: "emergency_stop" };
+    if (this.live.has(id) || this.posting.has(id)) return { sent: null, reason: "busy" };
+    const next = listQueue(this.store, id).find((r) => r.status === "queued");
+    if (!next) return { sent: null, reason: "empty" };
+    try {
+      const result = await this.postMessage(id, next.text, {}, {
+        attachmentIds: JSON.parse(next.attachment_ids_json) as string[],
+      });
+      this.store.db.prepare("DELETE FROM session_queue WHERE id = ?").run(next.id);
+      return { sent: result.turn_id };
+    } catch (error) {
+      if (error instanceof HttpError && error.code === ERROR_CODES.SESSION_BUSY) return { sent: null, reason: "busy" };
+      this.store.db.prepare("UPDATE session_queue SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?")
+        .run(error instanceof Error ? error.message.slice(0, 500) : String(error), new Date().toISOString(), next.id);
+      return { sent: null, reason: "failed" };
     }
   }
 
@@ -1034,6 +1212,16 @@ export class SessionRuntime {
     } finally {
       this.approvals.cancelTurn(turnId);
       await turnHooks?.channel?.close().catch(() => undefined);
+    }
+    // D7/D2/D3：产物回填、全文索引、队列续发。都放在终态和桥关闭
+    // 之后；取消的轮次不自动续发队列（见 drainQueue）。
+    try {
+      recordTurnArtifacts(this.store, sessionId, turnId);
+      indexTurn(this.store, sessionId, turnId, this.options?.privateSessionIds);
+    } catch { /* 派生数据失败不拖垮轮次 */ }
+    const finalStatus = this.store.getTurn(turnId)?.status;
+    if (finalStatus === "succeeded" || finalStatus === "failed") {
+      void this.drainQueue(sessionId).catch(() => undefined);
     }
   }
 

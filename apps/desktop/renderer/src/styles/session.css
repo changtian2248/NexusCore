@@ -125,3 +125,12 @@
 .approval-meta { font-size: 12px; opacity: .7; margin: 4px 0 8px; }
 .approval-actions { display: flex; gap: 8px; }
 .approval-error { color: #d33; font-size: 13px; }
+
+/* 第七阶段线一：队列和附件条。界面线重排页签时可以整体搬走。 */
+.composer-queue { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border, #8884); border-radius: 10px; font-size: 13px; }
+.composer-queue ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.composer-queue li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.composer-queue li > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-queue-note { opacity: .7; margin-left: 8px; }
+.composer-queue-failed { color: var(--danger, #c0392b); }
+.composer-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }

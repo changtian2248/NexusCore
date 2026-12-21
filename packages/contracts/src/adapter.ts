@@ -105,6 +105,14 @@ export interface AdapterRunInput {
   approval?: ApprovalCallback | null;
   /** 第三阶段接缝：这一轮现在挂在审批上没有。公共运行时的总时限靠它暂停——人走开不该判轮次死。 */
   approval_waiting?: () => boolean;
+  /**
+   * D3：本轮真要原生投递的图片附件。文本附件 runtime 已经内联进
+   * text 了；这里只给图片，且只给探针实测有原生通道的家
+   * （Claude/cc-haha 的 stream-json 图片块、mcode 的 --file）。
+   * DSH/Hermes 走工作区文件加读图工具，runtime 在 text 里写清路径，
+   * 这里为空。managed_path 是数据目录里的受管副本。
+   */
+  attachments?: { id: string; name: string; media_type: string; managed_path: string; sha256: string }[];
 }
 
 /**

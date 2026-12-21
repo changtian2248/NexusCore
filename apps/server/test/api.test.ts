@@ -129,18 +129,24 @@ describe("session flow", () => {
     assert.equal(sessionOf(renamed.json).title, "改名");
   });
 
-  it("rejects a second message while busy and cancels a slow turn", async () => {
+  it("queues a second message while busy (D3), hard-rejects only on request, and cancels a slow turn", async () => {
     const session = await create("忙");
     const first = await api(app, "POST", `/api/v1/sessions/${session.id}/messages`, {
       body: { text: "慢一点 [slow]" },
     });
     assert.equal(first.status, 202);
 
+    // D3：忙不再硬拒，进队列；取消后队列留着不自动续发。
     const second = await api(app, "POST", `/api/v1/sessions/${session.id}/messages`, {
       body: { text: "再来" },
     });
-    assert.equal(second.status, 409);
-    assert.equal(errorCode(second.json), ERROR_CODES.SESSION_BUSY);
+    assert.equal(second.status, 202);
+    assert.equal((second.json as { queued: boolean }).queued, true);
+    const refused = await api(app, "POST", `/api/v1/sessions/${session.id}/messages`, {
+      body: { text: "别排队", queue: false },
+    });
+    assert.equal(refused.status, 409);
+    assert.equal(errorCode(refused.json), ERROR_CODES.SESSION_BUSY);
 
     const cancelled = await api(app, "POST", `/api/v1/sessions/${session.id}/cancel`, { body: {} });
     assert.equal(cancelled.status, 202);
@@ -229,6 +235,9 @@ describe("session flow", () => {
       "last_seq",
       // CT0：会话视图追加 mission_id（普通会话为 null）。
       "mission_id",
+      // 第七阶段线一：项目引用和归档时刻。
+      "project_id",
+      "archived_at",
     ];
     for (const session of sessions) {
       assert.deepEqual(Object.keys(session).sort(), [...expected].sort());

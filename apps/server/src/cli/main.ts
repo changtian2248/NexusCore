@@ -11,6 +11,7 @@
  * 一条都不在这里重写。
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { SERVER_VERSION } from "../config.js";
 import { readBuildInfo } from "../build-info.js";
@@ -23,11 +24,12 @@ import { CORE_COMMANDS } from "./commands-core.js";
 import { REST_COMMANDS } from "./commands-rest.js";
 import { WORK_COMMANDS } from "./commands-work.js";
 import { SCHEDULING_COMMANDS } from "./commands-scheduling.js";
+import { STAGE7_COMMANDS } from "./commands-stage7.js";
 import { STRINGS, pick, resolveLocale, type Locale, type Localized } from "./i18n.js";
 import { render } from "./render.js";
 import type { CommandDef, OptionDef } from "./types.js";
 
-export const COMMANDS: CommandDef[] = [...CORE_COMMANDS, ...WORK_COMMANDS, ...REST_COMMANDS, ...SCHEDULING_COMMANDS];
+export const COMMANDS: CommandDef[] = [...CORE_COMMANDS, ...WORK_COMMANDS, ...REST_COMMANDS, ...SCHEDULING_COMMANDS, ...STAGE7_COMMANDS];
 export const CLI_VERSION = SERVER_VERSION;
 
 interface Globals {
@@ -598,12 +600,24 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     if (text.trim() === "") throw usageError(context.locale, STRINGS.missingRequired, "<text>");
     const before = (await request(connection, context.options, "GET", `/api/v1/events?session_id=${encodeURIComponent(sessionId)}&limit=1`)).json as { head_seq?: number };
     const allow = parsed.values.get("allow-secret") as string[] | undefined;
+    // D3：--file 先上传拿 id，--attachment 带已有 id。拒收在上传时
+    // 就报，不等发出去。
+    const attachmentIds: string[] = [...((parsed.values.get("attachment") as string[] | undefined) ?? [])];
+    for (const file of (parsed.values.get("file") as string[] | undefined) ?? []) {
+      const up = (await request(connection, context.options, "POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments`, {
+        name: basename(file), base64: readFileSync(file).toString("base64"),
+      })).json as { attachment: { id: string } };
+      attachmentIds.push(up.attachment.id);
+    }
     const sent = (await request(connection, context.options, "POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
       text,
+      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
+      ...(parsed.values.get("no-queue") === true ? { queue: false } : {}),
       ...(allow !== undefined && allow.length > 0
         ? { secret_scan: { allow_fingerprints: allow, remember: parsed.values.get("remember-secret") === true } }
         : {}),
     })).json as Record<string, unknown>;
+    if (sent["queued"] === true) return { json: sent }; // 排队了就没轮次可等，如实回队列
     if (parsed.values.get("wait") !== true) return { json: sent };
 
     const turnId = sent["turn_id"] as string;
@@ -642,6 +656,39 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     throw new CliError(EXIT.unreachable, pick(context.locale, STRINGS.waitTimeout));
   },
 
+
+  "session-attach": async (parsed, context) => {
+    const connection = await context.connection();
+    const file = parsed.args["file"] as string;
+    const { json } = await request(connection, context.options, "POST",
+      `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/attachments`,
+      { name: basename(file), base64: readFileSync(file).toString("base64") });
+    return { json };
+  },
+  "session-export": async (parsed, context) => {
+    const connection = await context.connection();
+    const format = (parsed.values.get("format") as string | undefined) ?? "md";
+    const { bytes, filename } = await requestBytes(connection, context.options,
+      `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/export?format=${format}`);
+    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? `session.${format}`;
+    writeFileSync(out, bytes);
+    return { json: { path: out, bytes: bytes.length, format } };
+  },
+  "artifact-export": async (parsed, context) => {
+    const connection = await context.connection();
+    const { bytes, filename } = await requestBytes(connection, context.options,
+      `/api/v1/artifacts/${encodeURIComponent(parsed.args["id"] as string)}/export`);
+    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? "artifact";
+    writeFileSync(out, bytes);
+    return { json: { path: out, bytes: bytes.length } };
+  },
+  search: async (parsed, context) => {
+    const connection = await context.connection();
+    const params = new URLSearchParams({ q: parsed.args["q"] as string });
+    if (parsed.values.has("limit")) params.set("limit", String(parsed.values.get("limit")));
+    const { json } = await request(connection, context.options, "GET", `/api/v1/search?${params.toString()}`);
+    return { json };
+  },
   "approval-decide": async (parsed, context, body) => {
     const connection = await context.connection();
     const id = parsed.args["approval-id"] as string;

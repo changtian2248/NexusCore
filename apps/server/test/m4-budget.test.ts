@@ -162,7 +162,7 @@ describe("M4-BE-04 预算服务", () => {
       const budget = await getBudget(b, f.teamId);
       assert.equal(budget.hard_cap_tokens, 400_000_000);
       assert.equal(budget.soft_cap_tokens, 320_000_000);
-      assert.equal(budget.unknown_reserve_tokens, 10_000_000);
+      assert.equal(budget.unknown_reserve_tokens, 1_000_000, "第七阶段：1000 万撞过 500 万使命预算，默认预留降到 100 万");
       assert.equal(budget.used_tokens, 0);
       assert.equal(budget.reserved_tokens, 0);
       assert.equal(budget.available_tokens, 400_000_000);

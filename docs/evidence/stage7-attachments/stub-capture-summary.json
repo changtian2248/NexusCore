@@ -1,0 +1,32 @@
+{
+  "claude": {
+    "mode": "claude",
+    "exit": 0,
+    "captured_summary": [
+      {
+        "url": "/v1/messages?beta=true",
+        "model": "MiniMax-M3.1-Flash",
+        "has_image_block": true,
+        "image_bytes_b64": 19556,
+        "has_text": true,
+        "has_doc": true
+      }
+    ],
+    "note": "本地 Anthropic 兼容桩只证明 CLI 真把完整图片块发给供应商，不证明模型答对。桩捕获里的系统提示不入证据。"
+  },
+  "cchaha": {
+    "mode": "cchaha",
+    "exit": 0,
+    "captured_summary": [
+      {
+        "url": "/v1/messages?beta=true",
+        "model": "MiniMax-M3.1-Flash",
+        "has_image_block": true,
+        "image_bytes_b64": 19556,
+        "has_text": true,
+        "has_doc": false
+      }
+    ],
+    "note": "本地 Anthropic 兼容桩只证明 CLI 真把完整图片块发给供应商，不证明模型答对。桩捕获里的系统提示不入证据。"
+  }
+}

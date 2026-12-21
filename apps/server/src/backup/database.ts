@@ -28,6 +28,7 @@ export const EXCLUDED_TABLES: Record<string, LocalizedText> = {
   auth_login_attempts: loc("本机登录尝试", "Local sign-in attempts"),
   tool_call_log: loc("轮次工具幂等账，本机运行状态；搬过去会让新机器的同号调用误认旧结果", "Per-turn tool idempotency ledger, local state; carrying it over would make the new machine mistake old results for its own"),
   auth_import_plans: loc("本机导入计划，带着源机路径", "Local import plans, carrying source-machine paths"),
+  search_fts: loc("全文索引是派生数据，恢复后按轮次重建", "The full-text index is derived and rebuilds from turns after restore"),
   schema_migrations: loc("schema 版本由目标机程序决定", "The target machine's program decides the schema version"),
   memory_migrations: loc("schema 版本由目标机程序决定", "The target machine's program decides the schema version"),
 };
@@ -93,7 +94,7 @@ export function snapshotDatabase(
     }
     if (droppedSessions.size > 0) notes.push(localized(loc(`${droppedSessions.size} 个私有或关了记忆的会话没进包（连带回合、事件和绑定）`, `${droppedSessions.size} private or memory-off sessions stayed out (with their turns, events and bindings)`)));
     for (const { name, sql } of tableNames(db)) {
-      if (!IDENT.test(name)) continue;
+      if (!IDENT.test(name) || name.startsWith("search_fts_")) continue;
       if (EXCLUDED_TABLES[name] !== undefined) {
         excluded.push({ table: name, reason: localized(EXCLUDED_TABLES[name]!) });
         continue;

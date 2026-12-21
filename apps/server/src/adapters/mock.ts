@@ -176,7 +176,9 @@ export class MockAdapter implements HarnessAdapter {
     const textId = `${input.turn_id}:text:0`;
     const reasoning = ["先看用户要什么。", "整理成回答。"];
     const summary = text.replace(/\[[^\]]*\]/g, "").trim().slice(0, 80);
-    const answer = [`收到：${summary || "（空）"}。`, "模拟执行完成。"];
+    const answer = [`收到：${summary || "（空）"}。`,
+      ...(input.attachments?.length ? [`附件（模拟，没真看过）：${input.attachments.map((a) => `${a.name} ${a.media_type} sha256=${a.sha256.slice(0, 12)}`).join("；")}。`] : []),
+      "模拟执行完成。"];
 
     for (const delta of reasoning) {
       await sleep(STEP_MS, signal);

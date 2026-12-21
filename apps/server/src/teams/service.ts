@@ -51,6 +51,7 @@ import type {
 } from "../db.js";
 import { actionHashOf, approvalDetail } from "../approvals/service.js";
 import { HttpError, unavailableError } from "../errors.js";
+import { ensureProject } from "../work/projects.js";
 import type { CreateSessionInput, InternalSessionOrigin, PatchSessionInput } from "../runtime.js";
 import {
   assertAcyclic,
@@ -150,6 +151,7 @@ export function teamView(row: TeamRow): Team {
     broadcast_cooldown_seconds: row.broadcast_cooldown_seconds ?? 0,
     closeout: (parseJsonOrNull(row.closeout_json ?? null) as Record<string, unknown> | null) ?? null,
     workspace_path: row.workspace_path ?? null,
+    project_id: row.project_id ?? null,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -614,6 +616,10 @@ export class TeamService {
         broadcast_cooldown_seconds: 0,
         closeout_json: null,
         workspace_path: teamWorkspace,
+        // D5：和父会话认同一个项目；明写了别的目录就按那个目录归组。
+        project_id: teamWorkspace === null ? null
+          : teamWorkspace === parent.workspace_path && parent.project_id ? parent.project_id
+          : ensureProject(this.store, teamWorkspace)?.id ?? null,
         created_at: now,
         updated_at: now,
       };

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { BackupJob } from "./backup.js";
 import { installJobSchema } from "./install.js";
-import { sessionViewSchema } from "./session.js";
+import { attachmentViewSchema, sessionViewSchema } from "./session.js";
 import type { TeamEvent } from "./team.js";
 import type { MissionEvent } from "./ct/mission-events.js";
 import { approvalItemSchema } from "./approvals.js";
@@ -52,7 +52,7 @@ export type TurnError = z.infer<typeof turnErrorSchema>;
 
 export const eventDataSchemas = {
   "session.updated": z.object({ session: sessionViewSchema }).strict(),
-  "user.message": z.object({ item_id: z.string(), text: z.string() }).strict(),
+  "user.message": z.object({ item_id: z.string(), text: z.string(), attachments: z.array(attachmentViewSchema).optional() }).strict(),
   "turn.started": z
     .object({
       turn_id: z.string(),

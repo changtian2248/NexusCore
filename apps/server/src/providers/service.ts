@@ -1662,7 +1662,7 @@ export class ProviderService {
   bindSession(sessionId: string, instanceId: string): { session_id: string; instance_id: string } {
     const instance = this.getInstance(instanceId);
     const session = this.store.db.prepare("SELECT * FROM sessions WHERE id = ?").get(sessionId) as
-      | { id: string; harness: string; harness_session_id: string | null; status: string }
+      | { id: string; harness: string; harness_session_id: string | null; harness_locked: number; status: string }
       | undefined;
     if (session === undefined) throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc(`会话不存在：${sessionId}`, `Session doesn't exist: ${sessionId}`), null);
     if (session.harness !== instance.harness) {
@@ -1676,11 +1676,11 @@ export class ProviderService {
       throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在跑，跑完再换实例", "The session is running; switch instances after it finishes"), null);
     }
     const existing = this.instanceForSession(sessionId);
-    if (existing !== null && existing !== instanceId && session.harness_session_id !== null) {
+    if (existing !== null && existing !== instanceId && (session.harness_session_id !== null || session.harness_locked === 1)) {
       throw new HttpError(
         ERROR_CODES.SESSION_HARNESS_LOCKED,
         loc("这个会话已经有原生会话了，不能直接换实例", "This session already has a native session, so the instance can't just be swapped"),
-        loc("原生 id 在另一个 home 里大概率不存在，硬换会串会话或报错。请用新实例开新会话，显式迁移（交接摘要）是后面的事。", "The native id most likely doesn't exist in another home, and forcing the swap would cross sessions or error out. Open a new session with the new instance; explicit migration (a handoff summary) comes later."),
+        loc("原生 id 在另一个 home 里大概率不存在，硬换会串会话或报错。用显式交接开新会话（交接包带约束和进度）。", "The native id most likely doesn't exist in another home, and forcing the swap would cross sessions or error out. Use an explicit handoff to open the new session."),
       );
     }
     this.store.db

@@ -27,6 +27,7 @@ export {
   SESSION_KINDS,
   SESSION_STATUSES,
   sessionViewSchema,
+  attachmentViewSchema,
   createSessionBodySchema,
   patchSessionBodySchema,
   postMessageBodySchema,
@@ -38,6 +39,7 @@ export type {
   CreateSessionBody,
   PatchSessionBody,
   PostMessageBody,
+  AttachmentView,
 } from "./session.js";
 
 export {

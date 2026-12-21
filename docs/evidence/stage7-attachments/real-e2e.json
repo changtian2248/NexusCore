@@ -1,0 +1,128 @@
+{
+  "steps": [
+    {
+      "step": "mcode_native_file_image",
+      "delivery": "native_file_flag",
+      "turn_id": "410b30db-233d-4baa-9435-35f9623d423a",
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 19948,
+        "cache_read_tokens": 2816,
+        "cache_write_tokens": null,
+        "output_tokens": 15,
+        "reasoning_tokens": null,
+        "total_tokens": 22779,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tools": [],
+      "text": "数字是 **7391**，横条是 **红色**。"
+    },
+    {
+      "step": "mcode_text_attachment",
+      "delivery": "inline_text",
+      "turn_id": "11101303-e3ee-4a1f-b42b-9a33b399f83f",
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 2453,
+        "cache_read_tokens": 68992,
+        "cache_write_tokens": null,
+        "output_tokens": 899,
+        "reasoning_tokens": null,
+        "total_tokens": 72344,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tools": [
+        "mcp__nexuscore__nexus_memory_search",
+        "mcp__nexuscore__nexus_memory_search",
+        "mcp__nexuscore__nexus_memory_upsert"
+      ],
+      "text": "QN-7 已确认：已记住该约定（接口错误码前缀 QN-7、数据库仅用 SQLite），存入项目记忆（条目 b2c20350，revision 1）。"
+    },
+    {
+      "step": "queue_enqueue_response",
+      "queued": true,
+      "note": "会话正在跑，这条进了队列。轮次结束会按序自动发；这家没有中途插话通道，所以它不会插进正在跑的轮次里",
+      "queue_len": 1
+    },
+    {
+      "step": "queue_first_turn",
+      "turn_id": "631e4e45-8676-4af8-b35b-a8a03365c252",
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 22258,
+        "cache_read_tokens": 2816,
+        "cache_write_tokens": null,
+        "output_tokens": 263,
+        "reasoning_tokens": null,
+        "total_tokens": 25337,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tools": [],
+      "text": "红石比较器是《我的世界》中的一种红石元件，背面有两个输入端，正面有一个输出端。它可以比较两侧输入的红石信号强弱，信号相等时输出满格信号，还能做减法（输出 = A 减 B）。在实际搭建中，它常被用来做条件判断、开关锁和定时装置，典型用法是配合中继器构成单刻锁。"
+    },
+    {
+      "step": "queue_drained_turn",
+      "turn_id": "2c18ae58-fe97-4fb5-a00a-05db35b4b318",
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 439,
+        "cache_read_tokens": 24960,
+        "cache_write_tokens": null,
+        "output_tokens": 403,
+        "reasoning_tokens": null,
+        "total_tokens": 25802,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tools": [],
+      "text": "红石比较器、红石中继器、单刻锁"
+    },
+    {
+      "step": "handoff_dsh_recalls_constraints",
+      "turn_id": "91643f92-27b9-4d39-a0c1-19d2385b89c9",
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 13108,
+        "cache_read_tokens": 215,
+        "cache_write_tokens": null,
+        "output_tokens": 272,
+        "reasoning_tokens": null,
+        "total_tokens": 13595,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tools": [],
+      "text": "错误码前缀：**QN-7**；数据库：**仅用 SQLite**（项目约定，条目 b2c20350 rev 1）。"
+    },
+    {
+      "step": "dsh_workspace_tool_image_via_attachment_api",
+      "delivery": "workspace_tool_read",
+      "turn_id": "7d041cd9-def5-4f5b-aa3e-56b3044beb50",
+      "status": "succeeded",
+      "usage": {
+        "input_tokens": 2219,
+        "cache_read_tokens": 28137,
+        "cache_write_tokens": null,
+        "output_tokens": 129,
+        "reasoning_tokens": null,
+        "total_tokens": 30485,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tools": [
+        "read_image"
+      ],
+      "text": "7391"
+    }
+  ],
+  "output_tokens_total": 1981
+}

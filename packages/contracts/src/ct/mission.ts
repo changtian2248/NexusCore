@@ -128,6 +128,7 @@ export const missionSchema = z
     rehearsal: z.boolean().default(false),
     /** 主 Agent 工作区；null = 没选项目，文件任务会被隔离拦下并说清。 */
     workspace_path: z.string().nullable().default(null),
+    project_id: z.string().nullable().default(null),
     next_wake_at: z.string().nullable(),
     created_at: z.string(),
     updated_at: z.string(),

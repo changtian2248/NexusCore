@@ -102,7 +102,7 @@ describe("CT0 store：迁移 v5", () => {
         version: number;
       }[]
     ).map((row) => Number(row.version));
-    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
 
     const tables = new Set(
       (
@@ -128,7 +128,7 @@ describe("CT0 store：迁移 v5", () => {
     const count = (
       reopened.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as { c: number }
     ).c;
-    assert.equal(count, 18); // … + v16 使命 + v17 安全（审计/工具幂等/误报名单）+ v18 调度（原 v17，合并改号）
+    assert.equal(count, 19); // … + v16 使命 + v17 安全（审计/工具幂等/误报名单）+ v18 调度（原 v17，合并改号）
     assert.equal(reopened.getMission("m-idem")?.title, "使命-m-idem");
     reopened.close();
   });

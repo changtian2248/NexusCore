@@ -118,7 +118,7 @@ class Collector {
     this.push(path, Buffer.from(`${JSON.stringify(scanned, null, 2)}\n`, "utf8"), harnessId, category, "auto", true);
   }
 
-  tree(root: string, archiveBase: string, harnessId: string, category: string, opts: { skipDirs?: boolean } = {}): number {
+  tree(root: string, archiveBase: string, harnessId: string, category: string, opts: { skipDirs?: boolean; skipTop?: ReadonlySet<string> } = {}): number {
     let count = 0;
     const walk = (dir: string): void => {
       let entries: Dirent[];
@@ -129,6 +129,7 @@ class Collector {
         if (stat === undefined) continue;
         if (stat.isSymbolicLink()) { this.skip(harnessId, category, localized(loc(`跳过符号链接 ${entry.name}`, `Skipped symlink ${entry.name}`))); continue; }
         if (stat.isDirectory()) {
+          if (dir === root && opts.skipTop?.has(entry.name)) continue;
           if (opts.skipDirs === true && SKIP_DIRS.has(entry.name)) continue;
           walk(full);
           continue;
@@ -180,6 +181,11 @@ export async function collectBackup(input: CollectInput): Promise<CollectResult>
     // 只在这些 Markdown 里。不带的话换机就把手改无声弄丢，还留一本
     // 指向源机器路径的账。视图路径由作用域/条目现算，换机对得上。
     c.tree(join(input.dataDir, "memory", "views"), "payload/memory-views", "app", "database");
+    // 第七阶段线一：附件和产物 diff 的本体。行在库里、文件不带的话，
+    // 换机后每张截图都是断链。私有/关记忆会话的目录整棵不进包；
+    // 单文件超 5MB 的按收集器的老规矩跳过并写进清单，不悄悄丢。
+    c.tree(join(input.dataDir, "attachments"), "payload/managed/attachments", "app", "database", { skipTop: excludedSessions });
+    c.tree(join(input.dataDir, "artifacts"), "payload/managed/artifacts", "app", "database", { skipTop: excludedSessions });
   } else if (categories.has("database")) {
     c.skip("app", "database", localized(loc("数据库只在「全部」范围里备份——半个库恢复出来是坏数据", "The database only backs up in the full scope — half a database restores as broken data")));
   } else if (input.scope.mode === "all") {

@@ -7,8 +7,13 @@ export type BudgetReservationStatus = (typeof BUDGET_RESERVATION_STATUSES)[numbe
 /** 团队硬上限默认值。 */
 export const DEFAULT_TEAM_HARD_CAP_TOKENS = 400_000_000;
 
-/** 无实测用量时的默认预留额。 */
-export const DEFAULT_UNKNOWN_RESERVE_TOKENS = 10_000_000;
+/**
+ * 无实测用量时的默认预留额。第七阶段从 1000 万降到 100 万：1000 万
+ * 撞过 500 万的使命预算，任务一轮没跑就直接 budget_blocked——预留
+ * 是估算不是实花，估得比整个使命还大，闸就从保护变成了摆设。
+ * 真超了有运行中检查停轮次，任务配额也会再钳一层。
+ */
+export const DEFAULT_UNKNOWN_RESERVE_TOKENS = 1_000_000;
 
 /** 软上限相对硬上限的默认比例。 */
 export const DEFAULT_SOFT_RATIO = 0.8;

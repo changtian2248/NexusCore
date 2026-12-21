@@ -36,7 +36,25 @@ export const sessionViewSchema = z.object({
   mission_id: z.string().nullable().optional(),
   // C7：会话种类（服务端写入）。旧服务端/旧夹具缺省，读到缺省按 user_chat 理解。
   kind: z.enum(SESSION_KINDS).optional(),
+  // D5/D2（第七阶段）：项目一等引用和归档时刻。旧客户端/夹具缺省，
+  // workspace_path 保留为兼容字段，认项目以 project_id 为准。
+  project_id: z.string().nullable().optional(),
+  archived_at: z.string().nullable().optional(),
 });
+
+/** D3 附件引用（事件和队列里带的形状，不含磁盘绝对路径）。 */
+export const attachmentViewSchema = z.object({
+  id: z.string(),
+  session_id: z.string(),
+  name: z.string(),
+  media_type: z.string(),
+  kind: z.enum(["image", "text"]),
+  size_bytes: z.number().int(),
+  sha256: z.string(),
+  created_at: z.string(),
+  turn_id: z.string().nullable().optional(),
+});
+export type AttachmentView = z.infer<typeof attachmentViewSchema>;
 
 export type SessionView = z.infer<typeof sessionViewSchema>;
 
@@ -52,6 +70,8 @@ export const createSessionBodySchema = z
     /** A7：选完全放行（预设或原生 bypass/danger）必须显式确认，不许顺手点过去。 */
     confirm_full_access: z.boolean().optional(),
     workspace_path: optionalNullableString,
+    /** D5：给了项目就以项目目录为准，workspace_path 只作兼容回填。 */
+    project_id: optionalNullableString,
     harness_slot: optionalNullableString,
     harness_profile: optionalNullableString,
   })
@@ -69,6 +89,7 @@ export const patchSessionBodySchema = z
     /** A7：选完全放行（预设或原生 bypass/danger）必须显式确认，不许顺手点过去。 */
     confirm_full_access: z.boolean().optional(),
     workspace_path: optionalNullableString,
+    project_id: optionalNullableString,
     harness_slot: optionalNullableString,
     harness_profile: optionalNullableString,
   })
@@ -88,6 +109,10 @@ export const postMessageBodySchema = z
      * C5：发送前扫描拦下后，用户明确放行的指纹（409 的 details 里给）。
      * remember=true 把指纹记进误报名单，之后同值不再拦；值本身永不落库。
      */
+    /** D3：已上传到本会话的附件 id。发送前按这家探针实测的能力拦，不悄悄丢。 */
+    attachment_ids: z.array(z.string()).max(10).optional(),
+    /** D3：会话正忙时默认进队列（202 带 queued:true）；false 恢复旧的硬拒。 */
+    queue: z.boolean().optional(),
     secret_scan: z
       .object({
         allow_fingerprints: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(20).default([]),

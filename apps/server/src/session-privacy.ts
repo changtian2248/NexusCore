@@ -21,6 +21,7 @@ import { HttpError } from "./errors.js";
 import type { MemoryService } from "./memory/service.js";
 import type { SessionRuntime } from "./runtime.js";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
+import { deleteAttachmentFiles } from "./work/input.js";
 import { loc } from "@nexuscore/contracts";
 
 export class SessionPrivacyService {
@@ -102,6 +103,8 @@ export class SessionPrivacyService {
     // A7：审批条目和本会话授权不留孤儿。
     this.runtime.approvals.deleteSessionApprovals(sessionId);
     this.store.deleteSessionData(sessionId);
+    // D2：附件和 diff 的磁盘文件跟着走，行删了文件还躺着不算真删。
+    deleteAttachmentFiles(this.store, sessionId);
     return {
       session_id: sessionId,
       deleted: true,
