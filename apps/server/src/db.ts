@@ -2086,6 +2086,28 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON quota_cooldown_holds(cooldown_id, released_at);
     `,
   },
+  {
+    // 9.2：模型/harness 分工规则引擎（可编辑数据，按任务类型或文件路径路由）。
+    version: 22,
+    sql: `
+      CREATE TABLE IF NOT EXISTS dispatch_routing_rules (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        priority INTEGER NOT NULL DEFAULT 100,
+        task_kind TEXT,
+        path_globs_json TEXT NOT NULL DEFAULT '[]',
+        target_harness_id TEXT,
+        target_model TEXT,
+        target_member_name TEXT,
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS dispatch_routing_rules_prio_idx
+        ON dispatch_routing_rules(enabled, priority DESC, created_at ASC);
+    `,
+  },
 ];
 
 export class Store {

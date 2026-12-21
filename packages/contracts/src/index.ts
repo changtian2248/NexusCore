@@ -440,6 +440,11 @@ export {
   dispatchBudgetSummarySchema,
   dispatchDecisionSchema,
   dispatchRecommendBodySchema,
+  dispatchRuleSchema,
+  createDispatchRuleBodySchema,
+  patchDispatchRuleBodySchema,
+  dispatchRuleMatchSchema,
+  matchDispatchRuleBodySchema,
   dispatchRecordSchema,
   reassignTeamTaskBodySchema,
   teamPolicySchema,
@@ -458,6 +463,11 @@ export type {
   ReassignTeamTaskBody,
   TeamPolicy,
   PatchTeamPolicyBody,
+  DispatchRule,
+  CreateDispatchRuleBody,
+  PatchDispatchRuleBody,
+  DispatchRuleMatch,
+  MatchDispatchRuleBody,
 } from "./dispatch.js";
 
 // CT0 追加：使命（CT）契约模块（值 + 类型全量导出）。

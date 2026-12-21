@@ -11,14 +11,18 @@ import {
   honestStateOf,
   profileComboKey,
   type CapabilityProfile,
+  type CreateDispatchRuleBody,
   type DispatchBlocker,
   type DispatchBudgetSummary,
   type DispatchCandidate,
   type DispatchDecision,
   type DispatchRecord,
   type DispatchRecommendBody,
+  type DispatchRule,
+  type DispatchRuleMatch,
   type DispatchStrategy,
   type HarnessDescriptor,
+  type PatchDispatchRuleBody,
   type PatchTeamPolicyBody,
   type ProfileKeyParts,
   type ReassignTeamTaskBody,
@@ -26,6 +30,7 @@ import {
   type TeamTask,
   type TeamTaskStatus,
 } from "@nexuscore/contracts";
+import { DispatchRulesService, candidateMatchesRule } from "./rules.js";
 import type { Store, TeamMemberRow, TeamPolicyRow, TeamRow, TeamTaskRow } from "../db.js";
 import { HttpError } from "../errors.js";
 import type { ProfileService } from "../profiles/service.js";
@@ -82,6 +87,8 @@ export class DispatchService {
   private readonly store: Store;
   private readonly runtime: DispatchRuntimePort;
   private readonly profiles: ProfileService;
+  /** 9.2：可编辑分工规则引擎（任务类型 / 文件路径）。 */
+  readonly rules: DispatchRulesService;
   /** 本单暂不使用，留给 03b。 */
   readonly service: TeamService | undefined;
   readonly newId: (() => string) | undefined;
@@ -113,6 +120,19 @@ export class DispatchService {
     this.now = options.now ?? (() => new Date().toISOString());
     this.dataDir = options.dataDir;
     this.newId = options.newId;
+    this.rules = new DispatchRulesService(this.store, {
+      now: this.now,
+      ...(this.newId ? { newId: this.newId } : {}),
+    });
+  }
+
+  listRules(): DispatchRule[] { return this.rules.list(); }
+  getRule(id: string): DispatchRule { return this.rules.get(id); }
+  createRule(body: CreateDispatchRuleBody): DispatchRule { return this.rules.create(body); }
+  patchRule(id: string, body: PatchDispatchRuleBody): DispatchRule { return this.rules.patch(id, body); }
+  deleteRule(id: string): void { this.rules.delete(id); }
+  matchRule(input: { taskKind?: string | null; paths?: readonly string[] }): DispatchRuleMatch | null {
+    return this.rules.match(input);
   }
 
   private requireTeam(teamId: string): TeamRow {
@@ -281,6 +301,19 @@ export class DispatchService {
       }
     }
     const breakers = new CircuitBreakers(this.store, () => Date.parse(this.now()));
+    // 9.2：收集规则匹配输入路径（请求显式传 paths 优先，否则取任务 writable_scope）。
+    let taskPaths: string[] = [];
+    if (body.paths && body.paths.length > 0) {
+      taskPaths = [...body.paths];
+    } else if (task?.writable_scope_json) {
+      try {
+        const parsed: unknown = JSON.parse(task.writable_scope_json);
+        if (Array.isArray(parsed)) taskPaths = parsed.map((x) => String(x));
+      } catch {
+        taskPaths = [];
+      }
+    }
+    const matchedRule = this.rules.match({ taskKind, paths: taskPaths });
     const excludedIds = new Set(body.exclude_member_ids ?? []);
     const candidates: DispatchCandidate[] = [];
     for (const { member, key, rowId } of rows) {
@@ -295,7 +328,29 @@ export class DispatchService {
       // 不再全堆给最高分那个人、其余人闲着。
       const depth = queueDepth.get(member.id) ?? 0;
       const loadPenalty = depth * 0.3;
-      const effectiveScore = Math.round((scored.score - loadPenalty) * 10000) / 10000;
+      let effectiveScore = Math.round((scored.score - loadPenalty) * 10000) / 10000;
+      if (matchedRule !== null) {
+        if (candidateMatchesRule({ harness_id: member.harness_id, model: member.model, name: member.name }, matchedRule)) {
+          effectiveScore = Math.round((effectiveScore + 100) * 10000) / 10000;
+          reasons.push(
+            localized(
+              loc(
+                `命中分工规则「${matchedRule.rule_name}」（优先级 ${matchedRule.priority}，按 ${matchedRule.matched_by.join("+")} 匹配）`,
+                `Matched routing rule “${matchedRule.rule_name}” (priority ${matchedRule.priority}, by ${matchedRule.matched_by.join("+")})`,
+              ),
+            ),
+          );
+        } else {
+          reasons.push(
+            localized(
+              loc(
+                `未命中分工规则「${matchedRule.rule_name}」，仅作为备选`,
+                `Did not match routing rule “${matchedRule.rule_name}”; kept as fallback`,
+              ),
+            ),
+          );
+        }
+      }
       reasons.push(localized(loc(`负载：队列里已有 ${depth} 单，扣 ${loadPenalty.toFixed(2)} 分`, `Load: ${depth} task(s) already queued, minus ${loadPenalty.toFixed(2)}`)));
       if (observed.sample_count < 3) {
         reasons.push(localized(loc(`画像样本只有 ${observed.sample_count} 个，这个分数不确定`, `Only ${observed.sample_count} profile sample(s); this score is uncertain`)));
@@ -463,6 +518,7 @@ export class DispatchService {
       decided_at: this.now(),
       locked_member_id: lockedId,
       recommended_member_id: recommended?.member_id ?? null,
+      matched_rule: matchedRule,
       candidates: feasible,
       excluded,
       budget,

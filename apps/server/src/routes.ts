@@ -35,6 +35,9 @@ import {
   createProfileBodySchema,
   patchProfileBodySchema,
   dispatchRecommendBodySchema,
+  createDispatchRuleBodySchema,
+  patchDispatchRuleBodySchema,
+  matchDispatchRuleBodySchema,
   patchTeamPolicyBodySchema,
   reassignTeamTaskBodySchema,
   patchTeamBudgetBodySchema,
@@ -1032,6 +1035,38 @@ function registerDispatchRoutes(app: FastifyInstance, dispatch: DispatchService)
   app.post("/api/v1/dispatch/recommend", async (request) => {
     const body = parseBody(dispatchRecommendBodySchema, request.body);
     return { decision: await dispatch.recommend(body) };
+  });
+
+  // 9.2：可编辑模型/harness 分工规则 CRUD 与 dry-run 匹配。
+  app.get("/api/v1/dispatch/rules", async () => ({ rules: dispatch.listRules() }));
+
+  app.get<{ Params: { ruleId: string } }>("/api/v1/dispatch/rules/:ruleId", async (request) => ({
+    rule: dispatch.getRule(request.params.ruleId),
+  }));
+
+  app.post("/api/v1/dispatch/rules", async (request, reply) => {
+    const body = parseBody(createDispatchRuleBodySchema, request.body);
+    return reply.status(201).send({ rule: dispatch.createRule(body) });
+  });
+
+  app.patch<{ Params: { ruleId: string } }>("/api/v1/dispatch/rules/:ruleId", async (request) => {
+    const body = parseBody(patchDispatchRuleBodySchema, request.body);
+    return { rule: dispatch.patchRule(request.params.ruleId, body) };
+  });
+
+  app.delete<{ Params: { ruleId: string } }>("/api/v1/dispatch/rules/:ruleId", async (request) => {
+    dispatch.deleteRule(request.params.ruleId);
+    return { deleted: true };
+  });
+
+  app.post("/api/v1/dispatch/rules/match", async (request) => {
+    const body = parseBody(matchDispatchRuleBodySchema, request.body ?? {});
+    return {
+      matched_rule: dispatch.matchRule({
+        taskKind: body.task_kind ?? null,
+        paths: body.paths,
+      }),
+    };
   });
 
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/policy", async (request) => ({
