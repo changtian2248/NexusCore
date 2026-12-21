@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput } from "@nexuscore/contracts";
-import { HermesAdapter, fakeGateway, type HermesSpawnImpl, type HermesSpawned } from "../src/adapters/hermes.js";
+import { HermesAdapter, fakeGateway, findHermesInstallHome, resolveHermesShim, type HermesSpawnImpl, type HermesSpawned } from "../src/adapters/hermes.js";
 import { api, boot, sessionOf, type TestApp } from "./support.js";
 
 const fixtureDir = join(import.meta.dirname, "..", "..", "test", "fixtures", "hermes");
@@ -278,7 +278,7 @@ describe("hermes gateway launch", () => {
     const events = await collect(adapter.run(input()).events);
     assert.deepEqual(
       events.map((event) => event.type),
-      ["harness.session", "item.text.delta", "adapter.warning"],
+      ["harness.session", "item.text.delta", "adapter.unknown_event", "adapter.warning"],
     );
   });
 });
@@ -558,6 +558,61 @@ describe("hermes through the app", () => {
     // 这台机器可能真装了 Hermes；注册表要列出它，但不能报 ready。
     assert.ok(["not_installed", "not_configured", "unverified"].includes(hermes.availability));
     assert.match(hermes.unavailable_reason ?? "", /Hermes/);
+  });
+
+  it("解析覆盖 HERMES_HOME 的官方 shell shim，保住托管隔离并链接依赖", () => {
+    const dir = scratch();
+    const fakeHome = join(dir.root, "user-home");
+    const installHome = join(fakeHome, ".hermes-qingning");
+    const py = join(installHome, "tools", "python-3.14.9-linux-x64", "bin", "python3");
+    const entry = join(installHome, "hermes-agent", "hermes");
+    const shim = join(fakeHome, ".local", "bin", "hermes");
+    mkdirSync(join(installHome, "installs"), { recursive: true });
+    touch(py, "#!/bin/sh\n");
+    touch(entry, "# hermes\n");
+    touch(
+      shim,
+      '#!/bin/sh\nexport HERMES_HOME="$HOME/.hermes-qingning"\nexec "$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3" "$HOME/.hermes-qingning/hermes-agent/hermes" "$@"\n',
+    );
+    const resolved = resolveHermesShim(shim, fakeHome);
+    assert.deepEqual(resolved, { command: py, prefix: [entry] });
+    assert.equal(findHermesInstallHome(shim, fakeHome), installHome);
+    // 即使传入的 homeDir 不同（如临时目录/重定向 HOME），也能从 ~/.local/bin 路径反推安装根
+    assert.deepEqual(resolveHermesShim(shim, join(dir.root, "other-home")), { command: py, prefix: [entry] });
+    assert.equal(findHermesInstallHome(shim, join(dir.root, "other-home")), installHome);
+  });
+
+  it("官方 shim 模式下 chat 直接拉起真实 python+entry 并保留托管 HERMES_HOME", async () => {
+    const dir = scratch();
+    const fakeHome = join(dir.root, "user-home");
+    const installHome = join(fakeHome, ".hermes-qingning");
+    const py = join(installHome, "tools", "python-3.14.9-linux-x64", "bin", "python3");
+    const entry = join(installHome, "hermes-agent", "hermes");
+    const shim = join(fakeHome, ".local", "bin", "hermes");
+    mkdirSync(join(installHome, "installs"), { recursive: true });
+    touch(py, "#!/bin/sh\n");
+    touch(entry, "# hermes\n");
+    touch(
+      shim,
+      '#!/bin/sh\nexport HERMES_HOME="$HOME/.hermes-qingning"\nexec "$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3" "$HOME/.hermes-qingning/hermes-agent/hermes" "$@"\n',
+    );
+    touch(join(dir.home, "config.yaml"), "providers:\n  p1:\n    base_url: http://127.0.0.1:9/v1\n");
+    writeConfig(dir, { exe: shim, home: dir.home });
+    let captured: { cmd: string; args: readonly string[]; hermesHome: string | undefined } | null = null;
+    const adapter = new HermesAdapter({
+      dataDir: dir.data,
+      homeDir: fakeHome,
+      spawnImpl: (cmd, args, opts) => {
+        captured = { cmd, args, hermesHome: opts.env?.["HERMES_HOME"] };
+        return fakeChat(`${JSON.stringify({ type: "result", session_id: "s1", exit_code: 0, text: "OK" })}\n`);
+      },
+    });
+    const events = await collect(adapter.run(input({ workspace_path: dir.work })).events);
+    assert.ok(events.some((e) => e.type === "item.text.delta" && dataOf(e)["delta"] === "OK"));
+    assert.equal(captured!.cmd, py);
+    assert.equal(captured!.args[0], entry);
+    assert.equal(captured!.args[1], "chat");
+    assert.equal(captured!.hermesHome, dir.home);
   });
 });
 

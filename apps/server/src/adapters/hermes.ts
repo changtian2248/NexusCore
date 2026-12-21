@@ -202,8 +202,54 @@ function failedStatus(status: string): boolean {
  * <安装home>/tools/python-…/bin/python3），兜底 ~/.hermes；
  * 两个都认不出就不链，让 Hermes 自己报错，不编路径。
  */
+function expandHomeToken(raw: string, homeDir: string): string {
+  if (!homeDir) return raw;
+  return raw.replace(/^\$\{HOME\}(?=[\\/]|$)|^\$HOME(?=[\\/]|$)/, homeDir);
+}
+
+/**
+ * 部分 Hermes 1.0.8 官方 shim（如 ~/.local/bin/hermes）会无条件
+ * `export HERMES_HOME="$HOME/.hermes-..."`，覆盖子进程注入的托管
+ * HERMES_HOME，导致 Hermes 去读宿主配置而报 Unknown provider。
+ * 识别到此类壳脚本时直接执行其 `<python> <entry>`，保住实例目录隔离。
+ */
+export function resolveHermesShim(exe: string, homeDir: string): { command: string; prefix: string[] } | null {
+  let text = "";
+  try {
+    const stat = fileStat(exe);
+    if (!stat?.isFile() || stat.size > 16_384) return null;
+    text = readFileSync(exe, "utf8");
+  } catch {
+    return null;
+  }
+  if (!text.startsWith("#!") || !/^\s*export\s+HERMES_HOME=/m.test(text)) return null;
+  const execMatch = /^\s*exec\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+(?:"([^"]+)"|'([^']+)'|(\S+))\s+"\$@"\s*$/m.exec(text);
+  if (!execMatch) return null;
+  const rawPython = execMatch[1] ?? execMatch[2] ?? execMatch[3] ?? "";
+  const rawEntry = execMatch[4] ?? execMatch[5] ?? execMatch[6] ?? "";
+  if (!rawPython || !rawEntry) return null;
+  const homes: string[] = [];
+  if (homeDir) homes.push(homeDir);
+  const inferred = dirname(dirname(dirname(exe)));
+  if (inferred && !homes.includes(inferred)) homes.push(inferred);
+  for (const h of homes) {
+    const python = expandHomeToken(rawPython, h);
+    const entry = expandHomeToken(rawEntry, h);
+    if (fileStat(python)?.isFile() === true && fileStat(entry)?.isFile() === true) {
+      return { command: python, prefix: [entry] };
+    }
+  }
+  return null;
+}
+
 export function findHermesInstallHome(exe: string | null, homeDir: string): string | null {
   const candidates: string[] = [];
+  const homes: string[] = [];
+  if (homeDir) homes.push(homeDir);
+  if (exe) {
+    const inferred = dirname(dirname(dirname(exe)));
+    if (inferred && !homes.includes(inferred)) homes.push(inferred);
+  }
   let current = exe;
   for (let depth = 0; depth < 4 && current; depth += 1) {
     let text = "";
@@ -214,9 +260,13 @@ export function findHermesInstallHome(exe: string | null, homeDir: string): stri
     } catch { break; }
     // Windows 的临时/安装路径是 C:\…，shim 里还常和正斜杠混着写。
     // 只认 POSIX 形状的话 Windows 上整条链解析不出，实例 home 就
-    // 链不上依赖（CI 真撞到了）。
-    for (const match of text.matchAll(/((?:[A-Za-z]:)?[\\/][^\s'"]+?)[\\/]tools[\\/]python-[^\s'"\\/]+[\\/]bin[\\/]python3?(?:\.exe)?/g)) candidates.push(match[1]!);
-    const next = /exec\s+"?((?:[A-Za-z]:)?[\\/][^\s"]+?)"?(?:\s|$)/m.exec(text)?.[1];
+    // 链不上依赖（CI 真撞到了）。同时展开 $HOME / ${HOME}（Hermes 1.0.8 shim）。
+    for (const h of homes.length > 0 ? homes : [""]) {
+      const expanded = h ? text.replace(/\$\{HOME\}|\$HOME(?=[\\/]|$)/g, h) : text;
+      for (const match of expanded.matchAll(/((?:[A-Za-z]:)?[\\/][^\s'"]+?)[\\/]tools[\\/]python-[^\s'"\\/]+[\\/]bin[\\/]python3?(?:\.exe)?/g)) candidates.push(match[1]!);
+    }
+    const nextRaw = /exec\s+"?((?:[A-Za-z]:|\$\{?HOME\}?)?[\\/][^\s"]+?)"?(?:\s|$)/m.exec(text)?.[1];
+    const next = nextRaw ? expandHomeToken(nextRaw, homes[0] ?? "") : undefined;
     if (!next || next === current) break;
     current = next;
   }
@@ -344,11 +394,17 @@ export class HermesAdapter implements HarnessAdapter {
   private versionNear(exe: string): StaticVersion | null {
     let target = exe;
     try {
-      const stat = fileStat(exe);
-      if (stat && stat.size < 4096) {
-        const text = readFileSync(exe, "utf8");
-        const exec = /exec\s+"?([^\s"]+)"?/.exec(text)?.[1];
-        if (exec && exec.startsWith("/")) target = exec;
+      const shim = resolveHermesShim(exe, this.homeDir);
+      if (shim && shim.prefix[0]) {
+        target = shim.prefix[0];
+      } else {
+        const stat = fileStat(exe);
+        if (stat && stat.size < 4096) {
+          const text = readFileSync(exe, "utf8");
+          const execRaw = /exec\s+"?([^\s"]+)"?/.exec(text)?.[1];
+          const exec = execRaw ? expandHomeToken(execRaw, this.homeDir) : undefined;
+          if (exec && exec.startsWith("/")) target = exec;
+        }
       }
     } catch {
       // 二进制入口读不出 shim，按原路径找。
@@ -873,6 +929,7 @@ export class HermesAdapter implements HarnessAdapter {
         if (produced.completed) completed = true;
         if (produced.fatal) failure = produced.fatal;
       }
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("hermes");
       if (warning) yield warning;
       const failed = finalizeRun({
@@ -1019,8 +1076,10 @@ export class HermesAdapter implements HarnessAdapter {
     // 以前 prompt 全进 argv（进程列表能读到）、输出是纯文本、退出码 0
     // 空输出也算成功。现在 prompt 走受限临时文件，事件走公共运行时。
     const promptFile = writeRestrictedTemp(this.dataDirOf(), "hermes-query.txt", input.text);
+    const shim = probe.exe ? resolveHermesShim(probe.exe, this.homeDir) : null;
+    const command = shim ? shim.command : (probe.exe ?? probe.python!);
     const args = [
-      ...(probe.exe ? [] : [join(probe.root!, "entry.py")]),
+      ...(shim ? shim.prefix : probe.exe ? [] : [join(probe.root!, "entry.py")]),
       "chat",
       "--oneshot",
       "--query-file",
@@ -1047,7 +1106,7 @@ export class HermesAdapter implements HarnessAdapter {
     ];
     let child: HermesSpawned;
     try {
-      child = this.launch(probe.exe ?? probe.python!, args, {
+      child = this.launch(command, args, {
         cwd,
         env: this.childEnv(probe.home!, probe.root, input),
         stdio: ["ignore", "pipe", "pipe"],
@@ -1165,6 +1224,7 @@ export class HermesAdapter implements HarnessAdapter {
           return queue;
         },
       );
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("hermes");
       if (warning) yield warning;
       const failed = finalizeRun({
