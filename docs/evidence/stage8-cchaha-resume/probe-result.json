@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-21",
+  "mode": "zero-cost black-box local Anthropic SSE stub (no cc-haha source read or cloned)",
+  "binary_basename": "claude-sidecar-x86_64-unknown-linux-gnu",
+  "launch_prefix": ["cli", "--app-root", "<binaries-dir>"],
+  "t1_init": { "status": 0, "isError": false, "sessionId": "eca7f58b-05d2-452d-95d2-2014cfbd16da", "errors": null, "result": "ok-turn-2" },
+  "t2_same_cwd_bare": { "status": 0, "isError": false, "sessionId": "eca7f58b-05d2-452d-95d2-2014cfbd16da", "errors": null, "result": "ok-turn-4" },
+  "t3_cross_cwd_bare": { "status": 1, "isError": null, "sessionId": null, "errors": null, "result": null, "stderr": "No conversation found with session ID: eca7f58b-05d2-452d-95d2-2014cfbd16da\n" },
+  "project_slugs": ["-tmp-nxc-s82-async-wC2zcG-ws-a", "-tmp-nxc-s82-async-wC2zcG-ws-b"],
+  "located_transcript": true,
+  "t4_cross_cwd_path_1": { "status": 0, "isError": false, "sessionId": "eca7f58b-05d2-452d-95d2-2014cfbd16da", "errors": null, "result": "ok-turn-7" },
+  "t5_cross_cwd_path_2": { "status": 0, "isError": false, "sessionId": "eca7f58b-05d2-452d-95d2-2014cfbd16da", "errors": null, "result": "ok-turn-9" },
+  "t6_cross_cwd_path_3": { "status": 0, "isError": false, "sessionId": "eca7f58b-05d2-452d-95d2-2014cfbd16da", "errors": null, "result": "ok-turn-11" },
+  "stub_requests": 11,
+  "consecutive_cross_cwd_resumes_without_fallback": 3,
+  "real_providers_json_verified": false
+}
