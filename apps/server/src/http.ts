@@ -58,6 +58,10 @@ interface LiveSocket {
   ws: WebSocket;
   /** 已经发给这个连接的最大 seq。 */
   sentUpTo: number;
+  /** D9：团队事件游标。null = 客户端没给，只实时（旧行为）。 */
+  teamSentUpTo: number | null;
+  /** D9：使命事件按使命去重。没给游标的使命只实时。 */
+  missionSent: Map<string, number>;
 }
 
 export async function startServer(
@@ -206,7 +210,20 @@ export async function startServer(
     }
     const afterRaw = url.searchParams.get("after_seq") ?? "0";
     const afterSeq = Number(afterRaw);
-    if (!Number.isInteger(afterSeq) || afterSeq < 0) {
+    // D9：断线重放游标。以前只有会话事件能重放，团队/使命断线就得
+    // 全量重拉，还可能漏掉重拉窗口里的事。没给游标保持旧行为，
+    // 老客户端不受影响。
+    const teamRaw = url.searchParams.get("after_team_seq");
+    const teamSeq = teamRaw === null ? null : Number(teamRaw);
+    let missionCursors: Record<string, number> = {};
+    try {
+      const raw = url.searchParams.get("mission_cursors");
+      if (raw !== null) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        missionCursors = Object.fromEntries(Object.entries(parsed).filter(([, v]) => Number.isInteger(v) && (v as number) >= 0)) as Record<string, number>;
+      }
+    } catch { missionCursors = {}; }
+    if (!Number.isInteger(afterSeq) || afterSeq < 0 || (teamSeq !== null && (!Number.isInteger(teamSeq) || teamSeq < 0))) {
       socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -217,10 +234,10 @@ export async function startServer(
       ws.on("error", () => {
         // 客户端异常断开不应让进程崩溃。
       });
-      const live: LiveSocket = { ws, sentUpTo: afterSeq };
+      const live: LiveSocket = { ws, sentUpTo: afterSeq, teamSentUpTo: teamSeq, missionSent: new Map(Object.entries(missionCursors)) };
       sockets.add(live);
       ws.on("close", () => sockets.delete(live));
-      replay(live, runtime);
+      replay(live, runtime, options.teams, options.missions, missionCursors);
       ws.on("message", (data) => {
         let parsed: unknown;
         try {
@@ -260,7 +277,10 @@ export async function startServer(
   const unsubTeam = options.teams?.subscribe((event) => {
     const payload = JSON.stringify({ type: "team.event", event } satisfies WsServerMessage);
     for (const live of sockets) {
-      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+      if (live.teamSentUpTo !== null && event.seq <= live.teamSentUpTo) continue;
+      if (live.ws.readyState !== live.ws.OPEN) continue;
+      live.ws.send(payload);
+      if (live.teamSentUpTo !== null) live.teamSentUpTo = event.seq;
     }
   });
 
@@ -268,7 +288,11 @@ export async function startServer(
   const unsubMission = options.missions?.subscribe((event) => {
     const payload = JSON.stringify({ type: "mission.event", event } satisfies WsServerMessage);
     for (const live of sockets) {
-      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+      const sent = live.missionSent.get(event.mission_id);
+      if (sent !== undefined && event.seq <= sent) continue;
+      if (live.ws.readyState !== live.ws.OPEN) continue;
+      live.ws.send(payload);
+      if (sent !== undefined) live.missionSent.set(event.mission_id, event.seq);
     }
   });
 
@@ -323,7 +347,24 @@ export async function startServer(
   };
 }
 
-function replay(live: LiveSocket, runtime: SessionRuntime): void {
+function replay(live: LiveSocket, runtime: SessionRuntime, teams?: TeamService, missions?: MissionService, missionCursors: Record<string, number> = {}): void {
+  if (teams !== undefined && live.teamSentUpTo !== null) {
+    for (;;) {
+      const events = teams.replayEvents(live.teamSentUpTo, 1000);
+      if (events.length === 0) break;
+      for (const event of events) {
+        live.ws.send(JSON.stringify({ type: "team.event", event } satisfies WsServerMessage));
+        live.teamSentUpTo = event.seq;
+      }
+      if (events.length < 1000) break;
+    }
+  }
+  if (missions !== undefined && Object.keys(missionCursors).length > 0) {
+    for (const event of missions.replayEvents(missionCursors)) {
+      live.ws.send(JSON.stringify({ type: "mission.event", event } satisfies WsServerMessage));
+      live.missionSent.set(event.mission_id, Math.max(live.missionSent.get(event.mission_id) ?? 0, event.seq));
+    }
+  }
   let page = runtime.eventsPage(live.sentUpTo, 1000);
   while (page.events.length > 0) {
     for (const event of page.events) {

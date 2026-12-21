@@ -782,6 +782,13 @@ function registerMissionRoutes(
     return decisions;
   };
 
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/policy", async (request) => missions!.getPolicy(request.params.id));
+
+  app.put<{ Params: { id: string } }>("/api/v1/missions/:id/policy/overrides", async (request) => {
+    const body = (request.body ?? {}) as { overrides?: Record<string, string | null> };
+    return missions!.setPolicyOverrides(request.params.id, body.overrides ?? {});
+  });
+
   app.post<{ Params: { id: string } }>(
     "/api/v1/missions/:id/policy/evaluate",
     async (request) => {
@@ -1350,6 +1357,7 @@ function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): vo
       ...(body.slot_id === undefined ? {} : { slot_id: body.slot_id }),
       ...(body.allow_incompatible === undefined ? {} : { allow_incompatible: body.allow_incompatible }),
       ...(body.allow_unusable === undefined ? {} : { allow_unusable: body.allow_unusable }),
+      ...(body.confirm === undefined ? {} : { confirm: body.confirm }),
     });
     return reply.status(202).send({ job });
   });

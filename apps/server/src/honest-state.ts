@@ -9,6 +9,7 @@ import {
   type VerificationLevel,
 } from "@nexuscore/contracts";
 import { currentLocale, localized } from "./locale.js";
+import { staleCapabilities } from "./conformance/cells.js";
 
 /**
  * A1 诚实状态的服务端收口点。
@@ -49,6 +50,20 @@ function intersectClaims(descriptor: HarnessDescriptor, matrix: CapabilityClaims
   for (const key of BOOLEAN_CLAIM_KEYS) {
     if (!descriptor.capabilities[key] && claims[key].level !== "unsupported") {
       claims[key] = { level: "unsupported", reason: localized(loc("当前通道/版本/配置下这条路不在", "This route isn't there under the current channel, version, or configuration")) };
+    }
+  }
+  // A19：verified 只对验过的执行器版本成立。升级了执行器，旧版本
+  // 的信任不自动继承——格子降回未验证，等 canary 或一致性套件真档。
+  for (const [capability, cell] of staleCapabilities(descriptor.id, descriptor.version)) {
+    const key = capability as keyof CapabilityClaims;
+    if (claims[key]?.level === "verified") {
+      claims[key] = {
+        level: "implemented_unverified",
+        reason: localized(loc(
+          `这格在 ${cell.executor_version} 上真测过（${cell.date}），本机现在是 ${descriptor.version}。新版本没重跑一致性套件之前不算已验证。`,
+          `This cell ran for real on ${cell.executor_version} (${cell.date}); this machine now has ${descriptor.version}. It doesn't count as verified until the conformance suite reruns on the new version.`,
+        )),
+      };
     }
   }
   return claims;

@@ -176,7 +176,7 @@ export function registerProviderRoutes(
   }));
   app.post<{ Params: { id: string } }>("/api/v1/instances/:id/managed-config/rollback", async (request) => {
     const body = parseBody(rollbackManagedConfigBodySchema, request.body);
-    return providers.rollbackConfig(request.params.id, body.version);
+    return providers.rollbackConfig(request.params.id, body.version, body.confirm);
   });
 
   /* 用实例开会话 / 绑定 */

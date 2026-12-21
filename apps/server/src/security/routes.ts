@@ -10,11 +10,14 @@ import { HttpError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
 import type { SecurityAudit } from "./audit.js";
 import { EmergencyStop } from "./emergency-stop.js";
+import type { DiagnosticsService } from "../diagnostics.js";
+import { executionPolicy, setExecutionPolicy, type ExecutionAction, type ExecutionDecision } from "./execution-policy.js";
 import { localized } from "../locale.js";
 
 export interface SecurityServices {
   audit: SecurityAudit;
   emergencyStop: EmergencyStop;
+  diagnostics?: DiagnosticsService;
 }
 
 export function registerSecurityRoutes(
@@ -90,4 +93,22 @@ export function registerSecurityRoutes(
       return { removed: Number(result.changes) > 0 };
     },
   );
+
+  /* C2 系统执行策略：外部配置/安装/恢复/扩展启用，用户自己配。 */
+  app.get("/api/v1/security/execution-policy", async () => ({ policy: executionPolicy(store) }));
+  app.put("/api/v1/security/execution-policy", async (request) => {
+    const body = (request.body ?? {}) as { actions?: Partial<Record<ExecutionAction, ExecutionDecision>> };
+    return { policy: setExecutionPolicy(store, body.actions ?? {}) };
+  });
+
+  /* D11 诊断：库健康、崩溃留下的 unknown、worker 异常，一处看全。 */
+  app.get("/api/v1/diagnostics", async (request) => {
+    if (security.diagnostics === undefined) throw new Error("诊断服务未接线");
+    return security.diagnostics.snapshot((request.query as Record<string,string>)["full"] === "1");
+  });
+  app.post("/api/v1/diagnostics/export", async () => {
+    if (security.diagnostics === undefined) throw new Error("诊断服务未接线");
+    const out = security.diagnostics.exportBundle();
+    return { path: out.path, contains: out.bundle["contains"] };
+  });
 }

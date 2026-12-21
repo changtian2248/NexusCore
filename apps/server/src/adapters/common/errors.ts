@@ -278,7 +278,7 @@ export function classifyFailure(raw: FailureEvidence): ClassifiedFailure {
   // 会话不存在要在认证之前判：Claude 的 resume 失败文本里也带
   // error_during_execution，先认认证会误判。
   if (
-    /No conversation found with session ID|no rollout found for thread id|unknown session|session (?:not found|does not exist)|conversation (?:not found|does not exist)/i.test(text)
+    /No conversation found with session ID|no rollout found for thread id|unknown session|session (?:not found|does not exist)|session "[^"]*" does not exist|conversation (?:not found|does not exist)/i.test(text)
   ) {
     return classified("session_not_found", "stderr_text");
   }
@@ -297,7 +297,7 @@ export function classifyFailure(raw: FailureEvidence): ClassifiedFailure {
     return classified("usage_error", "exit_code");
   }
   if (
-    /unknown option|unknown flag|flags provided but not defined|unrecognized arguments|invalid value .* for|argument .* is invalid|option '--[a-z-]+' argument|error: unexpected argument|missing mode argument/i.test(text)
+    /unknown option|unknown flag|flags provided but not defined|unrecognized arguments|invalid value .* for|argument .* is invalid|option '--[a-z-]+' argument|error: unexpected argument|missing mode argument|unknown preset|a task is required/i.test(text)
   ) {
     return classified("usage_error", "stderr_text");
   }

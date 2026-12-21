@@ -388,10 +388,12 @@ describe("TeamWorker 05", () => {
       await worker.tick();
 
       const attempt = store.listTeamAttempts(task.id)[0]!;
-      assert.equal(attempt.status, "failed");
+      // D10：超时取消的写任务结果未知，进 review 等裁决，不自动重跑。
+      assert.equal(attempt.status, "unknown");
       const error = JSON.parse(attempt.error_json ?? "{}") as { code?: string };
       assert.equal(error.code, ERROR_CODES.TEAM_TIMEOUT);
-      assert.equal(store.getTeamTask(task.id)!.status, "failed");
+      assert.equal(store.getTeamTask(task.id)!.status, "review");
+      assert.match(store.getTeamTask(task.id)!.status_reason ?? "", /结果未知/);
       assert.equal(memberStatus(store, boot.jiaId), "idle");
     } finally {
       boot.close();
@@ -418,10 +420,12 @@ describe("TeamWorker 05", () => {
       }
 
       const attempt = store.listTeamAttempts(task.id)[0]!;
-      assert.equal(attempt.status, "failed");
+      // D10：超时取消的写任务结果未知，进 review 等裁决，不自动重跑。
+      assert.equal(attempt.status, "unknown");
       const error = JSON.parse(attempt.error_json ?? "{}") as { code?: string };
       assert.equal(error.code, ERROR_CODES.TEAM_TIMEOUT);
-      assert.equal(store.getTeamTask(task.id)!.status, "failed");
+      assert.equal(store.getTeamTask(task.id)!.status, "review");
+      assert.match(store.getTeamTask(task.id)!.status_reason ?? "", /结果未知/);
       assert.equal(memberStatus(store, boot.jiaId), "idle");
     } finally {
       boot.close();

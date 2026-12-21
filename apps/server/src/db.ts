@@ -1,7 +1,7 @@
-import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import type { SessionView, TurnStatus } from "@nexuscore/contracts";
+import { nestedTransaction, openGuardedDatabase, type DatabaseSnapshot } from "./db-guard.js";
 
 export interface SessionRow {
   id: string;
@@ -2018,14 +2018,42 @@ export class Store {
   readonly db: DatabaseSync;
   /** 第七阶段线一：附件/产物文件要落数据目录，别再让每个服务各传一份。 */
   readonly dataDir: string;
+  /** D10：这次开门真跑了哪几版迁移、快照在哪。诊断和启动日志读它。 */
+  readonly migrated: number[];
+  readonly preMigrationSnapshot: DatabaseSnapshot | null;
+  readonly databaseFile: string;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options?: { onMigrationStep?: (version: number, phase: "before_commit") => void }) {
     this.dataDir = dataDir;
-    mkdirSync(dataDir, { recursive: true });
-    this.db = new DatabaseSync(join(dataDir, "nexuscore.db"));
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.migrate();
+    this.databaseFile = join(dataDir, "nexuscore.db");
+    // 开门顺序（文件头 → quick_check → 版本对账 → 快照 → 迁移）
+    // 全在 db-guard，主库和记忆库同一份，别在这里再写一遍。
+    const opened = openGuardedDatabase({
+      file: this.databaseFile,
+      migrationsTable: "schema_migrations",
+      migrations: MIGRATIONS.map((m) => ({ version: m.version, apply: (db) => db.exec(m.sql) })),
+      reconcile: (db, applied) => {
+        // 第二阶段合并对账：C7 分支上 sessions.kind 曾是 v8，账本也是 v8。
+        // 认事实不认号——v8 已记账但没有 usage_receipts、却有 kind 列，
+        // 说明这个库跑的是 C7 版 v8：把那行改记 v9，账本 v8 照常补跑。
+        if (applied.has(8) && !applied.has(9)) {
+          const hasReceipts =
+            db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_receipts'").get() !== undefined;
+          const hasKind = (
+            db.prepare("PRAGMA table_info(sessions)").all() as unknown as { name: string }[]
+          ).some((column) => column.name === "kind");
+          if (!hasReceipts && hasKind) {
+            db.prepare("UPDATE schema_migrations SET version = 9 WHERE version = 8").run();
+            applied.delete(8);
+            applied.add(9);
+          }
+        }
+      },
+      ...(options?.onMigrationStep ? { onMigrationStep: options.onMigrationStep } : {}),
+    });
+    this.db = opened.db;
+    this.migrated = opened.migrated;
+    this.preMigrationSnapshot = opened.snapshot;
   }
 
   private closed = false;
@@ -2036,57 +2064,12 @@ export class Store {
     this.db.close();
   }
 
-  private migrate(): void {
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    );
-    const applied = new Set(
-      this.db
-        .prepare("SELECT version FROM schema_migrations")
-        .all()
-        .map((row) => Number((row as { version: number }).version)),
-    );
-    // 第二阶段合并对账：C7 分支上 sessions.kind 曾是 v8，账本也是 v8。
-    // 认事实不认号——v8 已记账但没有 usage_receipts、却有 kind 列，
-    // 说明这个库跑的是 C7 版 v8：把那行改记 v9，账本 v8 照常补跑。
-    if (applied.has(8) && !applied.has(9)) {
-      const hasReceipts =
-        this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_receipts'").get() !== undefined;
-      const hasKind = (
-        this.db.prepare("PRAGMA table_info(sessions)").all() as unknown as { name: string }[]
-      ).some((column) => column.name === "kind");
-      if (!hasReceipts && hasKind) {
-        this.db.prepare("UPDATE schema_migrations SET version = 9 WHERE version = 8").run();
-        applied.delete(8);
-        applied.add(9);
-      }
-    }
-    for (const migration of MIGRATIONS) {
-      if (applied.has(migration.version)) continue;
-      this.db.exec("BEGIN");
-      try {
-        this.db.exec(migration.sql);
-        this.db
-          .prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)")
-          .run(migration.version, new Date().toISOString());
-        this.db.exec("COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        throw error;
-      }
-    }
-  }
+  private tx: ReturnType<typeof nestedTransaction> | null = null;
 
+  /** 可嵌套事务，见 db-guard 的 nestedTransaction。 */
   transaction<T>(fn: () => T): T {
-    this.db.exec("BEGIN");
-    try {
-      const result = fn();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    this.tx ??= nestedTransaction(this.db);
+    return this.tx(fn);
   }
 
   insertSession(row: SessionRow): void {

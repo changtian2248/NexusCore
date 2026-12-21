@@ -240,6 +240,18 @@ export class WakeService {
     }
   }
 
+  /**
+   * 启动恢复：上个进程崩在触发中途的唤醒（last_result 还停在 firing:）
+   * 标 unknown。计划在认领时已经推进了，所以它不会自己再发；这条
+   * 记录就是给用户看的事实——那一次可能发了也可能没发。
+   */
+  recover(): number {
+    const result = this.store.db.prepare(
+      "UPDATE wake_schedules SET last_result='unknown: 服务在触发中途崩溃或重启，这一次可能发了也可能没发，系统没自动补发', updated_at=? WHERE last_result LIKE 'firing:%'",
+    ).run(this.now());
+    return Number(result.changes);
+  }
+
   /** 一轮调度。返回真触发的条数。时钟可注入，虚拟时钟测试直接调它。 */
   async tick(): Promise<{ fired: number; checked: number; emergency_stop?: boolean }> {
     // C6：闸关着整轮冻结，不推进任何计划。以前只有 app 的定时器查
@@ -272,21 +284,34 @@ export class WakeService {
       const a = this.advance(row, nowMs);
       // 迟到超过一个周期/名义时刻才算「错过」；skip 策略不补跑。
       const late = a.missed > 0;
-      let result = "fired";
       if (late && row.catchup === "skip") {
-        result = `skipped_missed_${a.missed + 1}`;
-      } else {
-        try {
-          await this.fire(row, ts, a.missed);
-          fired += 1;
-          if (a.missed > 0) result = `fired_catchup_missed_${a.missed}`;
-        } catch (error) {
-          result = `failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
-        }
+        this.store.db.prepare(
+          "UPDATE wake_schedules SET next_wake_at=?, status=?, missed_count=missed_count+?, last_result=?, updated_at=? WHERE id=? AND status='active' AND next_wake_at=?",
+        ).run(a.next, a.status, a.missed, `skipped_missed_${a.missed + 1}`, ts, row.id, row.next_wake_at);
+        continue;
+      }
+      // D10：先认领再触发。以前先 fire 后落账，杀在中间（轮次建好了、
+      // 计划还没推进）重启会把同一次唤醒再发一轮——会话唤醒没有使命
+      // 那条 dedupe 兜底，模型就被叫醒两遍还付两遍钱。现在条件更新
+      // 先把计划推进并记 firing，认领不到（别人改过/暂停了）就跳过；
+      // 触发完再记结果。崩在 firing 里，启动恢复把它标 unknown 明说，
+      // 不自动补发——不知道发没发出去时，重复花钱比少叫一次更糟，
+      // 何况用户在列表里看得见、能手动再排。
+      const claim = this.store.db.prepare(
+        "UPDATE wake_schedules SET next_wake_at=?, status=?, missed_count=missed_count+?, last_result=?, updated_at=? WHERE id=? AND status='active' AND next_wake_at=?",
+      ).run(a.next, a.status, a.missed, `firing:${row.next_wake_at}`, ts, row.id, row.next_wake_at);
+      if (Number(claim.changes) === 0) continue;
+      let result = "fired";
+      try {
+        await this.fire(row, ts, a.missed);
+        fired += 1;
+        if (a.missed > 0) result = `fired_catchup_missed_${a.missed}`;
+      } catch (error) {
+        result = `failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
       }
       this.store.db.prepare(
-        "UPDATE wake_schedules SET next_wake_at=?, status=?, missed_count=missed_count+?, last_fired_at=?, last_result=?, updated_at=? WHERE id=?",
-      ).run(a.next, a.status, a.missed, result.startsWith("fired") ? ts : row.last_fired_at, result, ts, row.id);
+        "UPDATE wake_schedules SET last_fired_at=?, last_result=?, updated_at=? WHERE id=?",
+      ).run(result.startsWith("fired") ? ts : row.last_fired_at, result, ts, row.id);
     }
     return { fired, checked: due.length };
   }

@@ -67,6 +67,7 @@ import { OpsService } from "./scheduling/ops.js";
 import { BudgetFaceService } from "./scheduling/budget-face.js";
 import type { SchedulingServices } from "./scheduling/routes.js";
 import { WorkService } from "./work/service.js";
+import { DiagnosticsService, recordWorkerError } from "./diagnostics.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -730,8 +731,15 @@ async function createAppInner(
   // B13：唤醒 tick 和使命/团队 worker 同节奏但独立——一个使命长回合
   // 不该拖住会话唤醒。紧急停止时不触发。
   const { emergencyStopActive } = await import("./scheduling/ops.js");
+  // D10：崩在触发中途的唤醒标 unknown，不自动补发（见 wakes.recover）。
+  scheduling.wakes.recover();
   const wakeTimer = options?.missions?.startWorker === false ? null : setInterval(() => {
-    if (!emergencyStopActive(store)) void scheduling.wakes.tick().catch(() => undefined);
+    if (!emergencyStopActive(store)) {
+      void scheduling.wakes.tick().catch((error: unknown) => {
+        // D11：唤醒 tick 的失败以前整层吞掉，用户只看到唤醒不动。
+        recordWorkerError(store, "wakes", error);
+      });
+    }
   }, 5000);
   if (wakeTimer && typeof wakeTimer.unref === "function") wakeTimer.unref();
   const server = await startServer(config, runtime, {
@@ -756,7 +764,7 @@ async function createAppInner(
     a4: { providers, credentials, auth },
     settings,
     toolBridge,
-    security: { audit: securityAudit, emergencyStop },
+    security: { audit: securityAudit, emergencyStop, diagnostics: new DiagnosticsService(store, config.dataDir) },
     scheduling,
     work,
   });

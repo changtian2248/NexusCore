@@ -394,6 +394,21 @@ export class MissionCycleExecutor {
       .get(cycleId, kind, key) as { entity_id: string | null } | undefined;
     return row === undefined ? null : (row.entity_id ?? "");
   }
+  /**
+   * D10：同步实体和幂等账同生共死。以前先建任务再记账，杀在两步
+   * 中间，账上没有、任务却在，同周期再应用就重复建。事务现在可
+   * 嵌套（db-guard），实体自己开的事务也不会把外层顶掉。异步的
+   * 建成员包不了（await 期间别的写会进同一个事务），它靠成员名
+   * 和周期中断兜底，文档里明说了这个残口。
+   */
+  private applyOnce<T>(cycleId: string, kind: string, key: string, make: () => T, record: (made: T) => { entityId: string | null; detail?: unknown }): T {
+    return this.store.transaction(() => {
+      const made = make();
+      const r = record(made);
+      this.recordApplied(cycleId, kind, key, r.entityId, r.detail);
+      return made;
+    });
+  }
   private recordApplied(cycleId: string, kind: string, key: string, entityId: string | null, detail?: unknown): void {
     this.store.db
       .prepare("INSERT OR IGNORE INTO mission_plan_applications (cycle_id, kind, key, entity_id, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?)")
@@ -670,12 +685,12 @@ export class MissionCycleExecutor {
         }
         if (memoryVerdict.decision === "requires_approval") {
           if (this.appliedEntity(cycle.id, "memory", String(i)) === null) {
-            const approval = this.teams.requestApproval(teamInfo.team.id, "mission_memory", teamInfo.leadMemberId,
+            const approval = this.store.transaction(() => { const approval = this.teams.requestApproval(teamInfo.team.id, "mission_memory", teamInfo.leadMemberId,
               { mission_id: mission.id, cycle_id: cycle.id, scope_id: missionScopeId, agent_id: lead.agent.id,
                 update: update as unknown as Record<string, unknown>, idempotency_key: `cycle:${cycle.id}:m${i}` },
               `使命 lead 想写一条记忆「${update.title}」（${memoryVerdict.preset} 下记忆写入要审批）：${update.summary}`);
+              this.recordApplied(cycle.id, "memory", String(i), null, { approval_id: approval.id }); return approval; });
             policyApprovalIds.push(approval.id);
-            this.recordApplied(cycle.id, "memory", String(i), null, { approval_id: approval.id });
             appliedCounts.approvals += 1;
           }
           continue;
@@ -860,12 +875,12 @@ export class MissionCycleExecutor {
             ...child.reasons,
             ...(activeCount >= contract.max_team_members ? [`已达成员上限 ${contract.max_team_members}`] : []),
           ].join("；");
-          const approval = this.teams.requestApproval(teamInfo.team.id, "spawn_member", teamInfo.leadMemberId,
+          const approval = this.store.transaction(() => { const approval = this.teams.requestApproval(teamInfo.team.id, "spawn_member", teamInfo.leadMemberId,
             { spec, brief: member.brief, mission_id: mission.id, cycle_id: cycle.id },
             `使命 lead 想加成员「${member.name}」（${why}）：${member.brief}`);
+            this.recordApplied(cycle.id, "member", member.key, null, { approval_id: approval.id }); return approval; });
           memberApprovalIds.push(approval.id);
           pendingMemberKeys.add(member.key);
-          this.recordApplied(cycle.id, "member", member.key, null, { approval_id: approval.id });
           appliedCounts.approvals += 1;
         }
       }
@@ -886,10 +901,10 @@ export class MissionCycleExecutor {
           }
         } else {
           const target = this.store.getTeamMember(request.member_id);
-          const approval = this.teams.requestApproval(teamInfo.team.id, "rebind_member", teamInfo.leadMemberId, payload,
+          const approval = this.store.transaction(() => { const approval = this.teams.requestApproval(teamInfo.team.id, "rebind_member", teamInfo.leadMemberId, payload,
             `使命 lead 申请把「${target?.name ?? request.member_id}」换到 ${request.harness_id}${request.model ? ` / ${request.model}` : ""}：${request.reason}。身份和任务保留，新会话带交接。`);
+            this.recordApplied(cycle.id, "rebind", key, null, { approval_id: approval.id }); return approval; });
           rebindApprovalIds.push(approval.id);
-          this.recordApplied(cycle.id, "rebind", key, null, { approval_id: approval.id });
           appliedCounts.approvals += 1;
         }
       }
@@ -938,21 +953,22 @@ export class MissionCycleExecutor {
             const depApprovals = task.depends_on
               .map((depKey) => taskApprovalByKey.get(depKey))
               .filter((v): v is string => v !== undefined);
-            const approval = this.teams.requestApproval(teamInfo.team.id, "mission_task", teamInfo.leadMemberId,
+            const approval = this.store.transaction(() => { const approval = this.teams.requestApproval(teamInfo.team.id, "mission_task", teamInfo.leadMemberId,
               { mission_id: mission.id, cycle_id: cycle.id, key: task.key,
                 task: taskBody as unknown as Record<string, unknown>,
                 dep_approval_ids: depApprovals,
                 blocked_reason: pendingAssignee ? `等新成员审批（${task.assignee_key}）；批了再指派` : null,
                 feedback_ids: task.feedback_ids },
               `使命 lead 想建任务「${task.title}」（${taskVerdict.preset} 下建任务要审批，优先级 ${task.priority}${task.budget_tokens ? `，配额 ${task.budget_tokens} token` : ""}）：${task.description.slice(0, 300)}`);
+              this.recordApplied(cycle.id, "task", task.key, null, { approval_id: approval.id, feedback_ids: task.feedback_ids }); return approval; });
             taskApprovalByKey.set(task.key, approval.id);
             policyApprovalIds.push(approval.id);
-            this.recordApplied(cycle.id, "task", task.key, null, { approval_id: approval.id, feedback_ids: task.feedback_ids });
             appliedCounts.approvals += 1;
             continue;
           }
-          const created = this.teams.createTask(teamInfo.team.id, taskBody);
-          this.recordApplied(cycle.id, "task", task.key, created.id, { feedback_ids: task.feedback_ids });
+          const created = this.applyOnce(cycle.id, "task", task.key,
+            () => this.teams.createTask(teamInfo.team.id, taskBody),
+            (c) => ({ entityId: c.id, detail: { feedback_ids: task.feedback_ids } }));
           appliedCounts.tasks += 1;
           if (pendingAssignee) {
             this.store.updateTeamTask(created.id, { status: "blocked", status_reason: `等新成员审批（${task.assignee_key}）；批了再指派`, updated_at: this.now() });

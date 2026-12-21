@@ -56,7 +56,7 @@ describe("persistence and recovery", () => {
     assert.equal(runtime.api_version, "1.0.0");
   });
 
-  it("interrupts a turn that was running when the process died", async () => {
+  it("D10: a turn running when the process died comes back unknown, not interrupted", async () => {
     const app = await boot();
     apps.push(app);
     const created = await api(app, "POST", "/api/v1/sessions", {
@@ -92,7 +92,9 @@ describe("persistence and recovery", () => {
       page.json as { events: { type: string; data: { turn_id?: string; status?: string; error?: { code: string } } }[] }
     ).events.filter((event) => event.type === "turn.completed");
     const interrupted = completed.find((event) => event.data.turn_id === turnId);
-    assert.equal(interrupted!.data.status, "interrupted");
+    // 崩溃时不知道工具动没动文件、计没计费。「中断」暗示我们知道它
+    // 没做完，会诱导用户直接重发造成重复副作用。
+    assert.equal(interrupted!.data.status, "unknown");
     assert.equal(interrupted!.data.error!.code, ERROR_CODES.SESSION_INTERRUPTED);
   });
 });

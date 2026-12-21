@@ -57,7 +57,10 @@ const NAMED = [
       name === "a8-tool-bridge.test.js" ||
       name === "a6-auth.test.js" ||
       name === "ws.test.js" ||
-      name === "persist.test.js",
+      name === "persist.test.js" ||
+      // 第七阶段故障注入：真 SIGKILL 子进程，和 process 片同类风险。
+      // 屏障同步不靠 sleep，本地整套约 3.5 秒，不拖门禁。
+      name === "d10-fault-injection.test.js",
   ],
 ];
 

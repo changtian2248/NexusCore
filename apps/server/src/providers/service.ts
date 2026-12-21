@@ -27,6 +27,7 @@ import { declaredEnvProblem, proxyEnv } from "../adapters/child-env.js";
 import type { CredentialService } from "../credentials/service.js";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { gateExecution } from "../security/execution-policy.js";
 import {
   redactConfigText,
   sha256,
@@ -772,7 +773,7 @@ export class ProviderService {
     if (instance.home_path !== null) mkdirSync(instance.home_path, { recursive: true, mode: 0o700 });
     // 受管 home 建完就落配置。外部目录默认只读：不自动写用户的原生目录，
     // 显式预览/应用（三选一）才动。共享 home 由主人实例管，客人绝不覆盖。
-    if (instance.home.mode === "managed") this.applyManagedConfig(id, { reason: localized(loc("实例创建", "Instance created")) });
+    if (instance.home.mode === "managed") this.applyManagedConfig(id, { reason: localized(loc("实例创建", "Instance created")), actor: "system" });
     return this.getInstance(id);
   }
 
@@ -1421,8 +1422,12 @@ export class ProviderService {
       drift_resolution?: DriftResolution | undefined;
       merged_files?: { relative_path: string; content: string }[] | undefined;
       reason?: string;
+      confirm?: boolean | undefined;
+      /** 内部自动应用（实例创建/首次运行）是 system，界面手动是 owner。 */
+      actor?: string;
     } = {},
   ): { state: string; reason: string | null; version: number | null; notes: string[] } {
+    gateExecution(this.store, { action: "external_config_write", actor: options.actor ?? "owner", objectKind: "instance", objectId: instanceId, confirmed: options.confirm === true, detail: { operation: "apply_managed_config", reason: options.reason ?? null } });
     const instance = this.getInstance(instanceId);
     if (instance.home.mode === "shared_with") {
       return { state: "shared_home", reason: localized(loc("这个实例共享别的实例的 home，配置由主人实例管。去主人实例那里应用，或者给它自己的 home。", "This instance shares another instance's home, and the owner instance manages the configuration. Apply it there, or give this one a home of its own.")), version: null, notes: [] };
@@ -1627,7 +1632,8 @@ export class ProviderService {
     }));
   }
 
-  rollbackConfig(instanceId: string, version?: number): { version: number; notes: string[] } {
+  rollbackConfig(instanceId: string, version?: number, confirm?: boolean): { version: number; notes: string[] } {
+    gateExecution(this.store, { action: "external_config_write", actor: "owner", objectKind: "instance", objectId: instanceId, confirmed: confirm === true, detail: { operation: "rollback_managed_config", version: version ?? null } });
     const instance = this.getInstance(instanceId);
     if (instance.home_path === null) {
       throw new HttpError(ERROR_CODES.CONFIG_INVALID, loc("这个实例没有受管 home", "This instance has no managed home"), null);
@@ -1737,7 +1743,7 @@ export class ProviderService {
           { instance_id: instanceId, relative_path: relative },
         );
       }
-      if (state!.drift === "never_applied") this.applyManagedConfig(instanceId, { reason: localized(loc("首次运行前应用", "Applied before the first run")) });
+      if (state!.drift === "never_applied") this.applyManagedConfig(instanceId, { reason: localized(loc("首次运行前应用", "Applied before the first run")), actor: "system" });
       configFiles = [join(instance.home_path, relative)];
     }
 

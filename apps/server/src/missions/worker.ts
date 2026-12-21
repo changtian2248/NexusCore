@@ -417,12 +417,11 @@ export class MissionWorker {
         const cycleId = cycle.id;
         const renew = setInterval(() => {
           try {
-            const cur = this.store.getMissionCycle(cycleId);
-            if (cur?.status === "running" && cur.lease_owner === this.leaseOwner) {
-              this.store.updateMissionCycle(cycleId, {
-                lease_expires_at: new Date(Date.parse(this.now()) + this.leaseMs).toISOString(),
-              });
-            }
+            // D10：条件更新，不先读再无条件写。读和写之间租约被别人
+            // 接管的话，无条件写会把人家的租约续成我们的。
+            this.store.db
+              .prepare("UPDATE mission_cycles SET lease_expires_at=? WHERE id=? AND status='running' AND lease_owner=?")
+              .run(new Date(Date.parse(this.now()) + this.leaseMs).toISOString(), cycleId, this.leaseOwner);
           } catch { /* 库关了就别闹 */ }
         }, Math.max(1000, Math.floor(this.leaseMs / 3)));
         if (typeof renew.unref === "function") renew.unref();

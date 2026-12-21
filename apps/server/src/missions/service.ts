@@ -12,6 +12,7 @@ import {
   missionEventsPageSchema,
   missionRevisionSchema,
   missionSchema,
+  policyConfigSchema,
   policyRevisionSchema,
   scheduleSchema,
   triggerEventSchema,
@@ -354,6 +355,16 @@ export class MissionService {
     });
   }
 
+  /** D9：WS 断线重放。使命 seq 只在单个使命内递增，游标必须按使命给。 */
+  replayEvents(cursors: Record<string, number>, limitPerMission = 1000): MissionEvent[] {
+    const out: MissionEvent[] = [];
+    for (const [missionId, after] of Object.entries(cursors)) {
+      if (this.store.getMission(missionId) === undefined) continue;
+      out.push(...this.store.listMissionEvents(missionId, after, limitPerMission).map(missionEventView));
+    }
+    return out;
+  }
+
   // ── 详情 ────────────────────────────────────────────────────────────
 
   getDetail(id: string): MissionDetail {
@@ -474,6 +485,44 @@ export class MissionService {
     };
   }
 
+  /** B1：当前策略（预设 + 覆盖项）和修订历史。以前 overrides 永远空对象，没有任何读写面。 */
+  getPolicy(id: string): { config: unknown; revisions: PolicyRevision[] } {
+    const row = this.requireMissionRow(id);
+    const revisions = this.store.listPolicyRevisions(id);
+    const config = revisions.length > 0
+      ? policyConfigSchema.parse(parseJson(revisions[revisions.length - 1]!.config_json))
+      : this.policyConfigOf(missionContractSchema.parse(parseJson(row.contract_json)));
+    return { config, revisions: revisions.map(policyView) };
+  }
+
+  /**
+   * B1：逐动作覆盖。传 null 清掉一条，回到预设矩阵。校验走契约
+   * schema 本身（永远要审批的不能设 allow、只读不能 deny），不另写
+   * 一份会漂移的规则。每次改动都是一条新修订，历史查得回。
+   */
+  setPolicyOverrides(id: string, patch: Record<string, string | null>): { config: unknown; version: number } {
+    this.requireMissionRow(id);
+    const current = this.getPolicy(id).config as { overrides: Record<string, string> } & Record<string, unknown>;
+    const overrides = { ...current.overrides };
+    for (const [action, decision] of Object.entries(patch)) {
+      if (decision === null) delete overrides[action]; else overrides[action] = decision;
+    }
+    const parsed = policyConfigSchema.safeParse({ ...current, overrides });
+    if (!parsed.success) {
+      throw new HttpError(ERROR_CODES.POLICY_INVALID,
+        loc("这份策略覆盖不合法", "That policy override isn't valid"),
+        loc(parsed.error.issues.map((i) => i.message).join("；"), parsed.error.issues.map((i) => i.message).join("; ")));
+    }
+    const ts = this.now();
+    const revisions = this.store.listPolicyRevisions(id);
+    const version = (revisions[revisions.length - 1]?.version ?? 0) + 1;
+    const revision: PolicyRevisionRow = { id: this.newId(), mission_id: id, version,
+      config_json: JSON.stringify(parsed.data), created_by: "user", effective_at: ts, created_at: ts };
+    this.store.insertPolicyRevision(revision);
+    this.appendEvent(id, "policy.updated", { policy: policyView(revision) });
+    return { config: parsed.data, version };
+  }
+
   // ── 契约修订 ────────────────────────────────────────────────────────
 
   patchContract(id: string, body: PatchMissionContractBody): MissionDetail {
@@ -524,7 +573,9 @@ export class MissionService {
           id: this.newId(),
           mission_id: id,
           version: last.version + 1,
-          config_json: JSON.stringify(this.policyConfigOf(contract)),
+          // B1：换预设不许顺手清掉用户逐动作的覆盖项。以前这里
+          // 重新生成 overrides:{}，调一次预设、细调全没，还没提示。
+          config_json: JSON.stringify({ ...this.policyConfigOf(contract), overrides: (lastConfig["overrides"] as Record<string, unknown> | undefined) ?? {} }),
           created_by: body.approved_by ?? "user",
           effective_at: ts,
           created_at: ts,
