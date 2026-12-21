@@ -704,6 +704,61 @@ export const REST_COMMANDS: CommandDef[] = [
     example: "nexuscore ui-pack delete <pack-id> --yes",
   },
   {
+    path: ["ui-pack", "capabilities"], method: "GET", route: "/api/v1/ui-packs/capabilities",
+    summary: { zh: "UI 包能申请的全部能力（逐项含义和风险），和任何能力都给不了的事", en: "Every capability a UI pack may ask for, with meaning and risk, plus what no capability grants" },
+    example: "nexuscore ui-pack capabilities",
+  },
+  {
+    path: ["ui-pack", "confirm-capabilities"], method: "POST", route: "/api/v1/ui-packs/{pack-id}/confirm-capabilities", args: [arg("pack-id", "UI 包 id", "Pack id")],
+    summary: { zh: "确认这个包声明的能力（必须原样提交你看到的完整清单；没确认激活不了）", en: "Confirm a pack's declared capabilities (submit the full list you reviewed; unconfirmed packs can't activate)" },
+    options: [opt("capabilities", "能力，逗号分隔", "Capabilities, comma-separated", { type: "csv", required: true })],
+    example: "nexuscore ui-pack confirm-capabilities <pack-id> --capabilities read-sessions,storage",
+  },
+  {
+    path: ["security", "stop", "status"], method: "GET", route: "/api/v1/security/emergency-stop",
+    summary: { zh: "紧急停止闸现在开没开，加上此刻在跑什么", en: "Whether the emergency stop is engaged, and what is running right now" },
+    example: "nexuscore security stop status",
+  },
+  {
+    path: ["security", "stop", "engage"], method: "POST", route: "/api/v1/security/emergency-stop/engage",
+    summary: { zh: "按下紧急停止：取消全部在跑轮次，停派单停唤醒，重启后闸还在", en: "Engage the emergency stop: cancel every running turn, halt dispatch and wake-ups; the gate survives restarts" },
+    options: [opt("reason", "为什么停（进审计）", "Why you stopped it (goes into the audit)")],
+    confirm: { zh: "全部在跑的模型轮次会被取消，后台派单和唤醒停到你手动解除。", en: "Every running model turn gets cancelled; dispatch and wake-ups stay halted until you release it." },
+    example: "nexuscore security stop engage --reason 'something looks wrong' --yes",
+  },
+  {
+    path: ["security", "stop", "release"], method: "POST", route: "/api/v1/security/emergency-stop/release",
+    summary: { zh: "解除紧急停止，派单和唤醒恢复", en: "Release the emergency stop; dispatch and wake-ups resume" },
+    example: "nexuscore security stop release",
+  },
+  {
+    path: ["security", "running"], method: "GET", route: "/api/v1/security/running",
+    summary: { zh: "此刻在跑的轮次、任务、周期和后台活", en: "Turns, tasks, cycles and background jobs running right now" },
+    example: "nexuscore security running",
+  },
+  {
+    path: ["security", "audit"], method: "GET", route: "/api/v1/security/audit",
+    summary: { zh: "统一安全审计：审批决定、身份拒绝、策略判定、秘密扫描、紧急停止", en: "Unified security audit: approval decisions, identity denials, policy calls, secret scans, emergency stops" },
+    options: [
+      opt("limit", "最多几条 1..500", "Maximum entries, 1..500", { type: "number", query: true }),
+      opt("actor", "按行动者筛", "Filter by actor", { query: true }),
+      opt("action", "按动作筛", "Filter by action", { query: true }),
+      opt("result", "按结果筛", "Filter by result", { query: true }),
+      opt("object", "按对象 id 筛", "Filter by object id", { field: "object_id", query: true }),
+    ],
+    example: "nexuscore security audit --limit 50",
+  },
+  {
+    path: ["security", "secret-allowlist"], method: "GET", route: "/api/v1/security/secret-scan/allowlist",
+    summary: { zh: "秘密扫描的误报名单（只有指纹，没有原文）", en: "Secret-scan false-alarm list (fingerprints only, never the originals)" },
+    example: "nexuscore security secret-allowlist",
+  },
+  {
+    path: ["security", "secret-allowlist-remove"], method: "DELETE", route: "/api/v1/security/secret-scan/allowlist/{fingerprint}", args: [arg("fingerprint", "指纹", "Fingerprint")],
+    summary: { zh: "把一条误报移出名单，之后同一串会再拦", en: "Remove a false alarm; the same string gets stopped again afterwards" },
+    example: "nexuscore security secret-allowlist-remove <fingerprint>",
+  },
+  {
     path: ["instance", "native-import-plan"], method: "POST", route: "/api/v1/instances/{instance-id}/native-assets/import/plan",
     args: [arg("instance-id", "实例 id", "Instance id")],
     summary: { zh: "计划导入原生资产（只看不动）", en: "Plan a native asset import (nothing moves yet)" },

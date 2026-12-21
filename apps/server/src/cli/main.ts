@@ -596,7 +596,13 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     if (text === "-") text = (await readStdin()).trim();
     if (text.trim() === "") throw usageError(context.locale, STRINGS.missingRequired, "<text>");
     const before = (await request(connection, context.options, "GET", `/api/v1/events?session_id=${encodeURIComponent(sessionId)}&limit=1`)).json as { head_seq?: number };
-    const sent = (await request(connection, context.options, "POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, { text })).json as Record<string, unknown>;
+    const allow = parsed.values.get("allow-secret") as string[] | undefined;
+    const sent = (await request(connection, context.options, "POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      text,
+      ...(allow !== undefined && allow.length > 0
+        ? { secret_scan: { allow_fingerprints: allow, remember: parsed.values.get("remember-secret") === true } }
+        : {}),
+    })).json as Record<string, unknown>;
     if (parsed.values.get("wait") !== true) return { json: sent };
 
     const turnId = sent["turn_id"] as string;

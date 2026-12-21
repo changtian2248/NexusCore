@@ -193,7 +193,7 @@ describe("UiPackService", () => {
     assert.equal(builtin.source, "builtin");
     assert.equal(builtin.name, "默认界面（内置）");
     assert.equal(builtin.entry, "index.html");
-    assert.deepEqual(builtin.capabilities, [...UI_PACK_CAPABILITIES]);
+    assert.deepEqual(builtin.capabilities, [], "C4：内置界面不走桥，列全套不诚实");
     const active = uiPackActiveResponseSchema.parse(svc.getActive());
     assert.equal(active.active.id, "nexus-default");
     assert.equal(active.active.entry_url, "/index.html");
@@ -222,7 +222,8 @@ describe("UiPackService", () => {
     assert.equal(pack.icon, null);
     assert.equal(pack.start_path, null);
     assert.equal(pack.source_path, null);
-    assert.deepEqual(pack.capabilities, [...UI_PACK_CAPABILITIES]);
+    assert.deepEqual(pack.capabilities, [], "C4：清单没写能力就是零能力，不再默认全套");
+    assert.equal(pack.capabilities_confirmed, true, "零能力导入即确认");
     assert.deepEqual(pack.boot, { timeout_ms: 15000, background: null });
     assert.equal(pack.installed_at, "2026-12-19T10:00:00.000Z");
     assert.equal(pack.updated_at, "2026-12-19T10:00:00.000Z");

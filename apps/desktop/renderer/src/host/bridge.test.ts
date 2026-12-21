@@ -215,7 +215,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     name: "Demo Pack",
     version: "1.2.3",
     capabilities: options.capabilities ?? [
-      "api",
+      "read-sessions",
       "events",
       "storage",
       "notifications",
@@ -349,7 +349,7 @@ describe("HostBridge：握手与启动", () => {
             id: "com.example.demo",
             name: "Demo Pack",
             version: "1.2.3",
-            capabilities: ["api", "events", "storage", "notifications", "external-links"],
+            capabilities: ["read-sessions", "events", "storage", "notifications", "external-links"],
           },
           host: {
             version: "0.1.0",
@@ -507,7 +507,7 @@ describe("HostBridge：看门狗与 ready", () => {
 });
 
 describe("HostBridge：RPC 代理", () => {
-  it("合法 GET / POST：调用 requestApi（method/path/body/headers），回 ok:true 带 status/body", async () => {
+  it("合法只读 GET：调用 requestApi（method/path/body/headers），回 ok:true 带 status/body", async () => {
     const h = readyHarness({
       requestApi: async () => ({ status: 200, body: { sessions: [] } }),
     });
@@ -528,15 +528,13 @@ describe("HostBridge：RPC 代理", () => {
     // HTTP 4xx/5xx 仍 ok:true，由调用方按 status 判断
     h.setRequestApi(async () => ({ status: 404, body: { error: { code: "X" } } }));
     h.emit(
-      rpc("r2", "POST", "/api/v1/sessions/s-1/messages", {
-        body: { text: "你好" },
+      rpc("r2", "GET", "/api/v1/sessions/s-1", {
         headers: { "x-trace": "abc" },
       }),
     );
     expect(h.apiCalls[1]).toEqual({
-      method: "POST",
-      path: "/api/v1/sessions/s-1/messages",
-      body: { text: "你好" },
+      method: "GET",
+      path: "/api/v1/sessions/s-1",
       headers: { "x-trace": "abc" },
     });
     await flushAsync();
@@ -550,6 +548,42 @@ describe("HostBridge：RPC 代理", () => {
       body: { error: { code: "X" } },
     });
     expect(h.timers.pending()).toBe(0);
+  });
+
+  it("C4 恶意包：只声明 read-sessions，却建会话/导备份/读记忆/调未声明端点，桥全拒且不碰 requestApi", () => {
+    const h = readyHarness({ capabilities: ["read-sessions"] });
+    const attacks: Array<[string, string, string]> = [
+      ["a1", "POST", "/api/v1/sessions"],
+      ["a2", "POST", "/api/v1/sessions/s-1/messages"],
+      ["a3", "GET", "/api/v1/backups"],
+      ["a4", "POST", "/api/v1/backups"],
+      ["a5", "GET", "/api/v1/memory/scopes"],
+      ["a6", "GET", "/api/v1/teams"],
+      ["a7", "GET", "/api/v1/approvals"],
+      ["a8", "GET", "/api/v1/providers"],
+      ["a9", "GET", "/api/v1/sessions/s-1/privacy"],
+      ["a10", "GET", "/api/v1/security/audit"],
+      ["a11", "POST", "/api/v1/security/emergency-stop/release"],
+      ["a12", "GET", "/api/v1/sessions%2f..%2fbackups"],
+    ];
+    for (const [id, method, path] of attacks) h.emit(rpc(id, method, path));
+    expect(h.apiCalls).toEqual([]);
+    const results = h.postsOfType("nexus:rpc:result");
+    expect(results).toHaveLength(attacks.length);
+    for (const result of results) expect(result["ok"]).toBe(false);
+    // 未声明的宿主能力同样拒：事件订阅、存储、通知、外链
+    h.emit(packMessage("nexus:subscribe", { channels: ["session"] }));
+    h.emit(packMessage("nexus:storage", { id: "s1", op: "get", key: "k" }));
+    expect(h.storageCalls).toEqual([]);
+    expect(h.counters.unsubscribed).toBe(0);
+  });
+
+  it("C4 纯主题包零能力：任何 RPC 都拒，但 ready/主题照常", async () => {
+    const h = readyHarness({ capabilities: [] });
+    h.emit(rpc("z1", "GET", "/api/v1/sessions"));
+    h.emit(rpc("z2", "GET", "/api/v1/health"));
+    expect(h.apiCalls).toEqual([]);
+    expect(h.postsOfType("nexus:rpc:result").every((r) => r["ok"] === false)).toBe(true);
   });
 
   it("RPC 拒绝：非法 path / method / body / headers / id 均不回 requestApi，回 BRIDGE_REJECTED", () => {
@@ -719,7 +753,7 @@ describe("HostBridge：RPC 代理", () => {
     expect(results[1]).toMatchObject({ id: "dup", ok: true, status: 200 });
 
     h.setRequestApi(async () => ({ status: 201, body: { again: true } }));
-    h.emit(rpc("dup", "POST", "/api/v1/sessions"));
+    h.emit(rpc("dup", "GET", "/api/v1/sessions"));
     await flushAsync();
     expect(h.apiCalls).toHaveLength(2);
     expect(lastPost(h, "nexus:rpc:result")).toMatchObject({ id: "dup", ok: true, status: 201 });

@@ -365,6 +365,8 @@ export const zhCN = {
     renameFailed: "重命名失败",
     patchFailed: "修改会话设置失败",
     sendFailed: "发送消息失败",
+    secretBlocked: (kinds: string) => `这条消息里有疑似秘密（${kinds}），发出去就会到上游模型那里。确定要发吗？事件库里存的始终是脱敏版。`,
+    secretRemember: "要把这个值记成误报吗？确定 = 以后同一串不再拦；取消 = 只放行这一次。",
     cancelFailed: "停止本轮失败",
     harnessRefreshFailed: "刷新执行器状态失败",
     created: "已创建会话",

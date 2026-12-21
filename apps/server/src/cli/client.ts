@@ -10,7 +10,7 @@
  *      你指了个地址，CLI 不该在本地另开一个假装那就是它。
  *   2. <数据目录>/runtime/server.json。桌面和 CLI 共用数据目录
  *      （--data-dir > NEXUSCORE_DATA_DIR > ~/.nexuscore），服务端每次启动
- *      都把真实端口和主人令牌写在这里（0600）。这和桌面网关读的是同一份。
+ *      都把真实端口写在这里，主人令牌单独放在同目录 owner-token（0600，C5）。这和桌面网关读的是同一份。
  *   3. 都没有、或文件在但进程死了：自己拉起一个分离进程的服务端，等它
  *      健康了再发请求。--no-start 时不拉，明确报错退出 5。
  *
@@ -108,10 +108,18 @@ export function runtimeFilePath(dataDir: string): string {
 export function readRuntimeFile(dataDir: string): RuntimeFile | null {
   try {
     const parsed = JSON.parse(readFileSync(runtimeFilePath(dataDir), "utf8")) as Record<string, unknown>;
+    // C5：令牌在同目录的 owner-token 里，server.json 只有指针。
+    // 旧版 server.json 的 token 字段还认（升级期旧服务端可能还活着）。
+    let token = typeof parsed["token"] === "string" ? parsed["token"] : "";
+    if (token === "" && typeof parsed["token_file"] === "string") {
+      const name = parsed["token_file"];
+      if (!/^[A-Za-z0-9._-]+$/.test(name)) return null;
+      token = readFileSync(join(dataDir, "runtime", name), "utf8").trim();
+    }
     if (
       typeof parsed["host"] !== "string" ||
       typeof parsed["port"] !== "number" ||
-      typeof parsed["token"] !== "string" ||
+      token === "" ||
       typeof parsed["pid"] !== "number"
     ) {
       return null;
@@ -119,7 +127,7 @@ export function readRuntimeFile(dataDir: string): RuntimeFile | null {
     return {
       host: parsed["host"],
       port: parsed["port"],
-      token: parsed["token"],
+      token,
       pid: parsed["pid"],
       started_at: typeof parsed["started_at"] === "string" ? parsed["started_at"] : "",
       ...(typeof parsed["api_version"] === "string" ? { api_version: parsed["api_version"] } : {}),

@@ -3,7 +3,14 @@
  * 纯原生浏览器 JS（ES2017），无依赖、无 TypeScript 语法；不引用任何 Node/宿主对象。
  * 由 GET /api/v1/ui-packs/_sdk/nexus-ui.js 原样提供。
  */
-export const NEXUS_UI_SDK_SOURCE = `(function () {
+export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capability READ-ONLY access:
+ * request() only passes GETs your manifest declared and the user confirmed.
+ * Writes, backups, memory text, credentials, approvals and installs are
+ * closed to packs no matter what you declare; out-of-scope calls are refused
+ * by the host bridge and again by the server, and they land in the audit.
+ * post()/patch()/delete() stay for protocol compatibility but the bridge
+ * will refuse them. See docs/UI_PACK_SPEC.md. */
+(function () {
   "use strict";
 
   if (typeof window === "undefined") return;

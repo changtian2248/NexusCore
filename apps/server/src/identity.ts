@@ -29,7 +29,10 @@ import { loc } from "@nexuscore/contracts";
 export type Actor =
   | { kind: "owner"; id: "owner" }
   | { kind: "session"; id: string; credentialId: string; scopes: string[] }
-  | { kind: "tool"; id: string; credential: TurnCredential };
+  | { kind: "tool"; id: string; credential: TurnCredential }
+  // C4：宿主桥带着服务端签发的 ui-pack 凭据头进来时，身份从 owner
+  // 降成这个包。能力以当前索引为准，路由判定查契约里的能力表。
+  | { kind: "ui-pack"; id: string; capabilities: string[]; generation: number };
 
 export const SESSION_CREDENTIAL_PREFIX = "nxs_";
 /** 会话凭据现在能做的全部事。扩权必须改这里并配负例，别在路由里偷偷放行。 */
@@ -156,5 +159,6 @@ export function toolActorMayAccess(actor: Actor, pathname: string): boolean {
 export function actorLabel(actor: Actor): string {
   if (actor.kind === "owner") return "owner";
   if (actor.kind === "tool") return `tool:${actor.credential.session_id}:${actor.credential.turn_id}`;
+  if (actor.kind === "ui-pack") return `ui-pack:${actor.id}`;
   return `session:${actor.id}`;
 }

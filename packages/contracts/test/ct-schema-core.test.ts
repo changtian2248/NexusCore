@@ -548,15 +548,16 @@ describe("CT runtime", () => {
     const file = {
       host: "127.0.0.1",
       port: 43110,
-      token: "secret",
+      token_file: "owner-token", // C5：令牌本体不进 server.json
       pid: 1234,
       started_at: NOW,
       api_version: "1.0.0",
       server_version: "0.1.0",
     };
     assert.ok(runtimeServerFileSchema.safeParse(file).success);
-    const { token, ...withoutToken } = file;
-    void token;
+    const { token_file, ...withoutToken } = file;
+    void token_file;
+    assert.equal(runtimeServerFileSchema.safeParse({ ...file, token: "secret" }).success, false, "C5：带令牌本体的 server.json 不合法");
     assert.equal(runtimeServerFileSchema.safeParse(withoutToken).success, false);
   });
 });

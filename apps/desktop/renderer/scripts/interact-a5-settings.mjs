@@ -71,6 +71,7 @@ try {
   for (let i = 0; i < 160 && !runtime; i++) {
     try {
       const r = JSON.parse(fs.readFileSync(path.join(dataDir, "runtime/server.json"), "utf8"));
+      if (!r.token && r.token_file) r.token = fs.readFileSync(path.join(path.dirname(path.join(dataDir, "runtime/server.json")), r.token_file), "utf8").trim(); // C5：令牌单独放
       const res = await fetch(`http://127.0.0.1:${backendPort}/api/v1/health`, { headers: { Authorization: `Bearer ${r.token}` } });
       if (res.ok) runtime = r;
     } catch {}

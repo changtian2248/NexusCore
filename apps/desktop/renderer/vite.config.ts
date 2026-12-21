@@ -51,7 +51,11 @@ function readRuntime(): RuntimeInfo | null {
     if (typeof parsed !== "object" || parsed === null) return null;
     const record = parsed as Record<string, unknown>;
     const port = record["port"];
-    const token = record["token"];
+    let token = typeof record["token"] === "string" ? record["token"] : "";
+    const tokenFile = record["token_file"];
+    if (token === "" && typeof tokenFile === "string" && /^[A-Za-z0-9._-]+$/.test(tokenFile)) {
+      token = fs.readFileSync(path.join(path.dirname(resolveRuntimeFile()), tokenFile), "utf8").trim();
+    }
     if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
       return null;
     }

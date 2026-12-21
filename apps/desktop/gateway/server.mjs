@@ -333,7 +333,12 @@ export function createGateway(options = {}) {
       const parsed = JSON.parse(raw);
       if (typeof parsed !== "object" || parsed === null) return null;
       const port = parsed.port;
-      const token = parsed.token;
+      // C5：令牌单独放在同目录 owner-token（0600），server.json 只有指针。
+      // 旧字段还认，升级期旧服务端可能还活着。
+      let token = typeof parsed.token === "string" ? parsed.token : "";
+      if (token === "" && typeof parsed.token_file === "string" && /^[A-Za-z0-9._-]+$/.test(parsed.token_file)) {
+        token = fs.readFileSync(path.join(path.dirname(cfg.serverFile), parsed.token_file), "utf8").trim();
+      }
       if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
         return null;
       }

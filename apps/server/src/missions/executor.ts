@@ -3,7 +3,6 @@
 // 应用计划（记忆/决策/团队任务）→ 目标评估与完成策略 → 调度/收尾。
 // 失败一律走保守预算结算或释放，并按契约 wake_policy 计算下次唤醒。
 import {
-  DEFAULT_POLICY_MATRIX,
   ERROR_CODES,
   createDecisionBodySchema,
   leadCyclePlanSchema,
@@ -32,6 +31,10 @@ import type { MissionBudgetService } from "./budget.js";
 import type { DecisionService } from "./decisions.js";
 import type { MissionService } from "./service.js";
 import { buildCycleInput, type CycleInput } from "./cycle-input.js";
+import { evaluatePolicy, latestPolicyConfig } from "./policy.js";
+import { evaluateChildPermission } from "../security/parent-permission.js";
+import { SecurityAudit } from "../security/audit.js";
+import type { PolicyActionCategory } from "@nexuscore/contracts";
 
 /** 使命周期执行器构造参数。 */
 export interface MissionCycleExecutorOptions {
@@ -630,11 +633,53 @@ export class MissionCycleExecutor {
     if (!alreadyApplied) {
       const memoryEntryIds: string[] = [];
       const skippedMemory: Array<{ index: number; title: string; code: string }> = [];
+      // C2：计划应用的每个执行点先过策略引擎。以前任务和记忆不问
+      // 策略直接落库，建成员只查预设矩阵、覆盖项没人看——选了
+      // 「严格监督」和没选一个样。判定三态：放行真执行；要审批进
+      // 统一收件箱（批准后由执行记录真执行，批哪件动哪件，无关的
+      // 不阻塞）；拒绝就不做并落审计+检查点，下一周期 lead 看得见。
+      const policyConfig = latestPolicyConfig(this.store, mission);
+      const audit = new SecurityAudit(this.store, this.now);
+      const policyDenied: Array<{ action: string; key: string; reasons: string[] }> = [];
+      const policyApprovalIds: string[] = [];
+      const leadSession = this.store.getSession(leadSessionId);
+      const teamRow = this.store.getTeam(teamInfo.team.id);
+      const gate = (action: PolicyActionCategory, key: string) => {
+        const verdict = evaluatePolicy(mission.id, policyConfig, {
+          mission_id: mission.id, action, actor: "agent", agent_id: lead.agent.id,
+        });
+        audit.record({
+          actor: `agent:${lead.agent.id}`, action: `policy.${action}`,
+          objectKind: "mission", objectId: mission.id,
+          result: verdict.decision === "allow" ? "allowed" : verdict.decision === "deny" ? "denied" : "info",
+          authorization: `preset:${verdict.preset}${verdict.hard_rule ? ` hard_rule:${verdict.hard_rule}` : ""}`,
+          detail: { key, decision: verdict.decision, cycle_id: cycle.id, reasons: verdict.reasons },
+        });
+        if (verdict.decision === "deny") policyDenied.push({ action, key, reasons: verdict.reasons });
+        return verdict;
+      };
 
       // a. memory_updates
       for (let i = 0; i < plan.memory_updates.length; i += 1) {
         if (!this.assertStillRunning(mission.id, cycle.id)) return;
         const update = plan.memory_updates[i]!;
+        const memoryVerdict = gate("memory_write", `m${i}`);
+        if (memoryVerdict.decision === "deny") {
+          skippedMemory.push({ index: i, title: update.title, code: "POLICY_DENIED" });
+          continue;
+        }
+        if (memoryVerdict.decision === "requires_approval") {
+          if (this.appliedEntity(cycle.id, "memory", String(i)) === null) {
+            const approval = this.teams.requestApproval(teamInfo.team.id, "mission_memory", teamInfo.leadMemberId,
+              { mission_id: mission.id, cycle_id: cycle.id, scope_id: missionScopeId, agent_id: lead.agent.id,
+                update: update as unknown as Record<string, unknown>, idempotency_key: `cycle:${cycle.id}:m${i}` },
+              `使命 lead 想写一条记忆「${update.title}」（${memoryVerdict.preset} 下记忆写入要审批）：${update.summary}`);
+            policyApprovalIds.push(approval.id);
+            this.recordApplied(cycle.id, "memory", String(i), null, { approval_id: approval.id });
+            appliedCounts.approvals += 1;
+          }
+          continue;
+        }
         try {
           const result = this.memory.upsertEntry(
             { kind: "agent", id: lead.agent.id },
@@ -760,7 +805,7 @@ export class MissionCycleExecutor {
       const pendingMemberKeys = new Set<string>();
       const memberApprovalIds: string[] = [];
       const leadDefaults = this.leadSpec?.(mission.id) ?? { rehearsal: false };
-      const canSpawn = DEFAULT_POLICY_MATRIX[contract.decision_authority].team_member_create === "allow";
+      const spawnVerdict = gate("team_member_create", "new_members");
       for (const member of plan.new_members) {
         if (!this.assertStillRunning(mission.id, cycle.id)) return;
         const done = this.appliedEntity(cycle.id, "member", member.key);
@@ -771,15 +816,31 @@ export class MissionCycleExecutor {
           ...((member.instance_id ?? (member.harness_id === undefined ? leadDefaults.instance_id : undefined)) ? { instance_id: (member.instance_id ?? leadDefaults.instance_id)! } : {}),
           ...((member.model ?? (member.harness_id === undefined ? leadDefaults.model : null)) ? { model: (member.model ?? leadDefaults.model)! } : {}),
           ...(member.effort ? { effort: member.effort } : {}),
-          ...(member.permission_mode ? { permission_mode: member.permission_mode } : {}),
+          // C2：没指定权限就继承 lead 的，不落到默认 workspace——
+          // 只读 lead 建的成员默认也只读，提权必须明说并过审批。
+          permission_mode: member.permission_mode ?? leadSession?.permission_mode ?? undefined,
+          ...(member.workspace_path ? { workspace_path: member.workspace_path } : {}),
         };
         if (spec.harness_id === "") {
           this.finishFailure(mission.id, cycle.id, contract, "plan_apply_failed", `新成员 ${member.name} 没执行器，lead 也没可继承的`);
           return;
         }
         const activeCount = this.store.listTeamMembers(teamInfo.team.id).filter((m) => !m.removed_at).length;
-        const fullAccess = member.permission_mode === "full_access";
-        if (canSpawn && !fullAccess && activeCount < contract.max_team_members) {
+        // C2 父子权限：等级和工作区路径一起判。只读 lead 建能写的
+        // 成员、成员工作区指到团队之外，都进审批；凭据目录直接拒。
+        const child = evaluateChildPermission({
+          parentMode: leadSession?.permission_mode,
+          childMode: spec.permission_mode,
+          childWorkspace: member.workspace_path,
+          allowedRoots: [leadSession?.workspace_path, teamRow?.workspace_path, mission.workspace_path],
+        });
+        if (child.action === "deny" || spawnVerdict.decision === "deny") {
+          policyDenied.push({ action: "team_member_create", key: member.key, reasons: child.action === "deny" ? child.reasons : spawnVerdict.reasons });
+          pendingMemberKeys.add(member.key);
+          this.recordApplied(cycle.id, "member", member.key, null, { denied: true });
+          continue;
+        }
+        if (spawnVerdict.decision === "allow" && child.action === "allow" && activeCount < contract.max_team_members) {
           try {
             const created = await this.teams.addMember(teamInfo.team.id, spec);
             this.store.updateSession(created.session_id, {
@@ -794,7 +855,11 @@ export class MissionCycleExecutor {
             return;
           }
         } else {
-          const why = fullAccess ? "要完全放行权限" : !canSpawn ? `授权档位 ${contract.decision_authority} 下建成员要审批` : `已达成员上限 ${contract.max_team_members}`;
+          const why = [
+            ...(spawnVerdict.decision !== "allow" ? [`授权档位 ${spawnVerdict.preset}（含覆盖项）下建成员要审批`] : []),
+            ...child.reasons,
+            ...(activeCount >= contract.max_team_members ? [`已达成员上限 ${contract.max_team_members}`] : []),
+          ].join("；");
           const approval = this.teams.requestApproval(teamInfo.team.id, "spawn_member", teamInfo.leadMemberId,
             { spec, brief: member.brief, mission_id: mission.id, cycle_id: cycle.id },
             `使命 lead 想加成员「${member.name}」（${why}）：${member.brief}`);
@@ -831,6 +896,8 @@ export class MissionCycleExecutor {
 
       // d. tasks（团队任务板；依赖按已创建 taskId 解析）
       const keyToTaskId = new Map<string, string>();
+      const taskApprovalByKey = new Map<string, string>();
+      const taskVerdict = gate("task_create", "tasks");
       const taskIds: string[] = [];
       const budgetNow = this.budget.getView(mission.id);
       for (const task of plan.tasks) {
@@ -844,7 +911,12 @@ export class MissionCycleExecutor {
             if (depId !== undefined) resolvedDeps.push(depId);
           }
           const pendingAssignee = task.assignee_key !== null && task.assignee_key !== undefined && pendingMemberKeys.has(task.assignee_key);
-          const created = this.teams.createTask(teamInfo.team.id, {
+          if (taskVerdict.decision === "deny") {
+            policyDenied.push({ action: "task_create", key: task.key, reasons: taskVerdict.reasons });
+            this.recordApplied(cycle.id, "task", task.key, null, { denied: true });
+            continue;
+          }
+          const taskBody = {
             title: task.title,
             description: task.evidence_sources.length > 0
               ? `${task.description}\n\n证据来源：${task.evidence_sources.join("；")}`
@@ -858,7 +930,28 @@ export class MissionCycleExecutor {
             auto_dispatch: !pendingAssignee,
             ...(task.writable_scope !== undefined ? { writable_scope: task.writable_scope } : {}),
             ...(task.max_attempts !== undefined ? { max_attempts: task.max_attempts } : {}),
-          });
+          };
+          if (taskVerdict.decision === "requires_approval") {
+            // 严格监督下建任务本身要批：任务不落库，进收件箱，批准后
+            // 执行记录按这份参数真建（依赖的审批号一起存，批的时候
+            // 再解析成真任务 id）。批哪件动哪件。
+            const depApprovals = task.depends_on
+              .map((depKey) => taskApprovalByKey.get(depKey))
+              .filter((v): v is string => v !== undefined);
+            const approval = this.teams.requestApproval(teamInfo.team.id, "mission_task", teamInfo.leadMemberId,
+              { mission_id: mission.id, cycle_id: cycle.id, key: task.key,
+                task: taskBody as unknown as Record<string, unknown>,
+                dep_approval_ids: depApprovals,
+                blocked_reason: pendingAssignee ? `等新成员审批（${task.assignee_key}）；批了再指派` : null,
+                feedback_ids: task.feedback_ids },
+              `使命 lead 想建任务「${task.title}」（${taskVerdict.preset} 下建任务要审批，优先级 ${task.priority}${task.budget_tokens ? `，配额 ${task.budget_tokens} token` : ""}）：${task.description.slice(0, 300)}`);
+            taskApprovalByKey.set(task.key, approval.id);
+            policyApprovalIds.push(approval.id);
+            this.recordApplied(cycle.id, "task", task.key, null, { approval_id: approval.id, feedback_ids: task.feedback_ids });
+            appliedCounts.approvals += 1;
+            continue;
+          }
+          const created = this.teams.createTask(teamInfo.team.id, taskBody);
           this.recordApplied(cycle.id, "task", task.key, created.id, { feedback_ids: task.feedback_ids });
           appliedCounts.tasks += 1;
           if (pendingAssignee) {
@@ -906,7 +999,8 @@ export class MissionCycleExecutor {
         task_ids: taskIds,
         task_keys: plan.tasks.map((task) => task.key),
         member_ids: [...keyToMemberId.values()],
-        approval_ids: [...memberApprovalIds, ...rebindApprovalIds],
+        approval_ids: [...memberApprovalIds, ...rebindApprovalIds, ...policyApprovalIds],
+        policy_denied: policyDenied,
         dissent: plan.dissent,
         alternatives: plan.alternatives,
       });

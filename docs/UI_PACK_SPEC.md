@@ -18,10 +18,14 @@ UI 包可以做：
 - **替换整个显示框架**：全屏接管自己的 DOM、布局、侧栏/顶栏/工作区结构、自己的路由（hash 路由或内存路由都行）、多窗口/多面板布局；宿主不会强加任何固定页面结构。
 - **启动动画（Splash / Boot）**：包自己的 `index.html` 可以先渲染任意启动动画（CSS/Canvas/WebGL/SVG/视频/Web Animations 等），动画结束后再进入主界面；并可通过 `NexusUI.markReady()` 通知宿主。
 - **动态加载**：包内可使用原生 `import()` / `<script type="module">` 按需加载代码分割产物与资源；宿主侧支持**不重启应用**地切换激活包、替换包、递增 generation 进行热重载（`POST /api/v1/ui-packs/:id/reload`）。
-- **完整后端能力**：通过宿主桥接调用 `/api/v1/**` 的 REST API（会话、使命、团队、记忆、自动化、预算、设置……全部），订阅实时 WebSocket 事件（会话流式事件、团队事件、使命事件），使用按包隔离的持久化存储，设置标题、发通知、打开外部链接、打开 UI 管理器。
+- **逐项授权的只读后端能力（C4，2026-12-21 起）**：包在清单里逐项声明能力（`read-sessions` / `read-teams` / `read-missions` / `read-usage` / `read-harnesses` / `read-notifications` / `events` / `storage` / `notifications` / `external-links`），用户看清含义并确认后才能激活。宿主桥按契约能力表拦一道，服务端凭宿主持有的短期 ui-pack 凭据再验一道——包本身看不到凭据，桥被改也没用。REST 白名单全部是 GET。
 - **实时的宿主通信**：主题/语言变更、包重载/停用通知。
 
 UI 包不能做（安全边界）：不能接触宿主 DOM、不能读取宿主内存里的 Bearer 令牌、不能直接操作宿主的 `localStorage`/`sessionStorage`/Cookie、不能访问包目录以外的本机文件或管理其他 UI 包。所有后端访问都必须经过宿主桥（见 §6）。
+
+**任何能力都给不了的事**：建会话、发消息、备份、记忆正文、凭据与供应商、审批、安装、设置写入、安全审计、紧急停止，以及一切写操作。这些端点不在能力表里，声明什么都解锁不了，越界调用会在桥和服务端两层被拒并落安全审计。
+
+这条取舍要明说：第三方包现在只能做展示、看板和主题，做不了整套替代界面。以前它能，是因为能力声明只存不执行、清单没写还默认全套——一个只想换主题的包顺手就能建最高权限会话、导备份。恢复「整套替代界面」需要单独设计写能力的逐项授权（比如只许在用户当场确认后发一条消息），这事等青柠拍板，不在这版里假装解决。旧清单里的 `api` 能力会被丢掉并在导入结果里点名，不会替作者翻译成一组新授权。
 
 ---
 
@@ -80,7 +84,7 @@ UI 包不能做（安全边界）：不能接触宿主 DOM、不能读取宿主�
   "icon": "icon.svg",
   "ui_protocol": 1,
   "min_host_version": "0.1.0",
-  "capabilities": ["api", "events", "storage", "notifications", "external-links"],
+  "capabilities": ["read-sessions", "events", "storage"],
   "boot": { "timeout_ms": 15000, "background": "#0b0f14" },
   "start_path": "#/home",
   "theme": { "tokens": { "--nx-accent": "#6b9bff" } },
@@ -99,7 +103,7 @@ UI 包不能做（安全边界）：不能接触宿主 DOM、不能读取宿主�
 | `icon` | 否 | 包列表图标相对路径（可选；`.svg/.png/.jpg/.webp/.ico`） |
 | `ui_protocol` | 是 | 必须为字面量 `1`（宿主↔包桥协议版本；不匹配会被拒绝加载） |
 | `min_host_version` | 否 | 语义化版本字符串；仅作兼容提示（默认宿主版本 `0.1.0`） |
-| `capabilities` | 否 | 期望能力：`api` / `events` / `storage` / `notifications` / `external-links` 的子集，默认全部；用于文档与未来细化授权（v1 宿主实现全部提供） |
+| `capabilities` | 否 | 逐项能力（见上十项）。**没写就是零能力**（纯主题包，导入即确认）；有能力的包未经用户确认不能激活，更新改了能力必须重新确认。旧 `api` 会被丢掉并点名 |
 | `boot` | 否 | `{ timeout_ms?: 1000..120000（默认 15000，宿主等待包 `nexus:hello` 的看门狗时长）, background?: CSS 颜色（宿主加载遮罩底色） }` |
 | `start_path` | 否 | 可选初始 hash/路径（如 `#/home`），宿主会追加到 iframe URL（`entry_url?gen=N#/home`）；包自己的路由自行解析 |
 | `theme` | 否 | `{ tokens?: Record<string,string> }` 可选主题覆盖 token；宿主在 `nexus:init` 中告诉包当前明暗，包可完全无视 |
@@ -185,7 +189,7 @@ SDK 是免依赖的原生 JS（不到 10KB），在 `window.NexusUI` 上提供 �
 |---|---|
 | `NexusUI.ready(): Promise<HostContext>` | 等待握手完成，返回 `HostContext`：`{ protocol, pack: { id, name, version, capabilities }, host: { version, locale, theme: "light"\|"dark", themeTokens?: Record<string,string> }, generation, entryUrl, startPath }` |
 | `NexusUI.markReady(meta?: { title?: string }): void` | 告诉宿主包已完成启动（清看门狗、可选上报标题）。可多次调用（覆盖标题） |
-| `NexusUI.request(method, path, options?: { body?: unknown; headers?: Record<string,string>; timeoutMs?: number }): Promise<{ status: number; body: any }>` | 经宿主桥调用后端 REST。`method ∈ GET/POST/PATCH/PUT/DELETE`；`path` 以 `/api/v1/` 开头（禁止 `..` 与 `/api/v1/ui-packs` 管理端点）；`body` 必须可 JSON 序列化。返回 HTTP 状态与解析后的 body（不因 4xx/5xx 抛错，由调用方判断；网络/超时/协议错误抛 `NexusUIError`）。默认超时 60s |
+| `NexusUI.request(method, path, options?: { body?: unknown; headers?: Record<string,string>; timeoutMs?: number }): Promise<{ status: number; body: any }>` | 经宿主桥调用后端 REST。**只放行你已确认能力对应的只读 GET**（契约 `UI_PACK_CAPABILITY_ROUTES` 是唯一白名单，桥和服务端共用）；写操作和未声明端点在桥就被拒。包不能自带 Authorization/Cookie/UI 包凭据头。默认超时 60s |
 | `NexusUI.get(path, options?)` / `post(path, body?, options?)` / `patch(path, body?, options?)` / `put(path, body?, options?)` / `del(path, options?)` | `request` 的便捷封装 |
 | `NexusUI.events.subscribe(channels, handler): () => void` | 订阅宿主转发的 WebSocket 事件。`channels` 为 `"session"｜"team"｜"mission"` 数组；`handler({ channel, event })`；返回退订函数（最后一次退订后通知宿主取消对应通道的转发）。`NexusUI.events.on(channel, handler)` 同理 |
 | `NexusUI.storage.get(key, fallback?) : Promise<any>` / `set(key, value): Promise<void>` / `remove(key): Promise<void>` / `clear(): Promise<void>` | 按包隔离的持久化存储（宿主 `localStorage` 命名空间 `nexuscore.uipack.<packId>.*`；value 必须可 JSON 序列化；与其它包互不可见） |
@@ -215,8 +219,8 @@ const off = NexusUI.events.subscribe(["session", "team", "mission"], ({ channel,
 await NexusUI.storage.set("layout", { sidebar: "collapsed" });
 const layout = await NexusUI.storage.get("layout", { sidebar: "expanded" });
 
-// 发消息（POST 示例）
-await NexusUI.post(`/api/v1/sessions/${id}/messages`, { text: "你好" });
+// 注意：发消息、建会话这类写操作对 UI 包一律关闭，任何能力都解锁不了。
+// 需要用户操作时，用 openManager 或提示用户回内置界面。
 ```
 
 ### 5.2 常见错误
@@ -261,7 +265,7 @@ await NexusUI.post(`/api/v1/sessions/${id}/messages`, { text: "你好" });
 ### 6.3 限制
 
 - 单条 `nexus:rpc` 请求体 ≤ 2 MiB；响应体 ≤ 8 MiB（超出按 JSON 文本截断并附错误，或返回 `NXC-UI_PACK-BRIDGE_REJECTED`）。
-- `path` 必须匹配 `^/api/v1/`，禁止包含 `..`、`%2e`、反斜杠、`#`、控制字符；禁止前缀 `/api/v1/ui-packs`（包不能管理/枚举包本身，用 `openManager` 让用户操作）。
+- `path` 必须匹配 `^/api/v1/`，禁止包含 `..`、`%2e`、编码斜杠、反斜杠、`#`、控制字符。方法+路径还必须命中契约能力表的只读白名单，且对应能力已声明并经用户确认；路径正则锚定整段，子路径进不来。服务端凭短期 ui-pack 凭据再验一遍，拒绝落安全审计。
 - 宿主对同一 `id` 只接受一个在途请求（重复即拒绝）；超时 60 秒自动回 `TIMEOUT`。
 - 非 `nexus-host` / 非宿主来源的消息一律忽略；未知 `type` 忽略。
 - 包发来的所有字符串字段需符合长度上限（如 `title` ≤ 200、`message` ≤ 2000）。
@@ -347,7 +351,7 @@ await NexusUI.post(`/api/v1/sessions/${id}/messages`, { text: "你好" });
   "icon": "icon.svg",
   "ui_protocol": 1,
   "min_host_version": "0.1.0",
-  "capabilities": ["api", "events", "storage", "notifications", "external-links"],
+  "capabilities": ["read-sessions", "events", "storage"],
   "boot": { "timeout_ms": 10000, "background": "#0b0f14" },
   "start_path": "#/home"
 }
@@ -459,7 +463,7 @@ export function render() {
 2. 资源全部相对路径；构建工具 `base` 设为相对路径；不要把开发服务器地址/绝对路径写进产物。
 3. 入口引入 SDK（或按 §6 手写协议）；握手后尽早渲染启动动画；动画结束调用 `NexusUI.markReady()`。
 4. 全屏布局、自适应窗口；不要假设宿主提供任何导航栏/样式。
-5. 后端调用都走 `NexusUI.request/get/post/...`；不要尝试访问宿主 `localStorage` 或 `/api/v1/ui-packs` 管理接口。
+5. 后端调用只用已声明能力的只读 GET；写操作、备份、记忆、审批对包一律关闭，越界会被拒并落审计。
 6. 需要实时数据时 `NexusUI.events.subscribe([...])`，并在不再需要时退订。
 7. 打包 ZIP：根目录含清单（或唯一顶层目录含清单）；不含可执行文件与符号链接；体积在限制内。
 8. 在 UI 管理器中导入并激活；确认 `GET /api/v1/ui-packs/active` 已切换、窗口内自动加载；在管理器里测试「重载」与「恢复默认界面」。

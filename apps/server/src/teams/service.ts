@@ -71,6 +71,7 @@ import {
   type MailboxFile,
 } from "./mailbox.js";
 import { buildAndStoreHandoff } from "./handoff.js";
+import { redactDeep } from "../tool-bridge/redact.js";
 
 /** SessionRuntime 的结构子集（测试可传真实 SessionRuntime）。 */
 export interface TeamSessionPort {
@@ -455,7 +456,9 @@ export class TeamService {
   }
 
   /** 追加事件（seq 自增）并广播；监听器抛错不影响主流程。 */
-  emitEvent(teamId: string, type: TeamEventType, data: Record<string, unknown>): TeamEvent {
+  emitEvent(teamId: string, type: TeamEventType, rawData: Record<string, unknown>): TeamEvent {
+    // C5：团队事件同样先脱敏再落库/广播（消息正文也走这里）。
+    const data = redactDeep(rawData) as Record<string, unknown>;
     const row = this.store.appendTeamEvent({
       team_id: teamId,
       ts: this.now(),
@@ -2274,7 +2277,7 @@ export class TeamService {
              supports_modify, version, created_at, expires_at, decided_at, decision, decided_by,
              decision_reason, consumed_at)
            VALUES (?, 'team_approval', 'pending', ?, NULL, NULL, NULL, NULL, 'tool', ?, ?, ?, ?, NULL,
-             'high', 0, 1, ?, ?, NULL, NULL, NULL, NULL, NULL)`,
+             ?, 0, 1, ?, ?, NULL, NULL, NULL, NULL, NULL)`,
         )
         .run(
           id,
@@ -2283,6 +2286,7 @@ export class TeamService {
           reason,
           JSON.stringify(approvalDetail({ team_id: teamId, team_kind: kind, requested_by_member_id: requestedByMemberId, ...payload })),
           actionHashOf({ action_kind: "tool", tool_name: `nexus_team.${kind}`, params: { team_id: teamId, ...payload } }),
+          kind === "mission_memory" ? "low" : kind === "mission_task" ? "medium" : "high",
           now,
           new Date(Date.parse(now) + 30 * 24 * 60 * 60 * 1000).toISOString(),
         );
@@ -2347,7 +2351,30 @@ export class TeamService {
         payload.isolation_id ? { isolation_id: payload.isolation_id } : {});
       result = { merged: merged as Record<string, unknown> };
     }
-    if (approve && result === null && !["spawn_member", "acceptance_checks", "merge_isolation"].includes(String(row["kind"]))) {
+    if (approve && row["kind"] === "mission_task") {
+      // C2：严格监督下被拦的使命任务，批准后按存的参数真建。依赖
+      // 当时也可能在审批里，现在按审批号解析：批了的成真依赖，没批
+      // 的明说缺了哪条，不假装依赖还在。
+      const payload = parseJsonOrNull(row["payload_json"] as string) as {
+        task: Record<string, unknown>; dep_approval_ids?: string[]; blocked_reason?: string | null; key?: string;
+      };
+      const resolvedDeps = [...((payload.task["depends_on"] as string[] | undefined) ?? [])];
+      const missingDeps: string[] = [];
+      for (const depApprovalId of payload.dep_approval_ids ?? []) {
+        const dep = this.store.db
+          .prepare("SELECT status, result_json FROM team_approvals WHERE id = ?")
+          .get(depApprovalId) as { status: string; result_json: string | null } | undefined;
+        const depResult = dep ? parseJsonOrNull(dep.result_json) as { task_id?: string } | null : null;
+        if (dep?.status === "approved" && depResult?.task_id) resolvedDeps.push(depResult.task_id);
+        else missingDeps.push(depApprovalId);
+      }
+      const created = this.createTask(teamId, { ...payload.task, depends_on: resolvedDeps } as never);
+      if (payload.blocked_reason) {
+        this.store.updateTeamTask(created.id, { status: "blocked", status_reason: payload.blocked_reason, updated_at: this.now() });
+      }
+      result = { task_id: created.id, title: created.title, missing_dependency_approvals: missingDeps };
+    }
+    if (approve && result === null && !["spawn_member", "acceptance_checks", "merge_isolation", "mission_task"].includes(String(row["kind"]))) {
       const payload = (parseJsonOrNull(row["payload_json"] as string) as Record<string, unknown> | null) ?? {};
       const executed = this.approvalExecutor === undefined
         ? null

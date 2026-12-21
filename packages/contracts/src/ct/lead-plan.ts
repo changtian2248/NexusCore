@@ -105,6 +105,8 @@ export const leadNewMemberSchema = z
     model: z.string().nullable().optional(),
     effort: z.string().nullable().optional(),
     permission_mode: z.string().nullable().optional(),
+    /** C2：成员自己的项目目录。父/团队工作区之外要用户审批，凭据目录直接拒。 */
+    workspace_path: z.string().min(1).max(1000).nullable().optional(),
   })
   .strict();
 export type LeadNewMember = z.infer<typeof leadNewMemberSchema>;

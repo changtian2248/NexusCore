@@ -79,7 +79,8 @@ describe("官方示例 UI 包 hello-pack", () => {
     assert.equal(pack.start_path, "#/home");
     assert.equal(pack.author, "NexusCore");
     assert.ok(typeof pack.description === "string" && pack.description.length > 0);
-    assert.deepEqual(pack.capabilities, [...UI_PACK_CAPABILITIES]);
+    assert.deepEqual(pack.capabilities, ["read-sessions", "events", "storage"]);
+    assert.equal(pack.capabilities_confirmed, false, "C4：导入不等于确认");
     assert.deepEqual(pack.boot, { timeout_ms: 10000, background: "#0b0f14" });
 
     const list = svc.list();
@@ -91,7 +92,8 @@ describe("官方示例 UI 包 hello-pack", () => {
     assertExampleDir();
     const { svc } = makeService();
     svc.importDirectory(EXAMPLE_DIR);
-
+    assert.throws(() => svc.activate(PACK_ID), /还没经你确认|haven't confirmed/, "C4：未确认激活不了");
+    svc.confirmCapabilities(PACK_ID, ["read-sessions", "events", "storage"]);
     const activated = svc.activate(PACK_ID);
     assert.equal(activated.active.id, PACK_ID);
     assert.equal(activated.active.builtin, false);
@@ -164,7 +166,7 @@ describe("官方示例 UI 包 hello-pack", () => {
     assert.equal(manifest.ui_protocol, 1);
     assert.equal(manifest.min_host_version, "0.1.0");
     assert.ok(typeof manifest.description === "string" && manifest.description.length > 0);
-    assert.deepEqual(manifest.capabilities, [...UI_PACK_CAPABILITIES]);
+    assert.deepEqual(manifest.capabilities, ["read-sessions", "events", "storage"], "示例包只声明它真用的三项");
     assert.deepEqual(manifest.boot, { timeout_ms: 10000, background: "#0b0f14" });
     assert.equal(manifest.start_path, "#/home");
 
@@ -242,6 +244,7 @@ describe("官方示例 UI 包 hello-pack", () => {
     assertExampleDir();
     const { svc, dataDir } = makeService();
     svc.importDirectory(EXAMPLE_DIR);
+    svc.confirmCapabilities(PACK_ID, ["read-sessions", "events", "storage"]);
     svc.activate(PACK_ID);
 
     const reloaded = uiPackReloadResponseSchema.parse(svc.reload(PACK_ID));

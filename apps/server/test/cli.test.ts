@@ -430,6 +430,21 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("ui-pack active", ["ui-pack", "active"]);
     await J("ui-pack reload", ["ui-pack", "reload", "com.example.cli"]);
     await J("ui-pack delete", ["ui-pack", "delete", "com.example.cli", "--yes"]);
+    // C4/C6/C5：能力确认和安全面真跑一遍（手册证据）。
+    writeFileSync(join(packDir, "nexus-ui-pack.json"), JSON.stringify({ schema_version: 1, id: "com.example.cli2", name: "CLI Board", version: "1.0.0", entry: "index.html", ui_protocol: 1, capabilities: ["read-sessions", "storage"] }));
+    const caps = await J("ui-pack capabilities", ["ui-pack", "capabilities"]);
+    assert.ok(JSON.stringify(caps.json).includes("read-sessions"));
+    await J("ui-pack import board", ["ui-pack", "import", "--directory", packDir]);
+    await J("ui-pack confirm-capabilities", ["ui-pack", "confirm-capabilities", "com.example.cli2", "--capabilities", "read-sessions,storage"]);
+    await J("security stop status", ["security", "stop", "status"]);
+    await J("security running", ["security", "running"]);
+    const engaged = await J("security stop engage", ["security", "stop", "engage", "--reason", "cli test", "--yes"]);
+    assert.equal(engaged.json.state.engaged, true);
+    await J("security stop release", ["security", "stop", "release"]);
+    const audit = await J("security audit", ["security", "audit", "--limit", "50"]);
+    assert.ok(JSON.stringify(audit.json).includes("emergency_stop"), "审计里有刚才那次紧急停止");
+    await J("security secret-allowlist", ["security", "secret-allowlist"]);
+    await J("security secret-allowlist-remove", ["security", "secret-allowlist-remove", "deadbeef"]);
 
     // ── second pass ──
     await J("session send slow", ["session", "send", s.id, "[slow] take your time"]);

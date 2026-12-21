@@ -50,6 +50,9 @@ export const bridgeText = localized(
     theStorageRequestIdMust: "存储请求 id 必须是 1..120 字符的字符串",
     unsupportedStorageOperation: "不支持的存储操作",
     theStorageKeyMustBe: "存储 key 必须是 1..200 字符的字符串",
+    capabilityMissing: (cap: unknown) => `这个包没有「${cap}」能力（没声明，或你没确认）`,
+    capabilityNever: "UI 包调不了这个接口，任何能力都解锁不了它",
+    capabilityDeniedLog: (what: unknown) => `拦下超声明调用：${what}`,
   },
   {
     unknownError: "Unknown error",
@@ -94,5 +97,8 @@ export const bridgeText = localized(
     theStorageRequestIdMust: "the storage request id must be a string of 1–120 characters",
     unsupportedStorageOperation: "unsupported storage operation",
     theStorageKeyMustBe: "the storage key must be a string of 1–200 characters",
+    capabilityMissing: (cap: unknown) => `this pack doesn't have the "${cap}" capability (it wasn't declared, or you didn't confirm it)`,
+    capabilityNever: "UI packs can't call this endpoint; no capability unlocks it",
+    capabilityDeniedLog: (what: unknown) => `Blocked a call beyond the declared capabilities: ${what}`,
   },
 );

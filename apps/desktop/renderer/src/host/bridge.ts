@@ -7,6 +7,8 @@ import {
   UI_PACK_CAPABILITIES,
   UI_PACK_PROTOCOL_VERSION,
   UI_PACK_RPC_METHODS,
+  UI_PACK_CREDENTIAL_HEADER,
+  uiPackCapabilityForRequest,
   type UiPackBridgeChannel,
   type UiPackCapability,
   type UiPackHostContext,
@@ -158,7 +160,11 @@ export function formatErrorEnvelope(payload: unknown, fallback: string): string 
   return fallback;
 }
 
-/** 校验 RPC 路径（docs/UI_PACK_SPEC.md §6.3）；通过返回 null，否则返回拒绝原因。 */
+/**
+ * 校验 RPC 路径的形状（docs/UI_PACK_SPEC.md §6.3）；通过返回 null。
+ * 这只是形状检查，不是授权——授权在 handleRpc 里查契约能力表，
+ * 服务端再验一遍。旧版把「除 ui-packs 外全放行」当白名单，就是 C4 的洞。
+ */
 export function validateRpcPath(path: unknown): string | null {
   if (typeof path !== "string" || path.length === 0) return bridgeText.pathMustBeANon;
   if (!path.startsWith("/api/v1/")) return bridgeText.pathMustStartWithApi;
@@ -185,7 +191,9 @@ function validateRpcHeaders(raw: unknown): HeaderValidationResult {
       return { headers: null, error: bridgeText.headersContainsAnIllegalName(key.slice(0, 40)) };
     }
     const lower = key.toLowerCase();
-    if (lower === "authorization" || lower === "cookie") {
+    // 包自己不许带身份头：Authorization/Cookie 本来就挡，C4 再加上
+    // ui-pack 凭据头——那枚凭据由宿主持有和注入，包连见都不该见到。
+    if (lower === "authorization" || lower === "cookie" || lower === UI_PACK_CREDENTIAL_HEADER) {
       return { headers: null, error: bridgeText.thisRequestHeaderMustNot(key) };
     }
     if (
@@ -445,6 +453,11 @@ export class HostBridge {
     }
   }
 
+  /** C4：声明即执行。能力以握手上下文为准（宿主从服务端拿的已确认组）。 */
+  private hasCapability(capability: UiPackCapability): boolean {
+    return this.context.pack.capabilities.includes(capability);
+  }
+
   private dispatch(type: string, message: Record<string, unknown>): void {
     switch (type) {
       case "nexus:hello":
@@ -478,6 +491,10 @@ export class HostBridge {
         this.deps.reloadActive();
         break;
       case "nexus:notify": {
+        if (!this.hasCapability("notifications")) {
+          this.safeLog("warn", bridgeText.capabilityDeniedLog("nexus:notify"));
+          break;
+        }
         const rawTitle = message["title"];
         if (typeof rawTitle !== "string" || rawTitle.length === 0) {
           this.safeLog("warn", bridgeText.ignoringAnIllegalNexusNotify);
@@ -494,6 +511,10 @@ export class HostBridge {
         break;
       }
       case "nexus:open-external": {
+        if (!this.hasCapability("external-links")) {
+          this.safeLog("warn", bridgeText.capabilityDeniedLog("nexus:open-external"));
+          break;
+        }
         const url = validateExternalUrl(message["url"]);
         if (url === null) {
           this.safeLog("warn", bridgeText.ignoringAnIllegalNexusOpen);
@@ -557,6 +578,11 @@ export class HostBridge {
   }
 
   private handleSubscribe(message: Record<string, unknown>): void {
+    // 事件里有对话和工具输出正文，没有 events 能力连订都订不上。
+    if (!this.hasCapability("events")) {
+      this.safeLog("warn", bridgeText.capabilityDeniedLog("nexus:subscribe"));
+      return;
+    }
     const channels = message["channels"];
     if (!Array.isArray(channels)) {
       this.safeLog("warn", bridgeText.ignoringAnIllegalEventSubscription);
@@ -602,6 +628,21 @@ export class HostBridge {
       return;
     }
     const path = message["path"] as string;
+    // C4 桥上第一道：查契约能力表。表里没有的（建会话、备份、记忆
+    // 正文、凭据、审批、安装、一切写操作）任何能力都解锁不了；表里
+    // 有但包没声明/你没确认的，同样拒。服务端带着凭据头再验一遍，
+    // 桥不是唯一防线。
+    const needed = uiPackCapabilityForRequest(method, path);
+    if (needed === null) {
+      this.safeLog("warn", bridgeText.capabilityDeniedLog(`${method} ${path.split("?")[0]}`));
+      reject(bridgeText.capabilityNever);
+      return;
+    }
+    if (!this.hasCapability(needed)) {
+      this.safeLog("warn", bridgeText.capabilityDeniedLog(`${method} ${path.split("?")[0]} (${needed})`));
+      reject(bridgeText.capabilityMissing(needed));
+      return;
+    }
     const headerResult = validateRpcHeaders(message["headers"]);
     if (headerResult.error !== null) {
       reject(headerResult.error);
@@ -742,6 +783,13 @@ export class HostBridge {
       postResult({
         ok: false,
         error: { code: BRIDGE_ERROR_CODES.storage, message: bridgeText.theStorageRequestIdMust },
+      });
+      return;
+    }
+    if (!this.hasCapability("storage")) {
+      postResult({
+        ok: false,
+        error: { code: BRIDGE_ERROR_CODES.rejected, message: bridgeText.capabilityMissing("storage") },
       });
       return;
     }

@@ -59,6 +59,8 @@ import { retryQueuedCleanups } from "./adapters/temp-files.js";
 import { ToolBridgeService } from "./tool-bridge/service.js";
 import { MemoryTakeoverService } from "./memory/takeover.js";
 import { MemoryCanaryService } from "./memory/canary.js";
+import { SecurityAudit } from "./security/audit.js";
+import { EmergencyStop } from "./security/emergency-stop.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -120,6 +122,9 @@ export interface AppHandle {
   /** C10：七家接管状态/严格兼容闸 + canary。 */
   memoryTakeover: MemoryTakeoverService;
   memoryCanary: MemoryCanaryService;
+  /** C6/C5：统一安全审计与紧急停止闸。 */
+  securityAudit: SecurityAudit;
+  emergencyStop: EmergencyStop;
   close(): Promise<void>;
 }
 
@@ -196,6 +201,8 @@ async function createAppInner(
 ): Promise<AppHandle> {
   const config = resolveConfig(env);
   const store = new Store(config.dataDir);
+  const securityAudit = new SecurityAudit(store);
+  const emergencyStop = new EmergencyStop(store, securityAudit);
   const identity = new IdentityService(store, config.token);
   // A4：凭据和供应商要在 runtime 之前建好，轮次准备靠它们。
   const credentials = new CredentialService(store, config.dataDir, {
@@ -383,6 +390,8 @@ async function createAppInner(
   const missions = new MissionService({
     store,
     dataDir: config.dataDir,
+    // C6：暂停/停止真取消 lead 和成员的在跑轮次。
+    cancelTurns: (sessionIds) => runtime.cancelAll(sessionIds),
     ...(options?.missions?.service ?? {}),
   });
   // CT2：决策中心与使命预算池互相依赖（预算的 createDecision ↔ 决策的 onDecisionResolved），
@@ -409,6 +418,7 @@ async function createAppInner(
   // D-045：可替换 UI 包服务（索引 <dataDir>/ui-packs/index.json，包文件在 packs/ 下）。
   const uiPacks = new UiPackService({
     dataDir: config.dataDir,
+    audit: securityAudit,
     ...(options?.uiPacks ?? {}),
   });
   // D-046 ①：软件内通知中心服务（notification_outbox；仅软件内，无定时器）。
@@ -473,8 +483,31 @@ async function createAppInner(
   const entrance = new MissionEntranceService({
     store, runtime, missions, budget: missionBudget, agents, teams, instances: providers, memory,
   });
-  teams.setApprovalExecutor(async (teamId, kind, payload) =>
-    kind === "rebind_member" ? entrance.executeRebind(teamId, payload) : null);
+  teams.setApprovalExecutor(async (teamId, kind, payload) => {
+    if (kind === "rebind_member") return entrance.executeRebind(teamId, payload);
+    if (kind === "mission_memory") {
+      // C2：严格监督下被拦的记忆写入，批准后按原参数真写（幂等键
+      // 还是周期那枚，批两次也不会写两条）。
+      const update = payload["update"] as Record<string, unknown>;
+      const result = memory.upsertEntry(
+        { kind: "agent", id: String(payload["agent_id"]) },
+        {
+          scope_id: String(payload["scope_id"]),
+          type: update["type"] as never,
+          title: String(update["title"]),
+          summary: String(update["summary"]),
+          body_md: String(update["body_md"]),
+          tags: (update["tags"] as string[] | undefined) ?? [],
+          source_refs: [],
+          ...(update["experience"] !== undefined && update["experience"] !== null ? { experience: update["experience"] as never } : {}),
+          idempotency_key: String(payload["idempotency_key"]),
+          change_reason: "lead cycle plan (approved)",
+        },
+      );
+      return { memory_entry_id: result.entry.id, created: result.created };
+    }
+    return null;
+  });
   freshEyesRef = freshEyes;
   // CT4-BE-04：NM3 记忆自动化服务 + 后台 worker。没有默认执行器：配置里没给、
   // 任务也借不到来源会话或使命主控的执行器时，runner 直接报「未配置执行器」。
@@ -689,6 +722,7 @@ async function createAppInner(
     a4: { providers, credentials, auth },
     settings,
     toolBridge,
+    security: { audit: securityAudit, emergencyStop },
   });
   return {
     server,
@@ -728,6 +762,8 @@ async function createAppInner(
     toolBridge,
     memoryTakeover,
     memoryCanary,
+    securityAudit,
+    emergencyStop,
     close: async () => {
       stopMissionWorker?.();
       stopWorker?.();

@@ -10,6 +10,7 @@ import type {
   TriggerEventRow,
 } from "../db.js";
 import { cycleView, triggerView, type MissionService } from "./service.js";
+import { EmergencyStop } from "../security/emergency-stop.js";
 
 /** MissionWorker 构造参数。 */
 export interface MissionWorkerOptions {
@@ -175,6 +176,8 @@ export class MissionWorker {
   /** 一轮调度：到期 schedule → trigger，再处理 pending trigger。正在 tick 时再次调用直接返回。 */
   async tick(): Promise<void> {
     if (this.ticking) return;
+    // C6：紧急停止关着就不派单/不唤醒/不领后台任务，状态机原地等。
+    if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
       this.promoteDueSchedules();

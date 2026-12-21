@@ -113,6 +113,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
   while (Date.now() < deadline) {
     try {
       const runtime = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
+      if (!runtime.token && runtime.token_file) runtime.token = fs.readFileSync(path.join(path.dirname(runtimeFile), runtime.token_file), "utf8").trim(); // C5：令牌单独放
       const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
         headers: { Authorization: `Bearer ${runtime.token}` },
       });

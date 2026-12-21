@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（244 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（253 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -480,6 +480,8 @@ nexuscore session send <session-id> <text...> [options]
 | <text> | 必填 | 要发的话；剩下的参数都会拼进来，- 表示读 stdin |
 | `--wait` |  | 等这一轮结束 |
 | `--wait-timeout <number>` | = 1800 | 最多等多少秒 |
+| `--allow-secret <csv>` |  | 放行被秘密扫描拦下的指纹（逗号分隔；报错里会给你指纹） |
+| `--remember-secret` |  | 把这次放行记成误报，以后同一串不再拦 |
 
 ```sh
 nexuscore session send <session-id> --wait 'explain this repo'
@@ -4384,6 +4386,140 @@ nexuscore ui-pack delete <pack-id>
 
 ```sh
 nexuscore ui-pack delete <pack-id> --yes
+```
+
+#### `nexuscore ui-pack capabilities`
+
+UI 包能申请的全部能力（逐项含义和风险），和任何能力都给不了的事。
+
+```sh
+nexuscore ui-pack capabilities
+```
+
+```sh
+nexuscore ui-pack capabilities
+```
+
+#### `nexuscore ui-pack confirm-capabilities`
+
+确认这个包声明的能力（必须原样提交你看到的完整清单；没确认激活不了）。
+
+```sh
+nexuscore ui-pack confirm-capabilities <pack-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <pack-id> | 必填 | UI 包 id |
+| `--capabilities <csv>` | 必填 | 能力，逗号分隔 |
+
+```sh
+nexuscore ui-pack confirm-capabilities <pack-id> --capabilities read-sessions,storage
+```
+
+
+### security
+
+#### `nexuscore security stop status`
+
+紧急停止闸现在开没开，加上此刻在跑什么。
+
+```sh
+nexuscore security stop status
+```
+
+```sh
+nexuscore security stop status
+```
+
+#### `nexuscore security stop engage`
+
+按下紧急停止：取消全部在跑轮次，停派单停唤醒，重启后闸还在。
+
+```sh
+nexuscore security stop engage [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--reason <string>` |  | 为什么停（进审计） |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore security stop engage --reason 'something looks wrong' --yes
+```
+
+#### `nexuscore security stop release`
+
+解除紧急停止，派单和唤醒恢复。
+
+```sh
+nexuscore security stop release
+```
+
+```sh
+nexuscore security stop release
+```
+
+#### `nexuscore security running`
+
+此刻在跑的轮次、任务、周期和后台活。
+
+```sh
+nexuscore security running
+```
+
+```sh
+nexuscore security running
+```
+
+#### `nexuscore security audit`
+
+统一安全审计：审批决定、身份拒绝、策略判定、秘密扫描、紧急停止。
+
+```sh
+nexuscore security audit [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--limit <number>` |  | 最多几条 1..500 |
+| `--actor <string>` |  | 按行动者筛 |
+| `--action <string>` |  | 按动作筛 |
+| `--result <string>` |  | 按结果筛 |
+| `--object <string>` |  | 按对象 id 筛 |
+
+```sh
+nexuscore security audit --limit 50
+```
+
+#### `nexuscore security secret-allowlist`
+
+秘密扫描的误报名单（只有指纹，没有原文）。
+
+```sh
+nexuscore security secret-allowlist
+```
+
+```sh
+nexuscore security secret-allowlist
+```
+
+#### `nexuscore security secret-allowlist-remove`
+
+把一条误报移出名单，之后同一串会再拦。
+
+```sh
+nexuscore security secret-allowlist-remove <fingerprint>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <fingerprint> | 必填 | 指纹 |
+
+```sh
+nexuscore security secret-allowlist-remove <fingerprint>
 ```
 
 

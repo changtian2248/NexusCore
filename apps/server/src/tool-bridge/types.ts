@@ -66,6 +66,12 @@ export interface ToolDefinition {
    *   真应用里过 B 线唯一闸的池链判定；桥没注入闸时默认拒绝。
    */
   budget: "none" | "required";
+  /**
+   * C6：带副作用（建任务、发消息、写记忆…）。这类工具进幂等账：
+   * 调用方带 call_id，响应丢了拿同号重调直接回第一次的结果，
+   * 不执行两遍。没声明就是只读——新工具忘了标，负例测试会点名。
+   */
+  side_effect?: boolean;
   /** required 工具预计引发的模型消耗（token）。没声明就按入口保守预留判，不拿 0 哄闸。 */
   budget_estimate_tokens?: number;
   /** 哪些归属能拿到这个工具。缺省 = 除审查员/内部外的普通归属。 */
@@ -84,6 +90,12 @@ export interface BudgetGate {
     credential: TurnCredential;
     tool: string;
     budget: "none" | "required";
+  /**
+   * C6：带副作用（建任务、发消息、写记忆…）。这类工具进幂等账：
+   * 调用方带 call_id，响应丢了拿同号重调直接回第一次的结果，
+   * 不执行两遍。没声明就是只读——新工具忘了标，负例测试会点名。
+   */
+  side_effect?: boolean;
     estimate_tokens?: number | null;
     args_summary: string;
   }): Promise<{ allow: boolean; reason: string | null; reservation_id?: string | null }> | {
