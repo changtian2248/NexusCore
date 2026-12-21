@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
+import { useLocale } from "../i18n/locale.js";
 import type { TurnError } from "@nexuscore/contracts";
 import { fmt, copy } from "../i18n/index.js";
 import type { TurnItemState, TurnState } from "../lib/eventStore.js";
@@ -154,7 +155,12 @@ function TurnItem({
 }
 
 /** 一轮对话：用户气泡 + 助手输出（推理 / 文本 / 工具）+ 结束状态 + 用量。 */
-export function TurnBlock({ turn }: { readonly turn: TurnState }) {
+/**
+ * D13：轮次对象没变就不重渲染。流式时只有最后一轮在动，
+ * 前面几十轮连 Markdown 解析都不该再跑。语言订阅在里面，切语言照样更新。
+ */
+export const TurnBlock = memo(function TurnBlock({ turn }: { readonly turn: TurnState }) {
+  useLocale();
   const running = turn.status === "running";
   return (
     <article className="turn" aria-label={fmt(copy.turn.ordinal, { n: turn.ordinal })}>
@@ -187,4 +193,4 @@ export function TurnBlock({ turn }: { readonly turn: TurnState }) {
       </div>
     </article>
   );
-}
+});

@@ -141,12 +141,19 @@ export function NotificationsPanel({
       }
     };
     void poll();
+    // D13：通知没有推送通道（服务端缺口），轮询只能当兜底——
+    // 窗口藏着就不拉，回来时立刻拉一次。
     const timer = setInterval(() => {
-      void poll();
+      if (!document.hidden) void poll();
     }, UNREAD_POLL_INTERVAL_MS);
+    const onVisible = () => { if (!document.hidden) void poll(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
   }, []);
 

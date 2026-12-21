@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { InstallJob, InstallOverview } from "@nexuscore/contracts";
+import type { InstallJob, InstallOverview, SessionView } from "@nexuscore/contracts";
+import { deskText } from "../desk/strings.js";
+import { WizardTail } from "./WizardTail.js";
+
+/** 关于页重开向导用这个事件；向导关掉不是一次性消费。 */
+export const OPEN_WIZARD_EVENT = "nexuscore:open-onboarding";
 import { m5Api, m5ErrorMessage } from "./api.js";
 import {
   buildInstallJobBody,
@@ -13,10 +18,12 @@ import { commonText } from "../../i18n/common.js";
 export interface OnboardingWizardProps {
   /** 关闭向导后回调；dismissOnboarding 失败时传入错误文本（不阻塞关闭）。 */
   readonly onDone?: ((dismissError: string | null) => void) | undefined;
+  /** 第 4 步建好的会话交给主界面打开。 */
+  readonly onSession?: ((session: SessionView) => void) | undefined;
 }
 
 type WizardPhase = "checking" | "hidden" | "visible";
-type WizardStep = 1 | 2;
+type WizardStep = 1 | 2 | 3 | 4;
 
 function isActiveJob(job: InstallJob): boolean {
   return job.status === "queued" || job.status === "running";
@@ -40,7 +47,7 @@ function jobTone(job: InstallJob): "ok" | "warn" | "bad" | "muted" {
  * - 步骤 2「起步配置（如实版）」：onboardingPlan(overview) 的推荐（只列真实端到端通过的）/ 已安装未验证与上手步骤，无网络请求；
  * - 底部「完成并关闭」→ dismissOnboarding()（失败也关闭，错误经 onDone 交给上层提示）。
  */
-export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
+export function OnboardingWizard({ onDone, onSession }: OnboardingWizardProps) {
   const [phase, setPhase] = useState<WizardPhase>("checking");
   const [step, setStep] = useState<WizardStep>(1);
   const [overview, setOverview] = useState<InstallOverview | null>(null);
@@ -78,6 +85,12 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
     return () => {
       alive = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const open = () => { setStep(1); setPhase("visible"); };
+    window.addEventListener(OPEN_WIZARD_EVENT, open);
+    return () => window.removeEventListener(OPEN_WIZARD_EVENT, open);
   }, []);
 
   // 显示后加载 installOverview（供步骤 1 与步骤 2 共用）
@@ -282,8 +295,8 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
         </header>
 
         <nav className="m5-steps" aria-label={onboardingText.wizardSteps}>
-          <div className="m5-wizard-progress" role="progressbar" aria-label={onboardingText.wizardProgress} aria-valuemin={1} aria-valuemax={2} aria-valuenow={step}>
-            <span style={{ width: `${step * 50}%` }} />
+          <div className="m5-wizard-progress" role="progressbar" aria-label={onboardingText.wizardProgress} aria-valuemin={1} aria-valuemax={4} aria-valuenow={step}>
+            <span style={{ width: `${step * 25}%` }} />
           </div>
           {overviewLoading && <span className="m5-wizard-status" role="status">{onboardingText.scanningExecutors}</span>}
           {overviewError !== null && <span className="m5-wizard-status is-error" role="alert">{onboardingText.theScanDidnTFinish}</span>}
@@ -303,6 +316,13 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
           >
             {onboardingText.step2StarterSetupThe}
           </button>
+          {([3, 4] as const).map((n) => (
+            <button key={n} type="button" data-testid={`wizard-tab-${n}`}
+              className={`m5-step${step === n ? " is-active" : ""}`}
+              aria-current={step === n ? "step" : undefined} onClick={() => setStep(n)}>
+              {n === 3 ? deskText.wizard.step3 : deskText.wizard.step4}
+            </button>
+          ))}
         </nav>
 
         <Notice notice={notice} onDismiss={() => setNotice(null)} />
@@ -535,6 +555,12 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
           </div>
         )}
 
+        {(step === 3 || step === 4) && (
+          <WizardTail step={step} installed={plan.installed} onStep={setStep}
+            onSkip={() => void handleDismiss()}
+            onSession={(session) => { void handleDismiss().then(() => onSession?.(session)); }} />
+        )}
+
         <footer className="m5-modal-foot">
           <button
             type="button"
@@ -545,24 +571,24 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
             {onboardingText.later}
           </button>
           <div className="m5-actions">
-            {step === 2 && (
+            {step > 1 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setStep(1)}
+                onClick={() => setStep((step - 1) as WizardStep)}
                 disabled={dismissing}
               >
                 {onboardingText.back}
               </button>
             )}
-            {step === 1 && (
+            {step < 4 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setStep(2)}
+                onClick={() => setStep((step + 1) as WizardStep)}
                 disabled={dismissing}
               >
-                {onboardingText.nextStarterSetup}
+                {step === 1 ? onboardingText.nextStarterSetup : deskText.wizard.next}
               </button>
             )}
             <button

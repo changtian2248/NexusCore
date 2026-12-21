@@ -384,3 +384,12 @@ export function ShellSettingsIcon(props: IconProps) {
 export function ShellPackIcon(props: IconProps) {
   return <IconShell {...props}><path d="m12 2 9 5v10l-9 5-9-5V7zm0 20V12l9-5M3 7l9 5m-4.5-7.5 9 5V13" /></IconShell>;
 }
+
+export function ShellDeskIcon(props: IconProps) {
+  return (
+    <IconShell {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M6.5 15.5h3l1.6-4.5 2.1 7 1.6-2.5h2.7" />
+    </IconShell>
+  );
+}

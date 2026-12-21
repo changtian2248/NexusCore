@@ -14,11 +14,12 @@ import { TeamProfilesPanel } from "./TeamProfilesPanel.js";
 import { TeamTasksPanel } from "./TeamTasksPanel.js";
 import { TeamControlPanel } from "./TeamControlPanel.js";
 import { commonText } from "../../i18n/common.js";
+import { deskText } from "../../features/desk/strings.js";
 
 /**
- * 团队工作区外壳（M3-FE-02a）：头部（名称 / 状态 / 负责人 / 摘要 / 团队级操作）+ 标签页。
- * 任务 / 消息 / 事件三个标签页目前是占位面板，
- * **M3-FE-02b 会把这里的占位面板替换成真实面板**（标签页按钮与 testid 保持不变）。
+ * 团队工作区外壳：头部 + 成员与手上任务的同屏条 + 标签页。
+ * D12 之前八个标签互斥，「谁在干什么」要来回切；现在条常驻，
+ * 标签只管细节。
  */
 
 type TabKey = "members" | "tasks" | "messages" | "events" | "dispatch" | "profiles" | "budget" | "control";
@@ -196,6 +197,35 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
           {copy.team.workspace.completedHint}
         </p>
       )}
+
+      <section className="team-board" aria-label={deskText.split.board} data-testid="team-board">
+        {members.map((member) => {
+          const mine = tasks.filter((task) => task.assignee_member_id === member.id);
+          const active = mine.find((task) => ["running", "review", "waiting"].includes(task.status))
+            ?? mine.find((task) => !["succeeded", "cancelled", "failed"].includes(task.status));
+          const blocked = mine.filter((task) => task.status === "blocked");
+          return (
+            <button key={member.id} type="button" className="team-board-card"
+              onClick={() => setTab(active ? "tasks" : "members")}>
+              <span className="desk-row-head">
+                <span className={member.status === "running" ? "desk-dot is-live" : member.status === "failed" || member.status === "unavailable" ? "desk-dot is-bad" : "desk-dot is-idle"} aria-hidden="true" />
+                <b>{member.name}</b>
+                <span className="desk-meta">{member.role} · {member.harness_id}</span>
+              </span>
+              <span className="desk-meta">
+                {active
+                  ? `${deskText.split.workingOn} · ${active.title} (${active.status})`
+                  : deskText.split.idle}
+              </span>
+              {blocked.map((task) => (
+                <span key={task.id} className="desk-meta tone-bad">
+                  {deskText.split.blockedTask(task.title, task.status_reason ?? "")}
+                </span>
+              ))}
+            </button>
+          );
+        })}
+      </section>
 
       <div className="team-tabs" role="tablist" aria-label={copy.team.sidebar.title}>
         {TABS.map((key) => (

@@ -40,6 +40,8 @@ import "../features/m5/panels/SlotsPanel.strings.js";
 import "../features/packs/UiPackCenter.strings.js";
 import "../host/HostApp.strings.js";
 import "../host/bridge.strings.js";
+import "../features/desk/strings.js";
+import "../features/m5/panels/SecurityPanel.strings.js";
 import { copy } from "./index.js";
 import { compactTokens } from "./common.js";
 import {
@@ -122,7 +124,7 @@ describe("字典齐全性", () => {
       expect(names).toContain(prefix);
     }
     // 第五阶段两份新字典点名：只查 ct5. 前缀的话，漏 import 一份照样绿。
-    for (const name of ["ct5.entrance", "ct5.memoryEconomy"]) expect(names).toContain(name);
+    for (const name of ["ct5.entrance", "ct5.memoryEconomy", "desk", "m5.security"]) expect(names).toContain(name);
     for (const prefix of ["ct5.", "m5.", "evolution."]) {
       expect(names.some((n) => n.startsWith(prefix)), prefix).toBe(true);
     }

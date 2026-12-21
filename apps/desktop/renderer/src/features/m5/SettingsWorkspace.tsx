@@ -45,7 +45,7 @@ function SystemInfoCard({ connectionLabel }: { readonly connectionLabel: string 
       try {
         const [runtimeResponse, healthResponse] = await Promise.all([
           fetchWithLocale("/api/v1/runtime", { method: "GET" }),
-          fetchWithLocale("/health", { method: "GET" }),
+          fetchWithLocale("/api/v1/health", { method: "GET" })  // D13：以前请求的是不存在的 /health，系统信息卡一直报错,
         ]);
         if (!runtimeResponse.ok || !healthResponse.ok) throw new Error(`HTTP ${runtimeResponse.status}/${healthResponse.status}`);
         const [runtime, health] = await Promise.all([runtimeResponse.json(), healthResponse.json()]);

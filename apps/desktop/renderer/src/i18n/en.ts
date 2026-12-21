@@ -22,7 +22,7 @@ export const en: DictionaryOf<typeof zhCN> = {
   shell: {
     workspace: "Workspaces",
     tabs: "Switch workspace",
-    pages: { sessions: "Sessions", missions: "Missions", memory: "Memory", evolution: "Evolution", settings: "Settings" },
+    pages: { desk: "Workbench", sessions: "Sessions", missions: "Missions", memory: "Memory", evolution: "Evolution", settings: "Settings" },
     collapse: "Collapse sidebar",
     expand: "Expand sidebar",
     filter: "Filter sessions and teams",

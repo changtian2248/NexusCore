@@ -34,12 +34,13 @@ import {
   profileToForm,
   selectInstallVersions,
   shortcutWorkspace,
+  SHORTCUT_WORKSPACES,
 } from "./logic.js";
+import { pages } from "../../components/shell/WorkspaceBar.js";
 import {
   MEASURE_TARGET_P95_MS,
   PerfProbe,
   computePercentile,
-  runLocalPerfSelfTest,
 } from "./perf.js";
 
 // ---------------------------------------------------------------------------
@@ -1007,16 +1008,20 @@ describe("onboardingPlan", () => {
 // ---------------------------------------------------------------------------
 
 describe("shortcutWorkspace 与 parseDismiss", () => {
-  it("Ctrl+1..4 映射工作空间；非 Ctrl / 非 1..4 返回 null", () => {
-    expect(shortcutWorkspace("1", true)).toBe("sessions");
-    expect(shortcutWorkspace("2", true)).toBe("missions");
-    expect(shortcutWorkspace("3", true)).toBe("memory");
-    expect(shortcutWorkspace("4", true)).toBe("settings");
+  it("Ctrl+1..6 按真实导航顺序（工作台占 1）；越界和非 Ctrl 返回 null", () => {
+    // 顺序直接对着 WorkspaceBar 的 pages，改导航忘了改这里会红。
+    expect([...SHORTCUT_WORKSPACES]).toEqual(pages.map((page) => page.id));
+    expect(shortcutWorkspace("1", true)).toBe("desk");
+    expect(shortcutWorkspace("2", true)).toBe("sessions");
+    expect(shortcutWorkspace("3", true)).toBe("missions");
+    expect(shortcutWorkspace("4", true)).toBe("memory");
+    expect(shortcutWorkspace("5", true)).toBe("evolution");
+    expect(shortcutWorkspace("6", true)).toBe("settings");
     expect(shortcutWorkspace("1", false)).toBeNull();
-    expect(shortcutWorkspace("5", true)).toBeNull();
+    expect(shortcutWorkspace("7", true)).toBeNull();
     expect(shortcutWorkspace("a", true)).toBeNull();
     expect(shortcutWorkspace("", true)).toBeNull();
-    expect(shortcutWorkspace("4", true, { tagName: "BUTTON", isContentEditable: false })).toBe("settings");
+    expect(shortcutWorkspace("6", true, { tagName: "BUTTON", isContentEditable: false })).toBe("settings");
   });
 
   it("焦点在 INPUT/TEXTAREA/SELECT/contentEditable 中时返回 null", () => {
@@ -1027,8 +1032,8 @@ describe("shortcutWorkspace 与 parseDismiss", () => {
     expect(shortcutWorkspace("3", true, { tagName: "TEXTAREA" })).toBeNull();
     expect(shortcutWorkspace("4", true, { tagName: "SELECT" })).toBeNull();
     expect(shortcutWorkspace("4", true, { tagName: "DIV", isContentEditable: true })).toBeNull();
-    expect(shortcutWorkspace("4", true, { tagName: "DIV", isContentEditable: false })).toBe("settings");
-    expect(shortcutWorkspace("3", true, null)).toBe("memory");
+    expect(shortcutWorkspace("4", true, { tagName: "DIV", isContentEditable: false })).toBe("memory");
+    expect(shortcutWorkspace("3", true, null)).toBe("missions");
   });
 
   it("parseDismiss 解析关闭响应，非法输入返回 null", () => {
@@ -1081,19 +1086,12 @@ describe("computePercentile 与 PerfProbe", () => {
     expect(snapshot[1]).toEqual({ name: "alpha", count: 1, p50: 5, p95: 5, max: 5, mean: 5 });
   });
 
-  it("runLocalPerfSelfTest：30 次计时返回 P50/P95/Max/Mean 与目标 150ms", () => {
+  it("D13：假的本地自测删干净了，perf.ts 只剩真工具", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const source = await readFile(new URL("./perf.ts", import.meta.url), "utf8");
+    expect(source).not.toContain("runLocalPerfSelfTest(");
+    expect(source).not.toContain("SAMPLE_TEAM_BUDGET");
     expect(MEASURE_TARGET_P95_MS).toBe(150);
-    const result = runLocalPerfSelfTest(30);
-    expect(result.iterations).toBe(30);
-    expect(result.samplesMs).toHaveLength(30);
-    expect(result.p50).not.toBeNull();
-    expect(result.p95).not.toBeNull();
-    expect(result.p95 ?? -1).toBeGreaterThanOrEqual(0);
-    expect(result.max ?? -1).toBeGreaterThanOrEqual(0);
-    expect(result.mean ?? -1).toBeGreaterThanOrEqual(0);
-    expect(result.targetMs).toBe(150);
-    expect(typeof result.passed).toBe("boolean");
-    expect(runLocalPerfSelfTest().iterations).toBe(30);
   });
 });
 

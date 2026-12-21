@@ -1145,7 +1145,8 @@ export function parseDismiss(raw: unknown): OnboardingState | null {
 // 全局快捷键
 // ---------------------------------------------------------------------------
 
-export type WorkspaceKey = "sessions" | "missions" | "memory" | "settings";
+/** 和 WorkspaceBar 的 pages 同序。改导航必须一起改，测试里对着。 */
+export type WorkspaceKey = "desk" | "sessions" | "missions" | "memory" | "evolution" | "settings";
 
 /** 快捷键触发目标：标签名，或带 tagName / isContentEditable 的元素信息。 */
 export type ShortcutTarget =
@@ -1154,12 +1155,9 @@ export type ShortcutTarget =
   | null
   | undefined;
 
-const SHORTCUT_WORKSPACES: Readonly<Record<string, WorkspaceKey>> = {
-  "1": "sessions",
-  "2": "missions",
-  "3": "memory",
-  "4": "settings",
-};
+export const SHORTCUT_WORKSPACES: readonly WorkspaceKey[] = [
+  "desk", "sessions", "missions", "memory", "evolution", "settings",
+];
 
 function isEditableTarget(target: ShortcutTarget): boolean {
   if (target === null || target === undefined) return false;
@@ -1172,12 +1170,13 @@ function isEditableTarget(target: ShortcutTarget): boolean {
 }
 
 /**
- * 全局快捷键映射：Ctrl/Cmd+1/2/3/4 → sessions/missions/memory/settings。
- * 非 Ctrl 组合、非 1..4、或焦点在输入类元素（INPUT/TEXTAREA/SELECT/contentEditable）中时返回 null。
+ * 全局快捷键映射：Ctrl/Cmd+1..6 按导航顺序（工作台占 1）。
+ * 非 Ctrl 组合、超出导航、或焦点在输入类元素中时返回 null。
+ * 真正的键盘监听在 WorkspaceBar，这里是同一份顺序的纯函数版。
  */
 export function shortcutWorkspace(key: string, ctrl: boolean, target?: ShortcutTarget): WorkspaceKey | null {
   if (!ctrl) return null;
-  const next = SHORTCUT_WORKSPACES[key.trim()];
+  const next = /^[1-9]$/.test(key.trim()) ? SHORTCUT_WORKSPACES[Number(key.trim()) - 1] : undefined;
   if (next === undefined) return null;
   if (isEditableTarget(target)) return null;
   return next;

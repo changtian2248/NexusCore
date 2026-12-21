@@ -13,6 +13,7 @@ import { honestStateOf, isRunnable } from "../lib/honestState.js";
 import { sessionCopy } from "./sessionCopy.js";
 import { inputCopy } from "./inputCopy.js";
 import { workApi, type Attachment, type InputCapability, type QueueItem } from "../lib/workApi.js";
+import { PreflightButton } from "../features/desk/Preflight.js";
 
 const MOCK_TOKENS = ["[slow]", "[fail]", "[notool]"] as const;
 const MAX_TEXTAREA_HEIGHT = 200;
@@ -23,8 +24,8 @@ export interface ComposerProps {
   readonly harnessName: string;
   readonly descriptor: HarnessDescriptor | undefined;
   readonly running: boolean;
-  /** 给了才有服务端草稿/队列/附件。没给就退回纯文本输入。 */
-  readonly sessionId?: string;
+  /** 给了才有服务端草稿/队列/附件和预飞。没给就退回纯文本输入。 */
+  readonly sessionId?: string | undefined;
   readonly onSend: (text: string, attachmentIds?: readonly string[]) => Promise<boolean>;
   readonly onCancel: () => Promise<boolean>;
 }
@@ -323,6 +324,9 @@ export function Composer({
             </div>
           ) : (
             <span className="composer-chips-spacer" aria-hidden="true" />
+          )}
+          {sessionId !== undefined && available && !running && (
+            <PreflightButton sessionId={sessionId} draft={value} />
           )}
 
           <div className="composer-actions">

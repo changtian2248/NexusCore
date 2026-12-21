@@ -32,6 +32,7 @@ import {
 } from "./strings.js";
 import "./evolution.css";
 import { commonText } from "../../i18n/common.js";
+import { deskText } from "../desk/strings.js";
 
 interface Notice {
   readonly tone: "error" | "success" | "info";
@@ -308,7 +309,7 @@ export function EvolutionWorkspace() {
   const [tab, setTab] = useState<"agents" | "proposals">("agents");
   const { items: missions, loading, error, load } = useRemoteList(evolutionApi.listMissions);
   const tabs = useMemo(() => [{ key: "agents" as const, label: s.sectionAgents, icon: <WrenchIcon size={15} /> }, { key: "proposals" as const, label: s.improvement, icon: <SparklesIcon size={15} /> }], []);
-  return <div className="evolution-workspace" data-testid="evolution-workspace"><header className="evo-header"><div><span className="evo-eyebrow">NEXUSCORE / CT6</span><h1>{s.title}</h1><p>{s.subtitle}</p></div><button className="btn btn-ghost" onClick={() => void load()} disabled={loading}><RefreshIcon size={15} />{s.refresh}</button></header><nav className="evo-tabs" aria-label={s.title}>{tabs.map((item) => <button className={`evo-tab ${tab === item.key ? "is-active" : ""}`} key={item.key} onClick={() => setTab(item.key)}>{item.icon}{item.label}</button>)}</nav>
+  return <div className="evolution-workspace" data-testid="evolution-workspace"><header className="evo-header"><div><span className="evo-eyebrow">NEXUSCORE / CT6</span><h1>{s.title}</h1><p>{s.subtitle}</p><p className="evo-hint" data-testid="evolution-collection-only"><strong>{deskText.evolution.collectionOnly}{commonText.period}</strong>{deskText.evolution.collectionNote}</p></div><button className="btn btn-ghost" onClick={() => void load()} disabled={loading}><RefreshIcon size={15} />{s.refresh}</button></header><nav className="evo-tabs" aria-label={s.title}>{tabs.map((item) => <button className={`evo-tab ${tab === item.key ? "is-active" : ""}`} key={item.key} onClick={() => setTab(item.key)}>{item.icon}{item.label}</button>)}</nav>
     {tab === "proposals" ? <ProposalWorkspace missions={missions} /> : loading ? <div className="evo-empty">{s.loading}</div> :
       error !== null || missions.length === 0 ? <div className="evo-empty">
         {error !== null ? <ErrorText error={error} /> : <p>{s.empty}</p>}

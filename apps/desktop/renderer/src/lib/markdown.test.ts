@@ -55,8 +55,8 @@ describe("markdown：块级解析", () => {
     expect(blocks).toEqual([
       { type: "heading", level: 1, text: "一级标题" },
       { type: "paragraph", text: "这是一个段落。\n第二行。" },
-      { type: "list", ordered: false, start: 1, items: ["第一项", "第二项"] },
-      { type: "list", ordered: true, start: 3, items: ["从三开始", "第四项"] },
+      { type: "list", ordered: false, start: 1, items: [{ text: "第一项", checked: null, sublist: null }, { text: "第二项", checked: null, sublist: null }] },
+      { type: "list", ordered: true, start: 3, items: [{ text: "从三开始", checked: null, sublist: null }, { text: "第四项", checked: null, sublist: null }] },
       { type: "hr" },
     ]);
   });
@@ -164,5 +164,102 @@ describe("markdown：行内解析与安全", () => {
     expect(flattenInline(parseInline("**加粗还没结束"))).toBe("**加粗还没结束");
     expect(flattenInline(parseInline("行内 `代码未闭合"))).toBe("行内 `代码未闭合");
     expect(flattenInline(parseInline("链接 [文字](https://exa"))).toBe("链接 [文字](https://exa");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D4：表格、嵌套列表、任务清单、图片。模型天天吐表格，以前整块糊成段落。
+// ---------------------------------------------------------------------------
+
+describe("markdown：GFM 表格", () => {
+  it("对齐、转义竖线、行内代码里的竖线、格数对不齐", () => {
+    const blocks = parseMarkdown([
+      "| 名字 | 值 | 备注 |",
+      "|:-----|----:|:----:|",
+      "| a\\|b | 12 | `x|y` |",
+      "| 短行 | 1 |",
+      "| 长行 | 2 | 三 | 四 |",
+      "",
+      "后面的段落",
+    ].join("\n"));
+    expect(blocks[0]).toEqual({
+      type: "table",
+      header: ["名字", "值", "备注"],
+      align: ["left", "right", "center"],
+      rows: [
+        ["a|b", "12", "`x|y`"],
+        ["短行", "1", ""],
+        ["长行", "2", "三"],
+      ],
+    });
+    expect(blocks[1]?.type).toBe("paragraph");
+  });
+
+  it("表头格数和分隔行对不上就不认表，段落照常", () => {
+    const blocks = parseMarkdown("| a | b | c |\n|---|---|\n| 1 | 2 | 3 |");
+    expect(blocks.some((b) => b.type === "table")).toBe(false);
+  });
+
+  it("段落会在表格前停住，表格不会被吞进上一段", () => {
+    const blocks = parseMarkdown("先说一句\n| a |\n|---|\n| 1 |");
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "table"]);
+  });
+
+  it("代码块里的表格样子还是代码", () => {
+    const blocks = parseMarkdown("```\n| a |\n|---|\n| 1 |\n```");
+    expect(blocks[0]?.type).toBe("code");
+  });
+});
+
+describe("markdown：嵌套列表与任务清单", () => {
+  it("缩进归层，有序无序混排，任务清单带勾选", () => {
+    const blocks = parseMarkdown([
+      "- [x] 做完的",
+      "- [ ] 没做的",
+      "  - 子项一",
+      "  1. 子项二其实有序",
+      "    - 孙项",
+      "- 回到顶层",
+    ].join("\n"));
+    const list = blocks[0];
+    expect(list?.type).toBe("list");
+    if (list?.type !== "list") return;
+    expect(list.items.map((i) => i.text)).toEqual(["做完的", "没做的", "回到顶层"]);
+    expect(list.items[0]?.checked).toBe(true);
+    expect(list.items[1]?.checked).toBe(false);
+    expect(list.items[2]?.checked).toBeNull();
+    const sub = list.items[1]?.sublist;
+    expect(sub?.items.map((i) => i.text)).toContain("子项一");
+    expect(JSON.stringify(list)).toContain("孙项");
+  });
+
+  it("缩进对不齐就近归层，一项都不丢；深度封顶不爆栈", () => {
+    const deep = Array.from({ length: 30 }, (_, i) => `${" ".repeat(i * 3)}- 第${i}层`).join("\n");
+    const blocks = parseMarkdown(deep);
+    const text = JSON.stringify(blocks);
+    for (let i = 0; i < 30; i += 1) expect(text).toContain(`第${i}层`);
+  });
+
+  it("未闭合代码块吃到结尾，不丢内容", () => {
+    const blocks = parseMarkdown("前\n\n```ts\nconst a = 1;\n没闭合");
+    expect(blocks.at(-1)).toMatchObject({ type: "code", lang: "ts" });
+    expect(JSON.stringify(blocks.at(-1))).toContain("没闭合");
+  });
+});
+
+describe("markdown：图片与恶意链接", () => {
+  it("图片只放行 http(s)，javascript/data 退回文字", () => {
+    expect(parseInline("![图](https://example.com/a.png)")[0])
+      .toMatchObject({ type: "image", alt: "图", src: "https://example.com/a.png" });
+    for (const bad of ["javascript:alert(1)", "data:text/html;base64,x", "file:///etc/passwd"]) {
+      const nodes = parseInline(`![x](${bad}) [y](${bad})`);
+      expect(nodes.some((n) => n.type === "image" || n.type === "link")).toBe(false);
+    }
+  });
+
+  it("HTML 还是文字，删除线认", () => {
+    const nodes = parseInline("<script>alert(1)</script> ~~划掉~~");
+    expect(nodes.some((n) => n.type === "strike")).toBe(true);
+    expect(flattenInline(nodes)).toContain("<script>");
   });
 });

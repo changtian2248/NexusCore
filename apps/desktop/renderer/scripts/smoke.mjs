@@ -275,7 +275,7 @@ function typesOf(events) {
 
 
 /** 用无头浏览器加载真实页面并 dump DOM（验证 React 实际渲染结果）。 */
-function dumpDomWithHeadlessBrowser(browserPath) {
+function dumpDomWithHeadlessBrowser(browserPath, hash = "") {
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "nexuscore-headless-"));
   try {
     const result = spawnSync(
@@ -294,7 +294,7 @@ function dumpDomWithHeadlessBrowser(browserPath) {
         `--user-data-dir=${profileDir}`,
         "--virtual-time-budget=9000",
         "--dump-dom",
-        `${VITE_URL}/`,
+        `${VITE_URL}/${hash}`,
       ],
       { encoding: "utf8", timeout: 120000, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
     );
@@ -492,7 +492,39 @@ async function main() {
       else console.log("  [SKIP] 未找到 Edge / Chrome，可执行文件；跳过无头浏览器渲染校验");
     } else {
       console.log(`  使用浏览器：${browserPath}`);
-      const dump = dumpDomWithHeadlessBrowser(browserPath);
+      // D12：冷启动第一屏是工作台总览。先验它，再深链去会话验时间线，
+      // 最后八个页签逐个深链打开——页签渲染出自己的面板、没有面板崩溃条。
+      const deskDump = dumpDomWithHeadlessBrowser(browserPath);
+      const deskDom = deskDump.dom;
+      saveDomDump("smoke-desk.html", deskDom);
+      const deskCheck = domCheck(deskDom, {
+        includes: ['data-testid="desk-workspace"', 'data-desk-panel="overview"',
+          "现在在跑", "等你处理", "过去 24 小时消耗", "下一次唤醒", "执行器健康",
+          "未验证不打绿点", "关掉", 'data-desk="inbox"', 'data-desk="audit"'],
+        excludes: ["这一块崩了", "读取失败"],
+      });
+      check("冷启动第一屏是工作台总览（在跑/花了/等批/健康，关窗警告在）", deskCheck.ok, deskCheck.detail);
+      // A21：全新数据目录会弹向导，四步都在（后两步是供应商/默认实例和首个会话）。
+      // mock 只证明接线，向导末步真会话归线四剧本，这里不点创建。
+      const wizardCheck = domCheck(deskDom, {
+        includes: ['data-testid="m5-onboarding"', 'data-testid="wizard-tab-3"', 'data-testid="wizard-tab-4"',
+          "供应商与默认实例", "第一个会话"],
+      });
+      check("上手向导四步齐全", wizardCheck.ok, wizardCheck.detail);
+      for (const tab of ["inbox", "running", "wakes", "budget", "extensions", "dispatch", "audit"]) {
+        const tabDom = dumpDomWithHeadlessBrowser(browserPath, `#desk/${tab}`).dom;
+        saveDomDump(`smoke-desk-${tab}.html`, tabDom);
+        const tabCheck = domCheck(tabDom, {
+          includes: [`data-desk-panel="${tab}"`, 'data-testid="desk-workspace"'],
+          excludes: ["这一块崩了", "读取失败"],
+        });
+        check(`工作台页签 ${tab} 真渲染（数据来自真后端，没崩没断线）`, tabCheck.ok, tabCheck.detail);
+        if (tab === "running") {
+          const stops = (tabDom.match(/data-testid="emergency-stop"/g) ?? []).length;
+          check("紧急停止在页面上只有一个开关", stops === 1, `找到 ${stops} 个`);
+        }
+      }
+      const dump = dumpDomWithHeadlessBrowser(browserPath, "#sessions");
       const dom = dump.dom;
       saveDomDump("smoke-online.html", dom);
       check("无头浏览器成功加载页面并输出 DOM", dom.length > 5000 && dom.includes("app-shell"), `DOM ${dom.length} 字符${dump.error ? `，error=${String(dump.error)}` : ""}`);
@@ -515,7 +547,7 @@ async function main() {
       check("失败错误卡片渲染（message / hint / code）", dom.includes("本轮执行失败") && dom.includes("模拟执行失败（按指令触发）") && dom.includes("可重试或更换执行器") && dom.includes("NXC-HARNESS-EXEC_FAILED"));
       check("取消状态条渲染 + 输入区 mock 指令 chips", dom.includes("本轮已取消") && dom.includes("[slow]") && dom.includes("[fail]") && dom.includes("[notool]") && dom.includes("composer-btn-send"));
       check(
-        "未出现离线/启动中兜底页（说明初始化、历史回放与 WS 实时更新均已完成）",
+        "未出现离线/启动中兜底页（说明初始化、按会话历史加载与 WS 实时更新均已完成）",
         dom.includes("本地服务 · 已连接") &&
           !dom.includes("请确认 NexusCore 后端已启动。界面每 2 秒自动重试") &&
           !dom.includes("正在读取会话与执行器状态") &&

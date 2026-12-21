@@ -28,6 +28,22 @@ import { OnboardingWizard } from "./features/m5/OnboardingWizard.js";
 import { SettingsWorkspace } from "./features/m5/SettingsWorkspace.js";
 import { EvolutionWorkspace } from "./features/evolution/EvolutionWorkspace.js";
 import { UiPackCenter, openManager } from "./features/packs/UiPackCenter.js";
+import { DeskWorkspace, DESK_TABS } from "./features/desk/DeskWorkspace.js";
+import type { DeskTab } from "./features/desk/context.js";
+
+/**
+ * 深链：#desk/budget、#sessions、#settings。没有深链时冷启动还是工作台总览
+ * （D12），深链是用户或脚本明确点名去哪，不算布局记忆抢第一屏。
+ */
+function initialRoute(): { workspace: Workspace; deskTab: DeskTab } {
+  if (typeof window === "undefined") return { workspace: "desk", deskTab: "overview" };
+  const [head, tail] = window.location.hash.replace(/^#\/?/, "").split("/");
+  const workspace = pages.some((p) => p.id === head) ? head as Workspace : "desk";
+  return { workspace, deskTab: DESK_TABS.includes(tail as DeskTab) ? tail as DeskTab : "overview" };
+}
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
+import { SplitPicker, SplitSession } from "./components/SplitSession.js";
+import { fetchUiPreference, saveUiPreference } from "./lib/ui-preferences.js";
 import "./features/ct5/ct5.css";
 import "./features/m5/m5.css";
 
@@ -102,7 +118,9 @@ export function App() {
   const nowMs = useNow(30_000);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [harnessDetailsOpen, setHarnessDetailsOpen] = useState(false);
-  const [workspace, setWorkspace] = useState<Workspace>("sessions");
+  // D12：冷启动第一屏是工作台总览，不是上次停的会话。
+  const [route] = useState(initialRoute);
+  const [workspace, setWorkspace] = useState<Workspace>(route.workspace);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -113,6 +131,24 @@ export function App() {
     null,
   );
   const teamsState = useTeams(nexus);
+  const [splitId, setSplitId] = useState<string | null>(null);
+  const setSplit = (id: string | null) => {
+    setSplitId(id);
+    saveUiPreference("split_session_id", id);
+    if (id) nexus.ensureHistory(id);
+  };
+  useEffect(() => {
+    void fetchUiPreference<string | null>("split_session_id").then((v) => {
+      if (typeof v === "string") setSplitId(v);
+    });
+  }, []);
+  // D15：侧栏折叠进服务端偏好（进备份），换机恢复后还在。
+  useEffect(() => {
+    void fetchUiPreference<boolean>("sidebar_collapsed").then((v) => {
+      if (typeof v === "boolean") setSidebarCollapsed(v);
+    });
+  }, []);
+  const toggleSidebar = () => setSidebarCollapsed((c) => { saveUiPreference("sidebar_collapsed", !c); return !c; });
 
   const sessions: SessionView[] = useMemo(
     () => selectOrderedSessions(nexus.store),
@@ -122,6 +158,11 @@ export function App() {
   const selectedSessionState =
     nexus.selectedSessionId !== null ? nexus.store.sessions[nexus.selectedSessionId] : undefined;
   const selectedView = selectedSessionState?.view ?? null;
+  const splitView = splitId !== null && splitId !== nexus.selectedSessionId
+    ? nexus.store.sessions[splitId]?.view ?? null : null;
+  useEffect(() => {
+    if (splitView !== null && nexus.phase === "ready") nexus.ensureHistory(splitView.id);
+  }, [splitView?.id, nexus.phase]);
 
   const connection: ConnectionIndicator = useMemo(() => {
     if (nexus.phase === "ready" && nexus.wsStatus === "connected") {
@@ -197,7 +238,7 @@ export function App() {
         onSelectSession={openSession}
         onNewSession={openNewSession}
         collapsed={sidebarCollapsed}
-        onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
+        onToggleCollapsed={toggleSidebar}
         onOpenCommands={openCommands}
         harnesses={nexus.harnesses}
         harnessesLoading={nexus.harnessesLoading}
@@ -240,7 +281,20 @@ export function App() {
           aria-label={copy.shell.pages[workspace]}
           tabIndex={0}
         >
-          {workspace === "settings" ? (
+         <ErrorBoundary key={workspace} label={copy.shell.pages[workspace]}>
+          {workspace === "desk" ? (
+            nexus.phase === "booting" ? <BootingView />
+            : nexus.phase === "offline" ? <OfflineView onRetry={nexus.retryConnect} />
+            : (
+              <DeskWorkspace initialTab={route.deskTab} ctx={{
+                sessions, teams: teamsState.teams, harnesses: nexus.harnesses,
+                harnessesError: nexus.harnessesError,
+                openSession, openTeam, openMission, newSession: openNewSession,
+                openSettings: () => navigate("settings"),
+                toast: (kind, message) => nexus.pushToast({ kind, message }),
+              }} />
+            )
+          ) : workspace === "settings" ? (
             <SettingsWorkspace
               theme={theme}
               connectionLabel={connection.label}
@@ -296,7 +350,12 @@ export function App() {
               }}
             />
           ) : selectedView !== null ? (
-            <div className="ct5-session-wrap">
+            <div className={splitView ? "session-split" : "ct5-session-wrap"}>
+             <div className="ct5-session-wrap">
+              <div className="desk-toolbar" style={{ padding: "6px 14px 0" }}>
+                <span className="desk-push" />
+                {!splitView && <SplitPicker sessions={sessions} currentId={selectedView.id} onPick={setSplit} />}
+              </div>
               <SessionMemoryStrip
                 sessionId={selectedView.id}
                 onOpenMemory={() => navigate("memory")}
@@ -312,7 +371,15 @@ export function App() {
                 }
                 onSend={(text, attachmentIds) => nexus.sendMessage(selectedView.id, text, attachmentIds)}
                 onCancel={() => nexus.cancelTurn(selectedView.id)}
+                history={nexus.historyState[selectedView.id]}
               />
+             </div>
+             {splitView && (
+               <SplitSession session={splitView} sessionState={nexus.store.sessions[splitView.id]}
+                 history={nexus.historyState[splitView.id]}
+                 onClose={() => setSplit(null)}
+                 onSwitch={() => { const id = splitView.id; setSplit(null); openSession(id); }} />
+             )}
             </div>
           ) : (
             <WelcomeView
@@ -323,6 +390,7 @@ export function App() {
               onCommands={openCommands}
             />
           )}
+         </ErrorBoundary>
         </div>
       </main>
 
@@ -387,6 +455,7 @@ export function App() {
 
       {nexus.phase === "ready" && (
         <OnboardingWizard
+          onSession={(session) => { nexus.adoptSession(session); openSession(session.id); }}
           onDone={(dismissError) => {
             if (dismissError !== null) {
               nexus.pushToast({ kind: "error", title: inline.misc.setupWizard, message: dismissError });
