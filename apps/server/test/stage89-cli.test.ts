@@ -33,13 +33,13 @@ function runCli(args: string[], env: { dataDir: string; url: string; token: stri
 }
 
 describe("阶段 8/9 新增 CLI 命令真跑", () => {
-  it("20 条新命令全部经真实 CLI 进程打通，help 双语可用", async () => {
+  it("阶段 8/9 全部新增命令经真实 CLI 进程打通，help 双语可用", async () => {
     const dir = mkdtempSync(join(tmpdir(), "nxc-s89-cli-"));
     const token = "cli-s89-token";
     const app = await createApp(
       { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: token },
       undefined,
-      { missions: { startWorker: false }, teams: { startWorker: false }, nxmAutomation: { startWorker: false } },
+      { missions: { startWorker: false }, teams: { startWorker: false }, nxmAutomation: { startWorker: false }, a4: { credentials: { backend: "passphrase_vault" } } },
     );
     const env = { dataDir: dir, url: app.server.url, token };
     const must = async (args: string[], lang = "zh-CN") => {
@@ -130,6 +130,70 @@ describe("阶段 8/9 新增 CLI 命令真跑", () => {
       await must(["ops", "resource-budget"]);
       const rb = await must(["ops", "resource-budget-set", "--profile", "low_spec"]);
       assert.equal(rb["effective_profile"], "low_spec");
+
+      // 阶段 8 认证代理凭据通道 CLI（provider / instance proxy-credential set/import/clear）
+      const prevProxyEnv = process.env["TEST_S89_PROXY_URL"];
+      app.credentials.initialize("s89-cli-vault-passphrase");
+      const pRes = await fetch(`${env.url}/api/v1/providers`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "cli-proxy-prov",
+          protocol: "openai_compat",
+          base_url: "https://api.example.com/v1",
+          auth_type: "api_key",
+          request_overrides: { proxy: "http://proxy.internal:3128" },
+        }),
+      });
+      const provId = ((await pRes.json()) as { provider: { id: string } }).provider.id;
+      const iRes = await fetch(`${env.url}/api/v1/instances`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "cli-proxy-inst", harness: "antigravity", provider_id: "official:antigravity" }),
+      });
+      const iJson = (await iRes.json()) as { instance?: { id: string } };
+      assert.equal(iRes.status, 201, JSON.stringify(iJson));
+      const instId = iJson.instance!.id;
+      // server 与 CLI 不同进程：通过 set (--secret-env) 与 clear 验证，import 走 env_file 临时文件
+      const { writeFileSync } = await import("node:fs");
+      const proxyEnvFile = join(dir, "proxy.env");
+      writeFileSync(proxyEnvFile, "TEST_PROXY_VAL=http://u:p@proxy.internal:3128\n", { mode: 0o600 });
+      const runWithEnv = (args: string[], extraEnv: Record<string, string>) =>
+        new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+          const child = spawn(process.execPath, [CLI_MAIN, ...args, "--json"], {
+            env: {
+              ...process.env,
+              ...extraEnv,
+              NEXUSCORE_DATA_DIR: env.dataDir,
+              NEXUSCORE_SERVER_URL: env.url,
+              NEXUSCORE_AUTH_TOKEN: env.token,
+              NEXUSCORE_LANG: "zh-CN",
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          let stdout = ""; let stderr = "";
+          child.stdout.on("data", (c) => { stdout += c; });
+          child.stderr.on("data", (c) => { stderr += c; });
+          child.once("exit", (code) => resolve({ code, stdout, stderr }));
+        });
+      const ps = await runWithEnv(["provider", "proxy-credential", "set", provId, "--secret-env", "TEST_PROXY_SECRET"], { TEST_PROXY_SECRET: "u:p1" });
+      assert.equal(ps.code, 0, ps.stderr);
+      await must(["provider", "proxy-credential", "import", provId, "--env-file", proxyEnvFile, "--variable", "TEST_PROXY_VAL"]);
+      await must(["provider", "proxy-credential", "clear", provId, "--yes"]);
+      const iset = await runWithEnv(["instance", "proxy-credential", "set", instId, "--secret-env", "TEST_PROXY_SECRET"], { TEST_PROXY_SECRET: "u:p2" });
+      assert.equal(iset.code, 0, iset.stderr);
+      await must(["instance", "proxy-credential", "import", instId, "--env-file", proxyEnvFile, "--variable", "TEST_PROXY_VAL"]);
+      await must(["instance", "proxy-credential", "clear", instId, "--yes"]);
+      if (prevProxyEnv !== undefined) process.env["TEST_S89_PROXY_URL"] = prevProxyEnv;
+
+      // 第七阶段遗留缺口 CLI（events tail/before_seq、notification kind、dispatch concurrency per-pool、session context、extension native-dirs/sync-native）
+      await must(["events", "--tail", "true", "--limit", "5"]);
+      await must(["team", "events", teamId, "--tail", "true", "--limit", "5"]);
+      await must(["notification", "list", "--kind", "team."]);
+      await must(["dispatch", "concurrency-set", "--global", "4", "--per-harness", "2", "--per-pool-default", "2"]);
+      await must(["session", "context", parentId]);
+      await must(["extension", "native-dirs"]);
+      await must(["extension", "sync-native"]);
     } finally {
       await app.close();
       rmSync(dir, { recursive: true, force: true });

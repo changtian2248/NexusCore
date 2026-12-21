@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（360 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（369 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -204,7 +204,7 @@ nexuscore runtime
 
 #### `nexuscore events`
 
-全局事件流（可按会话过滤）。
+全局事件流（支持尾页、before_seq 倒序翻页与按会话过滤）。
 
 ```sh
 nexuscore events [options]
@@ -213,11 +213,13 @@ nexuscore events [options]
 | 选项 | 取值 | 说明 |
 | --- | --- | --- |
 | `--after-seq <number>` |  | 只看这个序号之后的事件 |
+| `--before-seq <number>` |  | 取这个序号之前的事件 |
+| `--tail <boolean>` |  | 直接取最新尾页 |
 | `--limit <number>` |  | 最多回几条（1..1000） |
 | `--session <string>` |  | 只看这个会话 |
 
 ```sh
-nexuscore events --limit 20
+nexuscore events --tail true --limit 20
 ```
 
 
@@ -973,6 +975,60 @@ nexuscore provider credential clear <provider-id>
 nexuscore provider credential clear <provider-id> --yes
 ```
 
+#### `nexuscore provider proxy-credential set`
+
+写入或更换代理认证凭据（username:password 或完整代理 URL，只进不出）。
+
+```sh
+nexuscore provider proxy-credential set <provider-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <provider-id> | 必填 | 供应商 id |
+
+```sh
+nexuscore provider proxy-credential set <provider-id> --secret-env HTTPS_PROXY
+```
+
+#### `nexuscore provider proxy-credential import`
+
+从环境变量或文件导入代理认证凭据（完整代理 URL 会自动剥离入库）。
+
+```sh
+nexuscore provider proxy-credential import <provider-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <provider-id> | 必填 | 供应商 id |
+| `--env <string>` |  | 服务端进程环境里的变量名 |
+| `--env-file <string>` |  | env 文件路径（要配 --variable） |
+| `--variable <string>` |  | env 文件里的变量名 |
+| `--raw-file <string>` |  | 装代理凭据或代理 URL 的文件路径 |
+
+```sh
+nexuscore provider proxy-credential import <provider-id> --env HTTPS_PROXY
+```
+
+#### `nexuscore provider proxy-credential clear`
+
+清掉供应商代理认证凭据。
+
+```sh
+nexuscore provider proxy-credential clear <provider-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <provider-id> | 必填 | 供应商 id |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore provider proxy-credential clear <provider-id> --yes
+```
+
 #### `nexuscore provider models fetch`
 
 去上游拉模型目录（你点了才发请求，手填条目不被覆盖）。
@@ -1330,6 +1386,60 @@ nexuscore instance credential clear <instance-id>
 
 ```sh
 nexuscore instance credential clear <instance-id> --yes
+```
+
+#### `nexuscore instance proxy-credential set`
+
+给实例设置代理认证凭据（只进不出，运行子进程时注入 env）。
+
+```sh
+nexuscore instance proxy-credential set <instance-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <instance-id> | 必填 | 实例 id |
+
+```sh
+nexuscore instance proxy-credential set <instance-id> --secret-env HTTPS_PROXY
+```
+
+#### `nexuscore instance proxy-credential import`
+
+从环境变量或文件导入实例代理认证凭据（完整 URL 自动剥离）。
+
+```sh
+nexuscore instance proxy-credential import <instance-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <instance-id> | 必填 | 实例 id |
+| `--env <string>` |  | 服务端进程环境里的变量名 |
+| `--env-file <string>` |  | env 文件路径（要配 --variable） |
+| `--variable <string>` |  | env 文件里的变量名 |
+| `--raw-file <string>` |  | 装代理凭据或代理 URL 的文件路径 |
+
+```sh
+nexuscore instance proxy-credential import <instance-id> --env HTTPS_PROXY
+```
+
+#### `nexuscore instance proxy-credential clear`
+
+清掉实例代理认证凭据。
+
+```sh
+nexuscore instance proxy-credential clear <instance-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <instance-id> | 必填 | 实例 id |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore instance proxy-credential clear <instance-id> --yes
 ```
 
 #### `nexuscore instance managed-config`
@@ -1905,7 +2015,7 @@ nexuscore team complete <team-id> --summary done
 
 #### `nexuscore team events`
 
-团队事件流。
+团队事件流（支持尾页与 before_seq）。
 
 ```sh
 nexuscore team events <team-id> [options]
@@ -1915,10 +2025,12 @@ nexuscore team events <team-id> [options]
 | --- | --- | --- |
 | <team-id> | 必填 | 团队 id |
 | `--after-seq <number>` |  | 只看这个序号之后的事件 |
+| `--before-seq <number>` |  | 取这个序号之前的事件 |
+| `--tail <boolean>` |  | 直接取最新尾页 |
 | `--limit <number>` |  | 最多回几条（1..1000） |
 
 ```sh
-nexuscore team events <team-id> --limit 50
+nexuscore team events <team-id> --tail true --limit 50
 ```
 
 #### `nexuscore team policy`
@@ -2839,7 +2951,7 @@ nexuscore mission wake <mission-id>
 
 #### `nexuscore mission events`
 
-使命事件流。
+使命事件流（支持尾页与 before_seq）。
 
 ```sh
 nexuscore mission events <mission-id> [options]
@@ -2849,10 +2961,12 @@ nexuscore mission events <mission-id> [options]
 | --- | --- | --- |
 | <mission-id> | 必填 | 使命 id |
 | `--after-seq <number>` |  | 只看这个序号之后的事件 |
+| `--before-seq <number>` |  | 取这个序号之前的事件 |
+| `--tail <boolean>` |  | 直接取最新尾页 |
 | `--limit <number>` |  | 最多回几条（1..500） |
 
 ```sh
-nexuscore mission events <mission-id> --limit 50
+nexuscore mission events <mission-id> --tail true --limit 50
 ```
 
 #### `nexuscore mission insights`
@@ -4280,6 +4394,7 @@ nexuscore notification list [options]
 | --- | --- | --- |
 | `--unread <boolean>` |  | 只看未读 |
 | `--mission <string>` |  | 使命 id |
+| `--kind <string>` |  | 按通知类型精确或前缀过滤（如 team. / quota.） |
 | `--limit <number>` |  | 最多回几条（1..200） |
 
 ```sh
@@ -4989,6 +5104,38 @@ nexuscore extension list [options]
 nexuscore extension list
 ```
 
+#### `nexuscore extension native-dirs`
+
+扫描已登记实例及可选工作区里的原生 skills/plugins 目录（只读元数据）。
+
+```sh
+nexuscore extension native-dirs [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--workspace <string>` |  | 可选工作区路径 |
+
+```sh
+nexuscore extension native-dirs
+```
+
+#### `nexuscore extension sync-native`
+
+把扫描到的原生 skills/plugins 幂等登记到受管扩展目录。
+
+```sh
+nexuscore extension sync-native [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--workspace <string>` |  | 可选工作区路径 |
+
+```sh
+nexuscore extension sync-native
+```
+
 #### `nexuscore extension create`
 
 加一个受管扩展（不改你的外部原配置）。
@@ -5253,7 +5400,7 @@ nexuscore ops notification-prefs-set --quiet-hours '{"start":"23:00","end":"07:0
 
 #### `nexuscore dispatch concurrency`
 
-并发上限（全局/每执行器）。
+并发上限（全局/每执行器/每额度池）。
 
 ```sh
 nexuscore dispatch concurrency
@@ -5265,7 +5412,7 @@ nexuscore dispatch concurrency
 
 #### `nexuscore dispatch concurrency-set`
 
-改并发上限。
+改并发上限（含每额度池默认与逐池覆盖）。
 
 ```sh
 nexuscore dispatch concurrency-set [options]
@@ -5275,9 +5422,11 @@ nexuscore dispatch concurrency-set [options]
 | --- | --- | --- |
 | `--global <number>` |  | 全局同时在跑的任务数 |
 | `--per-harness <number>` |  | 每家上限 |
+| `--per-pool-default <number>` |  | 每额度池默认上限 |
+| `--per-pool <json>` |  | 逐额度池上限 JSON（如 {"pool_a":2}） |
 
 ```sh
-nexuscore dispatch concurrency-set --global 4 --per-harness 2
+nexuscore dispatch concurrency-set --global 4 --per-harness 2 --per-pool-default 2
 ```
 
 
@@ -5306,6 +5455,22 @@ nexuscore team task-contract <task-id> --category coding --complexity 4
 
 
 ### session
+
+#### `nexuscore session context`
+
+会话上下文窗口真实占用（基于收据与模型目录上限，未知不编数）。
+
+```sh
+nexuscore session context <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session context <session-id>
+```
 
 #### `nexuscore session preflight`
 

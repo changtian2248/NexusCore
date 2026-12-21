@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (360 of them). Commands that exist without that
+test suite** (369 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -217,7 +217,7 @@ nexuscore runtime
 
 #### `nexuscore events`
 
-The global event stream (optionally one session).
+The global event stream (tail, before_seq paging, or one session).
 
 ```sh
 nexuscore events [options]
@@ -226,11 +226,13 @@ nexuscore events [options]
 | Option | Value | Meaning |
 | --- | --- | --- |
 | `--after-seq <number>` |  | Only events after this sequence number |
+| `--before-seq <number>` |  | Events before this seq |
+| `--tail <boolean>` |  | Fetch the latest tail page |
 | `--limit <number>` |  | Maximum rows to return (1..1000) |
 | `--session <string>` |  | Only this session |
 
 ```sh
-nexuscore events --limit 20
+nexuscore events --tail true --limit 20
 ```
 
 
@@ -986,6 +988,60 @@ Deletes or rewrites state; non-interactive use needs `--yes`.
 nexuscore provider credential clear <provider-id> --yes
 ```
 
+#### `nexuscore provider proxy-credential set`
+
+Store or replace proxy auth credentials (username:password or full proxy URL, write-only).
+
+```sh
+nexuscore provider proxy-credential set <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+```sh
+nexuscore provider proxy-credential set <provider-id> --secret-env HTTPS_PROXY
+```
+
+#### `nexuscore provider proxy-credential import`
+
+Import proxy auth credentials from env or file (full proxy URLs are stripped into the vault).
+
+```sh
+nexuscore provider proxy-credential import <provider-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+| `--env <string>` |  | Variable name in the server's environment |
+| `--env-file <string>` |  | Path to an env file (needs --variable) |
+| `--variable <string>` |  | Variable name inside the env file |
+| `--raw-file <string>` |  | Path to a file holding the proxy credential or URL |
+
+```sh
+nexuscore provider proxy-credential import <provider-id> --env HTTPS_PROXY
+```
+
+#### `nexuscore provider proxy-credential clear`
+
+Remove the provider's proxy auth credential.
+
+```sh
+nexuscore provider proxy-credential clear <provider-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <provider-id> | required | Provider id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore provider proxy-credential clear <provider-id> --yes
+```
+
 #### `nexuscore provider models fetch`
 
 Fetch the model catalog upstream (only when you ask; hand-written entries survive).
@@ -1343,6 +1399,60 @@ Deletes or rewrites state; non-interactive use needs `--yes`.
 
 ```sh
 nexuscore instance credential clear <instance-id> --yes
+```
+
+#### `nexuscore instance proxy-credential set`
+
+Store proxy auth credentials for an instance (write-only, injected into child env on run).
+
+```sh
+nexuscore instance proxy-credential set <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+```sh
+nexuscore instance proxy-credential set <instance-id> --secret-env HTTPS_PROXY
+```
+
+#### `nexuscore instance proxy-credential import`
+
+Import instance proxy auth credentials from env or file (full URL stripped automatically).
+
+```sh
+nexuscore instance proxy-credential import <instance-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+| `--env <string>` |  | Variable name in the server's environment |
+| `--env-file <string>` |  | Path to an env file (needs --variable) |
+| `--variable <string>` |  | Variable name inside the env file |
+| `--raw-file <string>` |  | Path to a file holding the proxy credential or URL |
+
+```sh
+nexuscore instance proxy-credential import <instance-id> --env HTTPS_PROXY
+```
+
+#### `nexuscore instance proxy-credential clear`
+
+Remove the instance's proxy auth credential.
+
+```sh
+nexuscore instance proxy-credential clear <instance-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <instance-id> | required | Instance id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore instance proxy-credential clear <instance-id> --yes
 ```
 
 #### `nexuscore instance managed-config`
@@ -1918,7 +2028,7 @@ nexuscore team complete <team-id> --summary done
 
 #### `nexuscore team events`
 
-Team event stream.
+Team event stream (supports tail and before_seq).
 
 ```sh
 nexuscore team events <team-id> [options]
@@ -1928,10 +2038,12 @@ nexuscore team events <team-id> [options]
 | --- | --- | --- |
 | <team-id> | required | Team id |
 | `--after-seq <number>` |  | Only events after this sequence number |
+| `--before-seq <number>` |  | Events before this seq |
+| `--tail <boolean>` |  | Fetch the latest tail page |
 | `--limit <number>` |  | Maximum rows to return (1..1000) |
 
 ```sh
-nexuscore team events <team-id> --limit 50
+nexuscore team events <team-id> --tail true --limit 50
 ```
 
 #### `nexuscore team policy`
@@ -2852,7 +2964,7 @@ nexuscore mission wake <mission-id>
 
 #### `nexuscore mission events`
 
-Mission event stream.
+Mission event stream (supports tail and before_seq).
 
 ```sh
 nexuscore mission events <mission-id> [options]
@@ -2862,10 +2974,12 @@ nexuscore mission events <mission-id> [options]
 | --- | --- | --- |
 | <mission-id> | required | Mission id |
 | `--after-seq <number>` |  | Only events after this sequence number |
+| `--before-seq <number>` |  | Events before this seq |
+| `--tail <boolean>` |  | Fetch the latest tail page |
 | `--limit <number>` |  | Maximum rows to return (1..500) |
 
 ```sh
-nexuscore mission events <mission-id> --limit 50
+nexuscore mission events <mission-id> --tail true --limit 50
 ```
 
 #### `nexuscore mission insights`
@@ -4293,6 +4407,7 @@ nexuscore notification list [options]
 | --- | --- | --- |
 | `--unread <boolean>` |  | Unread only |
 | `--mission <string>` |  | Mission id |
+| `--kind <string>` |  | Filter by exact kind or prefix (e.g. team. / quota.) |
 | `--limit <number>` |  | Maximum rows to return (1..200) |
 
 ```sh
@@ -5002,6 +5117,38 @@ nexuscore extension list [options]
 nexuscore extension list
 ```
 
+#### `nexuscore extension native-dirs`
+
+Scan native skills/plugins directories across registered instances and an optional workspace (metadata only).
+
+```sh
+nexuscore extension native-dirs [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--workspace <string>` |  | Optional workspace path |
+
+```sh
+nexuscore extension native-dirs
+```
+
+#### `nexuscore extension sync-native`
+
+Idempotently register discovered native skills/plugins into managed extensions.
+
+```sh
+nexuscore extension sync-native [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--workspace <string>` |  | Optional workspace path |
+
+```sh
+nexuscore extension sync-native
+```
+
 #### `nexuscore extension create`
 
 Add a managed extension (your external configuration stays untouched).
@@ -5266,7 +5413,7 @@ nexuscore ops notification-prefs-set --quiet-hours '{"start":"23:00","end":"07:0
 
 #### `nexuscore dispatch concurrency`
 
-Concurrency limits, global and per harness.
+Concurrency limits, global, per harness, and per quota pool.
 
 ```sh
 nexuscore dispatch concurrency
@@ -5278,7 +5425,7 @@ nexuscore dispatch concurrency
 
 #### `nexuscore dispatch concurrency-set`
 
-Change concurrency limits.
+Change concurrency limits including per-pool defaults and overrides.
 
 ```sh
 nexuscore dispatch concurrency-set [options]
@@ -5288,9 +5435,11 @@ nexuscore dispatch concurrency-set [options]
 | --- | --- | --- |
 | `--global <number>` |  | Global |
 | `--per-harness <number>` |  | Per harness |
+| `--per-pool-default <number>` |  | Per-pool default cap |
+| `--per-pool <json>` |  | Per-pool caps JSON |
 
 ```sh
-nexuscore dispatch concurrency-set --global 4 --per-harness 2
+nexuscore dispatch concurrency-set --global 4 --per-harness 2 --per-pool-default 2
 ```
 
 
@@ -5319,6 +5468,22 @@ nexuscore team task-contract <task-id> --category coding --complexity 4
 
 
 ### session
+
+#### `nexuscore session context`
+
+Session context usage from real receipts and catalog limit (null when unknown).
+
+```sh
+nexuscore session context <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session context <session-id>
+```
 
 #### `nexuscore session preflight`
 

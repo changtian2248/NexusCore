@@ -96,6 +96,8 @@ const HANDLER_ROUTES = {
   "ui-pack import": [["POST", "/api/v1/ui-packs/import"]],
   "provider credential import": [["POST", "/api/v1/providers/:id/credential/import"]],
   "instance credential import": [["POST", "/api/v1/instances/:id/credential/import"]],
+  "provider proxy-credential import": [["POST", "/api/v1/providers/:id/proxy-credential/import"]],
+  "instance proxy-credential import": [["POST", "/api/v1/instances/:id/proxy-credential/import"]],
   "mission policy-evaluate": [["POST", "/api/v1/missions/:id/policy/evaluate"]],
   health: [["GET", "/api/v1/health"]],
   runtime: [["GET", "/api/v1/runtime"]],

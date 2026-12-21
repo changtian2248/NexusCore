@@ -55,11 +55,11 @@ describe("9.5 后台任务资源限流", () => {
       assert.ok(low.limits.team_poll_interval_ms >= 1500);
       assert.ok(low.limits.mission_poll_interval_ms >= 2000);
       assert.ok(low.limits.autodream_poll_interval_ms >= 15000);
-      assert.deepEqual(concurrencyLimits(app.store), { global: 1, per_harness: 1 });
+      assert.deepEqual(concurrencyLimits(app.store), { global: 1, per_harness: 1, per_pool_default: null, per_pool: {} });
 
       const perf = setResourceBudgetProfile(app.store, "performance");
       assert.equal(perf.effective_profile, "performance");
-      assert.deepEqual(concurrencyLimits(app.store), { global: 4, per_harness: 3 });
+      assert.deepEqual(concurrencyLimits(app.store), { global: 4, per_harness: 3, per_pool_default: null, per_pool: {} });
 
       const badRes = await fetch(`${baseUrl}/api/v1/ops/resource-budget`, {
         method: "PUT",

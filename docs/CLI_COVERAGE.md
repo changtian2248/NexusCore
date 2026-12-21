@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **375 条 `/api/v1` 路由注册**，命令表有
-**385 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **384 条 `/api/v1` 路由注册**，命令表有
+**394 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 360 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 369 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -58,7 +58,7 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore server stop` | 停掉这个数据目录的服务端 | 本地 / 组合 | A |  |
 | `nexuscore health` | 服务端健康与 API 版本 | `GET /api/v1/health` | A |  |
 | `nexuscore runtime` | 服务端进程信息：pid、端口、启动时间、后台执行器指派 | `GET /api/v1/runtime` | A |  |
-| `nexuscore events` | 全局事件流（可按会话过滤） | `GET /api/v1/events` | A |  |
+| `nexuscore events` | 全局事件流（支持尾页、before_seq 倒序翻页与按会话过滤） | `GET /api/v1/events` | A |  |
 | `nexuscore harness list` | 七家执行器的诚实状态：装没装、配没配、验证到哪一步 | `GET /api/v1/harnesses` | A |  |
 | `nexuscore harness models` | 这家现在报得出来的模型 | `GET /api/v1/harnesses/{harness}/models` | A |  |
 | `nexuscore harness model-catalog` | 统一模型目录，含来源和目录为什么可能不全 | `GET /api/v1/harnesses/{harness}/model-catalog` | A |  |
@@ -103,6 +103,9 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore provider credential set` | 写入或更换密钥（只进不出） | `PUT /api/v1/providers/{provider-id}/credential` | A |  |
 | `nexuscore provider credential import` | 从环境变量、env 文件或纯文本文件导入密钥 | 本地 / 组合 | A |  |
 | `nexuscore provider credential clear` | 清掉密钥 | `DELETE /api/v1/providers/{provider-id}/credential` | A |  |
+| `nexuscore provider proxy-credential set` | 写入或更换代理认证凭据（username:password 或完整代理 URL，只进不出） | `PUT /api/v1/providers/{provider-id}/proxy-credential` | A |  |
+| `nexuscore provider proxy-credential import` | 从环境变量或文件导入代理认证凭据（完整代理 URL 会自动剥离入库） | 本地 / 组合 | A |  |
+| `nexuscore provider proxy-credential clear` | 清掉供应商代理认证凭据 | `DELETE /api/v1/providers/{provider-id}/proxy-credential` | A |  |
 | `nexuscore provider models fetch` | 去上游拉模型目录（你点了才发请求，手填条目不被覆盖） | `POST /api/v1/providers/{provider-id}/models/fetch` | A |  |
 | `nexuscore provider import cc-haha preview` | 只读探测 cc-haha 已有供应商，逐项预览（Key 只报有没有） | `POST /api/v1/providers/import/cc-haha/preview` | A |  |
 | `nexuscore provider import cc-haha` | 把预览里点名的 cc-haha 供应商导进来，Key 直接进凭据库 | `POST /api/v1/providers/import/cc-haha` | A |  |
@@ -123,6 +126,9 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore instance credential set` | 给实例单独的密钥（不给就用供应商那把） | `PUT /api/v1/instances/{instance-id}/credential` | A |  |
 | `nexuscore instance credential import` | 从环境变量或文件导入实例密钥 | 本地 / 组合 | A |  |
 | `nexuscore instance credential clear` | 清掉实例自己的密钥，回到供应商那把 | `DELETE /api/v1/instances/{instance-id}/credential` | A |  |
+| `nexuscore instance proxy-credential set` | 给实例设置代理认证凭据（只进不出，运行子进程时注入 env） | `PUT /api/v1/instances/{instance-id}/proxy-credential` | A |  |
+| `nexuscore instance proxy-credential import` | 从环境变量或文件导入实例代理认证凭据（完整 URL 自动剥离） | 本地 / 组合 | A |  |
+| `nexuscore instance proxy-credential clear` | 清掉实例代理认证凭据 | `DELETE /api/v1/instances/{instance-id}/proxy-credential` | A |  |
 | `nexuscore instance managed-config` | 受管配置的计划与漂移（谁在 NexusCore 外面改过） | `GET /api/v1/instances/{instance-id}/managed-config` | A |  |
 | `nexuscore instance managed-config apply` | 把受管配置真写下去 | `POST /api/v1/instances/{instance-id}/managed-config/apply` | A |  |
 | `nexuscore instance managed-config history` | 受管配置的历史版本 | `GET /api/v1/instances/{instance-id}/managed-config/history` | A |  |
@@ -159,7 +165,7 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore team resume` | 恢复团队 | `POST /api/v1/teams/{team-id}/resume` | A |  |
 | `nexuscore team archive` | 归档团队 | `POST /api/v1/teams/{team-id}/archive` | A |  |
 | `nexuscore team complete` | 收尾团队 | `POST /api/v1/teams/{team-id}/complete` | A |  |
-| `nexuscore team events` | 团队事件流 | `GET /api/v1/teams/{team-id}/events` | A |  |
+| `nexuscore team events` | 团队事件流（支持尾页与 before_seq） | `GET /api/v1/teams/{team-id}/events` | A |  |
 | `nexuscore team policy` | 派单策略与隔离模式 | `GET /api/v1/teams/{team-id}/policy` | A |  |
 | `nexuscore team policy-set` | 改派单策略 | `PATCH /api/v1/teams/{team-id}/policy` | A |  |
 | `nexuscore team budget` | 团队预算状态 | `GET /api/v1/teams/{team-id}/budget` | A |  |
@@ -215,7 +221,7 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore mission resume` | 恢复使命 | `POST /api/v1/missions/{mission-id}/resume` | A |  |
 | `nexuscore mission stop` | 停止使命 | `POST /api/v1/missions/{mission-id}/stop` | A |  |
 | `nexuscore mission wake` | 现在就唤醒一轮（会花额度，预算闸照常拦） | `POST /api/v1/missions/{mission-id}/wake` | A |  |
-| `nexuscore mission events` | 使命事件流 | `GET /api/v1/missions/{mission-id}/events` | A |  |
+| `nexuscore mission events` | 使命事件流（支持尾页与 before_seq） | `GET /api/v1/missions/{mission-id}/events` | A |  |
 | `nexuscore mission insights` | 使命洞察：周期、任务、预算、记忆、审查、决策摘要 | `GET /api/v1/missions/{mission-id}/insights` | A |  |
 | `nexuscore mission budget` | 使命预算 | `GET /api/v1/missions/{mission-id}/budget` | A |  |
 | `nexuscore mission budget-set` | 改使命预算（daily/monthly 是真周期） | `PATCH /api/v1/missions/{mission-id}/budget` | A |  |
@@ -348,6 +354,8 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore runtime presence` | 后台在不在：关掉窗口使命会不会停，如实说 | `GET /api/v1/runtime/presence` | A |  |
 | `nexuscore user-request record` | 记一条明确的用户请求（会话唤醒绑定用） | `POST /api/v1/user-requests` | A |  |
 | `nexuscore extension list` | MCP/Skills/插件/规则统一清单，含内置工具桥和每家注入是否真接 | `GET /api/v1/extensions` | A |  |
+| `nexuscore extension native-dirs` | 扫描已登记实例及可选工作区里的原生 skills/plugins 目录（只读元数据） | `GET /api/v1/extensions/native-dirs` | A |  |
+| `nexuscore extension sync-native` | 把扫描到的原生 skills/plugins 幂等登记到受管扩展目录 | `POST /api/v1/extensions/sync-native` | A |  |
 | `nexuscore extension create` | 加一个受管扩展（不改你的外部原配置） | `POST /api/v1/extensions` | A |  |
 | `nexuscore extension show` | 一个扩展 | `GET /api/v1/extensions/{id}` | A |  |
 | `nexuscore extension update` | 改扩展；MCP 改了命令要重新批 | `PATCH /api/v1/extensions/{id}` | A |  |
@@ -364,9 +372,10 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore ops resource-budget-set` | 切换后台任务资源限流档位，立即同步团队运行时并发上限 | `PUT /api/v1/ops/resource-budget` | A |  |
 | `nexuscore ops notification-prefs` | 通知节奏：分级和免打扰时段 | `GET /api/v1/ops/notification-prefs` | A |  |
 | `nexuscore ops notification-prefs-set` | 改通知节奏 | `PUT /api/v1/ops/notification-prefs` | A |  |
-| `nexuscore dispatch concurrency` | 并发上限（全局/每执行器） | `GET /api/v1/dispatch/concurrency` | A |  |
-| `nexuscore dispatch concurrency-set` | 改并发上限 | `PUT /api/v1/dispatch/concurrency` | A |  |
+| `nexuscore dispatch concurrency` | 并发上限（全局/每执行器/每额度池） | `GET /api/v1/dispatch/concurrency` | A |  |
+| `nexuscore dispatch concurrency-set` | 改并发上限（含每额度池默认与逐池覆盖） | `PUT /api/v1/dispatch/concurrency` | A |  |
 | `nexuscore team task-contract` | 给任务写结构化派单契约（类别/复杂度/工具/权限/上下文估计） | `PUT /api/v1/team-tasks/{id}/dispatch-contract` | A |  |
+| `nexuscore session context` | 会话上下文窗口真实占用（基于收据与模型目录上限，未知不编数） | `GET /api/v1/sessions/{session-id}/context` | A |  |
 | `nexuscore session preflight` | 发送前预飞：构成估算、池子余量、上轮实际做锚、超阈值选项 | `POST /api/v1/sessions/{session-id}/preflight` | A |  |
 | `nexuscore session preflight-accuracy` | 预飞估算 vs 实际 usage 的误差 | `GET /api/v1/sessions/{session-id}/preflight-accuracy` | A |  |
 | `nexuscore budget dashboard` | 预算仪表板：按天/执行器/供应商/模型/入口/使命/团队，含缓存命中率和燃烧速率 | `GET /api/v1/budget/dashboard` | A |  |

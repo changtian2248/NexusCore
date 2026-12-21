@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES } from "@nexuscore/contracts";
 import { createApp } from "../src/app.js";
+import { Store } from "../src/db.js";
 import { api, boot, errorCode, sessionOf, type TestApp } from "./support.js";
 
 describe("persistence and recovery", () => {
@@ -68,6 +69,14 @@ describe("persistence and recovery", () => {
     });
     const turnId = (sent.json as { turn_id: string }).turn_id;
     await app.close();
+
+    // 模拟硬崩溃：优雅关闭（B14）现在会先调 cancelAll() 回收活跃轮次，
+    // 所以此处把落盘库还原回崩溃前未收尾的 running 态再重启，验 D10 恢复语义。
+    const crashed = new Store(app.dir);
+    crashed.db.prepare("UPDATE turns SET status = 'running', ended_at = NULL, error_json = NULL WHERE id = ?").run(turnId);
+    crashed.db.prepare("DELETE FROM events WHERE session_id = ? AND type = 'turn.completed' AND turn_id = ?").run(session.id, turnId);
+    crashed.db.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(session.id);
+    crashed.close();
 
     const dir = app.dir;
     const restarted = await createApp({
