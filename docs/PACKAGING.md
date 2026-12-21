@@ -57,17 +57,28 @@ version 并断言构建 commit 在包里 → 中英 help → 服务端没起时 
 | Linux .deb | 2026-12-21 首次全绿（run 50689918447；983eca8 复跑 run 50699032412，验收 13/13、SHA256 校验过、dirty=false）：干净 runner 构建、真装、卸载后 `/usr/bin` 干净。此前这份脚本只做过 `bash -n`。 |
 | Windows NSIS | 2026-12-21 首次全绿（run 50697384199，983eca8）：门禁 → Tauri 壳 cargo 真编译 → NSIS 真编译（安装器 29.21 MB、便携 zip 47.22 MB）→ 静默真装 → 注册表用户 PATH 有 `bin\`、没根目录 → 只用注册表组 PATH，`nexuscore` 解析到 `bin\nexuscore.cmd` → 干净 HOME 验收 13/13 → 静默卸载后 PATH 干净。此前 workflow 从没跑过一次，首跑连拆四颗雷：CLI 判死忙服务端、runner 没预装 NSIS、随包检查吃不了 Windows 绝对路径、验收脚本没给带空格参数加引号。 |
 
+## 签名方案（8.4）
+
+- **当前制品状态**：CI 产出的 `.deb` / NSIS 仍为未签名制品（`signed: false`），旁边附 `SHA256SUMS`。
+- **统一分离签名工具**：新增 [sign-release.mjs](../scripts/package/sign-release.mjs)（Node 内置 Ed25519，零外部依赖）：
+  - `node scripts/package/sign-release.mjs keygen <out-dir>` 生成发布密钥对（私钥权限 `0600`、严禁入库；只输出 16 位公钥指纹）。
+  - `sign <priv> <file>...` 产出 `<file>.sig.json`（含 `algorithm`、`sha256`、`signer_fingerprint`、`signature_base64`、`signed_at`）。
+  - `verify <pub> <file>...` 同时校验哈希、指纹和 Ed25519 签名，任意篡改即退出码 `1`。
+- **后续平台原生签名路径**：
+  - Linux：GPG detached signature（`gpg --armor --detach-sign`）或 CI OIDC/cosign，配合上述 Ed25519 `.sig.json` 双轨验证。
+  - Windows：正式发版前申请代码签名证书走 `signtool` / Azure Trusted Signing（需付费证书，未申请前如实标未签名）。
+
 ## 还没验的（如实）
 
 - Windows 10/11 虚拟机普通权限、中文用户名、无 Node 的完整矩阵（向导 →
   一键安装一家 → 登录 → 首个真实会话 → 双开聚焦 → 覆盖更新保数据 →
   卸载保留/删除两条路）。CI runner 是管理员、英文用户名、预装一堆工具，
-  它证明不了中文用户名和 WebView2 缺失那几格。
+  它证明不了中文用户名和 WebView2 缺失那几格；**当前云端环境无 Windows 真机/虚拟机，如实标阻塞**。
 - 桌面窗口本身在 CI 里没打开过：Tauri 壳真编译、真装，但无头 runner 上
   没人看过窗口长什么样，单实例聚焦也没在真机上双击验过。
-- 两个带 tag 的构建之间覆盖安装和迁移失败回退，还没走过。
-- AppImage：CI 没装 appimagetool，这条路从没产出过文件。
-- 包未签名。SHA256 只能证明下载没坏、没被换，不能证明是谁打的。
+- 两个带 tag 的构建之间覆盖安装和迁移失败回退，还没走过（单库 v19→v22 升级与快照回滚已在 9.8 `stage9-upgrade-uninstall.test.ts` 验证）。
+- AppImage：本地云端容器无 `appimagetool`、`cargo`/`rustc` 和 `libwebkit2gtk`，无法在此真打出最终 `.AppImage`；`build-linux.sh` 已通过 `bash -n` 语法检查，待 Linux CI runner 装入 `appimagetool` 后实跑产出。
+- 正式发布密钥尚未生成/托管到 CI Secrets，当前未对历史 CI 包补签。
 
 版本策略：语义化版本 + `v*` tag + `CHANGELOG.md`，tag 构建的 build-info
 commit 应该等于 tag 指向的 commit。首个正式 tag 还没打，版本号和首发口径
