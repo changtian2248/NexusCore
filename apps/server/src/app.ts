@@ -649,8 +649,97 @@ async function createAppInner(
             idempotencyKey: `mission-event:${event.id}`,
           });
           break;
+        case "mission.started":
+        case "mission.paused":
+        case "mission.resumed":
+        case "mission.stopped":
+        case "mission.archived":
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: event.type,
+            payload: {
+              title: nestedField(data, "mission", "title"),
+              status: nestedField(data, "mission", "status"),
+              reason: data["reason"] ?? null,
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
+        case "cycle.completed":
+        case "cycle.failed":
+        case "cycle.cancelled":
+          notifications.notify({
+            missionId: event.mission_id,
+            kind: event.type,
+            payload: {
+              cycle_id: nestedField(data, "cycle", "id"),
+              ordinal: nestedField(data, "cycle", "ordinal"),
+              reason: data["reason"] ?? data["error"] ?? null,
+            },
+            idempotencyKey: `mission-event:${event.id}`,
+          });
+          break;
         default:
           break;
+      }
+    } catch {
+      // 通知失败不影响主流程。
+    }
+  });
+  // 第七阶段遗留：通知不再局限于 5 种使命事件；团队、审批、失败轮次与额度冷却全部幂等入 notification_outbox（仅摘要，不含正文/密钥）。
+  teams.subscribe((event) => {
+    try {
+      const data = event.data as Record<string, unknown>;
+      if (
+        event.type === "team.completed" ||
+        event.type === "team.paused" ||
+        event.type === "team.resumed" ||
+        event.type === "team.archived" ||
+        event.type === "task.waiting" ||
+        event.type === "task.adjudicated" ||
+        event.type === "discussion.released"
+      ) {
+        notifications.notify({
+          missionId: null,
+          kind: event.type,
+          payload: {
+            team_id: event.team_id,
+            team_name: nestedField(data, "team", "name"),
+            task_id: nestedField(data, "task", "id") ?? null,
+            reason: data["reason"] ?? data["action"] ?? null,
+          },
+          idempotencyKey: `team-event:${event.team_id}:${event.seq}`,
+        });
+      }
+    } catch {
+      // 通知失败不影响主流程。
+    }
+  });
+  runtime.subscribe((event) => {
+    try {
+      const data = event.data as Record<string, unknown>;
+      if (event.type === "approval.requested" || event.type === "approval.resolved") {
+        notifications.notify({
+          missionId: null,
+          kind: event.type,
+          payload: {
+            session_id: event.session_id,
+            approval_id: data["request_id"] ?? data["id"] ?? null,
+            decision: data["decision"] ?? null,
+          },
+          idempotencyKey: `runtime-event:${event.seq}`,
+        });
+      } else if (event.type === "turn.completed" && data["status"] === "failed") {
+        notifications.notify({
+          missionId: null,
+          kind: "turn.failed",
+          payload: {
+            session_id: event.session_id,
+            turn_id: data["turn_id"] ?? null,
+            error_code: nestedField(data, "error", "code"),
+          },
+          idempotencyKey: `runtime-event:${event.seq}`,
+        });
       }
     } catch {
       // 通知失败不影响主流程。
@@ -699,6 +788,11 @@ async function createAppInner(
     intervalMs: resourceBudget.limits.team_poll_interval_ms,
     // 实例/供应商的重试次数封顶唤醒重试（测试可以覆盖）。
     runRetries: (sessionId) => providers.retriesForSession(sessionId),
+    // 每额度池并发上限：把成员会话解析到绑定实例所属的额度池。
+    poolForSession: (sessionId) => {
+      const instId = providers.instanceForSession(sessionId);
+      return instId === null ? null : providers.quotaPoolForInstance(instId);
+    },
     ...(options?.teams?.worker ?? {}),
   });
   runtime.recover();
@@ -739,6 +833,7 @@ async function createAppInner(
     ops: new OpsService(store, runtime),
     budgetFace: new BudgetFaceService(store),
     store,
+    providers,
   };
   // B13：唤醒 tick 和使命/团队 worker 同节奏但独立——一个使命长回合
   // 不该拖住会话唤醒。紧急停止时不触发。
@@ -777,8 +872,20 @@ async function createAppInner(
             resumed_summary: cooldown.resumed_summary,
           },
         });
+        notifications.notify({
+          missionId: null,
+          kind: `quota.cooldown.${kind}`,
+          payload: {
+            cooldown_id: cooldown.id,
+            harness: cooldown.harness,
+            instance_id: cooldown.instance_id,
+            provider_id: cooldown.provider_id,
+            until_at: cooldown.until_at,
+          },
+          idempotencyKey: `quota-cooldown:${kind}:${cooldown.id}`,
+        });
       } catch {
-        // 审计写入失败不挡续跑。
+        // 审计与通知写入失败不挡续跑。
       }
     },
   });

@@ -171,8 +171,14 @@ export const eventSchema = z.object({
 
 export type NexusEvent = z.infer<typeof eventSchema>;
 
+const queryBoolSchema = z
+  .union([z.boolean(), z.enum(["1", "0", "true", "false"])])
+  .transform((v) => v === true || v === "1" || v === "true");
+
 export const eventsQuerySchema = z.object({
   after_seq: z.coerce.number().int().min(0).default(0),
+  before_seq: z.coerce.number().int().min(1).optional(),
+  tail: queryBoolSchema.optional(),
   limit: z.coerce.number().int().min(1).max(1000).default(500),
   session_id: z.string().min(1).optional(),
 });
@@ -180,6 +186,7 @@ export const eventsQuerySchema = z.object({
 export const eventsPageSchema = z.object({
   events: z.array(eventSchema),
   last_seq: z.number().int(),
+  first_seq: z.number().int().nullable().optional(),
   head_seq: z.number().int(),
   has_more: z.boolean(),
 });

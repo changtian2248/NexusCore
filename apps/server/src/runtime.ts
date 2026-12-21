@@ -1181,13 +1181,24 @@ export class SessionRuntime {
     afterSeq: number,
     limit: number,
     sessionId?: string,
-  ): { events: NexusEvent[]; last_seq: number; head_seq: number; has_more: boolean } {
+    opts?: { beforeSeq?: number; tail?: boolean },
+  ): { events: NexusEvent[]; last_seq: number; first_seq: number | null; head_seq: number; has_more: boolean } {
+    const head = this.store.headSeq();
+    if (opts?.beforeSeq !== undefined || opts?.tail === true) {
+      const before = opts.beforeSeq ?? null;
+      const rows = this.store.listEventsBefore(before, limit, sessionId);
+      const events = rows.map(decodeEvent);
+      const first = events.length === 0 ? null : events[0]!.seq;
+      const last = events.length === 0 ? (before ?? head) : events[events.length - 1]!.seq;
+      const hasMore = first !== null && this.store.countEventsBefore(first, sessionId) > 0;
+      return { events, last_seq: last, first_seq: first, head_seq: head, has_more: hasMore };
+    }
     const rows = this.store.listEvents(afterSeq, limit, sessionId);
     const events = rows.map(decodeEvent);
-    const head = this.store.headSeq();
+    const first = events.length === 0 ? null : events[0]!.seq;
     const last = events.length === 0 ? afterSeq : events[events.length - 1]!.seq;
     const hasMore = this.store.countEventsAfter(last, sessionId) > 0;
-    return { events, last_seq: last, head_seq: head, has_more: hasMore };
+    return { events, last_seq: last, first_seq: first, head_seq: head, has_more: hasMore };
   }
 
   private async drive(

@@ -2704,14 +2704,24 @@ export class TeamService {
     teamId: string,
     afterSeq: number,
     limit: number,
-  ): { events: TeamEvent[]; last_seq: number; head_seq: number; has_more: boolean } {
+    opts?: { beforeSeq?: number; tail?: boolean },
+  ): { events: TeamEvent[]; last_seq: number; first_seq: number | null; head_seq: number; has_more: boolean } {
     this.requireTeam(teamId);
+    const headSeq = this.store.headTeamEventSeq(teamId);
+    if (opts?.beforeSeq !== undefined || opts?.tail === true) {
+      const rows = this.store.listTeamEventsBefore(teamId, opts.beforeSeq ?? null, limit);
+      const events = rows.map(teamEventView);
+      const firstSeq = rows.length > 0 ? (rows[0] as TeamEventRow).seq : null;
+      const lastSeq = rows.length > 0 ? (rows[rows.length - 1] as TeamEventRow).seq : (opts.beforeSeq ?? headSeq);
+      const hasMore = firstSeq !== null && this.store.countTeamEventsBefore(teamId, firstSeq) > 0;
+      return { events, last_seq: lastSeq, first_seq: firstSeq, head_seq: headSeq, has_more: hasMore };
+    }
     const rows = this.store.listTeamEvents(teamId, afterSeq, limit);
     const events = rows.map(teamEventView);
+    const firstSeq = rows.length > 0 ? (rows[0] as TeamEventRow).seq : null;
     const lastSeq = rows.length > 0 ? (rows[rows.length - 1] as TeamEventRow).seq : afterSeq;
-    const headSeq = this.store.headTeamEventSeq(teamId);
     const hasMore = this.store.listTeamEvents(teamId, lastSeq, 1).length > 0;
-    return { events, last_seq: lastSeq, head_seq: headSeq, has_more: hasMore };
+    return { events, last_seq: lastSeq, first_seq: firstSeq, head_seq: headSeq, has_more: hasMore };
   }
 
   /** D9：WS 断线重放。team_events.seq 全表自增，一个游标够所有团队。 */

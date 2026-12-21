@@ -340,16 +340,34 @@ export class MissionService {
   }
 
   /** 事件分页（after_seq 之后 limit 条；多取一条判断 has_more）。 */
-  listEvents(missionId: string, query: { after_seq: number; limit: number }): MissionEventsPage {
+  listEvents(
+    missionId: string,
+    query: { after_seq: number; limit: number; before_seq?: number | undefined; tail?: boolean | undefined },
+  ): MissionEventsPage {
     this.requireMissionRow(missionId);
+    const headSeq = this.store.headMissionEventSeq(missionId);
+    if (query.before_seq !== undefined || query.tail === true) {
+      const rows = this.store.listMissionEventsBefore(missionId, query.before_seq ?? null, query.limit);
+      const firstSeq = rows.length > 0 ? rows[0]!.seq : null;
+      const lastSeq = rows.length > 0 ? rows[rows.length - 1]!.seq : (query.before_seq ?? headSeq);
+      const hasMore = firstSeq !== null && this.store.countMissionEventsBefore(missionId, firstSeq) > 0;
+      return missionEventsPageSchema.parse({
+        events: rows.map((row) => missionEventView(row)),
+        last_seq: lastSeq,
+        first_seq: firstSeq,
+        head_seq: headSeq,
+        has_more: hasMore,
+      });
+    }
     const rows = this.store.listMissionEvents(missionId, query.after_seq, query.limit + 1);
     const hasMore = rows.length > query.limit;
     const slice = rows.slice(0, query.limit);
+    const firstSeq = slice.length > 0 ? slice[0]!.seq : null;
     const lastSeq = slice.length > 0 ? slice[slice.length - 1]!.seq : query.after_seq;
-    const headSeq = this.store.headMissionEventSeq(missionId);
     return missionEventsPageSchema.parse({
       events: slice.map((row) => missionEventView(row)),
       last_seq: lastSeq,
+      first_seq: firstSeq,
       head_seq: headSeq,
       has_more: hasMore,
     });

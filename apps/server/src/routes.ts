@@ -579,7 +579,10 @@ export async function registerRoutes(
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
-    return runtime.eventsPage(query.data.after_seq, query.data.limit, query.data.session_id);
+    return runtime.eventsPage(query.data.after_seq, query.data.limit, query.data.session_id, {
+      ...(query.data.before_seq !== undefined ? { beforeSeq: query.data.before_seq } : {}),
+      ...(query.data.tail !== undefined ? { tail: query.data.tail } : {}),
+    });
   });
 
   if (install) registerInstallRoutes(app, install);
@@ -669,7 +672,7 @@ function registerNotificationRoutes(app: FastifyInstance, notifications: Notific
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
         loc("查询参数不合法", "Invalid query parameters"),
-        loc("unread 取 1/0/true/false，mission_id 非空，limit 取 1..200", "unread takes 1/0/true/false, mission_id is non-empty, and limit takes 1..200"),
+        loc("unread 取 1/0/true/false，mission_id 非空，kind 可按精确或前缀过滤，limit 取 1..200", "unread takes 1/0/true/false, mission_id is non-empty, kind filters by exact value or prefix, and limit takes 1..200"),
         { issues: parsed.error.issues.map((issue) => issue.message) },
       );
     }
@@ -778,6 +781,8 @@ function registerMissionRoutes(
     const raw = (request.query ?? {}) as Record<string, unknown>;
     const query = missionEventsQuerySchema.safeParse({
       after_seq: raw["after_seq"],
+      before_seq: raw["before_seq"],
+      tail: raw["tail"],
       limit: raw["limit"],
     });
     if (!query.success) {
@@ -1340,7 +1345,10 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService, audit?: Se
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
-    return teams.listEvents(request.params.id, query.data.after_seq, query.data.limit);
+    return teams.listEvents(request.params.id, query.data.after_seq, query.data.limit, {
+      ...(query.data.before_seq !== undefined ? { beforeSeq: query.data.before_seq } : {}),
+      ...(query.data.tail !== undefined ? { tail: query.data.tail } : {}),
+    });
   });
 }
 

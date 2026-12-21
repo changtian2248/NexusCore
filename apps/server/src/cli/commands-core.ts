@@ -68,10 +68,16 @@ export const CORE_COMMANDS: CommandDef[] = [
   },
   {
     path: ["events"], method: "GET", route: "/api/v1/events",
-    summary: { zh: "全局事件流（可按会话过滤）", en: "The global event stream (optionally one session)" },
-    options: [AFTER_SEQ, LIMIT(1000), opt("session", "只看这个会话", "Only this session", { field: "session_id", query: true })],
+    summary: { zh: "全局事件流（支持尾页、before_seq 倒序翻页与按会话过滤）", en: "The global event stream (tail, before_seq paging, or one session)" },
+    options: [
+      AFTER_SEQ,
+      opt("before-seq", "取这个序号之前的事件", "Events before this seq", { field: "before_seq", type: "number", query: true }),
+      opt("tail", "直接取最新尾页", "Fetch the latest tail page", { type: "boolean", query: true }),
+      LIMIT(1000),
+      opt("session", "只看这个会话", "Only this session", { field: "session_id", query: true }),
+    ],
     columns: ["seq", "ts", "type", "session_id", "turn_id"],
-    example: "nexuscore events --limit 20",
+    example: "nexuscore events --tail true --limit 20",
   },
 
   /* ── 执行器 ──────────────────────────────────────────────────── */

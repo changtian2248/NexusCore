@@ -169,10 +169,15 @@ export const WORK_COMMANDS: CommandDef[] = [
   },
   {
     path: ["team", "events"], method: "GET", route: "/api/v1/teams/{team-id}/events", args: [TEAM],
-    summary: { zh: "团队事件流", en: "Team event stream" },
-    options: [AFTER_SEQ, LIMIT(1000)],
+    summary: { zh: "团队事件流（支持尾页与 before_seq）", en: "Team event stream (supports tail and before_seq)" },
+    options: [
+      AFTER_SEQ,
+      opt("before-seq", "取这个序号之前的事件", "Events before this seq", { field: "before_seq", type: "number", query: true }),
+      opt("tail", "直接取最新尾页", "Fetch the latest tail page", { type: "boolean", query: true }),
+      LIMIT(1000),
+    ],
     columns: ["seq", "ts", "type", "member_id", "task_id"],
-    example: "nexuscore team events <team-id> --limit 50",
+    example: "nexuscore team events <team-id> --tail true --limit 50",
   },
   {
     path: ["team", "policy"], method: "GET", route: "/api/v1/teams/{team-id}/policy", args: [TEAM],
@@ -618,9 +623,14 @@ export const WORK_COMMANDS: CommandDef[] = [
   },
   {
     path: ["mission", "events"], method: "GET", route: "/api/v1/missions/{mission-id}/events", args: [MISSION],
-    summary: { zh: "使命事件流", en: "Mission event stream" },
-    options: [AFTER_SEQ, LIMIT(500)],
-    example: "nexuscore mission events <mission-id> --limit 50",
+    summary: { zh: "使命事件流（支持尾页与 before_seq）", en: "Mission event stream (supports tail and before_seq)" },
+    options: [
+      AFTER_SEQ,
+      opt("before-seq", "取这个序号之前的事件", "Events before this seq", { field: "before_seq", type: "number", query: true }),
+      opt("tail", "直接取最新尾页", "Fetch the latest tail page", { type: "boolean", query: true }),
+      LIMIT(500),
+    ],
+    example: "nexuscore mission events <mission-id> --tail true --limit 50",
   },
   {
     path: ["mission", "insights"], method: "GET", route: "/api/v1/missions/{mission-id}/insights", args: [MISSION],

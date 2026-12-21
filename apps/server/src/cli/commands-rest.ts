@@ -577,6 +577,7 @@ export const REST_COMMANDS: CommandDef[] = [
     options: [
       opt("unread", "只看未读", "Unread only", { type: "boolean", query: true }),
       opt("mission", "使命 id", "Mission id", { field: "mission_id", query: true }),
+      opt("kind", "按通知类型精确或前缀过滤（如 team. / quota.）", "Filter by exact kind or prefix (e.g. team. / quota.)", { query: true }),
       LIMIT(200),
     ],
     example: "nexuscore notification list --unread true",

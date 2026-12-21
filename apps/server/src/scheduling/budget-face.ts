@@ -27,6 +27,128 @@ export class BudgetFaceService {
   ) {}
 
   /**
+   * 真实上下文占用端点（第七阶段遗留）：
+   * 仅基于真实收据/turn usage 与实例模型目录的 context_tokens；
+   * 查不到上限或没跑过轮次时诚实回 null / "unknown"，绝不编百分比。
+   */
+  sessionContext(
+    sessionId: string,
+    lookup?: {
+      instanceId?: string | null;
+      contextLimitTokens?: number | null;
+      limitSource?: "model_catalog" | "unknown";
+      compactionSupported?: boolean | null;
+    },
+  ): Record<string, unknown> {
+    const session = this.store.getSession(sessionId);
+    if (!session) {
+      throw new HttpError(
+        ERROR_CODES.SESSION_NOT_FOUND,
+        loc("会话不存在", "That session doesn't exist"),
+        loc("检查 id", "Check the id"),
+      );
+    }
+    const turnStats = this.store.db
+      .prepare("SELECT COUNT(*) AS n FROM turns WHERE session_id = ?")
+      .get(sessionId) as { n: number };
+    const eventStats = this.store.db
+      .prepare("SELECT COUNT(*) AS n FROM events WHERE session_id = ?")
+      .get(sessionId) as { n: number };
+    const latestTurn = this.store.db
+      .prepare(
+        "SELECT id, ordinal, status, usage_json, started_at FROM turns WHERE session_id = ? ORDER BY ordinal DESC LIMIT 1",
+      )
+      .get(sessionId) as
+      | { id: string; ordinal: number; status: string; usage_json: string | null; started_at: string }
+      | undefined;
+    const latestReceipt = this.store.db
+      .prepare(
+        `SELECT input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, total_tokens, usage_source, total_source, created_at
+           FROM usage_receipts
+          WHERE session_id = ? AND outcome IN ('succeeded', 'cancelled', 'failed')
+          ORDER BY created_at DESC LIMIT 1`,
+      )
+      .get(sessionId) as
+      | {
+          input_tokens: number | null;
+          cache_read_tokens: number | null;
+          cache_write_tokens: number | null;
+          output_tokens: number | null;
+          reasoning_tokens: number | null;
+          total_tokens: number | null;
+          usage_source: string;
+          total_source: string;
+          created_at: string;
+        }
+      | undefined;
+
+    let parsedTurnUsage: Record<string, unknown> | null = null;
+    if (latestTurn?.usage_json) {
+      try {
+        parsedTurnUsage = JSON.parse(latestTurn.usage_json) as Record<string, unknown>;
+      } catch {
+        parsedTurnUsage = null;
+      }
+    }
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const inputTokens = latestReceipt?.input_tokens ?? num(parsedTurnUsage?.["input_tokens"]);
+    const cacheReadTokens = latestReceipt?.cache_read_tokens ?? num(parsedTurnUsage?.["cache_read_tokens"]);
+    const cacheWriteTokens = latestReceipt?.cache_write_tokens ?? num(parsedTurnUsage?.["cache_write_tokens"]);
+    const outputTokens = latestReceipt?.output_tokens ?? num(parsedTurnUsage?.["output_tokens"]);
+    const reasoningTokens = latestReceipt?.reasoning_tokens ?? num(parsedTurnUsage?.["reasoning_tokens"]);
+    const totalTokens = latestReceipt?.total_tokens ?? num(parsedTurnUsage?.["total_tokens"]);
+    const promptTokens =
+      inputTokens !== null || cacheReadTokens !== null || cacheWriteTokens !== null
+        ? (inputTokens ?? 0) + (cacheReadTokens ?? 0) + (cacheWriteTokens ?? 0)
+        : null;
+    const usedTokens = promptTokens ?? totalTokens;
+    const usageSource =
+      latestReceipt?.usage_source ??
+      (typeof parsedTurnUsage?.["source"] === "string" ? parsedTurnUsage["source"] : "unknown");
+
+    const recentEvents = this.store.db
+      .prepare("SELECT data_json FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 200")
+      .all(sessionId) as unknown as Array<{ data_json: string }>;
+    const estimatedHistoryTokens = recentEvents.reduce(
+      (sum, row) => sum + estimateTokens(row.data_json, session.harness),
+      0,
+    );
+
+    const limitTokens = lookup?.contextLimitTokens ?? null;
+    const limitSource = limitTokens !== null ? (lookup?.limitSource ?? "model_catalog") : "unknown";
+    const utilizationRatio =
+      usedTokens !== null && limitTokens !== null && limitTokens > 0
+        ? Math.min(10, Number((usedTokens / limitTokens).toFixed(4)))
+        : null;
+
+    return {
+      session_id: sessionId,
+      harness: session.harness,
+      model: session.model,
+      instance_id: lookup?.instanceId ?? null,
+      context_limit_tokens: limitTokens,
+      limit_source: limitSource,
+      used_tokens: usedTokens,
+      prompt_tokens: promptTokens,
+      input_tokens: inputTokens,
+      cache_read_tokens: cacheReadTokens,
+      cache_write_tokens: cacheWriteTokens,
+      output_tokens: outputTokens,
+      reasoning_tokens: reasoningTokens,
+      total_tokens: totalTokens,
+      usage_source: usedTokens !== null ? usageSource : "unknown",
+      utilization_ratio: utilizationRatio,
+      estimated_history_tokens: estimatedHistoryTokens,
+      estimated_history_source: "estimate",
+      turn_count: Number(turnStats.n),
+      event_count: Number(eventStats.n),
+      latest_turn_id: latestTurn?.id ?? null,
+      latest_turn_at: latestTurn?.started_at ?? null,
+      compaction_supported: lookup?.compactionSupported ?? null,
+    };
+  }
+
+  /**
    * 预飞：这一轮大概要喂进去多少，构成各占多少，池子还剩多少。
    * 历史按本会话事件文本估（原生续接时供应商那边还有自己的历史，
    * 我们看不见全貌——所以标估，并给上轮实际 input 做锚）。

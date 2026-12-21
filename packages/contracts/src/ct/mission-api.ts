@@ -55,10 +55,15 @@ export const missionListQuerySchema = z
 
 export type MissionListQuery = z.infer<typeof missionListQuerySchema>;
 
-/** 使命事件查询（after_seq 默认 0；limit 默认 100）。 */
+/** 使命事件查询（after_seq 默认 0；支持 before_seq / tail 尾页与倒序翻页；limit 默认 100）。 */
 export const missionEventsQuerySchema = z
   .object({
     after_seq: z.coerce.number().int().min(0).default(0),
+    before_seq: z.coerce.number().int().min(1).optional(),
+    tail: z
+      .union([z.boolean(), z.enum(["1", "0", "true", "false"])])
+      .transform((v) => v === true || v === "1" || v === "true")
+      .optional(),
     limit: z.coerce.number().int().min(1).max(500).default(100),
   })
   .strict();
@@ -70,6 +75,7 @@ export const missionEventsPageSchema = z
   .object({
     events: z.array(missionEventSchema),
     last_seq: z.number().int(),
+    first_seq: z.number().int().nullable().optional(),
     head_seq: z.number().int(),
     has_more: z.boolean(),
   })

@@ -2,6 +2,7 @@
 import type { FastifyInstance } from "fastify";
 import type { Store } from "../db.js";
 import { concurrencyLimits } from "../teams/worker.js";
+import type { ProviderService } from "../providers/service.js";
 import type { BudgetFaceService } from "./budget-face.js";
 import type { ExtensionService } from "./extensions.js";
 import type { OpsService } from "./ops.js";
@@ -11,6 +12,7 @@ import type { WakeService } from "./wakes.js";
 export interface SchedulingServices {
   wakes: WakeService; extensions: ExtensionService; ops: OpsService;
   budgetFace: BudgetFaceService; store: Store;
+  providers?: ProviderService;
 }
 
 const body = (r: { body?: unknown }) => (r.body ?? {}) as Record<string, never>;
@@ -30,6 +32,16 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
 
   /* B9 统一配置面 */
   app.get("/api/v1/extensions", async (r) => s.extensions.list(r.query as Record<string, string>));
+  app.get("/api/v1/extensions/native-dirs", async (r) => {
+    const q = (r.query ?? {}) as Record<string, string>;
+    const instances = s.providers?.listInstances().map((i) => ({ id: i.id, name: i.name, harness: i.harness, home_path: i.home_path })) ?? [];
+    return s.extensions.scanNativeDirs(instances, q["workspace"] ?? null);
+  });
+  app.post("/api/v1/extensions/sync-native", async (r) => {
+    const b = body(r) as unknown as { workspace?: string | null };
+    const instances = s.providers?.listInstances().map((i) => ({ id: i.id, name: i.name, harness: i.harness, home_path: i.home_path })) ?? [];
+    return s.extensions.syncNativeDirs(instances, b.workspace ?? null);
+  });
   app.post("/api/v1/extensions", async (r, reply) => reply.status(201).send({ extension: s.extensions.create(body(r) as never) }));
   app.get<{ Params: { id: string } }>("/api/v1/extensions/:id", async (r) => ({ extension: s.extensions.get(r.params.id) }));
   app.patch<{ Params: { id: string } }>("/api/v1/extensions/:id", async (r) => ({ extension: s.extensions.patch(r.params.id, body(r) as never) }));
@@ -54,11 +66,33 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
     return setResourceBudgetProfile(s.store, String(b.profile ?? ""));
   });
 
-  /* B8 并发与任务派单契约 */
+  /* B8 并发与任务派单契约（含每额度池上限） */
   app.get("/api/v1/dispatch/concurrency", async () => concurrencyLimits(s.store));
   app.put("/api/v1/dispatch/concurrency", async (r) => {
-    const b = body(r) as unknown as { global?: number; per_harness?: number };
-    const next = { ...concurrencyLimits(s.store), ...b };
+    const b = body(r) as unknown as {
+      global?: number;
+      per_harness?: number;
+      per_pool_default?: number | null;
+      per_pool?: Record<string, number>;
+    };
+    const prev = concurrencyLimits(s.store);
+    const nextPool = b.per_pool !== undefined
+      ? Object.fromEntries(
+          Object.entries(b.per_pool).filter(
+            ([, v]) => typeof v === "number" && Number.isFinite(v) && v >= 1,
+          ).map(([k, v]) => [k, Math.trunc(v)]),
+        )
+      : prev.per_pool;
+    const next = {
+      global: typeof b.global === "number" && Number.isFinite(b.global) ? Math.max(1, Math.trunc(b.global)) : prev.global,
+      per_harness: typeof b.per_harness === "number" && Number.isFinite(b.per_harness) ? Math.max(1, Math.trunc(b.per_harness)) : prev.per_harness,
+      per_pool_default: b.per_pool_default === undefined
+        ? prev.per_pool_default
+        : b.per_pool_default === null
+          ? null
+          : Math.max(1, Math.trunc(b.per_pool_default)),
+      per_pool: nextPool,
+    };
     s.store.setKv("b8.concurrency", JSON.stringify(next), new Date().toISOString());
     return next;
   });
@@ -69,7 +103,33 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
     return { task_id: r.params.id, contract: body(r) };
   });
 
-  /* B16 预飞与预算面 */
+  /* B16 预飞与预算面 + 真实上下文占用端点 */
+  app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/context", async (r) => {
+    const session = s.store.getSession(r.params.id);
+    const instanceId = s.providers?.instanceForSession(r.params.id) ?? null;
+    let contextLimitTokens: number | null = null;
+    let limitSource: "model_catalog" | "unknown" = "unknown";
+    if (instanceId && s.providers) {
+      try {
+        const inst = s.providers.getInstance(instanceId);
+        const prov = s.providers.getProvider(inst.provider_id);
+        const targetModel = session?.model ?? inst.defaults.model ?? prov.default_model;
+        const entry = prov.models.find((m) => m.id === targetModel);
+        if (entry?.context_tokens && entry.context_tokens > 0) {
+          contextLimitTokens = entry.context_tokens;
+          limitSource = "model_catalog";
+        }
+      } catch {
+        // 实例/供应商已删则保持 unknown，不编上限
+      }
+    }
+    return s.budgetFace.sessionContext(r.params.id, {
+      instanceId,
+      contextLimitTokens,
+      limitSource,
+      compactionSupported: session?.harness === "codex" || session?.harness === "claude-code" ? null : null,
+    });
+  });
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/preflight", async (r) => {
     const b = body(r) as unknown as { draft?: string; reduce_memory?: boolean; threshold_tokens?: number; attachment_ids?: string[] };
     return s.budgetFace.preflight(r.params.id, b.draft ?? "", b);

@@ -2338,6 +2338,27 @@ export class Store {
       .all(afterSeq, sessionId, limit) as unknown as EventRow[];
   }
 
+  /** 尾页或倒序翻页：返回 seq < beforeSeq（或末尾）的 limit 条，结果按 seq 升序。 */
+  listEventsBefore(beforeSeq: number | null, limit: number, sessionId?: string): EventRow[] {
+    if (beforeSeq === null) {
+      const rows = sessionId === undefined
+        ? this.db.prepare("SELECT * FROM events ORDER BY seq DESC LIMIT ?").all(limit)
+        : this.db.prepare("SELECT * FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?").all(sessionId, limit);
+      return (rows as unknown as EventRow[]).reverse();
+    }
+    const rows = sessionId === undefined
+      ? this.db.prepare("SELECT * FROM events WHERE seq < ? ORDER BY seq DESC LIMIT ?").all(beforeSeq, limit)
+      : this.db.prepare("SELECT * FROM events WHERE seq < ? AND session_id = ? ORDER BY seq DESC LIMIT ?").all(beforeSeq, sessionId, limit);
+    return (rows as unknown as EventRow[]).reverse();
+  }
+
+  countEventsBefore(seq: number, sessionId?: string): number {
+    const row = sessionId === undefined
+      ? (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE seq < ?").get(seq) as { n: number })
+      : (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE seq < ? AND session_id = ?").get(seq, sessionId) as { n: number });
+    return row.n;
+  }
+
   getKv(key: string): string | undefined {
     const row = this.db.prepare("SELECT value FROM app_kv WHERE key = ?").get(key) as
       | { value: string }
@@ -3069,6 +3090,20 @@ export class Store {
       .all(teamId, afterSeq, limit) as unknown as TeamEventRow[];
   }
 
+  listTeamEventsBefore(teamId: string, beforeSeq: number | null, limit: number): TeamEventRow[] {
+    const rows = beforeSeq === null
+      ? this.db.prepare("SELECT * FROM team_events WHERE team_id = ? ORDER BY seq DESC LIMIT ?").all(teamId, limit)
+      : this.db.prepare("SELECT * FROM team_events WHERE team_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(teamId, beforeSeq, limit);
+    return (rows as unknown as TeamEventRow[]).reverse();
+  }
+
+  countTeamEventsBefore(teamId: string, seq: number): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM team_events WHERE team_id = ? AND seq < ?")
+      .get(teamId, seq) as { n: number };
+    return Number(row.n);
+  }
+
   headTeamEventSeq(teamId: string): number {
     const row = this.db
       .prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM team_events WHERE team_id = ?")
@@ -3798,6 +3833,20 @@ export class Store {
         "SELECT * FROM mission_events WHERE mission_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
       )
       .all(missionId, afterSeq, limit) as unknown as MissionEventRow[];
+  }
+
+  listMissionEventsBefore(missionId: string, beforeSeq: number | null, limit = 100): MissionEventRow[] {
+    const rows = beforeSeq === null
+      ? this.db.prepare("SELECT * FROM mission_events WHERE mission_id = ? ORDER BY seq DESC LIMIT ?").all(missionId, limit)
+      : this.db.prepare("SELECT * FROM mission_events WHERE mission_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(missionId, beforeSeq, limit);
+    return (rows as unknown as MissionEventRow[]).reverse();
+  }
+
+  countMissionEventsBefore(missionId: string, seq: number): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM mission_events WHERE mission_id = ? AND seq < ?")
+      .get(missionId, seq) as { n: number };
+    return Number(row.n);
   }
 
   /** 当前最大 seq；无事件时返回 0。 */

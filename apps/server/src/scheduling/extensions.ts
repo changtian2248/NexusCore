@@ -17,7 +17,9 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { ERROR_CODES, loc } from "@nexuscore/contracts";
+import { lstatSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { ERROR_CODES, HARNESS_NATIVE_SUPPORT, loc } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { localized } from "../locale.js";
@@ -56,7 +58,7 @@ export class ExtensionService {
       last_diagnostic: r.last_diagnostic ? JSON.parse(r.last_diagnostic) : null,
       runtime_injection: r.kind === "mcp"
         ? (r.harness === null || MCP_WIRED_HARNESSES.includes(r.harness) ? "wired_claude_family" : "not_wired")
-        : r.kind === "rule" ? "wired_injection" : "catalog_only",
+        : r.kind === "rule" ? "wired_injection" : (config["origin"] === "native_dir" ? "native_directory" : "catalog_only"),
       injection_note: r.kind === "mcp" && r.harness !== null && !MCP_WIRED_HARNESSES.includes(r.harness)
         ? localized(loc("这家的运行注入还没接：配置和诊断是真的，但下一次运行里还不会出现", "Runtime injection isn't wired for this harness yet: configuration and diagnostics are real, but it won't appear in the next run"))
         : null,
@@ -186,6 +188,158 @@ export class ExtensionService {
     this.store.db.prepare("UPDATE managed_extensions SET tools_json=?, last_diagnostic=?, updated_at=? WHERE id=?")
       .run(result.ok ? JSON.stringify(result.tools ?? []) : r.tools_json, JSON.stringify(diagnostic), this.now(), id);
     return diagnostic;
+  }
+
+  /**
+   * 扫描已登记实例及可选工作区中的原生 skills / plugins 目录（仅元数据，绝不读凭据文件、忽略符号链接）。
+   */
+  scanNativeDirs(
+    instances: Array<{ id: string; name: string; harness: string; home_path: string | null }>,
+    workspace: string | null = null,
+  ): {
+    sources: Array<{
+      instance_id: string | null;
+      instance_name: string | null;
+      harness: string | null;
+      scope: "instance_home" | "workspace";
+      kind: "skill" | "plugin";
+      dir: string;
+      exists: boolean;
+      items: Array<{ name: string; form: "directory" | "file"; path: string; bytes: number | null }>;
+    }>;
+  } {
+    const sources: Array<{
+      instance_id: string | null;
+      instance_name: string | null;
+      harness: string | null;
+      scope: "instance_home" | "workspace";
+      kind: "skill" | "plugin";
+      dir: string;
+      exists: boolean;
+      items: Array<{ name: string; form: "directory" | "file"; path: string; bytes: number | null }>;
+    }> = [];
+    const readDirSafe = (dir: string) => {
+      try {
+        const st = lstatSync(dir);
+        if (!st.isDirectory() || st.isSymbolicLink()) return null;
+        const items: Array<{ name: string; form: "directory" | "file"; path: string; bytes: number | null }> = [];
+        for (const name of readdirSync(dir).sort()) {
+          if (name.startsWith(".")) continue;
+          const full = join(dir, name);
+          try {
+            const cst = lstatSync(full);
+            if (cst.isSymbolicLink()) continue;
+            items.push({
+              name,
+              form: cst.isDirectory() ? "directory" : "file",
+              path: full,
+              bytes: cst.isFile() ? cst.size : null,
+            });
+          } catch { /* 跳过不可读条目 */ }
+        }
+        return items;
+      } catch {
+        return null;
+      }
+    };
+    for (const inst of instances) {
+      if (inst.home_path === null) continue;
+      const spec = HARNESS_NATIVE_SUPPORT[inst.harness];
+      if (!spec) continue;
+      for (const asset of spec.assets) {
+        if (asset.kind !== "skills" && asset.kind !== "plugins") continue;
+        const kind: "skill" | "plugin" = asset.kind === "skills" ? "skill" : "plugin";
+        for (const rel of asset.relative_paths) {
+          const dir = join(inst.home_path, rel);
+          const items = readDirSafe(dir);
+          sources.push({
+            instance_id: inst.id,
+            instance_name: inst.name,
+            harness: inst.harness,
+            scope: "instance_home",
+            kind,
+            dir,
+            exists: items !== null,
+            items: items ?? [],
+          });
+        }
+      }
+    }
+    if (workspace) {
+      const wsDirs: Array<{ kind: "skill" | "plugin"; rel: string }> = [
+        { kind: "skill", rel: "skills" },
+        { kind: "skill", rel: ".claude/skills" },
+        { kind: "plugin", rel: "plugins" },
+      ];
+      for (const entry of wsDirs) {
+        const dir = join(workspace, entry.rel);
+        const items = readDirSafe(dir);
+        if (items === null) continue;
+        sources.push({
+          instance_id: null,
+          instance_name: null,
+          harness: null,
+          scope: "workspace",
+          kind: entry.kind,
+          dir,
+          exists: true,
+          items,
+        });
+      }
+    }
+    return { sources };
+  }
+
+  /** 将扫描到的原生 skills / plugins 幂等登记到 managed_extensions（保留目录原貌，不复制可执行代码、不读凭据）。 */
+  syncNativeDirs(
+    instances: Array<{ id: string; name: string; harness: string; home_path: string | null }>,
+    workspace: string | null = null,
+  ): { discovered: number; inserted: number; updated: number; items: Record<string, unknown>[] } {
+    const scan = this.scanNativeDirs(instances, workspace);
+    let discovered = 0;
+    let inserted = 0;
+    let updated = 0;
+    const synced: Record<string, unknown>[] = [];
+    const ts = this.now();
+    for (const source of scan.sources) {
+      for (const item of source.items) {
+        discovered += 1;
+        const wsVal = source.scope === "workspace" ? workspace : null;
+        const existing = this.store.db
+          .prepare(
+            "SELECT * FROM managed_extensions WHERE kind = ? AND name = ? AND COALESCE(harness, '') = COALESCE(?, '') AND COALESCE(workspace_path, '') = COALESCE(?, '')",
+          )
+          .get(source.kind, item.name, source.harness, wsVal) as ExtensionRow | undefined;
+        const meta = {
+          origin: "native_dir",
+          source_scope: source.scope,
+          source_dir: source.dir,
+          source_path: item.path,
+          instance_id: source.instance_id,
+          form: item.form,
+          bytes: item.bytes,
+        };
+        if (existing) {
+          let prevCfg: Record<string, unknown> = {};
+          try { prevCfg = JSON.parse(existing.config_json) as Record<string, unknown>; } catch { prevCfg = {}; }
+          this.store.db
+            .prepare("UPDATE managed_extensions SET config_json = ?, updated_at = ? WHERE id = ?")
+            .run(JSON.stringify({ ...prevCfg, ...meta }), ts, existing.id);
+          updated += 1;
+          synced.push(this.view(this.store.db.prepare("SELECT * FROM managed_extensions WHERE id = ?").get(existing.id) as unknown as ExtensionRow));
+        } else {
+          const id = this.newId();
+          this.store.db
+            .prepare(
+              "INSERT INTO managed_extensions (id,kind,name,harness,workspace_path,enabled,config_json,tools_json,last_diagnostic,created_at,updated_at) VALUES (?,?,?,?,?,1,?,NULL,NULL,?,?)",
+            )
+            .run(id, source.kind, item.name, source.harness, wsVal, JSON.stringify(meta), ts, ts);
+          inserted += 1;
+          synced.push(this.view(this.store.db.prepare("SELECT * FROM managed_extensions WHERE id = ?").get(id) as unknown as ExtensionRow));
+        }
+      }
+    }
+    return { discovered, inserted, updated, items: synced };
   }
 }
 

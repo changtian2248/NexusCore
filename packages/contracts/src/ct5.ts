@@ -42,6 +42,8 @@ export const notificationListQuerySchema = z
   .object({
     unread: z.enum(["1", "0", "true", "false"]).optional(),
     mission_id: z.string().min(1).optional(),
+    /** 按通知 kind 精确匹配或前缀匹配（如 team. 或 quota.）。 */
+    kind: z.string().min(1).max(100).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(50),
   })
   .strict();

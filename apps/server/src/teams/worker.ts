@@ -47,12 +47,43 @@ import {
   type TeamSessionPort,
 } from "./service.js";
 
-/** B8 并发上限：十个团队不许在一个 tick 里拉起几十个 Harness 进程。 */
-export function concurrencyLimits(store: Store): { global: number; per_harness: number } {
+export interface ConcurrencyLimits {
+  global: number;
+  per_harness: number;
+  per_pool_default: number | null;
+  per_pool: Record<string, number>;
+}
+
+/** B8 全局 / 每 Harness / 每额度池并发上限：十个团队不许在一个 tick 里拉起几十个进程打爆同一个池。 */
+export function concurrencyLimits(store: Store): ConcurrencyLimits {
   try {
-    const v = JSON.parse(store.getKv("b8.concurrency") ?? "{}") as { global?: number; per_harness?: number };
-    return { global: Math.max(1, v.global ?? 4), per_harness: Math.max(1, v.per_harness ?? 3) };
-  } catch { return { global: 4, per_harness: 3 }; }
+    const v = JSON.parse(store.getKv("b8.concurrency") ?? "{}") as {
+      global?: number;
+      per_harness?: number;
+      per_pool_default?: number | null;
+      per_pool?: Record<string, number>;
+    };
+    const perPool: Record<string, number> = {};
+    if (v.per_pool && typeof v.per_pool === "object" && !Array.isArray(v.per_pool)) {
+      for (const [poolId, limit] of Object.entries(v.per_pool)) {
+        if (typeof limit === "number" && Number.isFinite(limit) && limit >= 1) {
+          perPool[poolId] = Math.trunc(limit);
+        }
+      }
+    }
+    const perPoolDefault =
+      typeof v.per_pool_default === "number" && Number.isFinite(v.per_pool_default) && v.per_pool_default >= 1
+        ? Math.trunc(v.per_pool_default)
+        : null;
+    return {
+      global: Math.max(1, Math.trunc(v.global ?? 4)),
+      per_harness: Math.max(1, Math.trunc(v.per_harness ?? 3)),
+      per_pool_default: perPoolDefault,
+      per_pool: perPool,
+    };
+  } catch {
+    return { global: 4, per_harness: 3, per_pool_default: null, per_pool: {} };
+  }
 }
 
 /** worker 需要的 runtime 子集：在 TeamSessionPort 上再加 postMessage。 */
@@ -89,6 +120,8 @@ export interface TeamWorkerOptions {
    * 现查，设置改了下一轮生效；app 接供应商服务，单测可以直接给。
    */
   runRetries?: (sessionId: string) => number | null;
+  /** 可选：解析会话绑定实例所属的额度池 ID，用于每池并发上限。 */
+  poolForSession?: (sessionId: string) => string | null;
 }
 
 /**
@@ -177,6 +210,7 @@ export class TeamWorker {
   private readonly deliveryBatchLimit: number;
   private readonly intervalMs: number;
   private readonly runRetries: (sessionId: string) => number | null;
+  private readonly poolForSession: (sessionId: string) => string | null;
   private ticking = false;
   /** 讨论刹车事件去重：同一个用量只喊一次，别每 tick 刷事件流。 */
   private readonly discussionBlockedNoted = new Map<string, number>();
@@ -215,6 +249,7 @@ export class TeamWorker {
     this.deliveryBatchLimit = options.deliveryBatchLimit ?? 20;
     this.intervalMs = options.intervalMs ?? 250;
     this.runRetries = options.runRetries ?? (() => null);
+    this.poolForSession = options.poolForSession ?? (() => null);
   }
 
   // ───────────────────────── 公共小工具 ─────────────────────────
@@ -1447,14 +1482,22 @@ export class TeamWorker {
     if (this.sessionRunning(fresh.session_id)) return;
     const activeAttempts = this.store.listTeamAttemptsByStatus(teamId, ["queued", "starting", "running"]);
     if (activeAttempts.some((a) => a.member_id === fresh.id)) return;
-    // B8 全局/每 Harness 并发上限。数的是全部团队在跑的 attempt。
+    // B8 全局/每 Harness/每额度池并发上限。数的是全部团队在跑的 attempt。
     {
       const limits = concurrencyLimits(this.store);
       const running = this.store.db.prepare(
-        "SELECT team_attempts.id, team_members.harness_id FROM team_attempts JOIN team_members ON team_members.id=team_attempts.member_id WHERE team_attempts.status IN ('starting','running')",
-      ).all() as unknown as Array<{ harness_id: string }>;
+        "SELECT team_attempts.id, team_members.harness_id, team_members.session_id FROM team_attempts JOIN team_members ON team_members.id=team_attempts.member_id WHERE team_attempts.status IN ('starting','running')",
+      ).all() as unknown as Array<{ harness_id: string; session_id: string }>;
       if (running.length >= limits.global) return;
       if (running.filter((r) => r.harness_id === fresh.harness_id).length >= limits.per_harness) return;
+      const myPool = this.poolForSession(fresh.session_id);
+      if (myPool !== null) {
+        const poolCap = limits.per_pool[myPool] ?? limits.per_pool_default;
+        if (poolCap !== null && poolCap !== undefined) {
+          const poolRunning = running.filter((r) => this.poolForSession(r.session_id) === myPool).length;
+          if (poolRunning >= poolCap) return;
+        }
+      }
     }
 
     const task = pickNextReadyTask(this.store.listTeamTasks(teamId).map(taskView), fresh.id);
