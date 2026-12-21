@@ -84,10 +84,13 @@ describe("contracts", () => {
 
   it("covers the event type table", () => {
     assert.deepEqual(Object.keys(eventDataSchemas).sort(), [
+      // v2 独立诊断事件提升为一等事件类型
+      "adapter.unknown_event",
       "adapter.warning",
       // A7：审批事件进 v1 事件表
       "approval.decided",
       "approval.requested",
+      "context.compacted",
       "harness.session",
       "item.reasoning.delta",
       "item.text.delta",
@@ -97,6 +100,7 @@ describe("contracts", () => {
       "memory.extracted",
       "memory.injected",
       "memory.saved",
+      "model.replaced",
       "session.updated",
       "turn.completed",
       "turn.started",

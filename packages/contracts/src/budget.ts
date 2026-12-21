@@ -139,7 +139,10 @@ export interface UsageComponents {
  */
 export interface UsageSemantics {
   event_mode: "final_only" | "steps_then_final" | "cumulative_snapshots" | "step_totals";
+  /** `input_tokens` 本身是否已包含 `cache_read_tokens` / `cache_write_tokens`。 */
   input_includes_cache: boolean | null;
+  /** 适配器/供应商直接报回的 `total_tokens` 是否已包含缓存读/写（agy 1.6.1 实证 total=in+out 且不含 cache_read）。 */
+  total_includes_cache?: boolean | null;
   output_includes_reasoning: boolean | null;
   final_guaranteed: boolean;
   evidence: "adapter_code" | "official_docs" | "pending_real_call";
@@ -147,7 +150,7 @@ export interface UsageSemantics {
 }
 
 /**
- * 各家语义声明（B2，2026-12-20 按适配器代码现状写，真测后回填）。
+ * 各家语义声明（B2 建表，2026-12-21 按 D18/D21-08 真实样本回填）。
  * 没登记的家走 `DEFAULT_USAGE_SEMANTICS`：只信 final、包含关系全未知，
  * total 缺了就按 input+output 推导并标 derived，缓存命中率给 null。
  */
@@ -155,62 +158,70 @@ export const USAGE_SEMANTICS: Record<string, UsageSemantics> = {
   "claude-code": {
     event_mode: "final_only",
     input_includes_cache: false,
+    total_includes_cache: true,
     output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "adapter_code",
-    note: "result.usage 给 input/cache_read/cache_creation/output，total 写死 null（BUG B2-2），按 Anthropic 口径推导：四者相加。推理在 output 里，不单报。",
+    note: "D21-08/stage5 实证：result.usage 给 input/cache_read/cache_creation/output，total 写死 null（BUG B2-2），按 Anthropic 口径四者相加。推理在 output 里，不单报。",
   },
   "cc-haha": {
     event_mode: "final_only",
     input_includes_cache: false,
+    total_includes_cache: true,
     output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "adapter_code",
-    note: "同 claude-code 形状；适配器自己已经把分量和写进 total，口径函数会复核，来源仍是 provider 分量。",
+    note: "D21-08/stage5 实证：同 claude-code 形状（total=in+out+cache）；适配器自己把分量和写进 total，口径函数复核。",
   },
   codex: {
     event_mode: "cumulative_snapshots",
     input_includes_cache: true,
+    total_includes_cache: true,
     output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "pending_real_call",
-    note: "A9：适配器拿 tokenUsage.total（线程累计）减轮次基线，发本轮累计快照，取最新不求和。total/last 的字段语义还没真调用验过，A19 对不上就改声明。",
+    note: "A9：适配器拿 tokenUsage.total（线程累计）减轮次基线，发本轮累计快照，取最新不求和。按约定跳过真跑，待 Ember 后真样本复核。",
   },
   dsh: {
     event_mode: "steps_then_final",
-    input_includes_cache: null,
-    output_includes_reasoning: null,
+    input_includes_cache: false,
+    total_includes_cache: true,
+    output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "adapter_code",
-    note: "step_end 是每步增量（final:false），final 是适配器自己累加的累计。中途失败/超时没有 final，runtime 必须把增量加起来（BUG B2-1）。",
+    note: "D21-08/stage6 四条真实样本实证：total = input + cache_read + cache_write + output（如 14734+48128+567=63429）；step_end 为增量、final 为累计。",
   },
   antigravity: {
     event_mode: "cumulative_snapshots",
-    input_includes_cache: null,
-    output_includes_reasoning: null,
+    input_includes_cache: false,
+    total_includes_cache: false,
+    output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "adapter_code",
-    note: "适配器内部累加后每步发累计快照，结尾再发同一累计标 final。求和就是重复计数，只能取最新。",
+    note: "D18/D21-04 真实样本实证（agy 1.6.1）：第 2/3 轮 cache_read_tokens > input_tokens，且 total_tokens = input + output（不含 cache_read）；thinking_tokens 包含在 output_tokens 内。",
   },
   hermes: {
     event_mode: "final_only",
-    input_includes_cache: null,
+    input_includes_cache: true,
+    total_includes_cache: true,
     output_includes_reasoning: null,
     final_guaranteed: false,
     evidence: "adapter_code",
-    note: "message.complete.usage 一次性给，带 total 时信 total。",
+    note: "D21-08/stage6 三条真实样本实证（OpenAI 口径）：input_tokens 已包含 cache_read_tokens（如 in=47709, cr=39424, out=458, total=48167），total=in+out 即已含缓存。",
   },
   mcode: {
     event_mode: "final_only",
-    input_includes_cache: null,
-    output_includes_reasoning: null,
+    input_includes_cache: false,
+    total_includes_cache: true,
+    output_includes_reasoning: true,
     final_guaranteed: false,
     evidence: "adapter_code",
-    note: "exec.completed.usage；usageIncomplete 时适配器标 source unknown，数字照记但来源如实降级。",
+    note: "D21-08/stage6 四条真实样本实证：total = input + cache_read + cache_write + output（如 22659+66370+1180=90209）；usageIncomplete 时标 source unknown。",
   },
   mock: {
     event_mode: "final_only",
     input_includes_cache: true,
+    total_includes_cache: true,
     output_includes_reasoning: true,
     final_guaranteed: true,
     evidence: "adapter_code",
@@ -221,6 +232,7 @@ export const USAGE_SEMANTICS: Record<string, UsageSemantics> = {
 export const DEFAULT_USAGE_SEMANTICS: UsageSemantics = {
   event_mode: "final_only",
   input_includes_cache: null,
+  total_includes_cache: null,
   output_includes_reasoning: null,
   final_guaranteed: false,
   evidence: "pending_real_call",
@@ -267,18 +279,70 @@ export function totalFromUsage(
 }
 
 /**
+ * 跨家统一有效输入口径（含缓存读/写）。
+ * - `input_includes_cache === true`（Hermes/OpenAI/Codex）：`input_tokens` 本身即有效输入；
+ * - `input_includes_cache === false`（Anthropic/DSH/mcode/agy）：`input + cache_read + cache_write`；
+ * - 未知语义或缺少 `input_tokens`：返回 null，绝不编数。
+ */
+export function effectiveInputTokens(usage: UsageComponents, harness?: string | null): number | null {
+  const semantics = usageSemanticsOf(harness);
+  if (usage.input_tokens === null || semantics.input_includes_cache === null) return null;
+  if (semantics.input_includes_cache) return usage.input_tokens;
+  return usage.input_tokens + (usage.cache_read_tokens ?? 0) + (usage.cache_write_tokens ?? 0);
+}
+
+export interface NormalizedUsageTotals {
+  /** 供应商原始上报 total_tokens（原样保留）。 */
+  provider_total_tokens: number | null;
+  /** 含缓存的统一有效输入 token（跨家可比；语义未知时 null）。 */
+  effective_input_tokens: number | null;
+  /** 不含缓存的净新增输入 token（`input_includes_cache=true` 时扣减 cache_read/write，下界为 0）。 */
+  uncached_input_tokens: number | null;
+  /** 含缓存的统一总 token（跨家可比：effective_input + output + 独立推理；语义未知时 null）。 */
+  comparable_total_tokens: number | null;
+  /** 原始 total_tokens 是否含缓存。 */
+  total_includes_cache: boolean | null;
+}
+
+/**
+ * 跨家缓存口径统一视图：不篡改供应商原报 `total_tokens`，另行给出
+ * `effective_input_tokens` / `uncached_input_tokens` / `comparable_total_tokens`
+ * 供账本对账与跨家比较使用（如 agy 1.6.1 原始 total 不含 cache_read，此处补齐可比总量）。
+ */
+export function normalizedUsageTotals(usage: UsageComponents, harness?: string | null): NormalizedUsageTotals {
+  const semantics = usageSemanticsOf(harness);
+  const effectiveInput = effectiveInputTokens(usage, harness);
+  const uncachedInput =
+    usage.input_tokens === null || semantics.input_includes_cache === null
+      ? null
+      : semantics.input_includes_cache
+        ? Math.max(0, usage.input_tokens - (usage.cache_read_tokens ?? 0) - (usage.cache_write_tokens ?? 0))
+        : usage.input_tokens;
+  let comparableTotal: number | null = null;
+  if (effectiveInput !== null && usage.output_tokens !== null) {
+    comparableTotal =
+      effectiveInput +
+      usage.output_tokens +
+      (semantics.output_includes_reasoning === false ? (usage.reasoning_tokens ?? 0) : 0);
+  }
+  return {
+    provider_total_tokens: usage.total_tokens,
+    effective_input_tokens: effectiveInput,
+    uncached_input_tokens: uncachedInput,
+    comparable_total_tokens: comparableTotal,
+    total_includes_cache: semantics.total_includes_cache ?? null,
+  };
+}
+
+/**
  * 缓存命中率，全产品一个定义：cache_read ÷ 有效输入。
  * 有效输入在 input 含缓存时就是 input，不含时是 input+cache_read+cache_write。
  * 包含关系未知、没报缓存读、或分母为 0，一律 null——给不出可信数字就别给。
  */
 export function cacheHitRate(usage: UsageComponents, harness?: string | null): number | null {
-  const semantics = usageSemanticsOf(harness);
-  if (usage.cache_read_tokens === null || usage.input_tokens === null) return null;
-  if (semantics.input_includes_cache === null) return null;
-  const effectiveInput = semantics.input_includes_cache
-    ? usage.input_tokens
-    : usage.input_tokens + usage.cache_read_tokens + (usage.cache_write_tokens ?? 0);
-  if (effectiveInput <= 0) return null;
+  if (usage.cache_read_tokens === null) return null;
+  const effectiveInput = effectiveInputTokens(usage, harness);
+  if (effectiveInput === null || effectiveInput <= 0) return null;
   return Math.min(1, usage.cache_read_tokens / effectiveInput);
 }
 

@@ -5,6 +5,7 @@ import { attachmentViewSchema, sessionViewSchema } from "./session.js";
 import type { TeamEvent } from "./team.js";
 import type { MissionEvent } from "./ct/mission-events.js";
 import { approvalItemSchema } from "./approvals.js";
+import { eventDataSchemasV2Additions } from "./contract-v2.js";
 
 export const TURN_STATUSES = [
   "running",
@@ -92,6 +93,10 @@ export const eventDataSchemas = {
     })
     .strict(),
   "adapter.warning": z.object({ code: z.string(), message: z.string() }).strict(),
+  // v2 独立诊断事件（与 contract-v2.ts 共享唯一 schema，不再只挤在 adapter.warning 字符串里）。
+  "context.compacted": eventDataSchemasV2Additions["context.compacted"],
+  "model.replaced": eventDataSchemasV2Additions["model.replaced"],
+  "adapter.unknown_event": eventDataSchemasV2Additions["adapter.unknown_event"],
   // A7：审批事件。条目只有脱敏摘要，原文参数不进事件史。
   "approval.requested": z.object({ item: approvalItemSchema }).strict(),
   // C16：会话里的记忆事件，低干扰、可点开看实际内容。注入事件带这轮

@@ -10,6 +10,7 @@ import {
   type Capability,
   type ExecutorInstance,
 } from "../src/contract-v2.js";
+import { eventDataSchemas } from "../src/events.js";
 
 /** 契约 v2 草案的形状测试：关键不变量能表达、坏形状进不来。 */
 
@@ -103,6 +104,9 @@ describe("contract v2 draft", () => {
         excerpt: "{}",
       }).success,
     );
+    assert.strictEqual(eventDataSchemas["context.compacted"], eventDataSchemasV2Additions["context.compacted"]);
+    assert.strictEqual(eventDataSchemas["model.replaced"], eventDataSchemasV2Additions["model.replaced"]);
+    assert.strictEqual(eventDataSchemas["adapter.unknown_event"], eventDataSchemasV2Additions["adapter.unknown_event"]);
   });
 
   it("父会话兼任 lead 是同一个会话，不是新会话", () => {
