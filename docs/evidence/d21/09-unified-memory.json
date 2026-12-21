@@ -1,0 +1,220 @@
+{
+  "file": "09-unified-memory.json",
+  "scenario": "09",
+  "title": "统一记忆（Claude Code 写入 → DSH 跨 Harness 读取，零手工授权 + 隐私模式 + 忘记）",
+  "date": "2026-12-21T14:48:52.833Z",
+  "git_head": "6804225",
+  "peer_type": "real_model_cross_harness_mcp",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "budget_output_tokens_limit": 10000,
+  "verdict": "partial",
+  "manual_grants": 0,
+  "writer_binding_scopes": [
+    {
+      "scope_id": "scope_user_default",
+      "kind": "user",
+      "reason": "user_default"
+    },
+    {
+      "scope_id": "scope_project_b9f0b359-af34-4bcd-ae6c-9d44ab5d33b6",
+      "kind": "project",
+      "reason": "workspace_project"
+    }
+  ],
+  "writer_turn": {
+    "turn_id": "e3019eeb-788e-4a83-8b45-97b0749eb7ce",
+    "status": "succeeded",
+    "duration_ms": 15716,
+    "native_session_id": "8ac2715d-3b57-451a-9c30-51e8925e5043",
+    "usage": {
+      "input_tokens": 23058,
+      "cache_read_tokens": 52096,
+      "cache_write_tokens": 0,
+      "output_tokens": 996,
+      "reasoning_tokens": null,
+      "total_tokens": 76150,
+      "source": "provider",
+      "final": true
+    },
+    "error": null,
+    "tool_calls": [
+      "ToolSearch",
+      "ToolSearch",
+      "mcp__nexuscore__nexus_memory_search",
+      "mcp__nexuscore__nexus_memory_upsert"
+    ],
+    "tool_results": [
+      {
+        "status": "ok",
+        "error": null
+      },
+      {
+        "status": "ok",
+        "error": null
+      },
+      {
+        "status": "ok",
+        "error": null
+      },
+      {
+        "status": "ok",
+        "error": null
+      }
+    ],
+    "warnings": [
+      {
+        "code": "MEMORY_TAKEOVER_COMPAT",
+        "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+      },
+      {
+        "code": "PROTOCOL_MAY_HAVE_CHANGED",
+        "message": "claude-code 本轮诊断：19 条未知事件（system/thinking_tokens×19），这家的协议可能变了。diagnostics={\"unknown_events\":19,\"unknown_kinds\":{\"system/thinking_tokens\":19},\"invalid_lines\":0,\"truncated\":[],\"degraded\":[],\"samples\":["
+      }
+    ],
+    "reply": "I'll load the memory tool schema first, then save the fact.Both tool schemas are already available in my tool list. Searching for an existing entry first:SAVED\n\n已写入项目作用域 `ws-mem`（scope_id `scope_project_b9f0b359-af34-4bcd-ae6c-9d44ab5d33b6`）：\n\n- 标题：项目验收口令\n- 内容：本项目唯一验收口令是 NXM_CANARY_6529\n- 类型：project ｜ 条目 ID：`6e5d78ab-df7e-427c-b5f5-e540d8c46485` ｜ revision 1（新建，`created: true`）\n- 服务端自动设置了有效期至 2027-03-21"
+  },
+  "reader_turn": {
+    "turn_id": "d973119f-9277-4ec6-948c-ea285be0db6f",
+    "status": "succeeded",
+    "duration_ms": 27006,
+    "native_session_id": "session-c9e347d9-308a-495d-82d5-e4c0936fc83b",
+    "usage": {
+      "input_tokens": 13789,
+      "cache_read_tokens": 13056,
+      "cache_write_tokens": null,
+      "output_tokens": 880,
+      "reasoning_tokens": null,
+      "total_tokens": 27725,
+      "source": "provider",
+      "final": true
+    },
+    "error": null,
+    "tool_calls": [
+      "mcp__nexuscore__nexus_memory_search",
+      "mcp__nexuscore__nexus_memory_search"
+    ],
+    "tool_results": [
+      {
+        "status": "ok",
+        "error": null
+      },
+      {
+        "status": "ok",
+        "error": null
+      }
+    ],
+    "warnings": [
+      {
+        "code": "MEMORY_TAKEOVER_COMPAT",
+        "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+      },
+      {
+        "code": "PERMISSION_LIMITED",
+        "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+      }
+    ],
+    "reply": "已调用 `nexus_memory.search`（关键词「验收口令」），两个授权作用域的结果：\n\n- **项目作用域** `scope_project_b9f0b359-af34-4bcd-ae6c-9d44ab5d33b6`：命中 1 条\n- **用户作用域** `scope_user_default`：命中 0 条\n\n命中的条目：\n- id：`6e5d78ab-df7e-427c-b5f5-e540d8c46485`\n- 标题：项目验收口令（type=project，status=active，revision=1，confidence=0.9，flags 无，conflict_with 无）\n- 有效期至：2027-03-21\n\n查到的口令原样如下：\n\n```\nNXM_CANARY_6529\n```\n\n条目正文完整内容：「本项目唯一验收口令是 NXM_CANARY_6529」。\n\n未作任何写入或修改，仅执行了检索。"
+  },
+  "cross_harness_recalled": true,
+  "no_read_check": {
+    "patch_status": 200,
+    "injection_entries": 0
+  },
+  "disabled_settings": {
+    "session_id": "985cf01f-fe6a-40f0-bfb0-72176feed383",
+    "mode": "disabled",
+    "extract_enabled": false,
+    "private": false,
+    "updated_at": "2026-12-21T14:48:52.824Z"
+  },
+  "forget_check": {
+    "entries_found": 1,
+    "forget_statuses": [
+      {
+        "id": "6e5d78ab-df7e-427c-b5f5-e540d8c46485",
+        "status": 200
+      }
+    ],
+    "active_after_forget": 0
+  },
+  "tool_bridge_audit": [
+    {
+      "harness": "claude-code",
+      "tool": "nexus_memory.search",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "nexus_memory.upsert",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    },
+    {
+      "harness": "dsh",
+      "tool": "nexus_memory.search",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    },
+    {
+      "harness": "dsh",
+      "tool": "nexus_memory.search",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "accounting": {
+    "totals": {
+      "receipt_count": 2,
+      "provider_receipts": 2,
+      "input_tokens": 36847,
+      "cache_read_tokens": 65152,
+      "output_tokens": 1876,
+      "reasoning_tokens": 0,
+      "total_tokens": 103875
+    },
+    "receipts": [
+      {
+        "id": "3e6c28e3-ba14-4eb6-a4e2-49595fbb3c14",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": 23058,
+        "cache_read_tokens": 52096,
+        "cache_write_tokens": 0,
+        "output_tokens": 996,
+        "reasoning_tokens": null,
+        "total_tokens": 76150,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "19066d56-4bea-4162-9145-5489625631ee",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "dsh",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": 13789,
+        "cache_read_tokens": 13056,
+        "cache_write_tokens": null,
+        "output_tokens": 880,
+        "reasoning_tokens": null,
+        "total_tokens": 27725,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      }
+    ]
+  },
+  "leak_scan_hits": [],
+  "note": "普通会话零手工授权跨 Harness 读写闭环通过（Claude Code 2.1.353 upsert → DSH 0.2.2-rc.5 search 命中口令）；但如实保留两项已知缺口：① C13 实测模型改写标题/正文可绕过精确墓碑复活（docs/evidence/c13-c14-minimax/）；② 原生 canary 仅 claude-code 与 cc-haha 通过，Codex/agy/mcode/Hermes 见 docs/evidence/c10-takeover/。",
+  "gaps": [
+    "C13 真模型改写复活缺口：精确墓碑无法拦改写副本（需补不存明文的 keyed simhash/minhash）",
+    "原生记忆关闭 canary 尚未在全部 7 家通过（agy 无开关、mcode 404 未跑成、Codex 跳过）"
+  ]
+}

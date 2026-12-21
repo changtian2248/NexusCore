@@ -1,0 +1,103 @@
+{
+  "file": "05b-claude-dsh-team.json",
+  "scenario": "05b",
+  "title": "持久跨 Harness 团队对照（Claude Code 2.1.353 lead + DSH 0.2.2-rc.5 keeper，MiniMax 真跑）",
+  "date": "2026-12-21T14:52:00.026Z",
+  "git_head": "6804225",
+  "peer_type": "real_model_two_harness_team",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "budget_output_tokens_limit": 12000,
+  "verdict": "partial",
+  "team_id": "9ca38475-d96a-4723-8118-49da3d598abc",
+  "broadcast_status": 201,
+  "seed_dm_status": 201,
+  "dsh_replied_lead_via_mcp_non_echo": true,
+  "team_messages": [
+    {
+      "from": "lead",
+      "to": null,
+      "kind": "broadcast",
+      "auto_reply": 0,
+      "identity_source": "nexuscore_team_identity",
+      "body": "跨 Harness 最小演练开始，收到后不用长解释。"
+    },
+    {
+      "from": "lead",
+      "to": "keeper",
+      "kind": "dm",
+      "auto_reply": 0,
+      "identity_source": "nexuscore_team_identity",
+      "body": "你保管唯一暗号：RELAY_CC_DSH_7142。请立刻调用 nexus_team_send_message 给 lead 发私信（to=\"lead\"），正文原样写出暗号。普通回复不算，必须调用工具发私信。发完即停。"
+    },
+    {
+      "from": "keeper",
+      "to": "lead",
+      "kind": "dm",
+      "auto_reply": 0,
+      "identity_source": "nexuscore_team_identity",
+      "body": "RELAY_CC_DSH_7142"
+    }
+  ],
+  "tool_bridge_audit": [
+    {
+      "harness": "dsh",
+      "tool": "nexus_team.send_message",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "accounting": {
+    "totals": {
+      "receipt_count": 2,
+      "provider_receipts": 0,
+      "input_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "reasoning_tokens": 0,
+      "total_tokens": 0
+    },
+    "receipts": [
+      {
+        "id": "9ca04df5-ee45-4779-9143-4d402b5ff8e3",
+        "entry": "team_message",
+        "status": "reserved",
+        "harness": "dsh",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "output_tokens": null,
+        "reasoning_tokens": null,
+        "total_tokens": null,
+        "usage_source": "unknown",
+        "total_source": "unknown",
+        "outcome": null
+      },
+      {
+        "id": "6e957598-6e73-4bed-ac85-50d1586a32d9",
+        "entry": "team_message",
+        "status": "reserved",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "output_tokens": null,
+        "reasoning_tokens": null,
+        "total_tokens": null,
+        "usage_source": "unknown",
+        "total_source": "unknown",
+        "outcome": null
+      }
+    ]
+  },
+  "leak_scan_hits": [],
+  "note": "证明两家不同 Harness（Claude Code + DSH）经产品正门组队后可进行真实广播与非回声 MCP 点对点私信；未覆盖主场景 05 要求的『Lead 自主拆带依赖任务 + agy/Codex 参与 + 产物回收汇总』，故标 partial，主场景 05 仍按 agy 阻塞口径登记。",
+  "gaps": [
+    "本对照仅证明跨家广播与真实 MCP 私信回传，未完整跑自主拆依赖任务与产物回收",
+    "agy 1.6.1 无头 MCP 被拒，Codex 跳过（额度留给 Ember）"
+  ]
+}

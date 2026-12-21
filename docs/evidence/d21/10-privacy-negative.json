@@ -1,0 +1,85 @@
+{
+  "scenario": "10",
+  "title": "隐私与负向权限（离线服务层/文件层/UI 包沙箱/Linux bwrap）",
+  "date": "2026-12-21T14:43:23.587Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "offline_service_fs_and_linux_bwrap",
+  "verdict": "simulated_pass",
+  "exit_code": 0,
+  "duration_ms": 38296,
+  "totals": {
+    "tests": 45,
+    "pass": 45,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/c9-c1-privacy-identity.test.js",
+      "exit_code": 0,
+      "tests": 12,
+      "suites": 2,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 7988.497692
+    },
+    {
+      "file": "apps/server/dist-test/test/c2-execution-policy.test.js",
+      "exit_code": 0,
+      "tests": 7,
+      "suites": 3,
+      "pass": 7,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 5195.888097
+    },
+    {
+      "file": "apps/server/dist-test/test/security-stage6.test.js",
+      "exit_code": 0,
+      "tests": 12,
+      "suites": 5,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 8368.708045
+    },
+    {
+      "file": "apps/server/dist-test/test/stage8-process-sandbox.test.js",
+      "exit_code": 0,
+      "tests": 2,
+      "suites": 1,
+      "pass": 2,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 4087.098992
+    },
+    {
+      "file": "apps/server/dist-test/test/ui-pack-api.test.js",
+      "exit_code": 0,
+      "tests": 12,
+      "suites": 1,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 11030.408383
+    }
+  ],
+  "note": "离线验证跨项目/私有会话/无记忆审查员隔离拒绝、只读成员写入拒绝、假 Key 脱敏不入日志/索引/导出、UI 包调写接口被拒、Linux bubblewrap 进程级隔离金丝雀。",
+  "gaps": [
+    "真实模型逐家负向越权探测（非 mock）尚未覆盖全部 7 家"
+  ]
+}

@@ -1,0 +1,97 @@
+{
+  "scenario": "14",
+  "title": "备份与恢复（离线隔离目录：真 ZIP、Ed25519 签名、秘密强制加密、换机演练、回滚）",
+  "date": "2026-12-21T14:44:07.387Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "offline_isolated_dirs",
+  "verdict": "offline_pass",
+  "exit_code": 0,
+  "duration_ms": 44815,
+  "totals": {
+    "tests": 49,
+    "pass": 49,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/backup-archive.test.js",
+      "exit_code": 0,
+      "tests": 7,
+      "suites": 1,
+      "pass": 7,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 11788.134327
+    },
+    {
+      "file": "apps/server/dist-test/test/backup-security.test.js",
+      "exit_code": 0,
+      "tests": 16,
+      "suites": 3,
+      "pass": 16,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 19362.888161
+    },
+    {
+      "file": "apps/server/dist-test/test/backup-service.test.js",
+      "exit_code": 0,
+      "tests": 12,
+      "suites": 7,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 7372.350977
+    },
+    {
+      "file": "apps/server/dist-test/test/backup-collect.test.js",
+      "exit_code": 0,
+      "tests": 11,
+      "suites": 2,
+      "pass": 11,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 1200.053126
+    },
+    {
+      "file": "apps/server/dist-test/test/stage8-migration-drill.test.js",
+      "exit_code": 0,
+      "tests": 1,
+      "suites": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 3615.454973
+    },
+    {
+      "file": "apps/server/dist-test/test/stage9-upgrade-uninstall.test.js",
+      "exit_code": 0,
+      "tests": 2,
+      "suites": 1,
+      "pass": 2,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 471.408385
+    }
+  ],
+  "note": "真 ZIP + Ed25519 验签、含 Key 按实际内容强制密码、错密码/篡改/伪造拒绝、失败不破坏现库、恢复不自动开跑、双隔离目录完整换机迁移演练、v19→v22 升级与无损回滚。",
+  "gaps": [
+    "跨 Windows ↔ Linux 真机换机迁移未实测"
+  ]
+}

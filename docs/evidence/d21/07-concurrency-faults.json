@@ -1,0 +1,61 @@
+{
+  "scenario": "07",
+  "title": "并发与故障（离线故障注入 + 隔离与验收门）",
+  "date": "2026-12-21T14:43:35.624Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "simulated_executor_and_real_sigkill",
+  "verdict": "simulated_pass",
+  "exit_code": 0,
+  "duration_ms": 70683,
+  "totals": {
+    "tests": 34,
+    "pass": 33,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/b67-isolation-gate.test.js",
+      "exit_code": 0,
+      "tests": 16,
+      "suites": 6,
+      "pass": 16,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 46655.01236
+    },
+    {
+      "file": "apps/server/dist-test/test/b67-acceptance-command.test.js",
+      "exit_code": 0,
+      "tests": 3,
+      "suites": 1,
+      "pass": 3,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 5533.337179
+    },
+    {
+      "file": "apps/server/dist-test/test/d10-fault-injection.test.js",
+      "exit_code": 0,
+      "tests": 15,
+      "suites": 2,
+      "pass": 14,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 1,
+      "todo": 0,
+      "duration_ms": 17326.134655
+    }
+  ],
+  "note": "离线隔离临时仓库 + 模拟执行器 + 真实 SIGKILL 崩溃恢复（唤醒冻结、死租约回收、工具幂等账 unknown、并发写锁/worktree 冲突、验收门打回）。",
+  "gaps": [
+    "真实多模型并发写同一仓库冲突与断网恢复未在本离线脚本中执行"
+  ]
+}

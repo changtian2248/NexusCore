@@ -1,0 +1,225 @@
+{
+  "file": "04-coexisting-sessions.json",
+  "scenario": "04",
+  "title": "普通会话并存（Claude Code MiniMax + agy 1.6.1 并发两轮暗号 + 重启恢复 + 锁定 + 归档 + 导出）",
+  "date": "2026-12-21T14:48:10.498Z",
+  "git_head": "6804225",
+  "peer_type": "real_model_two_harnesses",
+  "budget_output_tokens_limit": 5000,
+  "verdict": "partial",
+  "claude_code": {
+    "turn1": {
+      "turn_id": "1493adfa-1a27-4cbd-8f21-f20fd90c2788",
+      "status": "succeeded",
+      "duration_ms": 4419,
+      "native_session_id": "9f0e1d50-73c5-4bc0-885e-d6ddda8a5db4",
+      "usage": {
+        "input_tokens": 13565,
+        "cache_read_tokens": 201,
+        "cache_write_tokens": 0,
+        "output_tokens": 3,
+        "reasoning_tokens": null,
+        "total_tokens": 13769,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        }
+      ],
+      "reply": "OK"
+    },
+    "turn2_after_restart": {
+      "turn_id": "b72c1119-59d6-459d-b603-f11dd3aeb957",
+      "status": "succeeded",
+      "duration_ms": 3624,
+      "native_session_id": "9f0e1d50-73c5-4bc0-885e-d6ddda8a5db4",
+      "usage": {
+        "input_tokens": 26,
+        "cache_read_tokens": 13766,
+        "cache_write_tokens": 0,
+        "output_tokens": 8,
+        "reasoning_tokens": null,
+        "total_tokens": 13800,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        }
+      ],
+      "reply": "ECHO_CC_4192"
+    },
+    "native_id_stable": true,
+    "recalled_own_code": true,
+    "no_cross_leak": true,
+    "locked_after_t1": true,
+    "change_harness_http_status": 409
+  },
+  "antigravity": {
+    "turn1": {
+      "turn_id": "451333bb-f971-49c1-85eb-5d9e61dd223c",
+      "status": "succeeded",
+      "duration_ms": 10826,
+      "native_session_id": "587857ee-5246-4902-b548-b0a9e39c894a",
+      "usage": {
+        "input_tokens": 13223,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": null,
+        "output_tokens": 105,
+        "reasoning_tokens": 103,
+        "total_tokens": 13328,
+        "source": "provider",
+        "final": false
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：antigravity 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；accept-edits 的工作区边界没真测过"
+        }
+      ],
+      "reply": "OK\n"
+    },
+    "turn2_after_restart": {
+      "turn_id": "94559581-ecd3-45cb-af18-3e10ca09b7a5",
+      "status": "succeeded",
+      "duration_ms": 9636,
+      "native_session_id": "587857ee-5246-4902-b548-b0a9e39c894a",
+      "usage": {
+        "input_tokens": 2918,
+        "cache_read_tokens": 11846,
+        "cache_write_tokens": null,
+        "output_tokens": 61,
+        "reasoning_tokens": 51,
+        "total_tokens": 2979,
+        "source": "provider",
+        "final": false
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：antigravity 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；accept-edits 的工作区边界没真测过"
+        }
+      ],
+      "reply": "ECHO_AGY_8307\n"
+    },
+    "native_id_stable": true,
+    "recalled_own_code": true,
+    "no_cross_leak": true,
+    "locked_after_t1": true,
+    "change_harness_http_status": 409
+  },
+  "archive_status": 200,
+  "export_status": 200,
+  "export_has_key": false,
+  "accounting": {
+    "totals": {
+      "receipt_count": 4,
+      "provider_receipts": 4,
+      "input_tokens": 29732,
+      "cache_read_tokens": 25813,
+      "output_tokens": 177,
+      "reasoning_tokens": 154,
+      "total_tokens": 43876
+    },
+    "receipts": [
+      {
+        "id": "463c0261-1c08-47ac-a56f-8699f3b24fbf",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": 13565,
+        "cache_read_tokens": 201,
+        "cache_write_tokens": 0,
+        "output_tokens": 3,
+        "reasoning_tokens": null,
+        "total_tokens": 13769,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "ecec1b08-753d-476e-a5ee-d09da035efaa",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "antigravity",
+        "model_requested": null,
+        "model_actual": null,
+        "input_tokens": 13223,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": null,
+        "output_tokens": 105,
+        "reasoning_tokens": 103,
+        "total_tokens": 13328,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "5d258939-72a6-4d23-8175-f0ad02757613",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": 26,
+        "cache_read_tokens": 13766,
+        "cache_write_tokens": 0,
+        "output_tokens": 8,
+        "reasoning_tokens": null,
+        "total_tokens": 13800,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "3d72e695-8b9c-42cb-aec3-b6609ff21ae6",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "antigravity",
+        "model_requested": null,
+        "model_actual": null,
+        "input_tokens": 2918,
+        "cache_read_tokens": 11846,
+        "cache_write_tokens": null,
+        "output_tokens": 61,
+        "reasoning_tokens": 51,
+        "total_tokens": 2979,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      }
+    ]
+  },
+  "leak_scan_hits": [],
+  "note": "claude-code(MiniMax) 与 agy(1.6.1) 同屏并发、不串不丢、首轮后锁定不可改 harness、重启后各自原生 ID 稳定且准确召回暗号、归档与导出成功。截图附件真收已在 docs/evidence/stage7-attachments/real-e2e.json 验证 mcode/DSH（Claude/cc-haha 桩捕获，agy 未测），故本场景如实判 partial。",
+  "gaps": [
+    "截图附件仅 mcode/DSH 产品正门真跑答对；Claude/cc-haha 为桩捕获，agy 与 Codex 未测"
+  ]
+}

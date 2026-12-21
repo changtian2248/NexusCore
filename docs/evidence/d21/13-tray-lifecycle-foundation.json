@@ -1,0 +1,38 @@
+{
+  "scenario": "13",
+  "title": "托盘与重启（条件项：托盘等拍板；服务端退出地基已验）",
+  "date": "2026-12-21T14:43:21.606Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "real_child_process_lifecycle",
+  "verdict": "blocked_awaiting_decision",
+  "exit_code": 0,
+  "duration_ms": 5723,
+  "totals": {
+    "tests": 2,
+    "pass": 2,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/stage8-b14-lifecycle.test.js",
+      "exit_code": 0,
+      "tests": 2,
+      "suites": 0,
+      "pass": 2,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 5201.498197
+    }
+  ],
+  "note": "B14 托盘与开机自启是否进核心等青柠拍板。服务端无托盘分支地基已完成：app.close() 干净退出无孤儿进程、重启后漏跑策略与去重、runtimePresence 诚实标注。详见 docs/B14_LIFECYCLE.md。",
+  "gaps": [
+    "解锁条件 1：青柠拍板托盘/自启范围（进核心 vs 维持关窗口即停）",
+    "解锁条件 2：若进核心，补托盘 UI 与 Windows 10/11 真机休眠/关机/自启组合矩阵"
+  ]
+}

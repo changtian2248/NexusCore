@@ -1,0 +1,77 @@
+{
+  "file": "06-team-intervention.json",
+  "scenario": "06",
+  "title": "团队干预（真实长任务取消 + 无孤儿进程 + 暂停恢复 10 次账本与 attempt 不增 + 拒换锁定执行器）",
+  "date": "2026-12-21T14:48:30.842Z",
+  "git_head": "6804225",
+  "peer_type": "real_model_single_harness",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "budget_output_tokens_limit": 5000,
+  "verdict": "pass",
+  "cancel_http_status": 200,
+  "task_after_cancel": {
+    "status": "cancelled",
+    "attempt_count": 1
+  },
+  "orphan_sleep_alive": false,
+  "pause_resume_10x": {
+    "receipts_before": 2,
+    "receipts_after": 2,
+    "attempt_before": 1,
+    "attempt_after": 1
+  },
+  "swap_locked_member_http_status": 409,
+  "accounting": {
+    "totals": {
+      "receipt_count": 2,
+      "provider_receipts": 0,
+      "input_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "reasoning_tokens": 0,
+      "total_tokens": 0
+    },
+    "receipts": [
+      {
+        "id": "893c36fb-8ba2-41e9-9567-1a6c32cd2d02",
+        "entry": "team_task",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": null,
+        "model_actual": null,
+        "input_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "output_tokens": null,
+        "reasoning_tokens": null,
+        "total_tokens": null,
+        "usage_source": "unknown",
+        "total_source": "unknown",
+        "outcome": "cancelled"
+      },
+      {
+        "id": "d8e00694-5563-4602-b1b0-67b80b9620b4",
+        "entry": "team_message",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": null,
+        "cache_read_tokens": null,
+        "cache_write_tokens": null,
+        "output_tokens": null,
+        "reasoning_tokens": null,
+        "total_tokens": null,
+        "usage_source": "unknown",
+        "total_source": "unknown",
+        "outcome": "cancelled"
+      }
+    ]
+  },
+  "leak_scan_hits": [],
+  "note": "真实长任务取消后无残留进程；10 次暂停/恢复账本收据与 attempt 计数均未增长；尝试更换已锁定成员的执行器被拒。",
+  "gaps": [
+    "未对不支持 steer 的全部真实执行器逐家验证排队提示"
+  ]
+}

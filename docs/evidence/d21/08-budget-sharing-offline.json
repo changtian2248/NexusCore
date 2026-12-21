@@ -1,0 +1,287 @@
+{
+  "scenario": "08",
+  "title": "预算共享（离线并发预留 + 额度中心 + 既有真实 usage 样本对账）",
+  "date": "2026-12-21T14:44:34.683Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "offline_ledger_plus_existing_real_samples",
+  "verdict": "partial",
+  "exit_code": 0,
+  "duration_ms": 14187,
+  "totals": {
+    "tests": 37,
+    "pass": 37,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/b2-b3-budget-ledger.test.js",
+      "exit_code": 0,
+      "tests": 24,
+      "suites": 6,
+      "pass": 24,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 8544.707388
+    },
+    {
+      "file": "apps/server/dist-test/test/m4-budget.test.js",
+      "exit_code": 0,
+      "tests": 10,
+      "suites": 1,
+      "pass": 10,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 3082.619524
+    },
+    {
+      "file": "apps/server/dist-test/test/stage9-quota-center.test.js",
+      "exit_code": 0,
+      "tests": 3,
+      "suites": 1,
+      "pass": 3,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 2261.525524
+    }
+  ],
+  "usage_samples_reconciliation": [
+    {
+      "label": "stage5-claude-and-cchaha",
+      "source_file": "docs/evidence/stage5-claude/stage5-real.json",
+      "provider_samples": 8,
+      "cache_shapes": [
+        "total=in+out(no_cache)",
+        "total=in+out+cache"
+      ],
+      "total_formula_mismatches": 0,
+      "details": [
+        {
+          "step": "claude_first_read_write",
+          "shape": "total=in+out+cache",
+          "input": 16888,
+          "cache_read": 24576,
+          "cache_write": 0,
+          "output": 237,
+          "total": 41701
+        },
+        {
+          "step": "claude_resume",
+          "shape": "total=in+out+cache",
+          "input": 229,
+          "cache_read": 13824,
+          "cache_write": 0,
+          "output": 8,
+          "total": 14061
+        },
+        {
+          "step": "claude_long_prompt",
+          "shape": "total=in+out+cache",
+          "input": 11072,
+          "cache_read": 13824,
+          "cache_write": 0,
+          "output": 10,
+          "total": 24906
+        },
+        {
+          "step": "cchaha_task_turn_in_isolation",
+          "shape": "total=in+out+cache",
+          "input": 26630,
+          "cache_read": 58240,
+          "cache_write": 0,
+          "output": 1599,
+          "total": 86469
+        },
+        {
+          "step": "cchaha_wake_resume_in_main_workspace",
+          "shape": "total=in+out+cache",
+          "input": 27712,
+          "cache_read": 2688,
+          "cache_write": 0,
+          "output": 67,
+          "total": 30467
+        },
+        {
+          "step": "cchaha_second_provider_local_stub",
+          "shape": "total=in+out(no_cache)",
+          "input": 111,
+          "cache_read": 0,
+          "cache_write": 0,
+          "output": 33,
+          "total": 144
+        },
+        {
+          "step": "restart_claude_resume",
+          "shape": "total=in+out+cache",
+          "input": 260,
+          "cache_read": 25088,
+          "cache_write": 0,
+          "output": 42,
+          "total": 25390
+        },
+        {
+          "step": "restart_cchaha_resume",
+          "shape": "total=in+out+cache",
+          "input": 1309,
+          "cache_read": 29184,
+          "cache_write": 0,
+          "output": 8,
+          "total": 30501
+        }
+      ]
+    },
+    {
+      "label": "stage6-mcode-dsh-hermes",
+      "source_file": "docs/evidence/stage6-adapters/stage6-real.json",
+      "provider_samples": 11,
+      "cache_shapes": [
+        "input_includes_cache(total=in+out)",
+        "total=in+out+cache"
+      ],
+      "total_formula_mismatches": 0,
+      "details": [
+        {
+          "step": "mcode_first",
+          "shape": "total=in+out+cache",
+          "input": 22659,
+          "cache_read": 66370,
+          "cache_write": 0,
+          "output": 1180,
+          "total": 90209
+        },
+        {
+          "step": "mcode_resume",
+          "shape": "total=in+out+cache",
+          "input": 352,
+          "cache_read": 22848,
+          "cache_write": 0,
+          "output": 8,
+          "total": 23208
+        },
+        {
+          "step": "mcode_cancel",
+          "shape": "total=in+out+cache",
+          "input": 389,
+          "cache_read": 46477,
+          "cache_write": 0,
+          "output": 423,
+          "total": 47289
+        },
+        {
+          "step": "dsh_first",
+          "shape": "total=in+out+cache",
+          "input": 14734,
+          "cache_read": 48128,
+          "cache_write": 0,
+          "output": 567,
+          "total": 63429
+        },
+        {
+          "step": "dsh_resume",
+          "shape": "total=in+out+cache",
+          "input": 1134,
+          "cache_read": 13056,
+          "cache_write": 0,
+          "output": 9,
+          "total": 14199
+        },
+        {
+          "step": "dsh_long_answer",
+          "shape": "total=in+out+cache",
+          "input": 1242,
+          "cache_read": 14080,
+          "cache_write": 0,
+          "output": 9387,
+          "total": 24709
+        },
+        {
+          "step": "hermes_first",
+          "shape": "input_includes_cache(total=in+out)",
+          "input": 47709,
+          "cache_read": 39424,
+          "cache_write": 0,
+          "output": 458,
+          "total": 48167
+        },
+        {
+          "step": "hermes_resume",
+          "shape": "input_includes_cache(total=in+out)",
+          "input": 10957,
+          "cache_read": 9856,
+          "cache_write": 0,
+          "output": 8,
+          "total": 10965
+        },
+        {
+          "step": "restart_mcode",
+          "shape": "total=in+out+cache",
+          "input": 242,
+          "cache_read": 23589,
+          "cache_write": 0,
+          "output": 105,
+          "total": 23936
+        },
+        {
+          "step": "restart_dsh",
+          "shape": "total=in+out+cache",
+          "input": 9675,
+          "cache_read": 16128,
+          "cache_write": 0,
+          "output": 45,
+          "total": 25848
+        },
+        {
+          "step": "restart_hermes",
+          "shape": "input_includes_cache(total=in+out)",
+          "input": 36988,
+          "cache_read": 34688,
+          "cache_write": 0,
+          "output": 230,
+          "total": 37218
+        }
+      ]
+    },
+    {
+      "label": "c13-c14-minimax",
+      "source_file": "docs/evidence/c13-c14-minimax/result.json",
+      "provider_samples": 4,
+      "cache_shapes": [
+        "total=in+out(no_cache)",
+        "total=in+out+cache"
+      ],
+      "total_formula_mismatches": 0
+    },
+    {
+      "label": "agy-2turn",
+      "source_file": "docs/evidence/stage8-real-chain/agy-2turn-result.json",
+      "provider_samples": 2,
+      "cache_shapes": [
+        "total=in+out(no_cache)"
+      ],
+      "total_formula_mismatches": 0
+    },
+    {
+      "label": "agy-bridge",
+      "source_file": "docs/evidence/stage8-real-chain/agy-bridge-result.json",
+      "provider_samples": 1,
+      "cache_shapes": [
+        "total=in+out(no_cache)"
+      ],
+      "total_formula_mismatches": 0
+    }
+  ],
+  "note": "离线验证原子预留、额度池串联、未知不记零、普通会话入账、交互保留区排队、自批增额拒绝、冷却自动挂起与续跑；并附既有真实样本 cache 口径对账。",
+  "gaps": [
+    "跨家 cache_read/cache_write 口径不同（已量化：claude-code/cc-haha/mcode/dsh 为 total=in+out+cache；hermes 为 input_includes_cache；antigravity cache_read=0 且 reasoning_tokens 含于 output_tokens）",
+    "Codex 真实 usage 样本跳过（额度留给 Ember）"
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "scenario": "12",
+  "title": "使命授权（离线越界拦截 + 统一审批 + 增额过期与部分批准 + 撤权即停）",
+  "date": "2026-12-21T14:43:27.391Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "simulated_executor_and_real_policy_engine",
+  "verdict": "simulated_pass",
+  "exit_code": 0,
+  "duration_ms": 22013,
+  "totals": {
+    "tests": 25,
+    "pass": 25,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/mission-authorization.test.js",
+      "exit_code": 0,
+      "tests": 6,
+      "suites": 1,
+      "pass": 6,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 6788.848141
+    },
+    {
+      "file": "apps/server/dist-test/test/policy-decisions.test.js",
+      "exit_code": 0,
+      "tests": 12,
+      "suites": 2,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 8395.302556
+    },
+    {
+      "file": "apps/server/dist-test/test/c2-execution-policy.test.js",
+      "exit_code": 0,
+      "tests": 7,
+      "suites": 3,
+      "pass": 7,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 5709.057403
+    }
+  ],
+  "note": "离线验证倾向与权限解耦、工具层越界动作进统一审批队列、批准执行/拒绝不执行、增额过期与部分批准、撤权即停。",
+  "gaps": [
+    "真实模型触发越界审批仅 Claude Code 有单家证据（docs/evidence/a7-approvals/）"
+  ]
+}
