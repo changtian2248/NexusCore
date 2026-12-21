@@ -54,8 +54,8 @@ version 并断言构建 commit 在包里 → 中英 help → 服务端没起时 
 
 | 平台 | 记录 |
 |---|---|
-| Linux .deb | 2026-12-21 首次全绿（run 50689918447）：干净 runner 构建、真装、CLI 验收 10/10、卸载后 `/usr/bin` 干净。此前这份脚本只做过 `bash -n`。 |
-| Windows NSIS | 见下方最新记录；此前 workflow 从没跑过一次。 |
+| Linux .deb | 2026-12-21 首次全绿（run 50689918447；983eca8 复跑 run 50699032412，验收 13/13、SHA256 校验过、dirty=false）：干净 runner 构建、真装、卸载后 `/usr/bin` 干净。此前这份脚本只做过 `bash -n`。 |
+| Windows NSIS | 2026-12-21 首次全绿（run 50697384199，983eca8）：门禁 → Tauri 壳 cargo 真编译 → NSIS 真编译（安装器 29.21 MB、便携 zip 47.22 MB）→ 静默真装 → 注册表用户 PATH 有 `bin\`、没根目录 → 只用注册表组 PATH，`nexuscore` 解析到 `bin\nexuscore.cmd` → 干净 HOME 验收 13/13 → 静默卸载后 PATH 干净。此前 workflow 从没跑过一次，首跑连拆四颗雷：CLI 判死忙服务端、runner 没预装 NSIS、随包检查吃不了 Windows 绝对路径、验收脚本没给带空格参数加引号。 |
 
 ## 还没验的（如实）
 
