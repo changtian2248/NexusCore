@@ -98,6 +98,8 @@ export interface Preflight {
     reserved: number; remaining: number | null; period: string; reset_at: string | null }>;
   over_threshold: boolean; threshold_tokens: number;
   options: Array<{ id: string; label: string }>;
+  attachments?: Array<{ id: string; name: string; kind: string; estimated_tokens: number; basis: string }>;
+  attachment_note?: string;
 }
 export interface AuditEntry {
   id: string; at: string; actor: string; action: string;
@@ -109,6 +111,34 @@ export interface BreakerState {
   state: "closed" | "open" | "half_open"; consecutive_failures: number;
   last_class: string | null; reason: string | null; opened_at: string | null;
   recover_at: string | null; updated_at: string;
+}
+export interface DiagnosticsSnapshot {
+  at: string;
+  database: {
+    file: string;
+    schema_version: number | null;
+    integrity: { ok: boolean; full: boolean; problems: string[]; foreign_key_problems: string[] };
+    migrated_this_start: number[];
+    pre_migration_snapshot: { name: string; schema_version: number | null } | null;
+    snapshots: Array<{ name: string; schema_version: number | null; taken_at: string | null; bytes: number }>;
+  };
+  memory_database: {
+    exists: boolean;
+    ok?: boolean;
+    schema_version?: number | null;
+    integrity_problems?: string[];
+    foreign_key_problems?: string[];
+  };
+  unknown: {
+    turns: Array<{ id: string; session_id: string; started_at: string; ended_at: string | null }>;
+    tool_calls: Array<{ session_id: string; tool: string; call_id: string; created_at: string; finished_at: string | null }>;
+    wakes: Array<{ id: string; owner_kind: string; owner_id: string; kind: string; status: string; last_result: string | null; next_wake_at: string | null }>;
+    tasks_in_review: Array<{ id: string; team_id: string; title: string; status_reason: string | null; updated_at: string }>;
+  };
+  session_queue: Array<{ id: string; session_id: string; position: number; status: string; last_error: string | null; created_at: string }>;
+  worker_errors: Array<{ at: string; worker: string; phase: string | null; message: string }>;
+  temp_cleanup_queue: Array<{ path?: string; code?: string; message?: string; [k: string]: unknown }>;
+  emergency_stop: { engaged?: boolean; reason?: string | null };
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -202,9 +232,9 @@ export const deskApi = {
 
   dashboard: (days = 30) => deskRequest<BudgetDashboard>(`/api/v1/budget/dashboard${q({ days })}`),
   waste: (days = 7) => deskRequest<WasteReview>(`/api/v1/budget/waste-review${q({ days })}`),
-  preflight: (sessionId: string, draft: string, reduceMemory = false) =>
+  preflight: (sessionId: string, draft: string, reduceMemory = false, attachmentIds: readonly string[] = []) =>
     deskRequest<Preflight>(`/api/v1/sessions/${seg(sessionId)}/preflight`,
-      { method: "POST", body: { draft, ...(reduceMemory ? { reduce_memory: true } : {}) } }),
+      { method: "POST", body: { draft, ...(reduceMemory ? { reduce_memory: true } : {}), ...(attachmentIds.length ? { attachment_ids: [...attachmentIds] } : {}) } }),
   preflightAccuracy: (sessionId: string) =>
     deskRequest<{ items: Array<{ estimate_id: string; estimated: number; at: string; actual_input: number | null; error_ratio: number | null }> }>(
       `/api/v1/sessions/${seg(sessionId)}/preflight-accuracy`),
@@ -219,6 +249,8 @@ export const deskApi = {
     deskRequest<{ entries: AuditEntry[]; not_included: string }>(`/api/v1/security/audit${q(params)}`),
   missions: () => deskRequest<{ missions: Array<{ id: string; title: string; status: string }> }>("/api/v1/missions")
     .then((r) => r.missions ?? []),
+  diagnostics: (full = false) => deskRequest<DiagnosticsSnapshot>(`/api/v1/diagnostics${q({ full: full ? "1" : undefined })}`),
+  exportDiagnostics: () => deskRequest<{ path: string; contains: string }>("/api/v1/diagnostics/export", { method: "POST", body: {} }),
 };
 
 /** 账本导出：走 fetch 拿 blob 再触发下载（同源代理带凭据，直链也行，但错误要能显示）。 */

@@ -10,6 +10,15 @@ import { HttpError } from "../errors.js";
 import { localized } from "../locale.js";
 import { estimateTokens } from "../memory/content.js";
 import { managedRulesText } from "./extensions.js";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * 图片在各家怎么计 token 没人给过我们统一口径（按分辨率、按块、按
+ * 张的都有），探针只证明了图能到。所以每张按固定额度估并在响应里
+ * 明说这是额度不是测量——总比当 0 算、估算系统性偏小强。
+ */
+export const IMAGE_ESTIMATE_TOKENS = 1600;
 
 export class BudgetFaceService {
   constructor(
@@ -22,7 +31,7 @@ export class BudgetFaceService {
    * 历史按本会话事件文本估（原生续接时供应商那边还有自己的历史，
    * 我们看不见全貌——所以标估，并给上轮实际 input 做锚）。
    */
-  preflight(sessionId: string, draft = "", opts: { reduce_memory?: boolean; threshold_tokens?: number } = {}): Record<string, unknown> {
+  preflight(sessionId: string, draft = "", opts: { reduce_memory?: boolean; threshold_tokens?: number; attachment_ids?: string[] } = {}): Record<string, unknown> {
     const session = this.store.getSession(sessionId);
     if (!session) throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc("会话不存在", "That session doesn't exist"), loc("检查 id", "Check the id"));
     const events = this.store.db.prepare(
@@ -42,10 +51,30 @@ export class BudgetFaceService {
     const last = this.store.db.prepare(
       "SELECT input_tokens, cache_read_tokens, total_tokens, created_at FROM usage_receipts WHERE session_id=? AND input_tokens IS NOT NULL ORDER BY created_at DESC LIMIT 1",
     ).get(sessionId) as Record<string, unknown> | undefined;
+    // 第七阶段接缝：附件是真要喂进去的。文本附件发送时整份内联，
+    // 按本体估；图片按上面的固定额度。给错会话的 id 当场拒，和发送
+    // 路径同一口径，别估出一份发不出去的账。
+    const attachmentDetails: Record<string, unknown>[] = [];
+    let attachmentTokens = 0;
+    for (const aid of opts.attachment_ids ?? []) {
+      const row = this.store.db.prepare("SELECT * FROM attachments WHERE id=? AND session_id=?").get(aid, sessionId) as
+        { id: string; name: string; kind: string; size_bytes: number; stored_rel: string } | undefined;
+      if (!row) throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        loc("附件不存在，或者不是这个会话的", "That attachment doesn't exist, or it belongs to another session"), null, { attachment_id: aid });
+      let tokens: number; let basis: string;
+      if (row.kind === "text") {
+        const full = join(this.store.dataDir, row.stored_rel);
+        tokens = existsSync(full) ? estimateTokens(readFileSync(full, "utf8"), session.harness) : 0;
+        basis = existsSync(full) ? "inline_text_body" : "body_missing";
+      } else { tokens = IMAGE_ESTIMATE_TOKENS; basis = "fixed_image_allowance"; }
+      attachmentTokens += tokens;
+      attachmentDetails.push({ id: row.id, name: row.name, kind: row.kind, size_bytes: row.size_bytes, estimated_tokens: tokens, basis });
+    }
     const components = {
       history_estimate: historyText, tool_results_estimate: toolText,
       memory_index_estimate: memory, team_messages_estimate: teamText,
       rules_estimate: rules, draft_estimate: draftTokens,
+      attachments_estimate: attachmentTokens,
     };
     const total = Object.values(components).reduce((a, b) => a + b, 0);
     const threshold = opts.threshold_tokens ?? 120_000;
@@ -71,6 +100,10 @@ export class BudgetFaceService {
       estimate_id: id, is_estimate: true,
       note: localized(loc("这是估算：原生续接的历史在供应商那边，我们看不见全貌。上轮实际 input 在下面做锚，发送后可以对照误差。", "This is an estimate: with native resume, part of the history lives with the provider. The last turn's actual input is below as an anchor, and you can compare the error after sending.")),
       components, estimated_input_tokens: total,
+      attachments: attachmentDetails,
+      ...(attachmentDetails.some((a) => a["basis"] === "fixed_image_allowance")
+        ? { attachment_note: localized(loc(`图片每张按 ${IMAGE_ESTIMATE_TOKENS} token 的固定额度估：各家计费口径不一样，这是额度不是测量`, `Each image counts as a fixed ${IMAGE_ESTIMATE_TOKENS}-token allowance: providers meter images differently, so this is an allowance, not a measurement`)) }
+        : {}),
       last_actual: last ? { input_tokens: last["input_tokens"], cache_read_tokens: last["cache_read_tokens"],
         cache_hit_rate: last["input_tokens"] ? Number(last["cache_read_tokens"] ?? 0) / Number(last["input_tokens"]) : null, at: last["created_at"] } : null,
       pools: poolViews,
@@ -102,7 +135,7 @@ export class BudgetFaceService {
   dashboard(days = 30): Record<string, unknown> {
     const since = new Date(Date.parse(this.now()) - days * 86_400_000).toISOString();
     const agg = (col: string) => this.store.db.prepare(
-      `SELECT COALESCE(${col},'(未知)') AS key, COUNT(*) AS calls,
+      `SELECT COALESCE(${col},'') AS key, COUNT(*) AS calls,
         COALESCE(SUM(COALESCE(total_tokens, settled_tokens,0)),0) AS tokens,
         COALESCE(SUM(output_tokens),0) AS output_tokens,
         COALESCE(SUM(input_tokens),0) AS input_tokens,

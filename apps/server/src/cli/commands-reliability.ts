@@ -30,11 +30,11 @@ export const RELIABILITY_COMMANDS: CommandDef[] = [
     example: "nexuscore diagnostics export" },
 
   { path: ["security", "execution-policy"], method: "GET", route: "/api/v1/security/execution-policy",
-    summary: { zh: "执行策略：外部配置写入、安装、备份恢复、扩展启用，各自允许/要确认/关掉", en: "Execution policy: external configuration, installs, backup restores, extension enabling — allow, confirm, or deny each" },
+    summary: { zh: "执行策略：外部配置写入、安装、备份恢复、扩展启用、清理、导出、注册项目、上传附件，各自允许/要确认/关掉", en: "Execution policy: external configuration, installs, backup restores, extension enabling, cleanup, export, project registration, and attachment upload — allow, confirm, or deny each" },
     example: "nexuscore security execution-policy" },
   { path: ["security", "execution-policy-set"], method: "PUT", route: "/api/v1/security/execution-policy",
-    options: [opt("actions", "JSON，如 {\"tool_install\":\"confirm\"}", "JSON, e.g. {\"tool_install\":\"confirm\"}", { type: "json", required: true })],
-    summary: { zh: "收紧或放开执行策略。关掉的动作自动路径也过不去", en: "Tighten or loosen the execution policy. A denied action stops automatic paths too" },
+    options: [opt("actions", "JSON，如 {\"tool_install\":\"confirm\",\"data_export\":\"confirm\"}", "JSON, e.g. {\"tool_install\":\"confirm\",\"data_export\":\"confirm\"}", { type: "json", required: true })],
+    summary: { zh: "收紧或放开执行策略（支持外部配置/安装/恢复/扩展/清理/导出/项目注册/附件上传）。关掉的动作自动路径也过不去", en: "Tighten or loosen the execution policy (external config, install, restore, extension, cleanup, export, project register, attachment upload). A denied action stops automatic paths too" },
     example: "nexuscore security execution-policy-set --actions '{\"backup_restore\":\"confirm\",\"tool_install\":\"deny\"}'" },
 
   { path: ["mission", "policy"], method: "GET", route: "/api/v1/missions/{id}/policy", args: [arg("id", "使命 id", "Mission id")],

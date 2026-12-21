@@ -16,17 +16,20 @@
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ADAPTER_PROTOCOL_VERSION, type AdapterEvent, type HarnessAdapter } from "@nexuscore/contracts";
+import { ADAPTER_PROTOCOL_VERSION, type AdapterEvent, type AdapterRunInput, type HarnessAdapter } from "@nexuscore/contracts";
+import { MockAdapter } from "../src/adapters/mock.js";
 import { COMMANDS } from "../src/cli/main.js";
 import { exitCodeForStatus, EXIT } from "../src/cli/client.js";
 import { resolveLocale } from "../src/cli/i18n.js";
 import { api, boot, sessionOf, type TestApp } from "./support.js";
+import { Store } from "../src/db.js";
+import { takeDatabaseSnapshot } from "../src/db-guard.js";
 
 // dist-test/test/cli.test.js → dist-test/src/cli/main.js。构建产物里同样是
 // 这个相对关系（dist/cli/main.js 旁边就是 dist/main.js），CLI 靠它找服务端。
@@ -718,7 +721,29 @@ describe("CLI 第七阶段线一（mock 执行器，验接线不是真模型）"
   after(async () => { for (const app of apps) await app.close(); });
 
   it("项目、附件、草稿、队列、交接、搜索、生命周期、产物全走 CLI 正门", async () => {
-    const app = await boot();
+    const writer: HarnessAdapter = {
+      id: "writer",
+      protocol_version: ADAPTER_PROTOCOL_VERSION,
+      async describe() {
+        return {
+          id: "writer", name: "writer", description: "脚本写文件适配器，只验 CLI 产物/基线接线",
+          installed: true, version: "1", auth_state: "configured" as const, kind: "real" as const,
+          install_state: "configured" as const, availability: "ready" as const, unavailable_reason: null,
+          capabilities: { streaming: true, resume: true, cancel: true, models: true, slots: false, profiles: false, permission_modes: ["default"], efforts: [] },
+          models: [{ id: "writer-m", label: "Writer", is_default: true }],
+        };
+      },
+      run(input: AdapterRunInput) {
+        const produce = async function* (): AsyncGenerator<AdapterEvent> {
+          for (const m of input.text.matchAll(/\[write:([^:\]]+):([^\]]*)\]/g)) {
+            if (input.workspace_path) writeFileSync(join(input.workspace_path, m[1]!), m[2]!);
+          }
+          yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:t`, delta: "已写入" } };
+        };
+        return { events: produce(), cancel: async () => undefined };
+      },
+    };
+    const app = await boot([new MockAdapter(), writer]);
     apps.push(app);
     const { J } = makeRunner(app.dir);
     const ws = mkdtempSync(join(tmpdir(), "nxc7-cli-ws-"));
@@ -776,13 +801,88 @@ describe("CLI 第七阶段线一（mock 执行器，验接线不是真模型）"
     await J("session restore", ["session", "restore", handed.json.session.id]);
 
     await J("artifact list", ["artifact", "list", "--session-id", session.id]);
+    // 产物与基线全链：真 Git 工作区里跑脚本写文件适配器，让 runtime 自己抓基线和 diff。
+    const artSession = (await J("session create writer", ["session", "create", "--harness", "writer", "--title", "产物测试", "--project", project.id])).json.session;
+    const artSent = await J("session send writer", ["session", "send", artSession.id, "--wait", "改文件 [write:note-cli.txt:CLI 产物内容]"]);
+    assert.equal(artSent.json.status, "succeeded");
+    await J("session baseline", ["session", "baseline", artSession.id, artSent.json.turn_id]);
+    const artList = (await J("artifact list writer", ["artifact", "list", "--session-id", artSession.id])).json.artifacts as { id: string; kind: string }[];
+    const fileArt = artList.find((a) => a.kind === "file");
+    assert.ok(fileArt, "应捕获 note-cli.txt 文件产物");
+    await J("artifact show", ["artifact", "show", fileArt.id]);
+    const artPreview = await J("artifact preview", ["artifact", "preview", fileArt.id]);
+    assert.ok(JSON.stringify(artPreview.json).includes("CLI 产物内容"));
+    const artOut = join(ws, "产物导出.txt");
+    await J("artifact export", ["artifact", "export", fileArt.id, "--out", artOut]);
+    assert.ok(readFileSync(artOut, "utf8").includes("CLI 产物内容"));
+    await J("artifact reveal", ["artifact", "reveal", fileArt.id]);
+
+    // 失败轮次重试：mock 真报失败，retry 重新排队/执行，等回到 idle 免得关库竞态。
+    const failSession = (await J("session create retry", ["session", "create", "--harness", "mock", "--title", "重试测试"])).json.session;
+    await J("session send fail", ["session", "send", failSession.id, "--wait", "炸 [fail]"], { expect: 1 });
+    await J("session retry", ["session", "retry", failSession.id]);
+    for (let i = 0; i < 120; i += 1) {
+      const cur = sessionOf((await api(app, "GET", `/api/v1/sessions/${failSession.id}`)).json);
+      if (cur.status === "idle") break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
     await J("lifecycle show", ["lifecycle", "show"]);
     await J("lifecycle retention", ["lifecycle", "retention", "--orphan-days", "30"]);
     await J("lifecycle cleanup-preview", ["lifecycle", "cleanup-preview"]);
     await J("lifecycle cleanup", ["lifecycle", "cleanup", "--kinds", "empty_drafts", "--confirm", "--yes"]);
     await J("project update", ["project", "update", project.id, "--name", "改过名的项目"]);
+    const dl = join(ws, "下载附件.txt");
+    await J("session attachment-download", ["session", "attachment-download", attached.json.attachment.id, "--out", dl]);
+    assert.ok(readFileSync(dl, "utf8").includes("E7391"));
     await J("session attachment-remove", ["session", "attachment-remove", session.id, attached.json.attachment.id, "--yes"]);
     await J("project remove", ["project", "remove", project.id, "--yes"]);
     assert.ok(existsSync(ws), "取消注册不碰目录");
+
+    // 第七阶段可靠性线 CLI：诊断、执行策略（含 stage7 新动作）、使命策略覆盖项、离线 db 工具。
+    await J("diagnostics show", ["diagnostics", "show"]);
+    const bundle = await J("diagnostics export", ["diagnostics", "export"]);
+    assert.ok(existsSync(bundle.json.path));
+    await J("security execution-policy", ["security", "execution-policy"]);
+    await J("security execution-policy-set", ["security", "execution-policy-set", "--actions", JSON.stringify({ data_export: "confirm", attachment_upload: "confirm" })]);
+    const out2 = join(ws, "导出2.md");
+    await J("session export denied without confirm", ["session", "export", session.id, "--format", "md", "--out", out2], { expect: 6 });
+    await J("session export confirmed", ["session", "export", session.id, "--format", "md", "--out", out2, "--confirm"]);
+    await J("session send --file --confirm", ["session", "send", session.id, "--wait", "--file", noteFile, "--confirm", "带确认上传"]);
+    await J("security execution-policy-set reset", ["security", "execution-policy-set", "--actions", JSON.stringify({ data_export: "allow", attachment_upload: "allow" })]);
+
+    const m = (await J("mission create rel", ["mission", "create", "--title", "策略测试使命", "--purpose", "验覆盖项", "--objective", "过"])).json;
+    const midRel = m.mission?.id ?? m.id;
+    await J("mission policy", ["mission", "policy", midRel]);
+    await J("mission policy-overrides", ["mission", "policy-overrides", midRel, "--overrides", JSON.stringify({ memory_write: "requires_approval" })]);
+    const delTeam = (await J("team create del", ["team", "create", "--parent-session", session.id, "--name", "待删队", "--lead-name", "lead", "--lead-harness", "mock"])).json;
+    const delTeamId = delTeam.team?.id ?? delTeam.id;
+    await J("security execution-policy-set cleanup confirm", ["security", "execution-policy-set", "--actions", JSON.stringify({ data_cleanup: "confirm" })]);
+    await J("mission delete denied without confirm", ["mission", "delete", midRel, "--yes"], { expect: 6 });
+    await J("mission delete", ["mission", "delete", midRel, "--confirm", "1", "--yes"]);
+    await J("team delete", ["team", "delete", delTeamId, "--confirm", "1", "--yes"]);
+    await J("security execution-policy-set cleanup reset", ["security", "execution-policy-set", "--actions", JSON.stringify({ data_cleanup: "allow" })]);
+
+    await J("db check", ["db", "check"]);
+    await J("db snapshots", ["db", "snapshots"]);
+    await J("db restore-snapshot while running", ["db", "restore-snapshot", "missing.db", "--yes"], { expect: 6 });
+
+    // 离线 db restore-snapshot 真跑一次（独立空目录、没起服务端）。
+    const offlineDir = mkdtempSync(join(tmpdir(), "nc-cli-offline-db-"));
+    try {
+      const offlineStore = new Store(offlineDir);
+      offlineStore.setKv("cli.restore.marker", "before", new Date().toISOString());
+      const snap = takeDatabaseSnapshot(offlineStore.db, offlineStore.databaseFile, { schemaVersion: 19, reason: "cli-test" });
+      offlineStore.setKv("cli.restore.marker", "after", new Date().toISOString());
+      offlineStore.close();
+      const runOffline = makeRunner(offlineDir);
+      const restored = await runOffline.run("db restore-snapshot offline", ["db", "restore-snapshot", snap.name, "--yes", "--json"]);
+      assert.equal(restored.status, 0, restored.stderr);
+      const reopened = new Store(offlineDir);
+      assert.equal(reopened.getKv("cli.restore.marker"), "before");
+      reopened.close();
+    } finally {
+      rmSync(offlineDir, { recursive: true, force: true });
+    }
   });
 });

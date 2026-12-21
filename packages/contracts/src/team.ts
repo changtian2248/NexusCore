@@ -145,6 +145,8 @@ export const teamSchema = z.object({
   max_messages: z.number().int(),
   // B4/B5：防环与授权边界。旧客户端不认识也无妨（多字段），服务端永远给真值。
   max_members: z.number().int().optional(),
+  // 列表摘要带人数，侧栏不用逐个团队拉详情数人头。
+  member_count: z.number().int().optional(),
   discussion_turn_budget: z.number().int().optional(),
   discussion_turns_used: z.number().int().optional(),
   broadcast_cooldown_seconds: z.number().int().optional(),

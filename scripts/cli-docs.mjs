@@ -76,6 +76,11 @@ for (const command of COMMANDS) {
 // 有处理函数的命令内部调的路由，命令表里没声明，在这里补上对账。
 const HANDLER_ROUTES = {
   "session send": [["POST", "/api/v1/sessions/:id/messages"]],
+  "session attach": [["POST", "/api/v1/sessions/:id/attachments"]],
+  "session attachment-download": [["GET", "/api/v1/attachments/:id/content"]],
+  "session export": [["GET", "/api/v1/sessions/:id/export"]],
+  "artifact export": [["GET", "/api/v1/artifacts/:id/export"]],
+  search: [["GET", "/api/v1/search"]],
   "session events": [["GET", "/api/v1/events"]],
   events: [["GET", "/api/v1/events"]],
   "approval decide": [["GET", "/api/v1/approvals/:id"], ["POST", "/api/v1/approvals/:id/decide"]],

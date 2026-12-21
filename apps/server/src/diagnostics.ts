@@ -102,6 +102,10 @@ export class DiagnosticsService {
         mission_cycles: rows(store, "SELECT id, mission_id, lease_owner, lease_expires_at FROM mission_cycles WHERE status='running' LIMIT 50"),
         install_jobs: rows(store, "SELECT id, harness_id, status, phase FROM install_jobs WHERE status IN ('queued','running') LIMIT 20"),
       },
+      // 第七阶段新表：队列卡住也是「它不动了」的一种。只给 id 和
+      // 状态，排队文本是会话正文，不进诊断包。
+      session_queue: rows(store,
+        "SELECT id, session_id, position, status, last_error, created_at FROM session_queue WHERE status IN ('held','failed') ORDER BY created_at LIMIT 50"),
       worker_errors: listWorkerErrors(store).slice(0, 50),
       // 临时文件可能含凭据：只给路径和错误码，内容一个字都不带。
       temp_cleanup_queue: readCleanupQueue(this.dataDir),
@@ -124,7 +128,7 @@ export class DiagnosticsService {
       kind: "nexuscore-diagnostics/1",
       exported_at: this.now(),
       platform: { os: process.platform, arch: process.arch, node: process.version },
-      contains: "database health, crash leftovers (ids only), worker errors, cleanup queue. No session text, memory, credentials, or provider configuration.",
+      contains: "database health, crash leftovers (ids only), stuck session queue items (ids and status only), worker errors, cleanup queue. No session text, memory, credentials, or provider configuration.",
       diagnostics: this.snapshot(true),
     }) as Record<string, unknown>;
     const path = join(this.dataDir, "diagnostics", `diagnostics-${this.now().replace(/[:.]/g, "-")}.json`);

@@ -170,6 +170,7 @@ export const CORE_COMMANDS: CommandDef[] = [
       opt("allow-secret", "放行被秘密扫描拦下的指纹（逗号分隔；报错里会给你指纹）", "Allow fingerprints the secret scan stopped (comma-separated; the error gives them to you)", { type: "csv" }),
       opt("file", "附件文件，可重复（图片或 UTF-8 文本，先上传再发）", "Attachment file, repeatable (an image or UTF-8 text, uploaded first)", { list: true }),
       opt("attachment", "已有附件 id，逗号分隔", "Existing attachment ids", { type: "csv" }),
+      opt("confirm", "执行策略要求确认时带上（上传 --file 附件时用）", "When your execution policy asks for confirmation (used when uploading --file attachments)", { type: "flag" }),
       opt("no-queue", "会话忙就直接报错，别排队（缺省进队列，轮次结束按序自动发）", "Fail if the session is busy instead of queueing (by default it queues and goes out in order)", { type: "flag" }),
       opt("remember-secret", "把这次放行记成误报，以后同一串不再拦", "Remember this as a false alarm so the same string isn't stopped again", { type: "flag" }),
     ],

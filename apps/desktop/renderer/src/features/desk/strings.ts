@@ -81,6 +81,30 @@ const zh = {
     noTurn: "这一项没有可直接取消的会话轮次",
     generated: (t: string) => `清单生成于 ${t}`,
   },
+  diagnostics: {
+    heading: "后台诊断",
+    sub: "库健康、崩溃留下的 unknown、卡住的队列、worker 异常和临时清理残留。系统不会替你重做可能已经做过的事。",
+    exportBundle: "导出脱敏诊断包",
+    exported: (p: string) => `已导出脱敏诊断包：${p}`,
+    dbHealth: "主库",
+    memoryDb: "记忆库",
+    ok: "正常",
+    problem: "有问题",
+    notCreated: "未建库",
+    schema: (v: string) => `v${v}`,
+    snapshots: (n: string) => `迁移快照 ${n} 份`,
+    migrated: (list: string) => `本次启动迁移 ${list}`,
+    unknownHeading: "崩溃遗留（unknown / 待核对）",
+    unknownNone: "没有崩溃留下的 unknown 项。",
+    unknownCounts: (turns: string, tools: string, wakes: string, tasks: string) =>
+      `轮次 ${turns} · 工具 ${tools} · 唤醒 ${wakes} · 待审任务 ${tasks}`,
+    queueHeading: "卡住的发送队列（不含正文）",
+    queueHeld: "恢复后暂停",
+    queueFailed: "发送失败",
+    workerErrors: "最近 worker 异常",
+    tempLeftovers: (n: string) => `待清理临时文件 ${n} 个`,
+    openSession: "打开会话",
+  },
   estop: {
     title: "紧急停止",
     hint: "只有一扇闸：停派单、停唤醒、取消在跑轮次，重启后还按着。恢复要你显式点，不会自动继续花钱。",
@@ -208,7 +232,7 @@ const zh = {
     isEstimate: "这是估算，不是账",
     components: {
       history_estimate: "历史", tool_results_estimate: "工具结果", memory_index_estimate: "记忆索引",
-      team_messages_estimate: "团队消息", rules_estimate: "受管规则", draft_estimate: "你这条",
+      team_messages_estimate: "团队消息", rules_estimate: "受管规则", draft_estimate: "你这条", attachments_estimate: "附件",
     } as Record<string, string>,
     lastActual: (n: string) => `上轮实际输入 ${n}`,
     cacheHit: (p: string) => `缓存命中 ${p}`,
@@ -365,6 +389,30 @@ const en: DeskText = {
     noTurn: "This item has no directly cancellable turn",
     generated: (t) => `List generated at ${t}`,
   },
+  diagnostics: {
+    heading: "Background diagnostics",
+    sub: "Database health, crash leftovers (unknown), stuck queues, worker errors, and temp cleanup leftovers. Nothing here auto-retries work that may already have happened.",
+    exportBundle: "Export redacted diagnostics bundle",
+    exported: (p) => `Exported redacted diagnostics bundle: ${p}`,
+    dbHealth: "Main database",
+    memoryDb: "Memory database",
+    ok: "Healthy",
+    problem: "Needs attention",
+    notCreated: "Not created yet",
+    schema: (v) => `v${v}`,
+    snapshots: (n) => `${n} migration snapshots`,
+    migrated: (list) => `migrated this start: ${list}`,
+    unknownHeading: "Crash leftovers (unknown / in review)",
+    unknownNone: "No unknown leftovers from a crash.",
+    unknownCounts: (turns, tools, wakes, tasks) =>
+      `turns ${turns} · tool calls ${tools} · wakes ${wakes} · tasks in review ${tasks}`,
+    queueHeading: "Stuck send queue (ids and status only)",
+    queueHeld: "Held after restore",
+    queueFailed: "Failed",
+    workerErrors: "Recent worker errors",
+    tempLeftovers: (n) => `${n} temp files pending cleanup`,
+    openSession: "Open session",
+  },
   estop: {
     title: "Emergency stop",
     hint: "One gate only: it stops dispatch and wakes and cancels running turns, and it's still engaged after a restart. Resuming takes an explicit click — spending won't restart on its own.",
@@ -492,7 +540,7 @@ const en: DeskText = {
     isEstimate: "This is an estimate, not a bill",
     components: {
       history_estimate: "History", tool_results_estimate: "Tool results", memory_index_estimate: "Memory index",
-      team_messages_estimate: "Team messages", rules_estimate: "Managed rules", draft_estimate: "Your message",
+      team_messages_estimate: "Team messages", rules_estimate: "Managed rules", draft_estimate: "Your message", attachments_estimate: "Attachments",
     },
     lastActual: (n) => `Last turn's actual input: ${n}`,
     cacheHit: (p) => `cache hit rate ${p}`,
@@ -574,4 +622,4 @@ const en: DeskText = {
 export const deskText = localized("desk", zh, en);
 
 /** 服务端账本聚合写死的空键（缺口清单里有）。不是文案，是要匹配的线上值。 */
-export const SERVER_UNKNOWN_KEY = "(未知)";
+export const SERVER_UNKNOWN_KEY = ""; // 接缝后服务端给空串，界面按语言标未知

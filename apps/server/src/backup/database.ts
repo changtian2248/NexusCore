@@ -85,12 +85,28 @@ export function snapshotDatabase(
     const has = (t: string) => tableNames(db).some((item) => item.name === t);
     const droppedSessions = new Set<string>(opts.excludedSessionIds ?? []);
     const droppedTurns = new Set<string>();
+    const droppedSessionTurns = new Set<string>();
+    const droppedSessionAttachments = new Set<string>();
     if (kind === "nexuscore-database" && has("turns")) {
       const running = db
         .prepare("SELECT id FROM turns WHERE status IN ('running','queued','pending','in_progress')")
         .all() as unknown as { id: string }[];
       for (const row of running) droppedTurns.add(row.id);
       if (running.length > 0) notes.push(localized(loc(`${running.length} 个没跑完的回合没进包（运行中备份不拿半个回合）`, `${running.length} unfinished turns stayed out (a backup taken mid-run doesn't grab half a turn)`)));
+      if (droppedSessions.size > 0) {
+        for (const sid of droppedSessions) {
+          for (const row of db.prepare("SELECT id FROM turns WHERE session_id = ?").all(sid) as unknown as { id: string }[]) {
+            droppedSessionTurns.add(row.id);
+          }
+        }
+      }
+    }
+    if (kind === "nexuscore-database" && has("attachments") && droppedSessions.size > 0) {
+      for (const sid of droppedSessions) {
+        for (const row of db.prepare("SELECT id FROM attachments WHERE session_id = ?").all(sid) as unknown as { id: string }[]) {
+          droppedSessionAttachments.add(row.id);
+        }
+      }
     }
     if (droppedSessions.size > 0) notes.push(localized(loc(`${droppedSessions.size} 个私有或关了记忆的会话没进包（连带回合、事件和绑定）`, `${droppedSessions.size} private or memory-off sessions stayed out (with their turns, events and bindings)`)));
     for (const { name, sql } of tableNames(db)) {
@@ -106,8 +122,26 @@ export function snapshotDatabase(
         if (name === "sessions") rows = rows.filter((r) => !droppedSessions.has(String(r["id"])));
         else if (columns.includes("session_id")) rows = rows.filter((r) => !droppedSessions.has(String(r["session_id"])));
         if (name === "session_memory_settings") rows = rows.filter((r) => !droppedSessions.has(String(r["session_id"])));
+        // 交接表有 from/to 两列，没有 session_id；envelope_text 里带着旧会话原话，不能漏进备份。
+        if (name === "session_handoffs") {
+          rows = rows.filter((r) => !droppedSessions.has(String(r["from_session_id"])) && !droppedSessions.has(String(r["to_session_id"])));
+        }
       }
       if (name === "turns") rows = rows.filter((r) => !droppedTurns.has(String(r["id"])));
+      if (name === "turn_attachments" && (droppedTurns.size > 0 || droppedSessionTurns.size > 0 || droppedSessionAttachments.size > 0)) {
+        rows = rows.filter((r) =>
+          !droppedTurns.has(String(r["turn_id"]))
+          && !droppedSessionTurns.has(String(r["turn_id"]))
+          && !droppedSessionAttachments.has(String(r["attachment_id"])),
+        );
+      }
+      if (name === "turn_baselines" && droppedTurns.size > 0) {
+        rows = rows.filter((r) => !droppedTurns.has(String(r["turn_id"])));
+      }
+      if (name === "attachments" && droppedTurns.size > 0) {
+        // 附件本体留（用户上传的），只摘掉没进包的轮次引用，别恢复出悬空外键。
+        rows = rows.map((r) => (r["turn_id"] !== null && droppedTurns.has(String(r["turn_id"])) ? { ...r, turn_id: null } : r));
+      }
       if (name === "events") rows = rows.filter((r) => r["turn_id"] === null || !droppedTurns.has(String(r["turn_id"])));
       if (name === "sessions") {
         // 恢复出来的会话不该是「运行中」——那个进程在源机器上。
@@ -138,6 +172,7 @@ export interface RestoreDatabaseReport {
   skipped: { table: string; reason: string }[];
   paused_missions: number;
   paused_schedules: number;
+  held_queue_items: number;
 }
 
 function valueOf(value: unknown): string | number | bigint | Uint8Array | null {
@@ -163,7 +198,7 @@ export function restoreDatabase(
   dump: DatabaseDump,
   strategy: "replace" | "merge",
 ): RestoreDatabaseReport {
-  const report: RestoreDatabaseReport = { tables: [], skipped: [], paused_missions: 0, paused_schedules: 0 };
+  const report: RestoreDatabaseReport = { tables: [], skipped: [], paused_missions: 0, paused_schedules: 0, held_queue_items: 0 };
   db.exec("PRAGMA foreign_keys = OFF");
   db.exec("BEGIN");
   try {
@@ -243,7 +278,21 @@ export function restoreDatabase(
         // 人工 repair 是现成的出口。
         db.prepare("UPDATE team_deliveries SET status='failed', validation_error=? WHERE status='pending'").run(localized(loc("备份恢复后暂停：环境确认后再人工重试", "Paused after a backup restore: retry by hand once you've confirmed the environment")));
       }
+      if (names.has("session_queue")) {
+        // 排队消息和唤醒同一条规矩：源机器上排的队，不许在新机器
+        // 自己发出去——环境、凭据、工作区都还没确认，轮次一结束
+        // 自动 drain 就会真花钱。标 held 保留顺序和附件引用，用户
+        // 点「继续发送」才放开。草稿和附件本体是静的，原样留。
+        const result = db.prepare("UPDATE session_queue SET status='held', last_error=? WHERE status='queued'")
+          .run(localized(loc("备份恢复后暂停：确认环境后点继续发送", "Held after a backup restore: press continue once you've confirmed the environment")));
+        report.held_queue_items = Number(result.changes);
+      }
       if (names.has("sessions")) db.exec("UPDATE sessions SET status='idle' WHERE status='running'");
+      if (strategy === "replace" && names.has("search_fts")) {
+        // 整库替换后清空派生全文索引，免得已不在包里的旧会话/旧轮次继续出现在搜索里；
+        // 下次搜索时 backfillSearch 会按恢复后的轮次重建。
+        db.exec("DELETE FROM search_fts");
+      }
     }
     db.exec("COMMIT");
   } catch (error) {

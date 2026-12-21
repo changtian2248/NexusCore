@@ -237,6 +237,7 @@ export function Composer({
             {queue.map((item) => (
               <li key={item.id}>
                 <span>{item.text}</span>
+                {item.status === "held" && <span className="composer-queue-failed">{inputCopy.held}{item.last_error ? `: ${item.last_error}` : ""}</span>}
                 {item.status === "failed" && <span className="composer-queue-failed">{inputCopy.failed}{item.last_error ? `: ${item.last_error}` : ""}</span>}
                 <button type="button" className="chip" aria-label={inputCopy.remove}
                   onClick={() => { if (sessionId) void workApi.queueRemove(sessionId, item.id).then(refreshQueue); }}>×</button>
@@ -326,7 +327,7 @@ export function Composer({
             <span className="composer-chips-spacer" aria-hidden="true" />
           )}
           {sessionId !== undefined && available && !running && (
-            <PreflightButton sessionId={sessionId} draft={value} />
+            <PreflightButton sessionId={sessionId} draft={value} attachmentIds={attachments.map((a) => a.id)} />
           )}
 
           <div className="composer-actions">

@@ -8,6 +8,7 @@ import type { WorkService } from "./service.js";
 type Body = Record<string, never>;
 const body = (r: { body?: unknown }): Body => (r.body ?? {}) as Body;
 const q = (r: { query?: unknown }): Record<string, string> => (r.query ?? {}) as Record<string, string>;
+const confirmedQ = (r: { query?: unknown }): boolean => ["1", "true"].includes(q(r)["confirm"] ?? "");
 
 export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runtime: SessionRuntime): void {
   /* D5 项目 */
@@ -27,24 +28,25 @@ export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runt
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/attachments", async (r, reply) => {
     // 两种收法：JSON {name, base64}（桌面粘贴/拖放和 CLI 都方便），
     // 或 octet-stream 原始字节加 x-filename 头（大图不涨三分之一）。
-    let name = "attachment"; let data: Buffer;
+    let name = "attachment"; let data: Buffer; let confirm = confirmedQ(r);
     if (Buffer.isBuffer(r.body)) {
       data = r.body;
       name = decodeURIComponent(String(r.headers["x-filename"] ?? q(r)["name"] ?? "attachment"));
     } else {
-      const b = body(r) as unknown as { name?: string; base64?: string; text?: string };
+      const b = body(r) as unknown as { name?: string; base64?: string; text?: string; confirm?: boolean };
+      confirm = confirm || b.confirm === true;
       name = b.name ?? "attachment";
       if (typeof b.base64 === "string") data = Buffer.from(b.base64, "base64");
       else if (typeof b.text === "string") data = Buffer.from(b.text, "utf8");
       else throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
         loc("附件要有 base64、text，或者直接发原始字节", "An attachment needs base64, text, or raw bytes"), null);
     }
-    return reply.status(201).send(work.uploadAttachment(r.params.id, name, data));
+    return reply.status(201).send(work.uploadAttachment(r.params.id, name, data, confirm));
   });
   app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/attachments", async (r) => ({ attachments: work.listAttachments(r.params.id) }));
   app.delete<{ Params: { id: string; aid: string } }>("/api/v1/sessions/:id/attachments/:aid", async (r) => work.deleteAttachment(r.params.id, r.params.aid));
   app.get<{ Params: { id: string } }>("/api/v1/attachments/:id/content", async (r, reply) => {
-    const { row, data } = work.attachmentContent(r.params.id);
+    const { row, data } = work.attachmentContent(r.params.id, confirmedQ(r));
     return reply.header("content-type", row.media_type)
       .header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(row.name)}`)
       .send(data);
@@ -59,7 +61,7 @@ export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runt
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/queue-reorder", async (r) =>
     work.reorder(r.params.id, (body(r) as unknown as { ids?: string[] }).ids ?? []));
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/queue-drain", async (r) => ({
-    ...(await runtime.drainQueue(r.params.id)), ...work.queue(r.params.id),
+    ...(await runtime.drainQueue(r.params.id, { explicit: true })), ...work.queue(r.params.id),
   }));
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/retry", async (r, reply) =>
     reply.status(202).send(await work.retry(r.params.id, (body(r) as unknown as { turn_id?: string }).turn_id)));
@@ -78,7 +80,7 @@ export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runt
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/archive", async (r) => work.archive(r.params.id, true));
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/restore", async (r) => work.archive(r.params.id, false));
   app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/export", async (r, reply) => {
-    const out = work.exportSession(r.params.id, q(r)["format"] === "json" ? "json" : "md");
+    const out = work.exportSession(r.params.id, q(r)["format"] === "json" ? "json" : "md", confirmedQ(r));
     return reply.header("content-type", out.content_type)
       .header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(out.filename)}`)
       .send(out.body);
@@ -94,17 +96,17 @@ export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runt
         loc("清理要先看预览，再带 confirm 和要清的类别回来", "Cleanup means looking at the preview first, then coming back with confirm and the categories"),
         loc("GET /api/v1/lifecycle/cleanup-preview", "GET /api/v1/lifecycle/cleanup-preview"));
     }
-    return work.cleanup(b.kinds);
+    return work.cleanup(b.kinds, b.confirm === true);
   });
-  app.delete<{ Params: { id: string } }>("/api/v1/teams/:id", async (r) => work.deleteTeamOrMission("team", r.params.id));
-  app.delete<{ Params: { id: string } }>("/api/v1/missions/:id", async (r) => work.deleteTeamOrMission("mission", r.params.id));
+  app.delete<{ Params: { id: string } }>("/api/v1/teams/:id", async (r) => work.deleteTeamOrMission("team", r.params.id, confirmedQ(r)));
+  app.delete<{ Params: { id: string } }>("/api/v1/missions/:id", async (r) => work.deleteTeamOrMission("mission", r.params.id, confirmedQ(r)));
 
   /* D7 产物 */
   app.get("/api/v1/artifacts", async (r) => work.listArtifacts(q(r)));
   app.get<{ Params: { id: string } }>("/api/v1/artifacts/:id", async (r) => work.artifact(r.params.id));
   app.get<{ Params: { id: string } }>("/api/v1/artifacts/:id/preview", async (r) => work.artifactPreview(r.params.id));
   app.get<{ Params: { id: string } }>("/api/v1/artifacts/:id/export", async (r, reply) => {
-    const out = work.artifactExport(r.params.id);
+    const out = work.artifactExport(r.params.id, confirmedQ(r));
     return reply.header("content-type", "application/octet-stream")
       .header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(out.filename)}`)
       .send(out.data);

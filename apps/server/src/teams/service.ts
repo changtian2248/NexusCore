@@ -723,7 +723,10 @@ export class TeamService {
   }
 
   listTeams(parentSessionId?: string): Team[] {
-    return this.store.listTeams(parentSessionId).map(teamView);
+    const counts = new Map((this.store.db.prepare(
+      "SELECT team_id, COUNT(*) AS n FROM team_members GROUP BY team_id",
+    ).all() as unknown as { team_id: string; n: number }[]).map((r) => [r.team_id, r.n]));
+    return this.store.listTeams(parentSessionId).map((row) => ({ ...teamView(row), member_count: counts.get(row.id) ?? 0 }));
   }
 
   getTeamDetail(teamId: string): { team: Team; members: TeamMember[]; tasks: TeamTask[] } {

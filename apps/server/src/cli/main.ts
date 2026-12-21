@@ -11,7 +11,6 @@
  * 一条都不在这里重写。
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
 import { createInterface } from "node:readline";
 import { SERVER_VERSION } from "../config.js";
 import { readBuildInfo } from "../build-info.js";
@@ -642,6 +641,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     for (const file of (parsed.values.get("file") as string[] | undefined) ?? []) {
       const up = (await request(connection, context.options, "POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments`, {
         name: basename(file), base64: readFileSync(file).toString("base64"),
+        ...(parsed.values.get("confirm") ? { confirm: true } : {}),
       })).json as { attachment: { id: string } };
       attachmentIds.push(up.attachment.id);
     }
@@ -698,14 +698,22 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     const file = parsed.args["file"] as string;
     const { json } = await request(connection, context.options, "POST",
       `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/attachments`,
-      { name: basename(file), base64: readFileSync(file).toString("base64") });
+      { name: basename(file), base64: readFileSync(file).toString("base64"), ...(parsed.values.get("confirm") ? { confirm: true } : {}) });
     return { json };
+  },
+  "attachment-download": async (parsed, context) => {
+    const connection = await context.connection();
+    const { bytes, filename } = await requestBytes(connection, context.options,
+      `/api/v1/attachments/${encodeURIComponent(parsed.args["id"] as string)}/content${parsed.values.get("confirm") ? "?confirm=1" : ""}`);
+    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? "attachment";
+    writeFileSync(out, bytes);
+    return { json: { path: out, bytes: bytes.length } };
   },
   "session-export": async (parsed, context) => {
     const connection = await context.connection();
     const format = (parsed.values.get("format") as string | undefined) ?? "md";
     const { bytes, filename } = await requestBytes(connection, context.options,
-      `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/export?format=${format}`);
+      `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/export?format=${format}${parsed.values.get("confirm") ? "&confirm=1" : ""}`);
     const out = (parsed.values.get("out") as string | undefined) ?? filename ?? `session.${format}`;
     writeFileSync(out, bytes);
     return { json: { path: out, bytes: bytes.length, format } };
@@ -713,7 +721,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
   "artifact-export": async (parsed, context) => {
     const connection = await context.connection();
     const { bytes, filename } = await requestBytes(connection, context.options,
-      `/api/v1/artifacts/${encodeURIComponent(parsed.args["id"] as string)}/export`);
+      `/api/v1/artifacts/${encodeURIComponent(parsed.args["id"] as string)}/export${parsed.values.get("confirm") ? "?confirm=1" : ""}`);
     const out = (parsed.values.get("out") as string | undefined) ?? filename ?? "artifact";
     writeFileSync(out, bytes);
     return { json: { path: out, bytes: bytes.length } };

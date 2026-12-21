@@ -63,7 +63,7 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
 
   /* B16 预飞与预算面 */
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/preflight", async (r) => {
-    const b = body(r) as unknown as { draft?: string; reduce_memory?: boolean; threshold_tokens?: number };
+    const b = body(r) as unknown as { draft?: string; reduce_memory?: boolean; threshold_tokens?: number; attachment_ids?: string[] };
     return s.budgetFace.preflight(r.params.id, b.draft ?? "", b);
   });
   app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/preflight-accuracy", async (r) => s.budgetFace.preflightAccuracy(r.params.id));

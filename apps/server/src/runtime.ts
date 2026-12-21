@@ -1094,11 +1094,23 @@ export class SessionRuntime {
    * 队冻结。发送失败的那条标 failed 并停下，不跳过去发后面的——
    * 顺序就是用户说话的顺序。
    */
-  async drainQueue(id: string): Promise<{ sent: string | null; reason?: string }> {
+  async drainQueue(id: string, opts: { explicit?: boolean } = {}): Promise<{ sent: string | null; reason?: string }> {
     if (new EmergencyStop(this.store).engaged()) return { sent: null, reason: "emergency_stop" };
     if (this.live.has(id) || this.posting.has(id)) return { sent: null, reason: "busy" };
-    const next = listQueue(this.store, id).find((r) => r.status === "queued");
-    if (!next) return { sent: null, reason: "empty" };
+    // 队首说了算。以前这里 find(queued) 会跳过失败的队首去发后面
+    // 的，和上面那句「顺序就是用户说话的顺序」正好反着，接缝测试抓的。
+    // held 是备份恢复带过来的：自动路径不碰，用户在新机器上点了
+    // 「继续发送」（explicit）才把这个会话的 held 一起放开。
+    const head = listQueue(this.store, id)[0];
+    if (!head) return { sent: null, reason: "empty" };
+    if (head.status === "failed") return { sent: null, reason: "failed_head" };
+    if (head.status === "held" && opts.explicit !== true) return { sent: null, reason: "held" };
+    if (opts.explicit === true) {
+      this.store.db.prepare("UPDATE session_queue SET status='queued', last_error=NULL, updated_at=? WHERE session_id=? AND status='held'")
+        .run(new Date().toISOString(), id);
+    }
+    const next = listQueue(this.store, id)[0];
+    if (!next || next.status !== "queued") return { sent: null, reason: next?.status ?? "empty" };
     try {
       const result = await this.postMessage(id, next.text, {}, {
         attachmentIds: JSON.parse(next.attachment_ids_json) as string[],

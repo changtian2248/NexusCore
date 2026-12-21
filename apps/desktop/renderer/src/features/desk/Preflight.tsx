@@ -70,12 +70,13 @@ export function PreflightView({ data, accuracy, onReduce, onClose }: {
           </ul>
         </details>
       )}
+      {data.attachment_note && <p className="desk-meta">{data.attachment_note}</p>}
       <p className="desk-meta">{data.note}</p>
     </section>
   );
 }
 
-export function PreflightButton({ sessionId, draft }: { sessionId: string; draft: string }) {
+export function PreflightButton({ sessionId, draft, attachmentIds = [] }: { sessionId: string; draft: string; attachmentIds?: readonly string[] }) {
   const [data, setData] = useState<Preflight | null>(null);
   const [accuracy, setAccuracy] = useState<Array<{ estimate_id: string; estimated: number; actual_input: number | null; error_ratio: number | null }>>([]);
   const [busy, setBusy] = useState(false);
@@ -85,7 +86,7 @@ export function PreflightButton({ sessionId, draft }: { sessionId: string; draft
     setBusy(true); setError(null);
     try {
       const [pre, acc] = await Promise.all([
-        deskApi.preflight(sessionId, draft, reduce),
+        deskApi.preflight(sessionId, draft, reduce, attachmentIds),
         deskApi.preflightAccuracy(sessionId).catch(() => ({ items: [] })),
       ]);
       setData(pre); setAccuracy(acc.items);

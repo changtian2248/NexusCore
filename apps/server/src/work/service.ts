@@ -22,6 +22,7 @@ import {
   projectView, touchProject, type MemoryProjectFn, type ProjectRow,
 } from "./projects.js";
 import { assistantTextOf, searchSessions, type PrivateSessionsFn } from "./search.js";
+import { gateExecution } from "../security/execution-policy.js";
 
 export interface WorkDeps {
   memoryProject?: MemoryProjectFn | null;
@@ -62,7 +63,7 @@ export class WorkService {
     return rows.map((r) => projectView(this.store, r));
   }
 
-  createProject(body: { path?: string; name?: string; default_instance_id?: string | null; default_harness?: string | null; acceptance_commands?: string[] }): Record<string, unknown> {
+  createProject(body: { confirm?: boolean; path?: string; name?: string; default_instance_id?: string | null; default_harness?: string | null; acceptance_commands?: string[] }): Record<string, unknown> {
     if (!body.path?.trim()) {
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
         loc("项目要给目录", "A project needs a folder"),
@@ -70,6 +71,7 @@ export class WorkService {
     }
     const path = canonicalPath(body.path.trim());
     assertDirectory(path);
+    gateExecution(this.store, { action: "project_register", actor: "owner", objectKind: "project", objectId: path, confirmed: body.confirm === true });
     const existing = this.store.db.prepare("SELECT * FROM projects WHERE path = ?").get(path) as ProjectRow | undefined;
     const project = existing ?? ensureProject(this.store, path, this.deps.memoryProject ?? null);
     if (!project) throw notFound("项目目录", path);
@@ -191,8 +193,9 @@ export class WorkService {
     return { limits: ATTACHMENT_LIMITS, harnesses: ids.map(attachmentCapability) };
   }
 
-  uploadAttachment(sessionId: string, name: string, data: Buffer): Record<string, unknown> {
+  uploadAttachment(sessionId: string, name: string, data: Buffer, confirmed = false): Record<string, unknown> {
     const session = this.session(sessionId);
+    gateExecution(this.store, { action: "attachment_upload", actor: "owner", objectKind: "session", objectId: sessionId, confirmed, detail: { name, bytes: data.length } });
     const row = storeAttachment(this.store, sessionId, name, data);
     const cap = attachmentCapability(session.harness);
     return { attachment: attachmentView(row),
@@ -207,9 +210,10 @@ export class WorkService {
       .map((r) => ({ ...attachmentView(r) }));
   }
 
-  attachmentContent(id: string): { row: AttachmentRow; data: Buffer } {
+  attachmentContent(id: string, confirmed = false): { row: AttachmentRow; data: Buffer } {
     const row = this.store.db.prepare("SELECT * FROM attachments WHERE id = ?").get(id) as AttachmentRow | undefined;
     if (!row) throw notFound("附件", id);
+    gateExecution(this.store, { action: "data_export", actor: "owner", objectKind: "attachment", objectId: id, confirmed });
     return { row, data: readFileSync(join(this.store.dataDir, row.stored_rel)) };
   }
 
@@ -429,8 +433,9 @@ export class WorkService {
     return { session: this.runtime.getSession(sessionId) };
   }
 
-  exportSession(sessionId: string, format: "md" | "json"): { body: string; content_type: string; filename: string } {
+  exportSession(sessionId: string, format: "md" | "json", confirmed = false): { body: string; content_type: string; filename: string } {
     const s = this.session(sessionId);
+    gateExecution(this.store, { action: "data_export", actor: "owner", objectKind: "session", objectId: sessionId, confirmed, detail: { format } });
     const turns = this.store.db.prepare("SELECT * FROM turns WHERE session_id = ? ORDER BY ordinal").all(sessionId) as unknown as
       { id: string; ordinal: number; user_text: string; status: string; started_at: string; ended_at: string | null; usage_json: string | null; error_json: string | null }[];
     const attachments = this.listAttachments(sessionId);
@@ -544,7 +549,10 @@ export class WorkService {
     ], untouched: ["项目目录", "备份和恢复点", "会话历史和账本", "记忆"] };
   }
 
-  cleanup(kinds: string[]): Record<string, unknown> {
+  cleanup(kinds: string[], confirmed = true): Record<string, unknown> {
+    // 路由层已经要过 confirm:true 并把预览摆在前面，这里的 confirmed
+    // 是那次真确认，不是替用户点头。
+    gateExecution(this.store, { action: "data_cleanup", actor: "owner", confirmed, detail: { kinds } });
     const preview = this.cleanupPreview();
     const done: Record<string, unknown>[] = [];
     for (const kind of kinds) {
@@ -577,7 +585,8 @@ export class WorkService {
   }
 
   /** 删团队/使命：记录真删，会话和账本留着。跑着的不许删。 */
-  deleteTeamOrMission(kind: "team" | "mission", id: string): Record<string, unknown> {
+  deleteTeamOrMission(kind: "team" | "mission", id: string, confirmed = false): Record<string, unknown> {
+    gateExecution(this.store, { action: "data_cleanup", actor: "owner", objectKind: kind, objectId: id, confirmed, detail: { operation: "delete_record" } });
     const table = kind === "team" ? "teams" : "missions";
     const row = this.store.db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as { status: string } | undefined;
     if (!row) throw notFound(kind === "team" ? "团队" : "使命", id);
@@ -662,8 +671,9 @@ export class WorkService {
   artifact(id: string): Record<string, unknown> { return { artifact: artifactView(this.store, getArtifact(this.store, id)) }; }
   artifactPreview(id: string): Record<string, unknown> { return previewArtifact(this.store, getArtifact(this.store, id)); }
 
-  artifactExport(id: string): { data: Buffer; filename: string } {
+  artifactExport(id: string, confirmed = false): { data: Buffer; filename: string } {
     const row = getArtifact(this.store, id);
+    gateExecution(this.store, { action: "data_export", actor: "owner", objectKind: "artifact", objectId: id, confirmed });
     const view = artifactView(this.store, row);
     const absolute = view["absolute_path"] as string;
     if (!existsSync(absolute)) {

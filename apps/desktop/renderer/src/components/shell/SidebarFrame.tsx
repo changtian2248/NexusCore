@@ -103,8 +103,10 @@ export function SessionPin({ pinned, onToggle }: { pinned: boolean; onToggle: ()
  */
 const memberCountCache = new Map<string, Promise<number>>();
 export function TeamMemberCount({ team }: { team: Team }) {
-  const [count, setCount] = useState<number | null | undefined>(undefined);
+  const [count, setCount] = useState<number | null | undefined>(team.member_count);
   useEffect(() => {
+    // 接缝后列表摘要带人数；只有旧服务端没给时才走缓存详情那条路。
+    if (team.member_count !== undefined) { setCount(team.member_count); return; }
     let active = true;
     const key = `${team.id}@${team.updated_at}`;
     let pending = memberCountCache.get(key);
@@ -117,7 +119,7 @@ export function TeamMemberCount({ team }: { team: Team }) {
     void pending.then((n) => { if (active) setCount(n); })
       .catch(() => { if (active) setCount(null); });
     return () => { active = false; };
-  }, [team.id, team.updated_at]);
+  }, [team.id, team.updated_at, team.member_count]);
 
   if (count === undefined) return <>{t.membersPending}</>;
   if (count === null) return <>{t.membersUnknown}</>;

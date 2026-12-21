@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (283 of them). Commands that exist without that
+test suite** (336 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -406,6 +406,8 @@ nexuscore session list [options]
 
 | Option | Value | Meaning |
 | --- | --- | --- |
+| `--archived <string>` |  | 1 for archived only, all for everything |
+| `--project <string>` |  | One project |
 | `--include-mission` |  | Include sessions that belong to missions |
 
 ```sh
@@ -429,6 +431,7 @@ nexuscore session create [options]
 | `--permission-mode <string>` |  | Permission preset (read_only/workspace/ask/full_access) or the harness's native mode |
 | `--confirm-full-access` |  | Required with full access; the server refuses an unconfirmed grant |
 | `--workspace <string>` |  | Workspace path |
+| `--project <string>` |  | Project id (the project folder wins when given) |
 | `--slot <string>` |  | Harness install slot |
 | `--profile <string>` |  | Harness profile |
 
@@ -470,6 +473,7 @@ nexuscore session update <session-id> [options]
 | `--permission-mode <string>` |  | Permission preset (read_only/workspace/ask/full_access) or the harness's native mode |
 | `--confirm-full-access` |  | Required with full access; the server refuses an unconfirmed grant |
 | `--workspace <string>` |  | Workspace path |
+| `--project <string>` |  | Project id (the project folder wins when given) |
 | `--slot <string>` |  | Harness install slot |
 | `--profile <string>` |  | Harness profile |
 
@@ -494,6 +498,10 @@ nexuscore session send <session-id> <text...> [options]
 | `--wait` |  | Wait for the turn to finish |
 | `--wait-timeout <number>` | = 1800 | Seconds to wait at most |
 | `--allow-secret <csv>` |  | Allow fingerprints the secret scan stopped (comma-separated; the error gives them to you) |
+| `--file <string>` |  | Attachment file, repeatable (an image or UTF-8 text, uploaded first) |
+| `--attachment <csv>` |  | Existing attachment ids |
+| `--confirm` |  | When your execution policy asks for confirmation (used when uploading --file attachments) |
+| `--no-queue` |  | Fail if the session is busy instead of queueing (by default it queues and goes out in order) |
 | `--remember-secret` |  | Remember this as a false alarm so the same string isn't stopped again |
 
 ```sh
@@ -5094,6 +5102,7 @@ nexuscore session preflight <session-id> [options]
 | `--draft <string>` |  | The draft |
 | `--reduce-memory` |  | Estimate with reduced memory |
 | `--threshold-tokens <number>` |  | Threshold |
+| `--attachment-ids <csv>` |  | Attachment ids for this message (text from the body, images as a fixed allowance) |
 
 ```sh
 nexuscore session preflight <session-id> --draft '继续'
@@ -5165,4 +5174,931 @@ nexuscore budget export [options]
 
 ```sh
 nexuscore budget export --days 30
+```
+
+
+### project
+
+#### `nexuscore project list`
+
+The project registry, recently opened first.
+
+```sh
+nexuscore project list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--archived <string>` |  | 1 includes archived projects |
+
+```sh
+nexuscore project list
+```
+
+#### `nexuscore project add`
+
+Register a project folder. Bad folders are refused on the spot; a non-Git folder says plainly it has no diff baseline, and nothing runs git init for you.
+
+```sh
+nexuscore project add <path> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <path> | required | Folder path |
+| `--name <string>` |  | Display name |
+| `--default-harness <string>` |  | Default harness |
+| `--default-instance-id <string>` |  | Default instance |
+| `--confirm` |  | When your execution policy asks for confirmation |
+
+```sh
+nexuscore project add ~/code/nexuscore
+```
+
+#### `nexuscore project show`
+
+One project: Git state, sessions, teams, missions, usage, and rule files.
+
+```sh
+nexuscore project show <project-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <project-id> | required | Project id |
+
+```sh
+nexuscore project show <project-id>
+```
+
+#### `nexuscore project update`
+
+Rename it, set defaults or acceptance commands, or archive and restore it.
+
+```sh
+nexuscore project update <project-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <project-id> | required | Project id |
+| `--name <string>` |  | New name |
+| `--default-harness <string>` |  | Default harness |
+| `--acceptance-commands <json>` |  | Acceptance commands, JSON array |
+| `--archived <boolean>` |  | true/false |
+
+```sh
+nexuscore project update <project-id> --archived true
+```
+
+#### `nexuscore project remove`
+
+Unregister it. Only references come off; the folder and history stay.
+
+```sh
+nexuscore project remove <project-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <project-id> | required | Project id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore project remove <project-id> --yes
+```
+
+#### `nexuscore project files`
+
+The read-only file tree, bounded, skipping .git and node_modules and saying when it truncates.
+
+```sh
+nexuscore project files <project-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <project-id> | required | Project id |
+| `--path <string>` |  | Subfolder |
+| `--depth <number>` |  | Depth |
+
+```sh
+nexuscore project files <project-id> --depth 2
+```
+
+#### `nexuscore project git`
+
+Git right now: branch, HEAD, and dirty files with content hashes.
+
+```sh
+nexuscore project git <project-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <project-id> | required | Project id |
+
+```sh
+nexuscore project git <project-id>
+```
+
+#### `nexuscore project terminal`
+
+The exact command that opens this project in a terminal; this version has no embedded one.
+
+```sh
+nexuscore project terminal <project-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <project-id> | required | Project id |
+
+```sh
+nexuscore project terminal <project-id>
+```
+
+
+### session
+
+#### `nexuscore session last-selection`
+
+What you picked last time you made a session, plus recent projects.
+
+```sh
+nexuscore session last-selection
+```
+
+```sh
+nexuscore session last-selection
+```
+
+
+### input
+
+#### `nexuscore input capabilities`
+
+How each harness really takes attachments, from probes, plus the limits; none of them can steer mid-turn.
+
+```sh
+nexuscore input capabilities [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` |  | One harness |
+
+```sh
+nexuscore input capabilities
+```
+
+
+### session
+
+#### `nexuscore session attach`
+
+Upload one attachment and get its id back. Binaries like zip are refused with the way forward spelled out.
+
+```sh
+nexuscore session attach <session-id> <file> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <file> | required | File path (an image or UTF-8 text) |
+| `--confirm` |  | When your execution policy asks for confirmation |
+
+```sh
+nexuscore session attach <session-id> ./截图.png
+```
+
+#### `nexuscore session attachments`
+
+This session's attachments.
+
+```sh
+nexuscore session attachments <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session attachments <session-id>
+```
+
+#### `nexuscore session attachment-download`
+
+Download an attachment body to a file.
+
+```sh
+nexuscore session attachment-download <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--out <string>` |  | Write to this file |
+| `--confirm` |  | When your execution policy asks for confirmation |
+
+```sh
+nexuscore session attachment-download <id> --out 截图.png
+```
+
+#### `nexuscore session attachment-remove`
+
+Delete one attachment, body included.
+
+```sh
+nexuscore session attachment-remove <session-id> <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <id> | required | Id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore session attachment-remove <session-id> <id> --yes
+```
+
+#### `nexuscore session draft`
+
+The server-side draft, still there after switching, restarting, or crashing.
+
+```sh
+nexuscore session draft <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session draft <session-id>
+```
+
+#### `nexuscore session draft-set`
+
+Write the draft. Last edit wins across windows, and a conflict says so in the reply.
+
+```sh
+nexuscore session draft-set <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--text <string>` | required | Draft text |
+| `--attachment-ids <csv>` |  | Attachment ids |
+| `--base-version <number>` |  | Version you based it on |
+
+```sh
+nexuscore session draft-set <session-id> --text '没写完的话'
+```
+
+#### `nexuscore session draft-clear`
+
+Clear the draft.
+
+```sh
+nexuscore session draft-clear <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session draft-clear <session-id>
+```
+
+#### `nexuscore session queue`
+
+The send queue: order, state, and why anything failed.
+
+```sh
+nexuscore session queue <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session queue <session-id>
+```
+
+#### `nexuscore session queue-add`
+
+Queue one explicitly. Anything holding a secret is refused, because the queue lives on disk.
+
+```sh
+nexuscore session queue-add <session-id> <text...> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <text> | required | What to queue |
+| `--attachment-ids <csv>` |  | Attachment ids |
+
+```sh
+nexuscore session queue-add <session-id> '跑完再跑测试'
+```
+
+#### `nexuscore session queue-update`
+
+Edit a queued message, or put a failed one back in line.
+
+```sh
+nexuscore session queue-update <session-id> <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <id> | required | Id |
+| `--text <string>` |  | New text |
+| `--attachment-ids <csv>` |  | Attachment ids |
+| `--retry` |  | Requeue a failed one |
+
+```sh
+nexuscore session queue-update <session-id> <id> --text '改过的话'
+```
+
+#### `nexuscore session queue-remove`
+
+Remove a queued message.
+
+```sh
+nexuscore session queue-remove <session-id> <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <id> | required | Id |
+
+```sh
+nexuscore session queue-remove <session-id> <id>
+```
+
+#### `nexuscore session queue-reorder`
+
+Reorder the queue into the id order you give.
+
+```sh
+nexuscore session queue-reorder <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--ids <csv>` | required | Item ids |
+
+```sh
+nexuscore session queue-reorder <session-id> --ids <a>,<b>
+```
+
+#### `nexuscore session queue-drain`
+
+Send the queue on explicitly; after a cancel it never moves on its own, and this also releases items held after a backup restore.
+
+```sh
+nexuscore session queue-drain <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session queue-drain <session-id>
+```
+
+#### `nexuscore session retry`
+
+Retry the latest failed or cancelled turn, original input and attachments included.
+
+```sh
+nexuscore session retry <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--turn-id <string>` |  | A specific turn |
+
+```sh
+nexuscore session retry <session-id>
+```
+
+#### `nexuscore session continue`
+
+Carry on with what wasn't finished; the reply says whether it's a native resume or a fresh turn.
+
+```sh
+nexuscore session continue <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session continue <session-id>
+```
+
+#### `nexuscore session handoff-preview`
+
+Preview the handoff package without creating anything.
+
+```sh
+nexuscore session handoff-preview <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--note <string>` |  | A note to include |
+
+```sh
+nexuscore session handoff-preview <session-id>
+```
+
+#### `nexuscore session handoff`
+
+Hand off to another harness on purpose: your constraints in your own words, recent replies, and artifacts, carried by the new session's first turn.
+
+```sh
+nexuscore session handoff <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--harness <string>` | required | Target harness |
+| `--instance-id <string>` |  | Target instance |
+| `--model <string>` |  | Model |
+| `--note <string>` |  | A note |
+| `--title <string>` |  | New title |
+
+```sh
+nexuscore session handoff <session-id> --harness mcode --note '接着把测试补完'
+```
+
+#### `nexuscore session handoffs`
+
+This session's handoffs, both directions.
+
+```sh
+nexuscore session handoffs <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session handoffs <session-id>
+```
+
+#### `nexuscore session archive`
+
+Archive it. The default list drops it; search still finds it.
+
+```sh
+nexuscore session archive <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session archive <session-id>
+```
+
+#### `nexuscore session restore`
+
+Bring it back from the archive, history and native context included.
+
+```sh
+nexuscore session restore <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session restore <session-id>
+```
+
+#### `nexuscore session export`
+
+Export a session: Markdown that reads anywhere, or JSON with turns, usage, and artifacts.
+
+```sh
+nexuscore session export <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--format <string>` | md \| json | md/json |
+| `--out <string>` |  | Write to this file |
+| `--confirm` |  | When your execution policy asks for confirmation |
+
+```sh
+nexuscore session export <session-id> --format md --out 对话.md
+```
+
+
+### search
+
+#### `nexuscore search`
+
+Full-text search across sessions. Sessions with memory off never enter the index.
+
+```sh
+nexuscore search <q...> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <q> | required | What to find; Chinese works, two characters too |
+| `--limit <number>` |  | Limit |
+
+```sh
+nexuscore search 红石比较器
+```
+
+
+### lifecycle
+
+#### `nexuscore lifecycle show`
+
+Disk use measured right now: database, memory, attachments, artifacts, isolation, backups.
+
+```sh
+nexuscore lifecycle show
+```
+
+```sh
+nexuscore lifecycle show
+```
+
+#### `nexuscore lifecycle retention`
+
+The retention policy. It only shapes the cleanup preview's defaults; nothing deletes itself in the background.
+
+```sh
+nexuscore lifecycle retention [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--orphan-days <number>` |  | Days before orphan attachments count as old |
+| `--tmp-days <number>` |  | Days for temporary files |
+
+```sh
+nexuscore lifecycle retention --orphan-days 30
+```
+
+#### `nexuscore lifecycle cleanup-preview`
+
+The cleanup preview: what would go, how many bytes, and what never gets touched.
+
+```sh
+nexuscore lifecycle cleanup-preview
+```
+
+```sh
+nexuscore lifecycle cleanup-preview
+```
+
+#### `nexuscore lifecycle cleanup`
+
+Clean up per the preview. Look at the preview first, then come back with categories.
+
+```sh
+nexuscore lifecycle cleanup [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--kinds <csv>` | required | Categories |
+| `--confirm` | required | Confirm |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore lifecycle cleanup --kinds orphan_attachments --confirm --yes
+```
+
+
+### team
+
+#### `nexuscore team delete`
+
+Delete the team record. Session history and the usage ledger stay; a running team can't go.
+
+```sh
+nexuscore team delete <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--confirm <string>` |  | 1 when your execution policy asks for confirmation |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore team delete <id> --yes
+```
+
+
+### mission
+
+#### `nexuscore mission delete`
+
+Delete the mission record. Member sessions only lose the reference; they don't leak into ordinary chats.
+
+```sh
+nexuscore mission delete <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--confirm <string>` |  | 1 when your execution policy asks for confirmation |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore mission delete <id> --yes
+```
+
+
+### artifact
+
+#### `nexuscore artifact list`
+
+Artifacts: files and diffs per turn, with task-side isolation, conflict, and acceptance references computed live.
+
+```sh
+nexuscore artifact list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--session-id <string>` |  | Session |
+| `--project-id <string>` |  | Project |
+| `--task-id <string>` |  | Task |
+| `--mission-id <string>` |  | Mission |
+| `--kind <string>` |  | Kind |
+| `--limit <number>` |  | Limit |
+
+```sh
+nexuscore artifact list --session-id <session-id>
+```
+
+#### `nexuscore artifact show`
+
+One artifact.
+
+```sh
+nexuscore artifact show <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore artifact show <id>
+```
+
+#### `nexuscore artifact preview`
+
+Preview text, Markdown, diffs, or images; binaries honestly say export-only.
+
+```sh
+nexuscore artifact preview <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore artifact preview <id>
+```
+
+#### `nexuscore artifact export`
+
+Write the artifact itself to a file.
+
+```sh
+nexuscore artifact export <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--out <string>` |  | Write to this file |
+| `--confirm` |  | When your execution policy asks for confirmation |
+
+```sh
+nexuscore artifact export <id> --out 本轮.diff
+```
+
+#### `nexuscore artifact reveal`
+
+The absolute path and the command that reveals it in your file manager.
+
+```sh
+nexuscore artifact reveal <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore artifact reveal <id>
+```
+
+
+### session
+
+#### `nexuscore session baseline`
+
+The turn's pre-run Git baseline, and which of your dirty files weren't touched.
+
+```sh
+nexuscore session baseline <session-id> <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| <id> | required | Turn id |
+
+```sh
+nexuscore session baseline <session-id> <turn-id>
+```
+
+
+### db
+
+#### `nexuscore db check`
+
+Inspect the main and memory databases offline: version, integrity, foreign-key problems, migration snapshots. Works when the server won't start.
+
+```sh
+nexuscore db check
+```
+
+```sh
+nexuscore db check
+```
+
+#### `nexuscore db snapshots`
+
+Pre-migration snapshots (five kept per database), with the schema version at snapshot time.
+
+```sh
+nexuscore db snapshots
+```
+
+```sh
+nexuscore db snapshots
+```
+
+#### `nexuscore db restore-snapshot`
+
+Roll a database back to a migration snapshot. The current database is kept under a new name, and this refuses while the server runs.
+
+The snapshot's integrity is checked first, and the snapshot itself stays put, so a wrong choice can be redone. This is the proper path for downgrades and corrupt databases — don't hand-edit the files.
+
+```sh
+nexuscore db restore-snapshot <snapshot> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <snapshot> | required | Snapshot file name or path |
+| `--database <string>` | main \| memory | main or memory; inferred from the name by default |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore db restore-snapshot nexuscore.db.v18.2026-12-21T00-00-00-000Z.pre-migration.sqlite3 --yes
+```
+
+
+### diagnostics
+
+#### `nexuscore diagnostics show`
+
+Why the background isn't working, in one place: database health, crash leftovers, what's running, worker errors.
+
+```sh
+nexuscore diagnostics show [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--full <string>` |  | 1 for the full integrity check |
+
+```sh
+nexuscore diagnostics show
+```
+
+#### `nexuscore diagnostics export`
+
+Export a redacted diagnostics bundle. Ids and health only — no session text, memory, or credentials.
+
+```sh
+nexuscore diagnostics export
+```
+
+```sh
+nexuscore diagnostics export
+```
+
+
+### security
+
+#### `nexuscore security execution-policy`
+
+Execution policy: external configuration, installs, backup restores, extension enabling, cleanup, export, project registration, and attachment upload — allow, confirm, or deny each.
+
+```sh
+nexuscore security execution-policy
+```
+
+```sh
+nexuscore security execution-policy
+```
+
+#### `nexuscore security execution-policy-set`
+
+Tighten or loosen the execution policy (external config, install, restore, extension, cleanup, export, project register, attachment upload). A denied action stops automatic paths too.
+
+```sh
+nexuscore security execution-policy-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--actions <json>` | required | JSON, e.g. {"tool_install":"confirm","data_export":"confirm"} |
+
+```sh
+nexuscore security execution-policy-set --actions '{"backup_restore":"confirm","tool_install":"deny"}'
+```
+
+
+### mission
+
+#### `nexuscore mission policy`
+
+Mission policy: the presets, per-action overrides, and revision history.
+
+```sh
+nexuscore mission policy <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Mission id |
+
+```sh
+nexuscore mission policy <id>
+```
+
+#### `nexuscore mission policy-overrides`
+
+Tune mission policy per action. Always-approval actions can't be set to allow; the contract refuses.
+
+```sh
+nexuscore mission policy-overrides <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Mission id |
+| `--overrides <json>` | required | JSON; null clears an entry back to the preset |
+
+```sh
+nexuscore mission policy-overrides <id> --overrides '{"memory_write":"requires_approval"}'
 ```

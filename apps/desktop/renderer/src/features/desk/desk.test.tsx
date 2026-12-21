@@ -12,14 +12,14 @@ import type { ApprovalItem, HarnessDescriptor, SessionView } from "@nexuscore/co
 import { ErrorBoundary } from "../../components/ErrorBoundary.js";
 import { MessageList, TIMELINE_WINDOW } from "../../components/MessageList.js";
 import type { SessionEventState, TurnState } from "../../lib/eventStore.js";
-import type { BudgetDashboard, Digest, ExtensionList, Preflight, WakeRow, WasteReview } from "./api.js";
+import type { BudgetDashboard, DiagnosticsSnapshot, Digest, ExtensionList, Preflight, WakeRow, WasteReview } from "./api.js";
 import { deskRequest } from "./api.js";
 import { BudgetView } from "./Budget.js";
 import type { DeskContext } from "./context.js";
 import { EmergencyStopView } from "./EmergencyStopControl.js";
 import { ExtensionsView } from "./Extensions.js";
 import { ApprovalCard } from "./Inbox.js";
-import { WakeRowView } from "./Ops.js";
+import { DiagnosticsView, WakeRowView } from "./Ops.js";
 import { HealthList, OverviewView } from "./Overview.js";
 import { PreflightView } from "./Preflight.js";
 import { deskText } from "./strings.js";
@@ -172,11 +172,11 @@ describe("唤醒、预算、扩展、预飞", () => {
     expect(html).toContain("Asia/Shanghai");
   });
 
-  it("预算：服务端写死的中文空键映射成本地化未知，零调用是空状态", () => {
+  it("预算：服务端空键映射成本地化未知，零调用是空状态", () => {
     const dashboard: BudgetDashboard = {
       since: "", days: 30, total: { calls: 2, tokens: 1000, output_tokens: 200 },
       burn_rate_tokens_per_hour: 10, by_day: [{ day: "2026-12-21", calls: 2, tokens: 1000 }],
-      by_harness: [{ key: "(未知)", calls: 2, tokens: 1000, output_tokens: 200,
+      by_harness: [{ key: "", calls: 2, tokens: 1000, output_tokens: 200,
         input_tokens: 800, cache_read_tokens: 0, cache_hit_rate: null }],
       by_provider: [], by_model: [], by_entry: [], by_mission: [], by_team: [],
       comparability_note: "各家口径不同",
@@ -302,5 +302,40 @@ describe("D13 长会话窗口", () => {
     const html = renderToStaticMarkup(<MessageList session={session} sessionState={undefined} history="超时了" />);
     expect(html).toContain("超时了");
     expect(html).toContain('role="alert"');
+  });
+});
+
+describe("后台诊断观察面（可靠性接缝）", () => {
+  it("库健康、unknown 遗留、卡住队列（不含正文）和 worker 异常一处看全", () => {
+    const snap: DiagnosticsSnapshot = {
+      at: "2026-12-21T05:00:00Z",
+      database: {
+        file: "/data/nexuscore.db",
+        schema_version: 19,
+        integrity: { ok: true, full: false, problems: [], foreign_key_problems: [] },
+        migrated_this_start: [19],
+        pre_migration_snapshot: { name: "pre.sqlite3", schema_version: 18 },
+        snapshots: [{ name: "pre.sqlite3", schema_version: 18, taken_at: "2026-12-21T05:00:00Z", bytes: 1024 }],
+      },
+      memory_database: { exists: true, ok: true, schema_version: 6 },
+      unknown: {
+        turns: [{ id: "t1", session_id: "s1", started_at: "2026-12-21T04:00:00Z", ended_at: "2026-12-21T04:05:00Z" }],
+        tool_calls: [{ session_id: "s1", tool: "fs.write", call_id: "c1", created_at: "2026-12-21T04:01:00Z", finished_at: "2026-12-21T04:05:00Z" }],
+        wakes: [],
+        tasks_in_review: [],
+      },
+      session_queue: [{ id: "q1234567890", session_id: "s1", position: 0, status: "held", last_error: "备份恢复后暂停", created_at: "2026-12-21T04:10:00Z" }],
+      worker_errors: [{ at: "2026-12-21T04:20:00Z", worker: "wakes", phase: "tick", message: "boom" }],
+      temp_cleanup_queue: [],
+      emergency_stop: { engaged: false },
+    };
+    const html = renderToStaticMarkup(<DiagnosticsView data={snap} ctx={ctx} onExport={() => undefined} />);
+    expect(html).toContain("v19");
+    expect(html).toContain("v6");
+    expect(html).toContain(deskText.diagnostics.queueHeld);
+    expect(html).toContain("q1234567");
+    expect(html).toContain("wakes");
+    expect(html).toContain("boom");
+    expect(html).toContain(deskText.diagnostics.exportBundle);
   });
 });

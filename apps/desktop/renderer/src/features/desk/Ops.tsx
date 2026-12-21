@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { commonText } from "../../i18n/common.js";
 import { toApiError } from "../../lib/api.js";
-import { deskApi, type WakeRow } from "./api.js";
+import { deskApi, type DiagnosticsSnapshot, type WakeRow } from "./api.js";
 import type { DeskContext } from "./context.js";
 import { EmergencyStopControl } from "./EmergencyStopControl.js";
 import { browserTimezone, duration, full, wakeResultLabel, wakeScheduleLabel, when } from "./logic.js";
@@ -57,7 +57,131 @@ export function RunningPanel({ ctx }: { ctx: DeskContext }) {
           </Card>
         )}
       </PanelState>
+      <DiagnosticsCard ctx={ctx} />
     </>
+  );
+}
+
+export function DiagnosticsView({ data, ctx, message, onExport, exporting }: {
+  data: DiagnosticsSnapshot;
+  ctx: DeskContext;
+  message?: string | null;
+  onExport?: () => void;
+  exporting?: boolean;
+}) {
+  const d = t.diagnostics;
+  const unknownTotal = data.unknown.turns.length + data.unknown.tool_calls.length
+    + data.unknown.wakes.length + data.unknown.tasks_in_review.length;
+  const mainOk = data.database.integrity.ok;
+  const memStatus = !data.memory_database.exists ? d.notCreated : data.memory_database.ok ? d.ok : d.problem;
+  return (
+    <Card title={d.heading} sub={d.sub} span
+      action={onExport ? (
+        <button type="button" className="btn btn-secondary btn-sm" disabled={exporting} onClick={onExport}>
+          {d.exportBundle}
+        </button>
+      ) : undefined}>
+      {message && <p className="desk-meta" role="status">{message}</p>}
+      <dl className="desk-kv">
+        <div>
+          <dt>{d.dbHealth}</dt>
+          <dd>
+            <Tag tone={mainOk ? "ok" : "bad"}>{mainOk ? d.ok : d.problem}</Tag>{" "}
+            {data.database.schema_version !== null && <span>{d.schema(String(data.database.schema_version))}</span>}{" "}
+            <span className="desk-meta">{d.snapshots(String(data.database.snapshots.length))}</span>
+            {data.database.migrated_this_start.length > 0 && (
+              <span className="desk-meta"> · {d.migrated(data.database.migrated_this_start.join(", "))}</span>
+            )}
+            {data.database.integrity.problems.length > 0 && (
+              <span className="desk-meta tone-bad"> · {data.database.integrity.problems[0]}</span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{d.memoryDb}</dt>
+          <dd>
+            <Tag tone={!data.memory_database.exists ? undefined : data.memory_database.ok ? "ok" : "bad"}>{memStatus}</Tag>
+            {data.memory_database.schema_version != null && <> <span>{d.schema(String(data.memory_database.schema_version))}</span></>}
+          </dd>
+        </div>
+        <div>
+          <dt>{d.unknownHeading}</dt>
+          <dd>
+            {unknownTotal === 0 ? <span className="desk-meta">{d.unknownNone}</span> : (
+              <Tag tone="warn">
+                {d.unknownCounts(
+                  String(data.unknown.turns.length),
+                  String(data.unknown.tool_calls.length),
+                  String(data.unknown.wakes.length),
+                  String(data.unknown.tasks_in_review.length),
+                )}
+              </Tag>
+            )}
+          </dd>
+        </div>
+        {data.temp_cleanup_queue.length > 0 && (
+          <div>
+            <dt>{d.tempLeftovers(String(data.temp_cleanup_queue.length))}</dt>
+            <dd className="desk-meta">{data.temp_cleanup_queue.slice(0, 3).map((x) => String(x["path"] ?? x["code"] ?? "")).filter(Boolean).join(" · ")}</dd>
+          </div>
+        )}
+      </dl>
+      {data.session_queue.length > 0 && (
+        <>
+          <h4 className="desk-subhead">{d.queueHeading} · {data.session_queue.length}</h4>
+          <ul className="desk-list">
+            {data.session_queue.slice(0, 10).map((item) => (
+              <li key={item.id}>
+                <Tag tone={item.status === "failed" ? "bad" : "warn"}>
+                  {item.status === "held" ? d.queueHeld : item.status === "failed" ? d.queueFailed : item.status}
+                </Tag>{" "}
+                <code>{item.id.slice(0, 8)}</code>
+                {item.last_error && <span className="desk-meta"> · {item.last_error}</span>}{" "}
+                <button type="button" className="desk-link" onClick={() => ctx.openSession(item.session_id)}>{d.openSession}</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {data.worker_errors.length > 0 && (
+        <>
+          <h4 className="desk-subhead">{d.workerErrors} · {data.worker_errors.length}</h4>
+          <ul className="desk-list">
+            {data.worker_errors.slice(0, 5).map((err, idx) => (
+              <li key={`${err.at}:${idx}`}>
+                <Tag tone="bad">{err.worker}</Tag>{" "}
+                <span className="desk-meta">{when(err.at)}{err.phase ? ` · ${err.phase}` : ""}</span>{" "}
+                <span>{err.message}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function DiagnosticsCard({ ctx }: { ctx: DeskContext }) {
+  const load = useLoad(() => deskApi.diagnostics(), [], 15_000);
+  const [message, setMessage] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const onExport = async () => {
+    setExporting(true);
+    try {
+      const r = await deskApi.exportDiagnostics();
+      setMessage(t.diagnostics.exported(r.path));
+    } catch (cause) {
+      setMessage(t.common.actionFailed(toApiError(cause).message));
+    } finally {
+      setExporting(false);
+    }
+  };
+  return (
+    <PanelState load={load}>
+      {load.data && (
+        <DiagnosticsView data={load.data} ctx={ctx} message={message} exporting={exporting} onExport={() => void onExport()} />
+      )}
+    </PanelState>
   );
 }
 

@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（283 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（336 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -393,6 +393,8 @@ nexuscore session list [options]
 
 | 选项 | 取值 | 说明 |
 | --- | --- | --- |
+| `--archived <string>` |  | 1=只看归档，all=全带（缺省不带归档） |
+| `--project <string>` |  | 只看这个项目 |
 | `--include-mission` |  | 连使命内部会话一起列 |
 
 ```sh
@@ -416,6 +418,7 @@ nexuscore session create [options]
 | `--permission-mode <string>` |  | 权限预设（read_only/workspace/ask/full_access）或这家的原生模式 |
 | `--confirm-full-access` |  | 选了完全放行时必须带上，服务端不认顺手点过去 |
 | `--workspace <string>` |  | 工作区路径 |
+| `--project <string>` |  | 项目 id（给了就以项目目录为准） |
 | `--slot <string>` |  | 执行器安装槽位 |
 | `--profile <string>` |  | 执行器配置档 |
 
@@ -457,6 +460,7 @@ nexuscore session update <session-id> [options]
 | `--permission-mode <string>` |  | 权限预设（read_only/workspace/ask/full_access）或这家的原生模式 |
 | `--confirm-full-access` |  | 选了完全放行时必须带上，服务端不认顺手点过去 |
 | `--workspace <string>` |  | 工作区路径 |
+| `--project <string>` |  | 项目 id（给了就以项目目录为准） |
 | `--slot <string>` |  | 执行器安装槽位 |
 | `--profile <string>` |  | 执行器配置档 |
 
@@ -481,6 +485,10 @@ nexuscore session send <session-id> <text...> [options]
 | `--wait` |  | 等这一轮结束 |
 | `--wait-timeout <number>` | = 1800 | 最多等多少秒 |
 | `--allow-secret <csv>` |  | 放行被秘密扫描拦下的指纹（逗号分隔；报错里会给你指纹） |
+| `--file <string>` |  | 附件文件，可重复（图片或 UTF-8 文本，先上传再发） |
+| `--attachment <csv>` |  | 已有附件 id，逗号分隔 |
+| `--confirm` |  | 执行策略要求确认时带上（上传 --file 附件时用） |
+| `--no-queue` |  | 会话忙就直接报错，别排队（缺省进队列，轮次结束按序自动发） |
 | `--remember-secret` |  | 把这次放行记成误报，以后同一串不再拦 |
 
 ```sh
@@ -5081,6 +5089,7 @@ nexuscore session preflight <session-id> [options]
 | `--draft <string>` |  | 准备发的话 |
 | `--reduce-memory` |  | 按减记忆估 |
 | `--threshold-tokens <number>` |  | 提醒阈值 |
+| `--attachment-ids <csv>` |  | 这条要带的附件 id，逗号分隔（文本按本体估，图片按固定额度） |
 
 ```sh
 nexuscore session preflight <session-id> --draft '继续'
@@ -5152,4 +5161,931 @@ nexuscore budget export [options]
 
 ```sh
 nexuscore budget export --days 30
+```
+
+
+### project
+
+#### `nexuscore project list`
+
+项目注册表（最近打开在前）。
+
+```sh
+nexuscore project list [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--archived <string>` |  | 1 时连归档项目一起 |
+
+```sh
+nexuscore project list
+```
+
+#### `nexuscore project add`
+
+注册一个项目目录。坏目录当场拒；非 Git 会明说没有 diff 基线，不会替你 git init。
+
+```sh
+nexuscore project add <path> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <path> | 必填 | 目录路径 |
+| `--name <string>` |  | 显示名 |
+| `--default-harness <string>` |  | 默认执行器 |
+| `--default-instance-id <string>` |  | 默认实例 |
+| `--confirm` |  | 执行策略要求确认时带上 |
+
+```sh
+nexuscore project add ~/code/nexuscore
+```
+
+#### `nexuscore project show`
+
+一个项目：Git 状态、会话/团队/使命、用量、规则文件。
+
+```sh
+nexuscore project show <project-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <project-id> | 必填 | 项目 id |
+
+```sh
+nexuscore project show <project-id>
+```
+
+#### `nexuscore project update`
+
+改名、默认执行器、验收命令，或归档/恢复项目。
+
+```sh
+nexuscore project update <project-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <project-id> | 必填 | 项目 id |
+| `--name <string>` |  | 新名字 |
+| `--default-harness <string>` |  | 默认执行器 |
+| `--acceptance-commands <json>` |  | 验收命令 JSON 数组 |
+| `--archived <boolean>` |  | true/false |
+
+```sh
+nexuscore project update <project-id> --archived true
+```
+
+#### `nexuscore project remove`
+
+取消注册。只摘引用，磁盘目录和历史都不动。
+
+```sh
+nexuscore project remove <project-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <project-id> | 必填 | 项目 id |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore project remove <project-id> --yes
+```
+
+#### `nexuscore project files`
+
+只读文件树（有界，跳过 .git/node_modules 并明说截断）。
+
+```sh
+nexuscore project files <project-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <project-id> | 必填 | 项目 id |
+| `--path <string>` |  | 子目录 |
+| `--depth <number>` |  | 深度 |
+
+```sh
+nexuscore project files <project-id> --depth 2
+```
+
+#### `nexuscore project git`
+
+现查 Git：分支、HEAD、脏文件带内容哈希。
+
+```sh
+nexuscore project git <project-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <project-id> | 必填 | 项目 id |
+
+```sh
+nexuscore project git <project-id>
+```
+
+#### `nexuscore project terminal`
+
+在终端打开这个项目的确切命令（这一版没有内嵌终端）。
+
+```sh
+nexuscore project terminal <project-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <project-id> | 必填 | 项目 id |
+
+```sh
+nexuscore project terminal <project-id>
+```
+
+
+### session
+
+#### `nexuscore session last-selection`
+
+上次建会话选的执行器/项目/模型，和最近项目。
+
+```sh
+nexuscore session last-selection
+```
+
+```sh
+nexuscore session last-selection
+```
+
+
+### input
+
+#### `nexuscore input capabilities`
+
+每家怎么收附件（探针事实）和上限；五家都没有中途插话通道。
+
+```sh
+nexuscore input capabilities [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--harness <string>` |  | 只看一家 |
+
+```sh
+nexuscore input capabilities
+```
+
+
+### session
+
+#### `nexuscore session attach`
+
+上传一个附件，拿回 attachment id。zip 之类二进制会拒收并说清路。
+
+```sh
+nexuscore session attach <session-id> <file> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| <file> | 必填 | 文件路径（图片或 UTF-8 文本） |
+| `--confirm` |  | 执行策略要求确认时带上 |
+
+```sh
+nexuscore session attach <session-id> ./截图.png
+```
+
+#### `nexuscore session attachments`
+
+这个会话的附件。
+
+```sh
+nexuscore session attachments <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session attachments <session-id>
+```
+
+#### `nexuscore session attachment-download`
+
+下载一个附件本体到文件。
+
+```sh
+nexuscore session attachment-download <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--out <string>` |  | 写到这个文件 |
+| `--confirm` |  | 执行策略要求确认时带上 |
+
+```sh
+nexuscore session attachment-download <id> --out 截图.png
+```
+
+#### `nexuscore session attachment-remove`
+
+删一个附件（本体一起删）。
+
+```sh
+nexuscore session attachment-remove <session-id> <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| <id> | 必填 | id |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore session attachment-remove <session-id> <id> --yes
+```
+
+#### `nexuscore session draft`
+
+服务端草稿（切换、重启、崩溃后都还在）。
+
+```sh
+nexuscore session draft <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session draft <session-id>
+```
+
+#### `nexuscore session draft-set`
+
+写草稿。多窗口以最后编辑为准，冲突会在响应里明说。
+
+```sh
+nexuscore session draft-set <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--text <string>` | 必填 | 草稿正文 |
+| `--attachment-ids <csv>` |  | 附件 id，逗号分隔 |
+| `--base-version <number>` |  | 你基于的版本号 |
+
+```sh
+nexuscore session draft-set <session-id> --text '没写完的话'
+```
+
+#### `nexuscore session draft-clear`
+
+清草稿。
+
+```sh
+nexuscore session draft-clear <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session draft-clear <session-id>
+```
+
+#### `nexuscore session queue`
+
+发送队列：顺序、状态、失败原因。
+
+```sh
+nexuscore session queue <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session queue <session-id>
+```
+
+#### `nexuscore session queue-add`
+
+显式排一条。带秘密的不收——队列要落库。
+
+```sh
+nexuscore session queue-add <session-id> <text...> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| <text> | 必填 | 要排队的话 |
+| `--attachment-ids <csv>` |  | 附件 id，逗号分隔 |
+
+```sh
+nexuscore session queue-add <session-id> '跑完再跑测试'
+```
+
+#### `nexuscore session queue-update`
+
+改一条排队消息，或把失败的放回队列。
+
+```sh
+nexuscore session queue-update <session-id> <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| <id> | 必填 | id |
+| `--text <string>` |  | 新文本 |
+| `--attachment-ids <csv>` |  | 附件 id |
+| `--retry` |  | 失败的重新排 |
+
+```sh
+nexuscore session queue-update <session-id> <id> --text '改过的话'
+```
+
+#### `nexuscore session queue-remove`
+
+删一条排队消息。
+
+```sh
+nexuscore session queue-remove <session-id> <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| <id> | 必填 | id |
+
+```sh
+nexuscore session queue-remove <session-id> <id>
+```
+
+#### `nexuscore session queue-reorder`
+
+按给的 id 顺序重排。
+
+```sh
+nexuscore session queue-reorder <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--ids <csv>` | 必填 | 条目 id，逗号分隔 |
+
+```sh
+nexuscore session queue-reorder <session-id> --ids <a>,<b>
+```
+
+#### `nexuscore session queue-drain`
+
+显式续发队列（取消轮次后不会自己动；也可放开备份恢复后暂停的条目）。
+
+```sh
+nexuscore session queue-drain <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session queue-drain <session-id>
+```
+
+#### `nexuscore session retry`
+
+重试最近的失败/取消轮次，原输入和附件都保留。
+
+```sh
+nexuscore session retry <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--turn-id <string>` |  | 指定轮次 |
+
+```sh
+nexuscore session retry <session-id>
+```
+
+#### `nexuscore session continue`
+
+继续没做完的；是原生续接还是全新轮次会明说。
+
+```sh
+nexuscore session continue <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session continue <session-id>
+```
+
+#### `nexuscore session handoff-preview`
+
+预览交接包，不建会话。
+
+```sh
+nexuscore session handoff-preview <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--note <string>` |  | 交接时补的话 |
+
+```sh
+nexuscore session handoff-preview <session-id>
+```
+
+#### `nexuscore session handoff`
+
+显式交接给另一家：约束逐轮原话、最近回复、产物清单，新会话第一轮带着跑。
+
+```sh
+nexuscore session handoff <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--harness <string>` | 必填 | 目标执行器 |
+| `--instance-id <string>` |  | 目标实例 |
+| `--model <string>` |  | 模型 |
+| `--note <string>` |  | 补的话 |
+| `--title <string>` |  | 新会话标题 |
+
+```sh
+nexuscore session handoff <session-id> --harness mcode --note '接着把测试补完'
+```
+
+#### `nexuscore session handoffs`
+
+这个会话的交接关系（双向）。
+
+```sh
+nexuscore session handoffs <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session handoffs <session-id>
+```
+
+#### `nexuscore session archive`
+
+归档。默认列表不再带它，搜索还找得到。
+
+```sh
+nexuscore session archive <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session archive <session-id>
+```
+
+#### `nexuscore session restore`
+
+从归档恢复，历史和原生上下文都回来。
+
+```sh
+nexuscore session restore <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session restore <session-id>
+```
+
+#### `nexuscore session export`
+
+导出会话：Markdown 没装 NexusCore 也能读，JSON 带轮次/用量/产物。
+
+```sh
+nexuscore session export <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--format <string>` | md \| json | md/json |
+| `--out <string>` |  | 写到这个文件 |
+| `--confirm` |  | 执行策略要求确认时带上 |
+
+```sh
+nexuscore session export <session-id> --format md --out 对话.md
+```
+
+
+### search
+
+#### `nexuscore search`
+
+全文搜索会话。关了记忆的会话不进索引。
+
+```sh
+nexuscore search <q...> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <q> | 必填 | 要找的话（中文也行，两个字也行） |
+| `--limit <number>` |  | 最多几条 |
+
+```sh
+nexuscore search 红石比较器
+```
+
+
+### lifecycle
+
+#### `nexuscore lifecycle show`
+
+磁盘占用现量：主库/记忆/附件/产物/隔离区/备份。
+
+```sh
+nexuscore lifecycle show
+```
+
+```sh
+nexuscore lifecycle show
+```
+
+#### `nexuscore lifecycle retention`
+
+保留策略。只影响清理预览的默认勾选，不会在后台自己删。
+
+```sh
+nexuscore lifecycle retention [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--orphan-days <number>` |  | 孤儿附件几天算旧 |
+| `--tmp-days <number>` |  | 临时文件几天 |
+
+```sh
+nexuscore lifecycle retention --orphan-days 30
+```
+
+#### `nexuscore lifecycle cleanup-preview`
+
+清理预览：会删什么、多少字节，什么永远不动。
+
+```sh
+nexuscore lifecycle cleanup-preview
+```
+
+```sh
+nexuscore lifecycle cleanup-preview
+```
+
+#### `nexuscore lifecycle cleanup`
+
+按预览清理。必须先看预览再带类别回来。
+
+```sh
+nexuscore lifecycle cleanup [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--kinds <csv>` | 必填 | orphan_attachments/tmp/failed_queue/empty_drafts，逗号分隔 |
+| `--confirm` | 必填 | 确认执行 |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore lifecycle cleanup --kinds orphan_attachments --confirm --yes
+```
+
+
+### team
+
+#### `nexuscore team delete`
+
+删团队记录。会话历史和用量账本留着；跑着的不许删。
+
+```sh
+nexuscore team delete <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--confirm <string>` |  | 执行策略要求确认时给 1 |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore team delete <id> --yes
+```
+
+
+### mission
+
+#### `nexuscore mission delete`
+
+删使命记录。成员会话只摘引用，不会漏进普通聊天列表。
+
+```sh
+nexuscore mission delete <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--confirm <string>` |  | 执行策略要求确认时给 1 |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore mission delete <id> --yes
+```
+
+
+### artifact
+
+#### `nexuscore artifact list`
+
+产物：每轮改的文件和 diff，任务侧现算隔离/冲突/验收引用。
+
+```sh
+nexuscore artifact list [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--session-id <string>` |  | 会话 |
+| `--project-id <string>` |  | 项目 |
+| `--task-id <string>` |  | 任务 |
+| `--mission-id <string>` |  | 使命 |
+| `--kind <string>` |  | file/diff |
+| `--limit <number>` |  | 最多几条 |
+
+```sh
+nexuscore artifact list --session-id <session-id>
+```
+
+#### `nexuscore artifact show`
+
+一个产物。
+
+```sh
+nexuscore artifact show <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore artifact show <id>
+```
+
+#### `nexuscore artifact preview`
+
+预览：文本/Markdown/diff/图片；二进制如实说只能导出。
+
+```sh
+nexuscore artifact preview <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore artifact preview <id>
+```
+
+#### `nexuscore artifact export`
+
+把产物本体写到文件。
+
+```sh
+nexuscore artifact export <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--out <string>` |  | 写到这个文件 |
+| `--confirm` |  | 执行策略要求确认时带上 |
+
+```sh
+nexuscore artifact export <id> --out 本轮.diff
+```
+
+#### `nexuscore artifact reveal`
+
+绝对路径和在文件管理器里定位它的命令。
+
+```sh
+nexuscore artifact reveal <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore artifact reveal <id>
+```
+
+
+### session
+
+#### `nexuscore session baseline`
+
+这一轮的运行前 Git 基线，和哪些用户脏文件没被动过。
+
+```sh
+nexuscore session baseline <session-id> <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| <id> | 必填 | 轮次 id |
+
+```sh
+nexuscore session baseline <session-id> <turn-id>
+```
+
+
+### db
+
+#### `nexuscore db check`
+
+离线看主库和记忆库：版本、完整性、外键问题、迁移快照。服务端起不来时也能用。
+
+```sh
+nexuscore db check
+```
+
+```sh
+nexuscore db check
+```
+
+#### `nexuscore db snapshots`
+
+迁移前快照清单（每库留五份），含快照时的结构版本。
+
+```sh
+nexuscore db snapshots
+```
+
+```sh
+nexuscore db snapshots
+```
+
+#### `nexuscore db restore-snapshot`
+
+把库回退到一份迁移快照。当前库改名保留不删，服务端在跑时拒绝。
+
+回退前先验快照完整性；快照本身也保留，回退错了还能再选。这是降级和坏库的正路，别手动改库文件。
+
+```sh
+nexuscore db restore-snapshot <snapshot> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <snapshot> | 必填 | 快照文件名或路径（db snapshots 里列的） |
+| `--database <string>` | main \| memory | main 或 memory，缺省按快照名认 |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore db restore-snapshot nexuscore.db.v18.2026-12-21T00-00-00-000Z.pre-migration.sqlite3 --yes
+```
+
+
+### diagnostics
+
+#### `nexuscore diagnostics show`
+
+后台为什么没干活，一处看全：库健康、崩溃留下的 unknown、在跑的、worker 异常。
+
+```sh
+nexuscore diagnostics show [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--full <string>` |  | 1 跑完整 integrity_check（大库慢） |
+
+```sh
+nexuscore diagnostics show
+```
+
+#### `nexuscore diagnostics export`
+
+导出脱敏诊断包。只含 id 和健康状态，没有会话正文、记忆或凭据。
+
+```sh
+nexuscore diagnostics export
+```
+
+```sh
+nexuscore diagnostics export
+```
+
+
+### security
+
+#### `nexuscore security execution-policy`
+
+执行策略：外部配置写入、安装、备份恢复、扩展启用、清理、导出、注册项目、上传附件，各自允许/要确认/关掉。
+
+```sh
+nexuscore security execution-policy
+```
+
+```sh
+nexuscore security execution-policy
+```
+
+#### `nexuscore security execution-policy-set`
+
+收紧或放开执行策略（支持外部配置/安装/恢复/扩展/清理/导出/项目注册/附件上传）。关掉的动作自动路径也过不去。
+
+```sh
+nexuscore security execution-policy-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--actions <json>` | 必填 | JSON，如 {"tool_install":"confirm","data_export":"confirm"} |
+
+```sh
+nexuscore security execution-policy-set --actions '{"backup_restore":"confirm","tool_install":"deny"}'
+```
+
+
+### mission
+
+#### `nexuscore mission policy`
+
+使命策略：预设三件套、逐动作覆盖项和修订历史。
+
+```sh
+nexuscore mission policy <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | 使命 id |
+
+```sh
+nexuscore mission policy <id>
+```
+
+#### `nexuscore mission policy-overrides`
+
+逐动作细调使命策略。永远要审批的动作设不了 allow，契约那层就挡。
+
+```sh
+nexuscore mission policy-overrides <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | 使命 id |
+| `--overrides <json>` | 必填 | JSON，如 {"memory_write":"deny","task_create":null}。null 清掉一条回预设 |
+
+```sh
+nexuscore mission policy-overrides <id> --overrides '{"memory_write":"requires_approval"}'
 ```

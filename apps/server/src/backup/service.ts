@@ -663,6 +663,7 @@ export class BackupCenter {
           const r = restoreDatabase(this.store.db, dump, strategy);
           reports.push(localized(loc(`主库 ${r.tables.length} 张表/${r.tables.reduce((n, t) => n + t.rows, 0)} 行`, `Main database: ${r.tables.length} tables / ${r.tables.reduce((n, t) => n + t.rows, 0)} rows`)));
           if (r.paused_missions > 0 || r.paused_schedules > 0) reports.push(localized(loc(`${r.paused_missions} 个使命和 ${r.paused_schedules} 条唤醒已暂停，确认环境和凭据后再逐个启用`, `${r.paused_missions} missions and ${r.paused_schedules} wake-ups are paused; enable them one by one after confirming the environment and credentials`)));
+          if (r.held_queue_items > 0) reports.push(localized(loc(`${r.held_queue_items} 条排队消息已暂停，确认环境后点继续发送`, `${r.held_queue_items} queued messages are held; press continue after confirming the environment`)));
           for (const s of r.skipped) reports.push(localized(loc(`跳过表 ${s.table}（${s.reason}）`, `Skipped table ${s.table} (${s.reason})`)));
         } else {
           mkdirSync(dirname(this.memoryFile()), { recursive: true });

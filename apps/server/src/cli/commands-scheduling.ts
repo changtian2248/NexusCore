@@ -117,7 +117,7 @@ export const SCHEDULING_COMMANDS: CommandDef[] = [
 
   { path: ["session", "preflight"], method: "POST", route: "/api/v1/sessions/{session-id}/preflight", args: [SESSION],
     summary: { zh: "发送前预飞：构成估算、池子余量、上轮实际做锚、超阈值选项", en: "Preflight before sending: composition estimate, pool headroom, last actual as anchor, options over threshold" },
-    options: [opt("draft", "准备发的话", "The draft"), opt("reduce-memory", "按减记忆估", "Estimate with reduced memory", { type: "flag" }), opt("threshold-tokens", "提醒阈值", "Threshold", { type: "number" })],
+    options: [opt("draft", "准备发的话", "The draft"), opt("reduce-memory", "按减记忆估", "Estimate with reduced memory", { type: "flag" }), opt("threshold-tokens", "提醒阈值", "Threshold", { type: "number" }), opt("attachment-ids", "这条要带的附件 id，逗号分隔（文本按本体估，图片按固定额度）", "Attachment ids for this message (text from the body, images as a fixed allowance)", { type: "csv" })],
     example: "nexuscore session preflight <session-id> --draft '继续'" },
   { path: ["session", "preflight-accuracy"], method: "GET", route: "/api/v1/sessions/{session-id}/preflight-accuracy", args: [SESSION],
     summary: { zh: "预飞估算 vs 实际 usage 的误差", en: "Preflight estimates against actual usage" },

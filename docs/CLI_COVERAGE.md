@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **304 条 `/api/v1` 路由注册**，命令表有
-**308 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **354 条 `/api/v1` 路由注册**，命令表有
+**361 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 283 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 336 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -358,3 +358,56 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore budget dashboard` | 预算仪表板：按天/执行器/供应商/模型/入口/使命/团队，含缓存命中率和燃烧速率 | `GET /api/v1/budget/dashboard` | A |  |
 | `nexuscore budget waste-review` | 浪费复盘：重试、返工、缓存差，数字出收据可下钻 | `GET /api/v1/budget/waste-review` | A |  |
 | `nexuscore budget export` | 导出账本 JSON（--format csv 出 CSV） | `GET /api/v1/budget/export` | A |  |
+| `nexuscore project list` | 项目注册表（最近打开在前） | `GET /api/v1/projects` | A |  |
+| `nexuscore project add` | 注册一个项目目录。坏目录当场拒；非 Git 会明说没有 diff 基线，不会替你 git init | `POST /api/v1/projects` | A |  |
+| `nexuscore project show` | 一个项目：Git 状态、会话/团队/使命、用量、规则文件 | `GET /api/v1/projects/{project-id}` | A |  |
+| `nexuscore project update` | 改名、默认执行器、验收命令，或归档/恢复项目 | `PATCH /api/v1/projects/{project-id}` | A |  |
+| `nexuscore project remove` | 取消注册。只摘引用，磁盘目录和历史都不动 | `DELETE /api/v1/projects/{project-id}` | A |  |
+| `nexuscore project files` | 只读文件树（有界，跳过 .git/node_modules 并明说截断） | `GET /api/v1/projects/{project-id}/files` | A |  |
+| `nexuscore project git` | 现查 Git：分支、HEAD、脏文件带内容哈希 | `GET /api/v1/projects/{project-id}/git` | A |  |
+| `nexuscore project terminal` | 在终端打开这个项目的确切命令（这一版没有内嵌终端） | `GET /api/v1/projects/{project-id}/terminal` | A |  |
+| `nexuscore session last-selection` | 上次建会话选的执行器/项目/模型，和最近项目 | `GET /api/v1/sessions-last-selection` | A |  |
+| `nexuscore input capabilities` | 每家怎么收附件（探针事实）和上限；五家都没有中途插话通道 | `GET /api/v1/input/capabilities` | A |  |
+| `nexuscore session attach` | 上传一个附件，拿回 attachment id。zip 之类二进制会拒收并说清路 | 本地 / 组合 | A |  |
+| `nexuscore session attachments` | 这个会话的附件 | `GET /api/v1/sessions/{session-id}/attachments` | A |  |
+| `nexuscore session attachment-download` | 下载一个附件本体到文件 | 本地 / 组合 | A |  |
+| `nexuscore session attachment-remove` | 删一个附件（本体一起删） | `DELETE /api/v1/sessions/{session-id}/attachments/{id}` | A |  |
+| `nexuscore session draft` | 服务端草稿（切换、重启、崩溃后都还在） | `GET /api/v1/sessions/{session-id}/draft` | A |  |
+| `nexuscore session draft-set` | 写草稿。多窗口以最后编辑为准，冲突会在响应里明说 | `PUT /api/v1/sessions/{session-id}/draft` | A |  |
+| `nexuscore session draft-clear` | 清草稿 | `DELETE /api/v1/sessions/{session-id}/draft` | A |  |
+| `nexuscore session queue` | 发送队列：顺序、状态、失败原因 | `GET /api/v1/sessions/{session-id}/queue` | A |  |
+| `nexuscore session queue-add` | 显式排一条。带秘密的不收——队列要落库 | `POST /api/v1/sessions/{session-id}/queue` | A |  |
+| `nexuscore session queue-update` | 改一条排队消息，或把失败的放回队列 | `PATCH /api/v1/sessions/{session-id}/queue/{id}` | A |  |
+| `nexuscore session queue-remove` | 删一条排队消息 | `DELETE /api/v1/sessions/{session-id}/queue/{id}` | A |  |
+| `nexuscore session queue-reorder` | 按给的 id 顺序重排 | `POST /api/v1/sessions/{session-id}/queue-reorder` | A |  |
+| `nexuscore session queue-drain` | 显式续发队列（取消轮次后不会自己动；也可放开备份恢复后暂停的条目） | `POST /api/v1/sessions/{session-id}/queue-drain` | A |  |
+| `nexuscore session retry` | 重试最近的失败/取消轮次，原输入和附件都保留 | `POST /api/v1/sessions/{session-id}/retry` | A |  |
+| `nexuscore session continue` | 继续没做完的；是原生续接还是全新轮次会明说 | `POST /api/v1/sessions/{session-id}/continue` | A |  |
+| `nexuscore session handoff-preview` | 预览交接包，不建会话 | `GET /api/v1/sessions/{session-id}/handoff-preview` | A |  |
+| `nexuscore session handoff` | 显式交接给另一家：约束逐轮原话、最近回复、产物清单，新会话第一轮带着跑 | `POST /api/v1/sessions/{session-id}/handoff` | A |  |
+| `nexuscore session handoffs` | 这个会话的交接关系（双向） | `GET /api/v1/sessions/{session-id}/handoffs` | A |  |
+| `nexuscore session archive` | 归档。默认列表不再带它，搜索还找得到 | `POST /api/v1/sessions/{session-id}/archive` | A |  |
+| `nexuscore session restore` | 从归档恢复，历史和原生上下文都回来 | `POST /api/v1/sessions/{session-id}/restore` | A |  |
+| `nexuscore session export` | 导出会话：Markdown 没装 NexusCore 也能读，JSON 带轮次/用量/产物 | 本地 / 组合 | A |  |
+| `nexuscore search` | 全文搜索会话。关了记忆的会话不进索引 | 本地 / 组合 | A |  |
+| `nexuscore lifecycle show` | 磁盘占用现量：主库/记忆/附件/产物/隔离区/备份 | `GET /api/v1/lifecycle` | A |  |
+| `nexuscore lifecycle retention` | 保留策略。只影响清理预览的默认勾选，不会在后台自己删 | `PUT /api/v1/lifecycle/retention` | A |  |
+| `nexuscore lifecycle cleanup-preview` | 清理预览：会删什么、多少字节，什么永远不动 | `GET /api/v1/lifecycle/cleanup-preview` | A |  |
+| `nexuscore lifecycle cleanup` | 按预览清理。必须先看预览再带类别回来 | `POST /api/v1/lifecycle/cleanup` | A |  |
+| `nexuscore team delete` | 删团队记录。会话历史和用量账本留着；跑着的不许删 | `DELETE /api/v1/teams/{id}` | A |  |
+| `nexuscore mission delete` | 删使命记录。成员会话只摘引用，不会漏进普通聊天列表 | `DELETE /api/v1/missions/{id}` | A |  |
+| `nexuscore artifact list` | 产物：每轮改的文件和 diff，任务侧现算隔离/冲突/验收引用 | `GET /api/v1/artifacts` | A |  |
+| `nexuscore artifact show` | 一个产物 | `GET /api/v1/artifacts/{id}` | A |  |
+| `nexuscore artifact preview` | 预览：文本/Markdown/diff/图片；二进制如实说只能导出 | `GET /api/v1/artifacts/{id}/preview` | A |  |
+| `nexuscore artifact export` | 把产物本体写到文件 | 本地 / 组合 | A |  |
+| `nexuscore artifact reveal` | 绝对路径和在文件管理器里定位它的命令 | `GET /api/v1/artifacts/{id}/reveal` | A |  |
+| `nexuscore session baseline` | 这一轮的运行前 Git 基线，和哪些用户脏文件没被动过 | `GET /api/v1/sessions/{session-id}/turns/{id}/baseline` | A |  |
+| `nexuscore db check` | 离线看主库和记忆库：版本、完整性、外键问题、迁移快照。服务端起不来时也能用 | 本地 / 组合 | A |  |
+| `nexuscore db snapshots` | 迁移前快照清单（每库留五份），含快照时的结构版本 | 本地 / 组合 | A |  |
+| `nexuscore db restore-snapshot` | 把库回退到一份迁移快照。当前库改名保留不删，服务端在跑时拒绝 | 本地 / 组合 | A |  |
+| `nexuscore diagnostics show` | 后台为什么没干活，一处看全：库健康、崩溃留下的 unknown、在跑的、worker 异常 | `GET /api/v1/diagnostics` | A |  |
+| `nexuscore diagnostics export` | 导出脱敏诊断包。只含 id 和健康状态，没有会话正文、记忆或凭据 | `POST /api/v1/diagnostics/export` | A |  |
+| `nexuscore security execution-policy` | 执行策略：外部配置写入、安装、备份恢复、扩展启用、清理、导出、注册项目、上传附件，各自允许/要确认/关掉 | `GET /api/v1/security/execution-policy` | A |  |
+| `nexuscore security execution-policy-set` | 收紧或放开执行策略（支持外部配置/安装/恢复/扩展/清理/导出/项目注册/附件上传）。关掉的动作自动路径也过不去 | `PUT /api/v1/security/execution-policy` | A |  |
+| `nexuscore mission policy` | 使命策略：预设三件套、逐动作覆盖项和修订历史 | `GET /api/v1/missions/{id}/policy` | A |  |
+| `nexuscore mission policy-overrides` | 逐动作细调使命策略。永远要审批的动作设不了 allow，契约那层就挡 | `PUT /api/v1/missions/{id}/policy/overrides` | A |  |

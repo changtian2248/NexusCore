@@ -2541,6 +2541,7 @@ export class Store {
       this.db.prepare("DELETE FROM attachments WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM work_artifacts WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM turn_baselines WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM session_handoffs WHERE from_session_id = ? OR to_session_id = ?").run(sessionId, sessionId);
       this.db.prepare("DELETE FROM search_fts WHERE session_id = ?").run(sessionId);
       this.deleteIdentityCredentials("session", sessionId);
       this.db

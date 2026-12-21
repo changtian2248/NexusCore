@@ -16,7 +16,18 @@ async function req<T>(path: string, init: { method?: string; body?: unknown } = 
   });
   const text = await res.text();
   const body = text ? (JSON.parse(text) as unknown) : {};
-  if (!res.ok) throw new ApiError(parseErrorEnvelope(body, res.status));
+  if (!res.ok) {
+    const error = new ApiError(parseErrorEnvelope(body, res.status));
+    // 执行策略的 confirm 档要有真出口：把服务端的话原样问用户，
+    // 点头才带 confirm 重发一次。deny 不重试，那是用户自己关的闸。
+    const canConfirm = init.body !== undefined && typeof init.body === "object" && init.body !== null
+      && !(init.body as Record<string, unknown>)["confirm"];
+    if (error.code === "NXC-POLICY-APPROVAL_REQUIRED" && canConfirm
+      && typeof window !== "undefined" && window.confirm(error.message)) {
+      return req<T>(path, { ...init, body: { ...(init.body as Record<string, unknown>), confirm: true } });
+    }
+    throw error;
+  }
   return body as T;
 }
 const e = encodeURIComponent;

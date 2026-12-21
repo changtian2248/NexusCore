@@ -36,6 +36,13 @@ export const EXECUTION_ACTIONS = [
   "tool_install",
   "backup_restore",
   "extension_enable",
+  // 第七阶段接缝：线一新路径里会删数据、把数据带出产品、或让系统
+  // 开始认一个磁盘目录/收下一份文件的，都进同一扇闸。草稿、队列、
+  // 归档这类可逆的会话内操作不进——闸管太多就没人认真看审计了。
+  "data_cleanup",
+  "data_export",
+  "project_register",
+  "attachment_upload",
 ] as const;
 export type ExecutionAction = (typeof EXECUTION_ACTIONS)[number];
 export type ExecutionDecision = "allow" | "confirm" | "deny";
@@ -45,6 +52,10 @@ const ACTION_NAMES: Record<ExecutionAction, { zh: string; en: string }> = {
   tool_install: { zh: "安装工具", en: "installing tools" },
   backup_restore: { zh: "恢复备份", en: "restoring backups" },
   extension_enable: { zh: "启用扩展（MCP 等）", en: "enabling extensions (MCP and friends)" },
+  data_cleanup: { zh: "清理数据或删除团队/使命记录", en: "cleaning up data or deleting team/mission records" },
+  data_export: { zh: "导出会话或产物", en: "exporting sessions or artifacts" },
+  project_register: { zh: "注册项目目录", en: "registering project folders" },
+  attachment_upload: { zh: "上传附件", en: "uploading attachments" },
 };
 
 export interface ExecutionPolicyConfig {
