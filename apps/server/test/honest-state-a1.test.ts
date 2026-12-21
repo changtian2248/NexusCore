@@ -152,13 +152,13 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
           // 再来改这份清单——这条测试就是那道门。
           const earnedBy: Record<string, string[]> = {
             "claude-code": ["tool_bridge", "tool_approval", "streaming", "resume", "cancel"],
-            "cc-haha": ["streaming", "resume", "tool_bridge"],
-            // 第六阶段 stage6-adapters + D18 真测（docs/evidence/d18-fixtures/conformance-real-2026-12-21.json）挣来的；
-            // cc-haha 取消、Hermes 取消/工具桥、agy 工具桥、Codex 整家都没进。
+            "cc-haha": ["streaming", "resume", "cancel", "tool_bridge"],
+            // 第六阶段 stage6-adapters + D18 真测 + 2026-12-21 复跑（hermes-recheck / cancel-recheck / agy-bridge-whitelist）挣来的；
+            // Hermes 取消/工具桥、agy 用量、Codex 整家仍未进。
             dsh: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
             mcode: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
             hermes: ["streaming", "resume", "usage"],
-            antigravity: ["streaming", "resume", "cancel"],
+            antigravity: ["streaming", "resume", "cancel", "tool_bridge"],
           };
           const earned = (earnedBy[harness.id] ?? []).includes(key);
           if (!earned) assert.notEqual(claim.level, "verified", `${harness.id}.${key} 无证据标 verified`);

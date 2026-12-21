@@ -120,7 +120,7 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
     claims: {
       streaming: { level: "verified", reason: loc("2026-12-21 真流式接通并对官方二进制真跑：增量逐片、按块拆的 assistant 不重复，证据 docs/evidence/stage5-claude/", "Real streaming landed and ran against the official binary on 2026-12-21: deltas arrive piece by piece and the per-block assistant frames don't repeat; evidence in docs/evidence/stage5-claude/") },
       resume: { level: "verified", reason: loc("2026-12-21 根因修复后真跑：隔离目录里开的会话切回主工作区、服务端重启后都按 transcript 路径续上，原生 ID 全程不变。以前团队里阿乙总续不上就是这个，证据 docs/evidence/stage5-claude/", "Ran for real after the root-cause fix on 2026-12-21: a session opened in an isolation directory resumed from the main workspace and after a server restart, by transcript path, with the native id stable throughout. This was why a team member kept failing to resume; evidence in docs/evidence/stage5-claude/") },
-      cancel: { level: "implemented_unverified", reason: loc("D18 复跑带 # 注释命令被 cc-haha 安全策略拒执行（shell operators），sleep 未启动；待无注释命令或预授权复跑后再抬", "In D18 a command with a # comment was refused by cc-haha safety checks (shell operators), so sleep never started; rerun without operators or with approval before upgrading") },
+      cancel: { level: "verified", reason: loc("2026-12-21 纯黑盒去 # 运算符复跑：sleep 60.23725 在取消前存活（before=true），12.5s 真取消后已退出（sleep_process_alive=false），证据 docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json", "Black-box rerun without the # operator on 2026-12-21: sleep 60.23725 was alive before cancel (before=true) and gone after 12.5s cancel (sleep_process_alive=false); evidence in docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json") },
       models: limited(loc("供应商目录可拉可手填，cc-haha 已有供应商可预览导入；没绑供应商就沿用它自己激活的那个。写死的 grok 默认已拆（A13）", "Provider catalogs can be fetched or hand-entered, and cc-haha's existing providers can be previewed and imported; without a bound provider it keeps its own active one. The hard-coded Grok default is gone (A13)")),
       slots: unsupported(),
       profiles: unsupported(),
@@ -175,9 +175,9 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
       slots: unsupported(),
       profiles: unsupported(),
       tool_approval: NO_APPROVAL,
-      tool_bridge: limited(loc("已接 syncAgyToolBridge + --no-server + 轮末原文恢复，agy 1.6.1 能发现并读取工具 schema，但无头 print 模式（plan/auto + readOnlyHint）仍拒执行 mcp(nexuscore/*)", "syncAgyToolBridge, --no-server, and verbatim restore are wired; agy 1.6.1 discovers and reads tool schemas, but headless print mode (plan/auto + readOnlyHint) still denies mcp(nexuscore/*)")),
+      tool_bridge: { level: "verified", reason: loc("2026-12-21 经会话级 --settings permissions.allow 精确放行 mcp(nexuscore/<tool>)（不改用户 settings.json，不用通配），agy 1.6.1 真跑通只读 nexus_status.session 与写入 nexus_memory.upsert（tool_bridge_audit=ok），证据 docs/evidence/stage8-real-chain/agy-bridge-whitelist-result.json 与 agy-bridge-write-result.json", "On 2026-12-21 session-scoped --settings permissions.allow rules (mcp(nexuscore/<tool>), no wildcards, user settings.json untouched) verified both read-only nexus_status.session and write nexus_memory.upsert on agy 1.6.1 (tool_bridge_audit=ok); evidence in docs/evidence/stage8-real-chain/agy-bridge-whitelist-result.json and agy-bridge-write-result.json") },
       memory_takeover: { level: "limited", reason: loc("受管 HOME 已落地（Linux 实测），/learn 被堵；自动回忆没开关，原生记忆仍可能冲突", "A managed HOME landed (measured on Linux) and /learn is blocked; automatic recall has no switch, so native memory may still conflict") },
-      usage: limited(loc("已拿到真实 provider usage 与 reasoning_tokens，但第 2/3 轮实测 total=input+output（不含 cache_read_tokens），与 Anthropic 兼容四家口径不同", "Real provider usage and reasoning_tokens are captured, but turns 2/3 reported total=input+output (excluding cache_read_tokens), differing from the four Anthropic-compatible harnesses")),
+      usage: limited(loc("已拿到真实 provider usage 与 reasoning_tokens；第 2/3 轮原始 total=input+output 不含 cache_read_tokens，契约层已新增 total_includes_cache=false 与 normalizedUsageTotals 统一可比总量", "Real provider usage and reasoning_tokens are captured; raw turns 2/3 report total=input+output excluding cache_read_tokens, normalized via total_includes_cache=false and normalizedUsageTotals in contracts")),
     },
   },
   "claude-code": {
@@ -186,7 +186,7 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
     claims: {
       streaming: { level: "verified", reason: loc("2026-12-21 完整骨架真跑：读+写文件、续接、长 prompt、取消、重启恢复，证据 docs/evidence/stage5-claude/。官方账号登录没跑，所以整家验证轴不动", "The full skeleton ran for real on 2026-12-21: read plus write, resume, long prompt, cancel, and restart recovery; evidence in docs/evidence/stage5-claude/. Official account sign-in hasn't run, so the whole-executor axis doesn't move") },
       resume: { level: "verified", reason: loc("2026-12-21 暗号续接和服务端重启后恢复都真跑过，原生 ID 不变，证据 docs/evidence/stage5-claude/", "Passphrase resume and recovery after a server restart both ran for real on 2026-12-21, with the native id stable; evidence in docs/evidence/stage5-claude/") },
-      cancel: { level: "verified", reason: loc("2026-12-21 阶段五真取消了一个 sleep 60 长任务（docs/evidence/stage5-claude/）；注：D18 复跑瞬间观测到 sleep_process_alive=true（随后退出），Linux Bash 子进程组回收待专项排查", "Stage 5 really cancelled a sleep 60 task on 2026-12-21 (docs/evidence/stage5-claude/). Caveat: D18 observed sleep_process_alive=true immediately on cancel (exited afterwards); Linux Bash process-group cleanup needs follow-up") },
+      cancel: { level: "verified", reason: loc("2026-12-21 改用 realSpawn + killTreeAndWait（有界等待+二次回收+Linux 后代清理）后复跑：sleep 60.48228 在取消前存活（before=true），12.7s 取消返回瞬间已退出（sleep_process_alive=false），证据 docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json", "Rerun on 2026-12-21 with realSpawn and killTreeAndWait (bounded wait, secondary reap, Linux descendant cleanup): sleep 60.48228 was alive before cancel (before=true) and exited immediately on cancel (sleep_process_alive=false, 12.7s); evidence in docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json") },
       models: limited(loc("API Key 供应商可拉 /models，订阅和手填都标未验证；官方订阅没有目录接口（A5）", "API-key providers can fetch /models, while subscription and hand-entered models stay marked unverified; the official subscription has no catalog endpoint (A5)")),
       slots: impl,
       profiles: unsupported(),
@@ -206,8 +206,8 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
     kind: "real",
     verification: unverified(),
     claims: {
-      streaming: { level: "verified", reason: loc("2026-12-21 S6 旧安装 chat stream-json 真跑通过（证据 docs/evidence/stage6-adapters/，未记版本）；注意 D18 实测本机 Hermes 1.0.6 对自定义供应商名报 Unknown provider 失败，待适配", "On 2026-12-21 the unversioned S6 install passed chat stream-json (docs/evidence/stage6-adapters/). Caveat: D18 against Hermes 1.0.6 failed with Unknown provider for NexusCore's generated provider slug; adapter update pending") },
-      resume: { level: "verified", reason: loc("--resume local-… 暗号续接和重启恢复真跑过，证据 docs/evidence/stage6-adapters/", "--resume with a local- id and restart recovery ran for real; evidence in docs/evidence/stage6-adapters/") },
+      streaming: { level: "verified", reason: loc("2026-12-21 修复 ~/.local/bin/hermes shim 覆盖 HERMES_HOME 后对 Hermes 1.0.6（v1.0.8 CLI）真跑通过：读写 input/output.txt、流式输出全过，证据 docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json", "After fixing the ~/.local/bin/hermes shim clobbering HERMES_HOME, Hermes 1.0.6 (v1.0.8 CLI) passed real streaming + read/write on 2026-12-21; evidence in docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json") },
+      resume: { level: "verified", reason: loc("2026-12-21 Hermes 1.0.6（v1.0.8 CLI）同 native_session_id 续接及重启恢复真跑通过，证据 docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json", "Hermes 1.0.6 (v1.0.8 CLI) verified resume with stable native_session_id and restart recovery on 2026-12-21; evidence in docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json") },
       cancel: { level: "limited", reason: loc("取消真停了客户端这一轮，但每目录常驻 gateway 守护进程还在（空闲退出），没证明守护进程里的任务立刻停", "Cancel really stopped the client turn, but the per-directory gateway daemon stays up until idle exit, so immediate daemon-side stopping is not proven") },
       models: { level: "limited", reason: loc("命名供应商加 key_env 真跑通，密钥不进 argv；Anthropic 协议要它自己装好 anthropic 包", "Named providers plus key_env ran for real and the key never enters argv; the Anthropic protocol needs its anthropic package") },
       slots: unsupported(),
@@ -215,7 +215,7 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
       tool_approval: unsupported(loc("没有权限模式也没有审批通道：只读和逐动作问在运行前被拒绝，工作区预设能跑但没有强制（真解决归 A14）", "Neither permission modes nor an approval channel: read-only and per-action asking get refused before the run, and the workspace preset runs without enforcement (a real fix belongs to A14)")),
       tool_bridge: { level: "unsupported", reason: loc("故意不接：常驻 gateway 会缓存旧环境，静态 MCP 加每轮 env 有跨轮串桥风险", "Deliberately unconnected: the resident gateway caches a stale environment, so static MCP plus per-turn env could cross turn identities") },
       memory_takeover: { level: "limited", reason: loc("config 开关真关，chat 裁掉 session_search；工具桥因守护进程不接", "Config switches really turn memory off and chat trims session_search; the tool bridge stays out because of the daemon") },
-      usage: { level: "verified", reason: loc("chat result 的 tokens 真样本对账过，证据 docs/evidence/stage6-adapters/", "Chat result tokens reconciled against real samples; evidence in docs/evidence/stage6-adapters/") },
+      usage: { level: "verified", reason: loc("2026-12-21 Hermes 1.0.6（v1.0.8 CLI）三轮真样本对账零失配（OpenAI 口径 input_includes_cache=true，total=in+out），证据 docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json", "Three real Hermes 1.0.6 (v1.0.8 CLI) turns reconciled cleanly on 2026-12-21 (OpenAI convention input_includes_cache=true, total=in+out); evidence in docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json") },
     },
   },
 };

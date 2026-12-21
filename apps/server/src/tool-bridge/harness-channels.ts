@@ -46,11 +46,11 @@ export const HARNESS_TOOL_CHANNELS: readonly HarnessToolChannel[] = [
   },
   {
     harness: "antigravity",
-    status: "limited",
+    status: "wired",
     transport: "mcp_stdio",
-    form: "受管 HOME 下 .gemini/config/mcp_config.json（已接 syncAgyToolBridge + --no-server + 轮末原文恢复 + BRIDGE_CONFIG_ENV）；agy 1.6.1 实测能发现并读取工具 schema，但无头 --mode plan/auto 均拒执行 mcp(nexuscore/nexus_status_session)",
+    form: "受管 HOME 下 .gemini/config/mcp_config.json + --no-server + 会话级 --settings permissions.allow 逐工具精确放行 mcp(<server>/<tool>)（永不改用户 settings.json，不用 mcp(*) 通配）；轮末原文恢复",
     evidence: "binary_handshake",
-    next: "待核实 agy 无头模式 MCP 授权白名单（--settings 或用户授权策略）并在 tool_bridge_audit 看到真实成功记录后再升为 wired",
+    next: "2026-12-21 agy 1.6.1 已真跑通 nexus_status.session（tool_bridge_audit=ok，证据 docs/evidence/stage8-real-chain/agy-bridge-whitelist-result.json）；写入类团队工具可继续按需复核",
   },
   {
     harness: "hermes",

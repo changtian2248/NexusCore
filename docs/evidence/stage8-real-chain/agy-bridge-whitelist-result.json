@@ -1,0 +1,71 @@
+{
+  "recorded_at": "2026-12-21T15:23:55.955Z",
+  "executor_version": "1.6.1",
+  "nonce": "AGY_ECHO_4398",
+  "turn_status": "succeeded",
+  "nonce_in_reply": true,
+  "reply": "AGY_ECHO_4398\n",
+  "tool_calls": [
+    {
+      "tool": "read_file",
+      "input": {
+        "Path": "/home/hatch/.agy-qingning/home/.gemini/antigravity-cli/mcp/nexuscore/nexus_status_session.json"
+      }
+    },
+    {
+      "tool": "call_mcp_tool",
+      "input": {
+        "Arguments": {
+          "echo": "AGY_ECHO_4398"
+        },
+        "ServerName": "nexuscore",
+        "ToolName": "nexus_status_session"
+      }
+    }
+  ],
+  "tool_results": [
+    {
+      "status": "ok",
+      "error": null,
+      "output_preview": "\"1 lines, 390 bytes\""
+    },
+    {
+      "status": "ok",
+      "error": null,
+      "output_preview": "\"{\\n  \\\"bridge\\\": \\\"ok\\\",\\n  \\\"session_id\\\": \\\"b57d6a37-98ef-4ab4-a0af-585f22909b22\\\",\\n  \\\"turn_id\\\": \\\"c0ede739-f48c-4b6d-9782-dedd57d99d20\\\",\\n  \\\"harness\\\": \\\"antigravity\\\",\\n  \\\"affiliation\\\": \\\"normal\\\",\\n  \\\"tools\\\": [\\n    \\\"nexus_status.session\\\",\\n    \\\"nexus_memory.index\\\",\\n    \\\"nexus_m"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "MEMORY_TAKEOVER_COMPAT",
+      "message": "兼容模式运行：antigravity 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+    },
+    {
+      "code": "PERMISSION_LIMITED",
+      "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；accept-edits 的工作区边界没真测过"
+    }
+  ],
+  "tool_bridge_audit": [
+    {
+      "harness": "antigravity",
+      "tool": "nexus_status.session",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "usage_receipts": [
+    {
+      "harness": "antigravity",
+      "status": "settled",
+      "input_tokens": 17951,
+      "cache_read_tokens": 23007,
+      "output_tokens": 427,
+      "reasoning_tokens": 317,
+      "total_tokens": 18378,
+      "usage_source": "provider"
+    }
+  ],
+  "settings_json_unchanged": true,
+  "mcp_config_json_unchanged": true,
+  "proxy_pass_leaked": false
+}

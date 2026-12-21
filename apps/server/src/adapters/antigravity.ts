@@ -146,6 +146,27 @@ function numberOrNull(value: unknown): number | null {
 const agyBridgeRefs = new Map<string, { count: number; original: string | null }>();
 
 /**
+ * 为本轮工具桥生成 agy `--settings` 会话级白名单（永不落盘修改用户 settings.json）。
+ * 按官方权限语法 `mcp(<server>/<tool>)` 逐工具精确放行，绝不使用 `mcp(*)` 通配。
+ */
+export function buildAgyMcpSettings(channel: ToolChannelHandle): { permissions: { allow: string[] } } | null {
+  const allow = new Set<string>();
+  const server = channel.server_name.trim();
+  if (!server) return null;
+  for (const canonical of channel.tools) {
+    const trimmed = canonical.trim();
+    if (!trimmed) continue;
+    allow.add(`mcp(${server}/${trimmed.replaceAll(".", "_")})`);
+  }
+  for (const extra of channel.extra_allowed_tools ?? []) {
+    const m = /^mcp__([^_][^]*?)__(.+)$/.exec(extra.trim());
+    if (m && m[1] && m[2]) allow.add(`mcp(${m[1]}/${m[2]})`);
+  }
+  if (allow.size === 0) return null;
+  return { permissions: { allow: [...allow] } };
+}
+
+/**
  * agy 工具桥（.gemini/config/mcp_config.json，2026-12-21 `agy mcp add` 实测形状）。
  * 文件里只写 command/args（无明文令牌）；本轮 bridge 配置文件路径通过子进程 env
  * 传递，并发轮次各自读取自己的 0600 文件。轮次结束引用计数归零时恢复原文件。
@@ -433,6 +454,12 @@ export class AntigravityAdapter implements HarnessAdapter {
       ...(input.harness_session_id ? ["--conversation", input.harness_session_id] : []),
       // 避免附着到旧的共享 CLI server（旧进程可能缓存了上一轮的工具桥 env 或变孤儿）。
       ...(input.tool_channel ? ["--no-server"] : []),
+      // 会话级 MCP 工具白名单（官方 --settings：仅本轮生效，永不写回用户 settings.json）。
+      ...(() => {
+        if (!input.tool_channel) return [];
+        const settings = buildAgyMcpSettings(input.tool_channel);
+        return settings ? ["--settings", JSON.stringify(settings)] : [];
+      })(),
       // C10：print 模式下 /learn 这类知识固化命令不展开（1.6.1 旗表）。
       // 这只堵显式固化，自动回忆和隔离都没有开关，状态如实封顶。
       ...(memoryControl ? ["--disable-slash-commands"] : []),
@@ -754,6 +781,7 @@ export class AntigravityAdapter implements HarnessAdapter {
           data: { usage: { ...usage, source: "provider" as const, final: true } },
         };
       }
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("antigravity");
       if (warning) yield warning;
       const failed = finalizeRun({

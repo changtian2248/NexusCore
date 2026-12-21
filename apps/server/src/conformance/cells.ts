@@ -37,17 +37,21 @@ export interface ConformanceCell {
 const S5 = "docs/evidence/stage5-claude/stage5-real.json";
 const S6 = "docs/evidence/stage6-adapters/stage6-real.json";
 const D18 = "docs/evidence/d18-fixtures/conformance-real-2026-12-21.json";
+const HERMES_RECHECK = "docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json";
+const CANCEL_RECHECK = "docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json";
+const AGY_BRIDGE_OK = "docs/evidence/stage8-real-chain/agy-bridge-whitelist-result.json";
 
 export const CONFORMANCE_CELLS: ConformanceCell[] = [
   // Claude Code 2.1.353
   { harness: "claude-code", capability: "streaming", executor_version: "2.1.353", date: "2026-12-21", peer: "real_model", evidence: S5, steps: ["claude_first_read_write", "claude_long_prompt"] },
   { harness: "claude-code", capability: "resume", executor_version: "2.1.353", date: "2026-12-21", peer: "real_model", evidence: S5, steps: ["claude_resume", "restart_claude_resume"] },
-  { harness: "claude-code", capability: "cancel", executor_version: "2.1.353", date: "2026-12-21", peer: "real_model", evidence: S5, steps: ["claude_cancel_long"], expect: { claude_cancel_long: "cancelled" }, note: "备注：D18 复跑 claude-code_cancel 时取消瞬间检测到 sleep_process_alive=true（随后已退出），Linux 下 Bash 子进程组回收待专项排查" },
+  { harness: "claude-code", capability: "cancel", executor_version: "2.1.353", date: "2026-12-21", peer: "real_model", evidence: CANCEL_RECHECK, steps: ["claude-code_cancel"], expect: { "claude-code_cancel": "cancelled" }, note: "2026-12-21 改用 realSpawn + killTreeAndWait（有界等待+二次回收+Linux 后代清理）后复跑：sleep_alive_before_cancel=true、sleep_process_alive=false（12675ms）" },
   { harness: "claude-code", capability: "tool_approval", executor_version: "2.1.353", date: "2026-12-20", peer: "real_model", evidence: "docs/evidence/a7-approvals/claude-code-real-call.json", steps: [], note: "工作区外写进收件箱、拒绝真不写、批准一次真写且同类再问、只读负例" },
   { harness: "claude-code", capability: "tool_bridge", executor_version: "2.1.353", date: "2026-12-20", peer: "real_model", evidence: "docs/evidence/a8-tool-bridge/claude-code-real-call.json", steps: [], note: "真模型经 MCP 桥写记忆" },
   // cc-haha v0.9.6（黑盒）
   { harness: "cc-haha", capability: "streaming", executor_version: "0.9.6", date: "2026-12-21", peer: "real_model", evidence: S5, steps: ["cchaha_task_turn_in_isolation"] },
   { harness: "cc-haha", capability: "resume", executor_version: "0.9.6", date: "2026-12-21", peer: "real_model", evidence: S5, steps: ["cchaha_wake_resume_in_main_workspace", "restart_cchaha_resume"] },
+  { harness: "cc-haha", capability: "cancel", executor_version: "0.9.6", date: "2026-12-21", peer: "real_model", evidence: CANCEL_RECHECK, steps: ["cc-haha_cancel"], expect: { "cc-haha_cancel": "cancelled" }, note: "纯黑盒复跑去 # 运算符（sleep 60.23725）：sleep_alive_before_cancel=true、sleep_process_alive=false（12512ms）" },
   { harness: "cc-haha", capability: "tool_bridge", executor_version: "0.9.6", date: "2026-12-21", peer: "real_model", evidence: "docs/evidence/b45-team/cc-haha-b45-real.json", steps: [], note: "团队五跳和记忆写入；第二供应商那步是本地桩，不算这格" },
   // DSH 0.2.2-rc.5
   { harness: "dsh", capability: "streaming", executor_version: "0.2.2-rc.5", date: "2026-12-21", peer: "real_model", evidence: S6, steps: ["dsh_first", "dsh_long_answer"] },
@@ -61,14 +65,15 @@ export const CONFORMANCE_CELLS: ConformanceCell[] = [
   { harness: "mcode", capability: "cancel", executor_version: "0.8.9", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["mcode_cancel"], expect: { mcode_cancel: "cancelled" }, note: "隔离沙箱 permission_mode=full 下真跑起 sleep 60（mcode-0.8.9-conformance.ndjson:106）后 12.5s 真取消且无残留进程" },
   { harness: "mcode", capability: "tool_bridge", executor_version: "0.8.9", date: "2026-12-21", peer: "real_model", evidence: S6, steps: ["mcode_first"] },
   { harness: "mcode", capability: "usage", executor_version: "0.8.9", date: "2026-12-21", peer: "real_model", evidence: S6, steps: ["mcode_first"] },
-  // Hermes（S6 历史未记版本号；D18 实测本机 ~/.hermes-qingning 1.0.6 报 Unknown provider 回归，见 CONFORMANCE_UNKNOWNS）
-  { harness: "hermes", capability: "streaming", executor_version: "", date: "2026-12-21", peer: "real_model", evidence: S6, steps: ["hermes_first"], note: "S6 旧安装未记版本号；D18 实测 Hermes 1.0.6 对自定义供应商名报 Unknown provider 失败，待适配后重跑补记版本" },
-  { harness: "hermes", capability: "resume", executor_version: "", date: "2026-12-21", peer: "real_model", evidence: S6, steps: ["hermes_resume", "restart_hermes"] },
-  { harness: "hermes", capability: "usage", executor_version: "", date: "2026-12-21", peer: "real_model", evidence: S6, steps: ["hermes_first"] },
-  // Antigravity（agy 1.6.1）：认证代理凭据通道解卡后，D18 真跑通过流式、续接、重启恢复、流式取消并录制脱敏 NDJSON 夹具。
+  // Hermes 1.0.6（pyproject.toml；v1.0.8 CLI）：修复 ~/.local/bin/hermes shim 覆盖 HERMES_HOME 后重跑全绿并建带版本格。
+  { harness: "hermes", capability: "streaming", executor_version: "1.0.6", date: "2026-12-21", peer: "real_model", evidence: HERMES_RECHECK, steps: ["hermes_first"], note: "已修 resolveHermesShim 与 findHermesInstallHome 展开 $HOME 并绕开覆盖 HERMES_HOME 的壳脚本；实跑读写 input/output.txt 成功（849 out）" },
+  { harness: "hermes", capability: "resume", executor_version: "1.0.6", date: "2026-12-21", peer: "real_model", evidence: HERMES_RECHECK, steps: ["hermes_resume", "restart_hermes"], note: "同 native_session_id 续接及服务端重启后均原样召回暗号" },
+  { harness: "hermes", capability: "usage", executor_version: "1.0.6", date: "2026-12-21", peer: "real_model", evidence: HERMES_RECHECK, steps: ["hermes_first", "hermes_resume", "restart_hermes"], note: "OpenAI 口径（input_includes_cache=true，total=in+out），三轮零失配" },
+  // Antigravity（agy 1.6.1）：认证代理凭据通道解卡 + 会话级 --settings 精确白名单打通只读与写入 MCP 工具桥。
   { harness: "antigravity", capability: "streaming", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["antigravity_first"], note: "已确认输出格式为 stream-json；实录夹具 docs/evidence/d18-fixtures/antigravity-1.6.1-conformance.ndjson" },
   { harness: "antigravity", capability: "resume", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["antigravity_resume", "restart_antigravity"], note: "同 conversation_id 续接与服务端重启后均原样召回暗号" },
   { harness: "antigravity", capability: "cancel", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["antigravity_cancel"], expect: { antigravity_cancel: "cancelled" }, note: "纯文本流式长回答 3.6s 真取消；工具子进程树取消未单独验证" },
+  { harness: "antigravity", capability: "tool_bridge", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: AGY_BRIDGE_OK, steps: [], note: "经会话级 --settings permissions.allow 精确放行 mcp(nexuscore/<tool>)（不改用户 settings.json，不用通配），实跑只读 nexus_status.session 与写入 nexus_memory.upsert（agy-bridge-write-result.json）均 tool_bridge_audit=ok" },
 ];
 
 /** 没跑成的格子：unknown + 解锁条件。它们不挡语义冻结，但谁也不许把它们说成通的。 */
@@ -77,14 +82,10 @@ export const CONFORMANCE_UNKNOWNS: { harness: string; capability: string; unlock
   { harness: "codex", capability: "resume", unlock: "同上；A2 录制里只有 rpc-thread-resume-unknown 的失败形状" },
   { harness: "codex", capability: "cancel", unlock: "补验线 Codex 真链路同批跑" },
   { harness: "codex", capability: "tool_approval", unlock: "真模型触发审批 RPC；协议级测试已覆盖批/拒/超时" },
-  { harness: "antigravity", capability: "tool_bridge", unlock: "agy 1.6.1 无头 print 模式（plan/auto + readOnlyHint）仍拒执行 mcp(nexuscore/*)；需确认官方无头 MCP 授权白名单并在 tool_bridge_audit 见到 ok 记录", evidence: "docs/evidence/stage8-real-chain/agy-bridge-result.json" },
-  { harness: "antigravity", capability: "usage", unlock: "D21-04 与 D18 实测第 2/3 轮 total=input+output（不含 cache_read_tokens），需统一跨家缓存口径后再抬 verified", evidence: D18 },
-  { harness: "claude-code", capability: "cancel", unlock: "D18 复跑取消瞬间 sleep_process_alive=true（随后退出），需确认 Linux 下 Bash 工具子进程组清理机制", evidence: D18 },
+  { harness: "antigravity", capability: "usage", unlock: "契约层已新增 total_includes_cache=false 与 normalizedUsageTotals 统一可比总量；待补全 Codex 样本后统一评估升 verified", evidence: D18 },
   { harness: "hermes", capability: "cancel", unlock: "证明常驻 gateway 守护进程里的任务立刻停，或接守护进程的取消通道", evidence: S6 },
-  { harness: "hermes", capability: "streaming", unlock: "D18 实测 Hermes 1.0.6（v1.0.8 CLI）报 Unknown provider 'nexuscore-...' 失败；需对齐 Hermes 1.0.6 自定义供应商配置格式并重跑建带版本格", evidence: D18 },
   { harness: "dsh", capability: "models", unlock: "DeepSeek 官方 Key 跑官方路由和目录" },
   { harness: "claude-code", capability: "models", unlock: "官方账号登录（订阅没有目录接口，登录链路本身要验）" },
-  { harness: "cc-haha", capability: "cancel", unlock: "D18 带 # 注释被 cc-haha 安全策略拒执行（shell operators）；重跑去掉注释运算符或预授权后真取消正在运行的 sleep 60", evidence: D18 },
   { harness: "cc-haha", capability: "real_providers_json", unlock: "缺少真实 cc-haha providers.json 与账号，当前仅以黑盒 sidecar + MiniMax 验证" },
 ];
 

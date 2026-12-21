@@ -67,22 +67,23 @@ describe("A19 证据对账", () => {
     const evidence = JSON.parse(readFileSync(join(ROOT, cell.evidence), "utf8")) as { steps: { step: string; status: string }[] };
     evidence.steps.find((s) => s.step === "dsh_cancel")!.status = "succeeded";
     assert.ok(checkCell(cell, evidence).length > 0, "套件抓不住改坏的取消证据");
-    // cc-haha 在 D18 带 # 注释的 sleep 被安全策略拒执行，所以它没有 cancel 格子、矩阵保持 implemented_unverified；
-    // mcode 0.8.9 已在 D18 隔离沙箱 permission_mode=full 下真跑起 sleep 60 并真取消，现已建格并标 verified。
-    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "cc-haha" && c.capability === "cancel"));
-    assert.equal(CAPABILITY_MATRIX["cc-haha"]!.claims.cancel.level, "implemented_unverified");
+    // 2026-12-21 复跑：cc-haha 去 # 运算符、mcode full 沙箱、claude-code realSpawn+killTreeAndWait 均已真取消并建格。
+    assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "cc-haha" && c.capability === "cancel"));
+    assert.equal(CAPABILITY_MATRIX["cc-haha"]!.claims.cancel.level, "verified");
     assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "mcode" && c.capability === "cancel"));
     assert.equal(CAPABILITY_MATRIX["mcode"]!.claims.cancel.level, "verified");
   });
 
-  it("unknown 格子都有解锁条件，Codex 一格 verified 都没有，agy 仅 verified 三格且 tool_bridge 保持 limited", () => {
+  it("unknown 格子都有解锁条件，Codex 一格 verified 都没有，agy 与 hermes 1.0.6 按新实证对齐", () => {
     for (const unknown of CONFORMANCE_UNKNOWNS) assert.ok(unknown.unlock.length > 10);
     assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex"));
     assert.ok(Object.values(CAPABILITY_MATRIX["codex"]!.claims).every((c) => c.level !== "verified"));
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.streaming.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.resume.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.cancel.level, "verified");
-    assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.tool_bridge.level, "limited");
+    assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.tool_bridge.level, "verified");
+    assert.equal(CAPABILITY_MATRIX["hermes"]!.claims.streaming.level, "verified");
+    assert.equal(CONFORMANCE_CELLS.find((c) => c.harness === "hermes" && c.capability === "streaming")!.executor_version, "1.0.6");
   });
 });
 
@@ -137,6 +138,8 @@ describe("A19 版本失效", () => {
     assert.equal(upgraded.capability_claims!.cancel.level, "implemented_unverified");
     assert.match(upgraded.capability_claims!.cancel.reason ?? "", /0\.2\.2-rc\.5/);
     assert.equal(applyHonestState(descriptor(null)).capability_claims!.cancel.level, "verified");
-    assert.equal(staleCapabilities("hermes", "9.9.9").size, 0, "Hermes 证据没记版本，不假装能判失效");
+    assert.equal(staleCapabilities("hermes", "1.0.6").size, 0, "Hermes 1.0.6 验过版本保持 verified");
+    assert.deepEqual([...staleCapabilities("hermes", "9.9.9").keys()].sort(), ["resume", "streaming", "usage"], "Hermes 1.0.6 已记版本，升版本后三格降回未验证");
+    assert.equal(staleCapabilities("hermes", null).size, 0, "Hermes 版本未知时不乱降");
   });
 });

@@ -37,10 +37,10 @@
 2026-12-21 实跑记录：`docs/evidence/d18-fixtures/conformance-real-2026-12-21.json`
 （MiniMax 输出 9,479 token、`agy` 输出 232 token、零密钥泄露）：
 - `mcode 0.8.9` 在 `permission_mode=full` 隔离沙箱下真跑起 `sleep 60` 并真取消，`cancel` 升 `verified`；
-- `antigravity 1.6.1` 经认证代理通道解卡，`streaming`/`resume`/`cancel` 升 `verified`，`tool_bridge` 如实标 `limited`；
-- `cc-haha 0.9.6` 的 `#` 注释触发安全拒执行，`cancel` 保持 `implemented_unverified`；
-- `hermes 1.0.6` 实测对生成的自定义供应商名报 `Unknown provider`，捕获真实版本回归；
-- `claude-code 2.1.353` 捕获 `system/thinking_tokens` 协议漂移及取消瞬间 `sleep_process_alive=true` 待排查项；
+- `antigravity 1.6.1` 经认证代理通道解卡，`streaming`/`resume`/`cancel` 升 `verified`；2026-12-21 复验接入会话级 `--settings permissions.allow` 精确放行 `mcp(<server>/<tool>)`，只读 `nexus_status.session` 与写入 `nexus_memory.upsert` 双通，`tool_bridge` 升 `verified`；
+- `cc-haha 0.9.6` 去 `#` 运算符后纯黑盒复跑通过（`sleep 60.23725`，`before=true, after=false`），`cancel` 升 `verified`（`cancel-recheck-2026-12-21.json`）；
+- `hermes 1.0.6`（v1.0.8 CLI）修复 `~/.local/bin/hermes` shim 覆盖 `HERMES_HOME` 后复跑全绿（`hermes-recheck-2026-12-21.json`），`streaming`/`resume`/`usage` 均建带版本格；
+- `claude-code 2.1.353` 改用 `realSpawn` + `killTreeAndWait`（有界等待+二次回收+Linux 后代清理）后复跑取消瞬时无残留（`before=true, after=false`），`system/thinking_tokens` 转为独立 `adapter.unknown_event`；
 - `codex` 按约定跳过（额度留给 Ember）。
 
 ## 矩阵怎么保持诚实

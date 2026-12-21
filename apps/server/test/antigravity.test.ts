@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput, type Usage } from "@nexuscore/contracts";
-import { AntigravityAdapter, fakeProcess, type SpawnImpl } from "../src/adapters/antigravity.js";
+import { AntigravityAdapter, buildAgyMcpSettings, fakeProcess, type SpawnImpl } from "../src/adapters/antigravity.js";
 import { api, boot, sessionOf, type TestApp } from "./support.js";
 
 const fixtureDir = join(import.meta.dirname, "..", "..", "test", "fixtures", "antigravity");
@@ -379,6 +379,31 @@ describe("antigravity integration", () => {
       harnesses.map((item) => item.id),
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
+  });
+
+  it("buildAgyMcpSettings 只按本轮授权工具生成精确 mcp(server/tool) 白名单，不含通配符", () => {
+    const settings = buildAgyMcpSettings({
+      transport: "mcp_stdio",
+      server_name: "nexuscore",
+      mcp_config_file: "/tmp/mcp.json",
+      bridge_config_file: "/tmp/bridge.json",
+      shim_path: "/tmp/shim.js",
+      cli_path: "/tmp/cli.js",
+      node_path: "/usr/bin/node",
+      tools: ["nexus_status.session", "nexus_team.send_message"],
+      extra_allowed_tools: ["mcp__nexuscore__nexus_memory_search"],
+      expires: "turn_end",
+    });
+    assert.deepEqual(settings, {
+      permissions: {
+        allow: [
+          "mcp(nexuscore/nexus_status_session)",
+          "mcp(nexuscore/nexus_team_send_message)",
+          "mcp(nexuscore/nexus_memory_search)",
+        ],
+      },
+    });
+    assert.ok(!settings!.permissions.allow.some((rule) => rule.includes("*")));
   });
 });
 
