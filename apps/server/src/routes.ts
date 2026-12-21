@@ -27,6 +27,7 @@ import {
   patchTeamMemberBodySchema,
   patchTeamTaskBodySchema,
   sendTeamMessageBodySchema,
+  rotateTeamIdentityBodySchema,
   patchTeamBodySchema,
   adjudicateTeamTaskBodySchema,
   completeTeamBodySchema,
@@ -184,6 +185,7 @@ import type { TeamService } from "./teams/service.js";
 import type { UiPackService } from "./ui-packs/service.js";
 import type { Store } from "./db.js";
 import {
+  teamIdentityActorMayAccess,
   toolActorMayAccess,
   type Actor,
   type IdentityService,
@@ -336,6 +338,18 @@ export async function registerRoutes(
         loc("轮次工具凭据只能调用工具端点", "A per-turn tool credential can only call tool endpoints"),
         loc("决策审批、备份、事件、会话管理和预算都是用户本人的事，智能体碰不了，也不能自批", "Decision approvals, backups, events, session management, and budgets are yours alone. Agents can't touch them, and they can't approve themselves"),
         { actor: `tool:${actor.id}` },
+      );
+    }
+    if (actor.kind === "team-identity" && !teamIdentityActorMayAccess(actor, request.method, pathname)) {
+      c1?.audit?.record({
+        actor: `team-identity:${actor.teamId}:${actor.memberId}`, action: "identity.team_credential_scope", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "team_identity_own_team_only", detail: { method: request.method },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("团队身份令牌只能访问所属团队的消息与身份元数据", "A team identity token can only send messages and read identity metadata for its own team"),
+        loc("跨团队操作、审批、预算、备份和系统设置均只限主人令牌", "Cross-team actions, approvals, budgets, backups, and settings require the owner token"),
+        { actor: `team-identity:${actor.teamId}:${actor.memberId}` },
       );
     }
     (request as { nxcActor?: Actor }).nxcActor = actor;
@@ -567,7 +581,7 @@ export async function registerRoutes(
 
   if (install) registerInstallRoutes(app, install);
   if (backup) registerBackupRoutes(app, backup);
-  if (teams) registerTeamRoutes(app, teams);
+  if (teams) registerTeamRoutes(app, teams, c1?.audit);
   if (m4?.profiles) registerProfileRoutes(app, m4.profiles);
   if (m4?.dispatch) registerDispatchRoutes(app, m4.dispatch);
   if (m4?.budget) registerBudgetRoutes(app, m4.budget, c1?.store);
@@ -1064,7 +1078,7 @@ function registerProfileRoutes(app: FastifyInstance, profiles: ProfileService): 
 }
 
 /** 团队运行时 20 个端点（规格 docs/TEAM_RUNTIME_SPEC.md §5）；错误一律由 HttpError 冒泡。 */
-function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
+function registerTeamRoutes(app: FastifyInstance, teams: TeamService, audit?: SecurityAudit): void {
   app.post("/api/v1/teams", async (request, reply) => {
     const body = parseBody(createTeamBodySchema, request.body);
     const created = await teams.createTeam(body);
@@ -1185,9 +1199,48 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
 
   app.post<{ Params: { id: string } }>("/api/v1/teams/:id/messages", async (request, reply) => {
     const body = parseBody(sendTeamMessageBodySchema, request.body);
+    const actor = (request as { nxcActor?: Actor }).nxcActor;
+    if (actor?.kind === "team-identity") {
+      if (actor.teamId !== request.params.id || body.from_member_id !== actor.memberId) {
+        audit?.record({
+          actor: `team-identity:${actor.teamId}:${actor.memberId}`, action: "team.message.spoof_denied", objectKind: "team", objectId: request.params.id,
+          result: "denied", authorization: "sender_must_match_token", detail: { claimed_from: body.from_member_id },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("团队身份令牌不能冒充其他成员发消息", "A team identity token can't send messages as another member"),
+          loc("from_member_id 必须和令牌所属成员一致", "from_member_id must match the member this token was issued to"),
+        );
+      }
+      if (body.kind === "broadcast" && !actor.scopes.includes("team:broadcast")) {
+        audit?.record({
+          actor: `team-identity:${actor.teamId}:${actor.memberId}`, action: "team.message.broadcast_denied", objectKind: "team", objectId: request.params.id,
+          result: "denied", authorization: "missing_scope:team:broadcast", detail: { role: actor.role },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("该团队身份没有广播权限（team:broadcast）", "This team identity lacks the broadcast scope (team:broadcast)"),
+          loc("只有 lead 身份默认带广播权限", "Only lead identities include the broadcast scope by default"),
+        );
+      }
+    }
     const result = teams.sendMessage(request.params.id, body);
     return reply.status(result.deduped ? 200 : 201).send(result);
   });
+
+  // 8.6：NexusCore 自签发团队身份元数据、轮换（明文仅回一次）与消息核验。
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/identity", async (request) => ({
+    identities: teams.listTeamIdentities(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/identity/rotate", async (request) => {
+    const body = parseBody(rotateTeamIdentityBodySchema, request.body ?? {}) as { member_id?: string };
+    return teams.rotateTeamIdentity(request.params.id, body.member_id);
+  });
+
+  app.get<{ Params: { id: string; mid: string } }>("/api/v1/teams/:id/messages/:mid/verify", async (request) =>
+    teams.verifyMessageIdentity(request.params.id, request.params.mid),
+  );
 
   // B4/B5：设置、裁决、收尾、成员出口、审批（主人面；智能体碰不到批准）。
   app.patch<{ Params: { id: string } }>("/api/v1/teams/:id", async (request) => ({

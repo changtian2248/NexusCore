@@ -28,6 +28,7 @@ import { type LocalizedText, loc,
   type TeamDeliveryStatus,
   type TeamEvent,
   type TeamEventType,
+  type TeamIdentity,
   type TeamMember,
   type TeamMemberRole,
   type TeamMemberStatus,
@@ -38,7 +39,17 @@ import { type LocalizedText, loc,
   type TeamTaskStatus,
   type AcceptanceCheck,
   type TurnError,
+  type VerifyTeamMessageIdentityResponse,
 } from "@nexuscore/contracts";
+import {
+  TEAM_IDENTITY_PRINCIPAL_KIND,
+  computeTeamMessageDigest,
+  ensureTeamIdentityRecord,
+  issueTeamIdentityRecord,
+  parseCredentialScopes,
+  teamIdentityPrincipalId,
+  type IdentityService,
+} from "../identity.js";
 import type {
   Store,
   TeamAttemptRow,
@@ -105,6 +116,8 @@ export interface TeamServiceOptions {
   instances?: TeamInstancePort;
   /** 预算服务建在 teams 之后，用延迟引用；暂停/归档释放没启动的预留靠它。 */
   budget?: () => { releaseReservation(id: string): void } | null;
+  /** 8.6：可选注入 IdentityService（未注入时直接基于 Store 自签发团队身份令牌）。 */
+  identity?: IdentityService;
   /** B6：隔离服务也建在 teams 之后；审批里批合并靠延迟引用真合并。 */
   /**
    * B11：使命侧的审批执行（换绑等）。团队服务不认识使命 Agent，
@@ -260,6 +273,10 @@ export function messageView(row: TeamMessageRow): TeamMessage {
     auto_reply: row.auto_reply === 1,
     sender_kind: (row.sender_kind ?? "member") as "member" | "system" | "user",
     in_reply_to_message_id: row.in_reply_to_message_id,
+    identity_source: (row.identity_source ?? null) as TeamMessage["identity_source"],
+    identity_credential_id: row.identity_credential_id ?? null,
+    identity_fingerprint: row.identity_fingerprint ?? null,
+    identity_digest: row.identity_digest ?? null,
     created_at: row.created_at,
   };
 }
@@ -368,6 +385,7 @@ export class TeamService {
   private readonly instances: TeamInstancePort | null;
   private readonly budgetRef: () => { releaseReservation(id: string): void } | null;
   private readonly isolationRef: NonNullable<TeamServiceOptions["isolation"]>;
+  private readonly identity: IdentityService | null;
   private approvalExecutor: TeamServiceOptions["approvalExecutor"];
 
   constructor(options: TeamServiceOptions) {
@@ -379,6 +397,7 @@ export class TeamService {
     this.instances = options.instances ?? null;
     this.budgetRef = options.budget ?? (() => null);
     this.isolationRef = options.isolation ?? (() => null);
+    this.identity = options.identity ?? null;
     this.approvalExecutor = options.approvalExecutor;
   }
 
@@ -702,6 +721,14 @@ export class TeamService {
       const latestTeam = this.requireTeam(teamId);
       this.emitEvent(teamId, "team.created", { team: teamView(latestTeam) });
       const views = memberRows.map((row) => memberView(this.store.getTeamMember(row.id) ?? row));
+      const tsIssued = this.now();
+      for (const row of memberRows) {
+        const role = (row.role === "lead" ? "lead" : "member") as TeamMemberRole;
+        const { identity: issued } = this.identity
+          ? this.identity.issueTeamIdentity(teamId, row.id, role)
+          : issueTeamIdentityRecord(this.store, teamId, row.id, role, tsIssued);
+        this.emitEvent(teamId, "team.identity_issued", { identity: issued });
+      }
       for (const view of views) {
         this.emitEvent(teamId, "member.created", { member: view });
       }
@@ -806,7 +833,11 @@ export class TeamService {
       };
       this.store.insertTeamMember(row);
 
+      const { identity: issued } = this.identity
+        ? this.identity.issueTeamIdentity(teamId, row.id, "member")
+        : issueTeamIdentityRecord(this.store, teamId, row.id, "member", now);
       const view = memberView(this.store.getTeamMember(row.id) ?? row);
+      this.emitEvent(teamId, "team.identity_issued", { identity: issued });
       this.emitEvent(teamId, "member.created", { member: view });
       return view;
     } catch (error) {
@@ -1399,6 +1430,51 @@ export class TeamService {
 
     const messageId = this.newId();
     const now = this.now();
+    const senderKind = opts.senderKind ?? "member";
+    let identitySource: TeamMessageRow["identity_source"] = "system";
+    let identityCredentialId: string | null = null;
+    let identityFingerprint: string | null = null;
+    let identityDigest: string | null = null;
+    if (senderKind === "user") {
+      identitySource = "owner";
+      identityDigest = computeTeamMessageDigest({
+        credentialId: "owner",
+        teamId,
+        fromMemberId: from.id,
+        kind,
+        toMemberId: kind === "dm" ? (to as TeamMemberRow).id : null,
+        body,
+        createdAt: now,
+      });
+    } else if (senderKind === "system") {
+      identitySource = "system";
+      identityDigest = computeTeamMessageDigest({
+        credentialId: "system",
+        teamId,
+        fromMemberId: from.id,
+        kind,
+        toMemberId: kind === "dm" ? (to as TeamMemberRow).id : null,
+        body,
+        createdAt: now,
+      });
+    } else {
+      const role = (from.role === "lead" ? "lead" : "member") as TeamMemberRole;
+      const ident = this.identity
+        ? this.identity.ensureTeamIdentity(teamId, from.id, role)
+        : ensureTeamIdentityRecord(this.store, teamId, from.id, role, now);
+      identitySource = "nexuscore_team_identity";
+      identityCredentialId = ident.credential_id;
+      identityFingerprint = ident.fingerprint;
+      identityDigest = computeTeamMessageDigest({
+        credentialId: ident.credential_id,
+        teamId,
+        fromMemberId: from.id,
+        kind,
+        toMemberId: kind === "dm" ? (to as TeamMemberRow).id : null,
+        body,
+        createdAt: now,
+      });
+    }
     const messageRow: TeamMessageRow = {
       id: messageId,
       client_message_id: opts.clientMessageId,
@@ -1408,8 +1484,12 @@ export class TeamService {
       to_member_id: kind === "dm" ? (to as TeamMemberRow).id : null,
       body,
       auto_reply: opts.autoReply ? 1 : 0,
-      sender_kind: opts.senderKind ?? "member",
+      sender_kind: senderKind,
       in_reply_to_message_id: opts.inReplyTo,
+      identity_source: identitySource,
+      identity_credential_id: identityCredentialId,
+      identity_fingerprint: identityFingerprint,
+      identity_digest: identityDigest,
       created_at: now,
     };
     const deliveryRows: TeamDeliveryRow[] = [];
@@ -1865,6 +1945,7 @@ export class TeamService {
       }
     }
 
+    this.revokeAllIdentities(teamId, now);
     this.store.updateTeam(teamId, { status: "archived", updated_at: now });
     const view = teamView(this.requireTeam(teamId));
     this.emitEvent(teamId, "team.archived", { team: view });
@@ -2173,6 +2254,7 @@ export class TeamService {
         this.setMemberStatus(teamId, member, "idle", now);
       }
     }
+    this.revokeAllIdentities(teamId, now);
     this.store.updateTeam(teamId, { status: "completed", closeout_json: JSON.stringify(closeout), updated_at: now });
     const view = teamView(this.requireTeam(teamId));
     this.emitEvent(teamId, "team.completed", { team: view, closeout });
@@ -2210,9 +2292,182 @@ export class TeamService {
       }
     }
     this.store.updateTeamMember(memberId, { status: "stopped", removed_at: now, updated_at: now });
+    const revoked = this.identity
+      ? this.identity.revokeTeamIdentity(teamId, memberId)
+      : this.store.revokeIdentityCredentials(TEAM_IDENTITY_PRINCIPAL_KIND, teamIdentityPrincipalId(teamId, memberId), now);
+    if (revoked > 0) {
+      this.emitEvent(teamId, "team.identity_revoked", { team_id: teamId, member_id: memberId, revoked_count: revoked });
+    }
     const view = memberView(this.store.getTeamMember(memberId) ?? member);
     this.emitEvent(teamId, "member.removed", { member: view });
     return view;
+  }
+
+  /** 8.6：吊销团队下全部自签发身份令牌。 */
+  private revokeAllIdentities(teamId: string, ts: string): void {
+    let revoked = 0;
+    for (const member of this.store.listTeamMembers(teamId)) {
+      revoked += this.identity
+        ? this.identity.revokeTeamIdentity(teamId, member.id)
+        : this.store.revokeIdentityCredentials(TEAM_IDENTITY_PRINCIPAL_KIND, teamIdentityPrincipalId(teamId, member.id), ts);
+    }
+    if (revoked > 0) {
+      this.emitEvent(teamId, "team.identity_revoked", { team_id: teamId, member_id: null, revoked_count: revoked });
+    }
+  }
+
+  /** 8.6：查看团队身份元数据（只返回指纹和作用域，永不回明文令牌）。 */
+  listTeamIdentities(teamId: string): TeamIdentity[] {
+    this.requireTeam(teamId);
+    if (this.identity) return this.identity.listTeamIdentities(teamId);
+    const out: TeamIdentity[] = [];
+    for (const member of this.store.listTeamMembers(teamId)) {
+      const role = (member.role === "lead" ? "lead" : "member") as TeamMemberRole;
+      for (const row of this.store.listIdentityCredentials(TEAM_IDENTITY_PRINCIPAL_KIND, teamIdentityPrincipalId(teamId, member.id))) {
+        out.push({
+          id: row.id,
+          team_id: teamId,
+          member_id: member.id,
+          role,
+          issuer: "nexuscore",
+          token_source: "nexuscore_team_identity",
+          credential_id: row.id,
+          scopes: parseCredentialScopes(row.scopes_json),
+          fingerprint: row.token_hash.slice(0, 16),
+          created_at: row.created_at,
+          expires_at: row.expires_at,
+          revoked_at: row.revoked_at,
+          last_used_at: row.last_used_at,
+        });
+      }
+    }
+    return out;
+  }
+
+  /** 8.6：轮换 lead 或指定成员的自签发团队身份令牌，旧令牌立即失效，明文仅在本次响应返回一次。 */
+  rotateTeamIdentity(teamId: string, memberId?: string): { identity: TeamIdentity; token: string } {
+    const team = this.requireMutableTeam(teamId);
+    const targetId = memberId ?? team.lead_member_id;
+    if (!targetId) {
+      throw invalidTeamState(loc("团队没有 lead 成员", "The team has no lead member"), loc("传 member_id 指定成员", "Pass member_id to select a member"));
+    }
+    const member = this.requireMember(teamId, targetId);
+    if (member.removed_at) {
+      throw invalidTeamState(loc("已移除成员不能轮换身份令牌", "A removed member can't rotate its identity token"), loc("选择在队成员", "Choose an active member"));
+    }
+    const role = (member.role === "lead" ? "lead" : "member") as TeamMemberRole;
+    const issued = this.identity
+      ? this.identity.issueTeamIdentity(teamId, member.id, role)
+      : issueTeamIdentityRecord(this.store, teamId, member.id, role, this.now());
+    this.emitEvent(teamId, "team.identity_rotated", { identity: issued.identity });
+    return issued;
+  }
+
+  /** 8.6：核验一条团队消息的身份来源、凭据归属和完整性摘要。 */
+  verifyMessageIdentity(teamId: string, messageId: string): VerifyTeamMessageIdentityResponse {
+    this.requireTeam(teamId);
+    const row = this.store.getTeamMessage(messageId);
+    if (row === undefined || row.team_id !== teamId) {
+      throw new HttpError(
+        ERROR_CODES.TEAM_MESSAGE_INVALID,
+        loc("团队消息不存在", "Team message doesn't exist"),
+        loc("核对 team_id 与 message_id", "Check team_id and message_id"),
+      );
+    }
+    const source = (row.identity_source ?? null) as VerifyTeamMessageIdentityResponse["identity_source"];
+    const credId = row.identity_credential_id ?? null;
+    const fingerprint = row.identity_fingerprint ?? null;
+    const digest = row.identity_digest ?? null;
+    if (!source || !digest) {
+      return {
+        message_id: row.id,
+        team_id: row.team_id,
+        from_member_id: row.from_member_id,
+        verified: false,
+        identity_source: source,
+        identity_credential_id: credId,
+        identity_fingerprint: fingerprint,
+        identity_digest: digest,
+        reason: localized(loc("旧版本消息没有身份审计字段", "Legacy message predates identity audit fields")),
+      };
+    }
+    if (source === "owner" || source === "system") {
+      const expected = computeTeamMessageDigest({
+        credentialId: source,
+        teamId: row.team_id,
+        fromMemberId: row.from_member_id,
+        kind: row.kind,
+        toMemberId: row.to_member_id,
+        body: row.body,
+        createdAt: row.created_at,
+      });
+      const ok = expected === digest;
+      return {
+        message_id: row.id,
+        team_id: row.team_id,
+        from_member_id: row.from_member_id,
+        verified: ok,
+        identity_source: source,
+        identity_credential_id: credId,
+        identity_fingerprint: fingerprint,
+        identity_digest: digest,
+        reason: ok
+          ? localized(loc(`来源 ${source} 摘要核验通过`, `Digest verified for source ${source}`))
+          : localized(loc("消息摘要不匹配，正文或元数据可能被改动", "Message digest mismatch; body or metadata may have been modified")),
+      };
+    }
+    if (!credId) {
+      return {
+        message_id: row.id,
+        team_id: row.team_id,
+        from_member_id: row.from_member_id,
+        verified: false,
+        identity_source: source,
+        identity_credential_id: null,
+        identity_fingerprint: fingerprint,
+        identity_digest: digest,
+        reason: localized(loc("缺少团队身份凭据 ID", "Missing team identity credential ID")),
+      };
+    }
+    const cred = this.store.findIdentityCredentialById(credId);
+    const expectedPrincipal = teamIdentityPrincipalId(row.team_id, row.from_member_id);
+    if (!cred || cred.principal_kind !== TEAM_IDENTITY_PRINCIPAL_KIND || cred.principal_id !== expectedPrincipal) {
+      return {
+        message_id: row.id,
+        team_id: row.team_id,
+        from_member_id: row.from_member_id,
+        verified: false,
+        identity_source: source,
+        identity_credential_id: credId,
+        identity_fingerprint: fingerprint,
+        identity_digest: digest,
+        reason: localized(loc("身份凭据不存在或不属于该发件成员", "Identity credential missing or doesn't belong to this sender")),
+      };
+    }
+    const expectedFp = cred.token_hash.slice(0, 16);
+    const expectedDigest = computeTeamMessageDigest({
+      credentialId: credId,
+      teamId: row.team_id,
+      fromMemberId: row.from_member_id,
+      kind: row.kind,
+      toMemberId: row.to_member_id,
+      body: row.body,
+      createdAt: row.created_at,
+    });
+    const ok = fingerprint === expectedFp && digest === expectedDigest;
+    return {
+      message_id: row.id,
+      team_id: row.team_id,
+      from_member_id: row.from_member_id,
+      verified: ok,
+      identity_source: source,
+      identity_credential_id: credId,
+      identity_fingerprint: fingerprint,
+      identity_digest: digest,
+      reason: ok
+        ? localized(loc("NexusCore 自签发团队身份及消息摘要核验通过", "NexusCore-issued team identity and message digest verified"))
+        : localized(loc("指纹或摘要不匹配，消息或凭据记录可能被改动", "Fingerprint or digest mismatch; message or credential record may have been modified")),
+    };
   }
 
   /** 替换成员：新人入队，旧人未完成的活转过去，旧人移除。 */

@@ -260,6 +260,13 @@ export {
   acceptanceCheckSchema,
   TEAM_TASK_KINDS,
   patchHandoffBodySchema,
+  TEAM_IDENTITY_TOKEN_PREFIX,
+  TEAM_IDENTITY_SCOPES_LEAD,
+  TEAM_IDENTITY_SCOPES_MEMBER,
+  TEAM_IDENTITY_SOURCES,
+  teamIdentitySchema,
+  rotateTeamIdentityBodySchema,
+  verifyTeamMessageIdentityResponseSchema,
 } from "./team.js";
 export type {
   TeamStatus,
@@ -293,6 +300,10 @@ export type {
   AcceptanceCheck,
   TeamTaskKind,
   PatchHandoffBody,
+  TeamIdentitySource,
+  TeamIdentity,
+  RotateTeamIdentityBody,
+  VerifyTeamMessageIdentityResponse,
 } from "./team.js";
 
 export { SERVER_OWNED_EVENT_TYPES } from "./adapter.js";

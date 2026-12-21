@@ -372,6 +372,7 @@ async function createAppInner(
     dataDir: config.dataDir,
     runtime,
     instances: providers,
+    identity,
     budget: () => teamBudgetRef,
     isolation: () => isolationRef,
     ...(options?.teams?.service ?? {}),

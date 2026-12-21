@@ -442,6 +442,25 @@ export const WORK_COMMANDS: CommandDef[] = [
     example: "nexuscore team message <team-id> --from <lead-id> --kind broadcast --body-text 'standup in five'",
   },
   {
+    path: ["team", "identity"], method: "GET", route: "/api/v1/teams/{team-id}/identity", args: [TEAM],
+    summary: { zh: "查看团队自签发身份元数据（只显示指纹和作用域，不含明文令牌）", en: "List NexusCore-issued team identity metadata (fingerprint and scopes only, no plaintext tokens)" },
+    example: "nexuscore team identity <team-id>",
+  },
+  {
+    path: ["team", "identity-rotate"], method: "POST", route: "/api/v1/teams/{team-id}/identity/rotate", args: [TEAM],
+    summary: { zh: "轮换团队 lead 或指定成员的自签发身份令牌（明文仅返回一次）", en: "Rotate the self-issued team identity token for the lead or a member (plaintext shown once)" },
+    options: [
+      opt("member", "成员 id；不写轮换 lead", "Member id; omit to rotate the lead's token", { field: "member_id" }),
+    ],
+    example: "nexuscore team identity-rotate <team-id>",
+  },
+  {
+    path: ["team", "message-verify"], method: "GET", route: "/api/v1/teams/{team-id}/messages/{message-id}/verify",
+    args: [TEAM, arg("message-id", "消息 id", "Message id")],
+    summary: { zh: "核验团队消息的身份来源、凭据归属和内容摘要", en: "Verify a team message's identity source, credential binding, and integrity digest" },
+    example: "nexuscore team message-verify <team-id> <message-id>",
+  },
+  {
     path: ["dispatch", "recommend"], method: "POST", route: "/api/v1/dispatch/recommend",
     summary: { zh: "问派单器这个活该给谁，以及为什么", en: "Ask the dispatcher who should take this work, and why" },
     detail: { zh: "未验证的能力默认不算满足要求。你显式放行它才会放，放行了也带警告。", en: "Unverified capabilities do not satisfy a requirement by default. You can allow them explicitly, and the warning stays attached." },

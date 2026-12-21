@@ -109,8 +109,55 @@ export const TEAM_EVENT_TYPES = [
   "acceptance.passed",
   "acceptance.failed",
   "handoff.created",
+  "team.identity_issued",
+  "team.identity_rotated",
+  "team.identity_revoked",
 ] as const;
 export type TeamEventType = (typeof TEAM_EVENT_TYPES)[number];
+
+/** 8.6：NexusCore 自签发的团队身份令牌前缀与作用域（不绑定任何第三方 harness 凭据）。 */
+export const TEAM_IDENTITY_TOKEN_PREFIX = "nxc_tid_";
+export const TEAM_IDENTITY_SCOPES_LEAD = ["team:message:send", "team:broadcast", "team:dispatch"] as const;
+export const TEAM_IDENTITY_SCOPES_MEMBER = ["team:message:send"] as const;
+export const TEAM_IDENTITY_SOURCES = ["nexuscore_team_identity", "owner", "system"] as const;
+export type TeamIdentitySource = (typeof TEAM_IDENTITY_SOURCES)[number];
+
+export const teamIdentitySchema = z.object({
+  id: z.string(),
+  team_id: z.string(),
+  member_id: z.string(),
+  role: z.enum(TEAM_MEMBER_ROLES),
+  issuer: z.literal("nexuscore"),
+  token_source: z.literal("nexuscore_team_identity"),
+  credential_id: z.string(),
+  scopes: z.array(z.string()),
+  fingerprint: z.string(),
+  created_at: z.string(),
+  expires_at: z.string().nullable(),
+  revoked_at: z.string().nullable(),
+  last_used_at: z.string().nullable(),
+});
+export type TeamIdentity = z.infer<typeof teamIdentitySchema>;
+
+export const rotateTeamIdentityBodySchema = z
+  .object({
+    member_id: z.string().min(1).optional(),
+  })
+  .strict();
+export type RotateTeamIdentityBody = z.infer<typeof rotateTeamIdentityBodySchema>;
+
+export const verifyTeamMessageIdentityResponseSchema = z.object({
+  message_id: z.string(),
+  team_id: z.string(),
+  from_member_id: z.string(),
+  verified: z.boolean(),
+  identity_source: z.enum(TEAM_IDENTITY_SOURCES).nullable(),
+  identity_credential_id: z.string().nullable(),
+  identity_fingerprint: z.string().nullable(),
+  identity_digest: z.string().nullable(),
+  reason: z.string(),
+});
+export type VerifyTeamMessageIdentityResponse = z.infer<typeof verifyTeamMessageIdentityResponseSchema>;
 
 
 /**
@@ -267,6 +314,11 @@ export const teamMessageSchema = z.object({
   auto_reply: z.boolean(),
   sender_kind: z.enum(["member", "system", "user"]).optional(),
   in_reply_to_message_id: z.string().nullable(),
+  /** 8.6：消息对外身份审计字段（旧消息为 null，不伪造）。 */
+  identity_source: z.enum(TEAM_IDENTITY_SOURCES).nullable().optional(),
+  identity_credential_id: z.string().nullable().optional(),
+  identity_fingerprint: z.string().nullable().optional(),
+  identity_digest: z.string().nullable().optional(),
   created_at: z.string(),
 });
 

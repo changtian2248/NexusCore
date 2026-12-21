@@ -204,6 +204,10 @@ export interface TeamMessageRow {
   auto_reply: number;
   sender_kind?: string;
   in_reply_to_message_id: string | null;
+  identity_source?: string | null;
+  identity_credential_id?: string | null;
+  identity_fingerprint?: string | null;
+  identity_digest?: string | null;
   created_at: string;
 }
 
@@ -2012,6 +2016,18 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       UPDATE team_budgets SET unknown_reserve_tokens = 1000000 WHERE unknown_reserve_tokens = 10000000;
     `,
   },
+  {
+    // 8.6：团队对外消息身份审计字段（NexusCore 自签发 team_identity 令牌，不绑定第三方凭据）。
+    version: 20,
+    sql: `
+      ALTER TABLE team_messages ADD COLUMN identity_source TEXT;
+      ALTER TABLE team_messages ADD COLUMN identity_credential_id TEXT;
+      ALTER TABLE team_messages ADD COLUMN identity_fingerprint TEXT;
+      ALTER TABLE team_messages ADD COLUMN identity_digest TEXT;
+      CREATE INDEX IF NOT EXISTS team_messages_identity_cred_idx
+        ON team_messages(identity_credential_id);
+    `,
+  },
 ];
 
 export class Store {
@@ -2424,6 +2440,20 @@ export class Store {
     return this.db
       .prepare("SELECT * FROM identity_credentials WHERE token_hash = ?")
       .get(tokenHash) as IdentityCredentialRow | undefined;
+  }
+
+  findIdentityCredentialById(id: string): IdentityCredentialRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM identity_credentials WHERE id = ?")
+      .get(id) as IdentityCredentialRow | undefined;
+  }
+
+  listIdentityCredentialsByPrefix(principalKind: string, prefix: string): IdentityCredentialRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM identity_credentials WHERE principal_kind = ? AND principal_id LIKE ? ORDER BY created_at ASC",
+      )
+      .all(principalKind, `${prefix}%`) as unknown as IdentityCredentialRow[];
   }
 
   listIdentityCredentials(principalKind: string, principalId: string): IdentityCredentialRow[] {
@@ -2841,6 +2871,10 @@ export class Store {
     insertRow(this.db, "team_messages", TEAM_MESSAGE_COLUMNS, {
       ...row,
       sender_kind: row.sender_kind ?? "member",
+      identity_source: row.identity_source ?? null,
+      identity_credential_id: row.identity_credential_id ?? null,
+      identity_fingerprint: row.identity_fingerprint ?? null,
+      identity_digest: row.identity_digest ?? null,
     });
   }
 
@@ -4122,6 +4156,10 @@ const TEAM_MESSAGE_COLUMNS = [
   "auto_reply",
   "sender_kind",
   "in_reply_to_message_id",
+  "identity_source",
+  "identity_credential_id",
+  "identity_fingerprint",
+  "identity_digest",
   "created_at",
 ] as const;
 
