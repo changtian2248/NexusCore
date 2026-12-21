@@ -16,6 +16,7 @@ import type {
   ProfileSource,
   SlotStatus,
 } from "@nexuscore/contracts";
+import type { AppearancePreference } from "../../lib/appearance.js";
 import { commonText, unknownLabel } from "../../i18n/common.js";
 import { localized } from "../../i18n/locale.js";
 import { m5En } from "./strings.en.js";
@@ -35,14 +36,14 @@ export const M5_SETTINGS_TABS = localized("m5.M5_SETTINGS_TABS", [
   { id: "about", label: "关于与帮助" },
 ] as const, m5En.M5_SETTINGS_TABS);
 
-export const APPEARANCE_ACCENTS = localized("m5.APPEARANCE_ACCENTS", [
+export const APPEARANCE_ACCENTS = localized<readonly { id: AppearancePreference["accent"]; label: string }[]>("m5.APPEARANCE_ACCENTS", [
   { id: "cyan", label: "青蓝" },
   { id: "violet", label: "紫色" },
   { id: "emerald", label: "翠绿" },
   { id: "amber", label: "琥珀" },
 ] as const, m5En.APPEARANCE_ACCENTS);
 
-export const APPEARANCE_DENSITIES = localized("m5.APPEARANCE_DENSITIES", [
+export const APPEARANCE_DENSITIES = localized<readonly { id: AppearancePreference["density"]; label: string }[]>("m5.APPEARANCE_DENSITIES", [
   { id: "comfortable", label: "舒适" },
   { id: "compact", label: "紧凑" },
 ] as const, m5En.APPEARANCE_DENSITIES);

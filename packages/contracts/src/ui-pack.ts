@@ -6,7 +6,34 @@ import { z } from "zod";
 import { loc, type LocalizedText } from "./i18n.js";
 
 /** 清单格式版本（`nexus-ui-pack.json` 的 `schema_version`）。 */
-export const UI_PACK_SCHEMA_VERSION = 1;
+export const UI_PACK_SCHEMA_VERSION = 2;
+/** 索引与清单独立演进。不能因清单新增字段丢掉旧安装和用户的激活选择。 */
+export const UI_PACK_INDEX_VERSION = 1;
+export const UI_PACK_THEME_IDS = {
+  ember: "nexus-theme-ember",
+  plain: "nexus-theme-plain",
+  abyss: "nexus-theme-abyss",
+} as const;
+export type UiThemeName = keyof typeof UI_PACK_THEME_IDS;
+export const UI_PACK_SOUND_KEYS = ["boot", "click", "hover", "notify", "success", "error", "tab-switch"] as const;
+export const uiPackSoundKeySchema = z.enum(UI_PACK_SOUND_KEYS);
+export type UiPackSoundKey = z.infer<typeof uiPackSoundKeySchema>;
+export const UI_PACK_AUDIO_LIMITS = { assets: 10, perFile: 2 * 1024 * 1024, total: 8 * 1024 * 1024 } as const;
+export const motionIntensitySchema = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]);
+export type MotionIntensity = z.infer<typeof motionIntensitySchema>;
+
+/** 服务端保留旧外观字段，新增的主控和值域在写入前校验。 */
+export const uiAppearanceSchema = z.object({
+  soundEnabled: z.boolean().optional(),
+  soundVolume: z.number().min(0).max(1).optional(),
+  hoverSound: z.boolean().optional(),
+  plainSoundEnabled: z.boolean().optional(),
+  motionIntensity: motionIntensitySchema.optional(),
+  reduceMotion: z.boolean().optional(),
+  powerSaver: z.boolean().optional(),
+  meteors: z.boolean().optional(),
+  bootMode: z.enum(["first", "always", "off"]).optional(),
+}).passthrough();
 /** 宿主↔包桥协议版本（`ui_protocol`）。 */
 export const UI_PACK_PROTOCOL_VERSION = 1;
 /** 清单文件名。 */
@@ -221,10 +248,51 @@ const uiPackEntrySchema = uiPackSafeRelativePathSchema.refine(
   { message: "入口必须是 .html 文件" },
 );
 
+/** 媒体路径会由宿主拼成 URL。除 ZIP 路径检查外，拒绝转义、别名、协议与查询片段。 */
+const mediaPath = uiPackSafeRelativePathSchema.refine(
+  (path) => !/[\u0000-\u001f\u007f:%?#]/.test(path) && !path.split("/").some((part) => /[. ]$/.test(part)),
+  "Unsafe media path",
+);
+const soundPath = mediaPath.refine((path) => /\.(mp3|ogg|wav)$/i.test(path), "Expected .mp3, .ogg or .wav");
+const soundId = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
+const assetMap = z.record(soundId, soundPath).refine(
+  (assets) => Object.keys(assets).length <= UI_PACK_AUDIO_LIMITS.assets, "Too many audio assets",
+);
+export const uiPackAudioSchema = z.object({
+  volume: z.number().min(0).max(1).optional(),
+  skip_auto_boot: z.boolean().optional(),
+  assets: assetMap,
+  // 同一声音的备用编码也受单文件和总字节上限约束，不能单独触发。
+  fallbacks: assetMap.optional(),
+  bindings: z.record(uiPackSoundKeySchema, soundId),
+}).strict().superRefine((audio, ctx) => {
+  for (const [key, id] of Object.entries(audio.bindings)) {
+    if (!Object.hasOwn(audio.assets, id)) {
+      ctx.addIssue({ code: "custom", path: ["bindings", key], message: "Unknown audio asset" });
+    }
+  }
+  for (const id of Object.keys(audio.fallbacks ?? {})) {
+    if (!Object.hasOwn(audio.assets, id)) {
+      ctx.addIssue({ code: "custom", path: ["fallbacks", id], message: "Unknown audio asset" });
+    }
+  }
+});
+export type UiPackAudio = z.infer<typeof uiPackAudioSchema>;
+const themeRole = z.enum(["fallback", "theme"]);
+export const UI_PACK_PREVIEW_TOKENS = ["--bg-app", "--accent", "--accent-end", "--text-primary"] as const;
+const bootMedia = {
+  asset: mediaPath.refine((path) => /\.(mp4|webm)$/i.test(path)).optional(),
+  poster: mediaPath.refine((path) => /\.(webp|png|jpg)$/i.test(path)).optional(),
+  short_start_ms: z.number().int().nonnegative().optional(),
+  hold_start_ms: z.number().int().nonnegative().optional(),
+  end_ms: z.number().int().positive().optional(),
+  sound: soundId.optional(),
+};
+
 /** 清单文件 `nexus-ui-pack.json`（严格 JSON，不允许未知字段）。 */
-export const uiPackManifestSchema = z
+const v1Manifest = z
   .object({
-    schema_version: z.literal(UI_PACK_SCHEMA_VERSION),
+    schema_version: z.literal(1),
     id: uiPackIdSchema,
     name: z.string().min(1).max(80),
     version: uiPackVersionSchema,
@@ -246,8 +314,35 @@ export const uiPackManifestSchema = z
       .optional(),
     meta: z.record(z.string(), z.unknown()).optional(),
   })
-  .strict()
+  .strict();
+const v2Manifest = v1Manifest.extend({
+  schema_version: z.literal(UI_PACK_SCHEMA_VERSION),
+  audio: uiPackAudioSchema.optional(),
+  boot: uiPackBootSchema.extend(bootMedia).optional(),
+  theme_role: themeRole.optional(),
+});
+export const uiPackManifestSchema = z.discriminatedUnion("schema_version", [v1Manifest, v2Manifest])
   .superRefine((value, ctx) => {
+    if (value.schema_version === 2) {
+      if (value.theme_role === "theme") {
+        for (const name of UI_PACK_PREVIEW_TOKENS) {
+          if (!/^#[0-9a-f]{6}$/i.test(value.theme?.tokens?.[name] ?? "")) {
+            ctx.addIssue({ code: "custom", path: ["theme", "tokens", name], message: "Expected #RRGGBB" });
+          }
+        }
+      }
+      const boot = value.boot;
+      if (boot?.sound && !Object.hasOwn(value.audio?.assets ?? {}, boot.sound)) {
+        ctx.addIssue({ code: "custom", path: ["boot", "sound"], message: "Unknown audio asset" });
+      }
+      if (boot && (boot.short_start_ms !== undefined || boot.hold_start_ms !== undefined || boot.end_ms !== undefined)) {
+        const start = boot.short_start_ms ?? 0;
+        if (!boot.asset || !boot.end_ms || start > (boot.hold_start_ms ?? start) ||
+            (boot.hold_start_ms ?? start) >= boot.end_ms || boot.end_ms > (boot.timeout_ms ?? 15000)) {
+          ctx.addIssue({ code: "custom", path: ["boot"], message: "Invalid video timing" });
+        }
+      }
+    }
     const size = JSON.stringify(value.meta ?? {}).length;
     if (size > 32768) {
       ctx.addIssue({
@@ -265,6 +360,7 @@ export const uiPackBootViewSchema = z
   .object({
     timeout_ms: z.number().int(),
     background: z.string().nullable(),
+    ...bootMedia,
   })
   .strict();
 
@@ -279,6 +375,10 @@ export const uiPackViewSchema = z
     description: z.string().nullable(),
     author: z.string().nullable(),
     builtin: z.boolean(),
+    schema_version: z.union([z.literal(1), z.literal(2)]).optional(),
+    theme_role: themeRole.optional(),
+    theme: v1Manifest.shape.theme,
+    audio: uiPackAudioSchema.optional(),
     entry: z.string(),
     ui_protocol: z.literal(UI_PACK_PROTOCOL_VERSION),
     capabilities: z.array(uiPackCapabilitySchema),
@@ -453,6 +553,9 @@ export const uiPackHostContextSchema = z
         locale: z.string(),
         theme: z.enum(["light", "dark"]),
         themeTokens: z.record(z.string(), z.string()).nullable(),
+        reduceMotion: z.boolean().default(false),
+        motionIntensity: motionIntensitySchema.default(2),
+        soundEnabled: z.boolean().default(true),
       })
       .strict(),
     generation: z.number().int().min(1),

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { UI_PACK_CREDENTIAL_HEADER, UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, uiPackCredentialResponseSchema, type UiPackActive } from "@nexuscore/contracts";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { BUILTIN_UI_PACK_ID, UI_PACK_CREDENTIAL_HEADER, UI_PACK_HOST_VERSION, uiPackActiveResponseSchema, uiPackCredentialResponseSchema, type UiPackActive } from "@nexuscore/contracts";
 import { HostBridge, describeError, isManagerHotkey, resolveIframeSrc, type HostBridgeStatus } from "./bridge.js";
 import { createHostEventSource, type HostEventSource } from "./events.js";
 import { UiPackCenter } from "../features/packs/UiPackCenter.js";
-import { getLocale } from "../i18n/locale.js";
+import { useLocale } from "../i18n/locale.js";
+import { useAppearance } from "../lib/appearance.js";
+import { useTheme } from "../lib/theme.js";
+import { AudioEngine } from "./AudioEngine.js";
 import { hostText } from "./HostApp.strings.js";
 import { fetchWithLocale } from "../i18n/locale.js";
 
@@ -15,8 +18,9 @@ const EXTERNAL_SANDBOX = "allow-scripts allow-forms allow-popups allow-modals";
 function initialManagerOpen(): boolean {
   return new URLSearchParams(window.location.search).get("manager") === "1" || window.location.hash === "#manager";
 }
-function readTheme(): "light" | "dark" {
-  return document.documentElement.dataset["theme"] === "light" ? "light" : "dark";
+// 只有原有安全恢复入口可信。内置主题与导入包一样使用不透明源。
+function isRecovery(active: UiPackActive): boolean {
+  return active.builtin && active.id === BUILTIN_UI_PACK_ID && active.entry_url === "/index.html";
 }
 function toBridgeManifest(active: UiPackActive): BridgeManifest {
   if (active.manifest === null) return null;
@@ -27,6 +31,11 @@ function toBridgeManifest(active: UiPackActive): BridgeManifest {
 }
 
 export function HostApp() {
+  const [audio] = useState(() => new AudioEngine());
+  const appearance = useAppearance();
+  const { locale } = useLocale();
+  const { resolved } = useTheme();
+  const bridgeRef = useRef<HostBridge | null>(null);
   const [active, setActive] = useState<UiPackActive | null>(null);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,9 +60,10 @@ export function HostApp() {
     const prev = activeRef.current;
     const same = prev !== null && prev.id === next.id && prev.generation === next.generation && prev.entry_url === next.entry_url;
     if (same && !force) return;
+    bridgeRef.current?.deactivate();
     activeRef.current = next;
     setActive(next);
-    if (!same) { clearLoadTimer(); setRecovery(false); setLoading(true); setBridgeStatus(next.builtin ? "builtin" : "idle"); }
+    if (!same) { clearLoadTimer(); setRecovery(false); setLoading(true); setBridgeStatus(isRecovery(next) ? "builtin" : "idle"); }
   }, [clearLoadTimer]);
   const loadActive = useCallback(async () => {
     const response = await fetchWithLocale("/api/v1/ui-packs/active", { cache: "no-store" });
@@ -81,7 +91,8 @@ export function HostApp() {
   const reloadActiveLocal = useCallback(() => {
     const current = activeRef.current;
     if (!current) return;
-    clearLoadTimer(); setLoading(true); setRecovery(false); setBridgeStatus(current.builtin ? "builtin" : "idle");
+    clearLoadTimer(); setLoading(true); setRecovery(false); setBridgeStatus(isRecovery(current) ? "builtin" : "idle");
+    bridgeRef.current?.deactivate();
     setLocalReloadNonce((value) => value + 1);
   }, [clearLoadTimer]);
 
@@ -128,7 +139,7 @@ export function HostApp() {
     return () => window.removeEventListener("message", onMessage);
   }, [openManager]);
   useEffect(() => {
-    if (!active?.builtin) return;
+    if (!active || !isRecovery(active)) return;
     const iframe = iframeRef.current;
     if (!iframe) return;
     let attached: Window | null = null;
@@ -137,13 +148,30 @@ export function HostApp() {
     const attach = () => { detach(); const win = iframe.contentWindow; if (win) { win.addEventListener("keydown", onKey); attached = win; } };
     attach(); iframe.addEventListener("load", attach);
     return () => { iframe.removeEventListener("load", attach); detach(); };
-  }, [active, localReloadNonce, openManager]);
+  }, [active, appearance.ready, localReloadNonce, openManager]);
   useEffect(() => {
-    if (!active || active.builtin) { if (active?.builtin) { setBridgeStatus("builtin"); setRecovery(false); } return; }
+    const retry = () => audio.retry();
+    window.addEventListener("pointerdown", retry, true);
+    window.addEventListener("keydown", retry, true);
+    return () => {
+      window.removeEventListener("pointerdown", retry, true);
+      window.removeEventListener("keydown", retry, true);
+    };
+  }, [audio]);
+  useLayoutEffect(() => {
+    if (!active || !appearance.ready || isRecovery(active)) {
+      if (active && isRecovery(active)) { setBridgeStatus("builtin"); setRecovery(false); }
+      return;
+    }
     const iframe = iframeRef.current;
     if (!iframe) return;
     let cancelled = false;
     setBridgeStatus("idle"); setRecovery(false);
+    const manifest = active.manifest;
+    audio.activate({
+      id: active.id, generation: active.generation,
+      audio: manifest?.schema_version === 2 ? manifest.audio : undefined,
+    }, appearance);
     const storagePrefix = `nexuscore.uipack.${active.id}.`;
     let credentialRef: string | null = null;
     let credentialInFlight: Promise<string | null> | null = null;
@@ -162,7 +190,10 @@ export function HostApp() {
     };
     const bridge = new HostBridge({
       pack: { id: active.id, name: active.name, version: active.version, capabilities: active.capabilities, entry_url: active.entry_url, generation: active.generation, manifest: toBridgeManifest(active), builtin: false },
-      host: { version: UI_PACK_HOST_VERSION, locale: getLocale(), theme: readTheme(), themeTokens: null },
+      host: {
+        version: UI_PACK_HOST_VERSION, locale, theme: resolved, themeTokens: manifest?.theme?.tokens ?? null,
+        reduceMotion: appearance.reduced, motionIntensity: appearance.intensity, soundEnabled: appearance.soundEnabled,
+      },
       isBuiltin: false,
       deps: {
         postToPack: (message) => iframe.contentWindow?.postMessage(message, "*"),
@@ -202,6 +233,7 @@ export function HostApp() {
         },
         openManager, reloadActive: reloadActiveLocal,
         setTitle: (title) => { document.title = title; },
+        playSound: (key) => audio.play(key),
         notify: (title, body) => {
           if (typeof Notification === "undefined") return;
           const show = () => { try { new Notification(title, body ? { body } : undefined); } catch { /* ignore */ } };
@@ -212,21 +244,38 @@ export function HostApp() {
         log: (level, message) => { const prefix = `[ui-pack ${active.id}]`; if (level === "error") console.error(prefix, message); else if (level === "warn") console.warn(prefix, message); else if (level === "debug") console.debug(prefix, message); else console.log(prefix, message); },
       },
       onStatus: (status) => { if (!cancelled) setBridgeStatus(status); },
-      onReady: () => { if (!cancelled) setRecovery(false); },
+      onReady: () => { if (!cancelled) { setRecovery(false); audio.ready(); } },
       onTimeout: () => { if (!cancelled) setRecovery(true); },
     });
+    bridgeRef.current = bridge;
     bridge.start();
     let eventSource: HostEventSource | null = null;
-    try { eventSource = createHostEventSource({ onEvent: (channel, event) => bridge.sendEvent(channel, event) }); } catch (error) { console.warn(hostText.uiPackHostEventSource, error); }
-    return () => { cancelled = true; eventSource?.close(); bridge.dispose(); };
-  }, [active, localReloadNonce, openManager, reloadActiveLocal]);
+    try { if (active.capabilities.includes("events")) eventSource = createHostEventSource({ onEvent: (channel, event) => bridge.sendEvent(channel, event) }); } catch (error) { console.warn(hostText.uiPackHostEventSource, error); }
+    return () => {
+      cancelled = true;
+      eventSource?.close();
+      bridge.dispose();
+      bridgeRef.current = null;
+      audio.dispose();
+    };
+  }, [active, appearance.ready, localReloadNonce, openManager, reloadActiveLocal, audio]);
+
+  // 偏好变化不能销毁桥、重播启动声或中断在途调用。
+  useLayoutEffect(() => { audio.update(appearance); }, [audio, appearance]);
+  useEffect(() => {
+    bridgeRef.current?.notifyMotion(appearance.reduced, appearance.intensity);
+  }, [appearance.reduced, appearance.intensity]);
+  useEffect(() => {
+    bridgeRef.current?.notifyTheme(resolved, active?.manifest?.theme?.tokens ?? null, appearance.soundEnabled);
+  }, [resolved, active, appearance.soundEnabled]);
+  useEffect(() => { bridgeRef.current?.notifyLocale(locale); }, [locale]);
 
   const frameKey = active ? `${active.id}:${active.generation}:${localReloadNonce}` : "";
   return <div className="host-root" data-bridge-status={bridgeStatus}>
-    {active && <iframe key={frameKey} ref={iframeRef} className="host-frame" title={active.name} src={resolveIframeSrc(active)} sandbox={active.builtin ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!active.builtin) setRecovery(true); }} />}
+    {active && appearance.ready && <iframe key={frameKey} ref={iframeRef} className="host-frame" title={active.name} src={resolveIframeSrc(active)} sandbox={isRecovery(active) ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!isRecovery(active)) setRecovery(true); }} />}
     {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><span className="host-spinner" aria-hidden="true" /><p className="host-overlay-text">{hostText.loadingTheInterface}</p>{active && <p className="host-overlay-pack">{active.name}</p>}</div>}
     {fatalError && <div className="host-overlay host-fatal" role="alert"><h1 className="host-fatal-title">{hostText.canTReachTheNexusCore}</h1><p className="host-fatal-detail">{fatalError}</p><p className="host-fatal-hint">{hostText.makeSureTheLocalService}</p><div className="host-fatal-actions"><button type="button" className="host-btn host-btn-primary" onClick={() => { void runFetchActive("boot"); }}>{hostText.retry}</button><button type="button" className="host-btn" onClick={openManager}>{hostText.openTheUiManager}</button></div></div>}
-    {recovery && fatalError === null && active && !active.builtin && <div className="host-bar" role="alert"><span className="host-bar-text">{hostText.theCurrentInterfacePackDidn}</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>{hostText.openTheUiManager}</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetchWithLocale("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>{hostText.restoreTheDefaultInterface}</button></div></div>}
+    {recovery && fatalError === null && active && !isRecovery(active) && <div className="host-bar" role="alert"><span className="host-bar-text">{hostText.theCurrentInterfacePackDidn}</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>{hostText.openTheUiManager}</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetchWithLocale("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>{hostText.restoreTheDefaultInterface}</button></div></div>}
     {managerOpen && <div className="host-manager" role="dialog" aria-modal="true" aria-label={hostText.interfaceManager} onKeyDown={handleManagerKeyDown}><div className="host-manager-panel"><button className="host-manager-close" type="button" onClick={closeManager} aria-label={hostText.closeTheManager}>{hostText.close}</button><UiPackCenter /></div></div>}
   </div>;
 }

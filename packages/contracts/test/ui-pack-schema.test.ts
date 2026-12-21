@@ -128,7 +128,7 @@ const hostContextSample = {
 
 describe("UI 包常量与枚举", () => {
   it("导出冻结常量与枚举取值", () => {
-    assert.equal(UI_PACK_SCHEMA_VERSION, 1);
+    assert.equal(UI_PACK_SCHEMA_VERSION, 2);
     assert.equal(UI_PACK_PROTOCOL_VERSION, 1);
     assert.equal(UI_PACK_MANIFEST_FILE, "nexus-ui-pack.json");
     assert.equal(BUILTIN_UI_PACK_ID, "nexus-default");
@@ -172,7 +172,7 @@ describe("uiPackManifestSchema", () => {
   });
 
   it("拒绝错误的 schema_version / ui_protocol 与未知字段", () => {
-    assert.equal(uiPackManifestSchema.safeParse({ ...fullManifest, schema_version: 2 }).success, false);
+    assert.equal(uiPackManifestSchema.safeParse({ ...fullManifest, schema_version: 3 }).success, false);
     assert.equal(uiPackManifestSchema.safeParse({ ...fullManifest, ui_protocol: 2 }).success, false);
     assert.equal(uiPackManifestSchema.safeParse({ ...fullManifest, extra: true }).success, false);
     assert.equal(uiPackManifestSchema.safeParse(minimalManifest).success, true);
@@ -503,6 +503,62 @@ describe("UI 包错误码", () => {
     assert.equal(new Set(values).size, values.length);
     for (const code of values) {
       assert.ok(code in ERROR_HTTP_STATUS, `缺少状态映射：${code}`);
+    }
+  });
+});
+
+describe("UI 包清单 v2 与宿主偏好", () => {
+  const audio = {
+    volume: 0.8, skip_auto_boot: true,
+    assets: { a: "sounds/音效.ogg" }, fallbacks: { a: "sounds/a.mp3" },
+    bindings: { click: "a", "tab-switch": "a" },
+  };
+  const v2 = { ...minimalManifest, schema_version: 2, audio };
+  it("v1 继续严格拒绝 v2 字段，v2 也不允许未知字段", () => {
+    for (const change of [{ audio }, { theme_role: "fallback" }, { boot: { asset: "intro.mp4" } }]) {
+      assert.equal(uiPackManifestSchema.safeParse({ ...minimalManifest, ...change }).success, false);
+      assert.equal(uiPackManifestSchema.safeParse({ ...v2, ...change }).success, true);
+    }
+    assert.equal(uiPackManifestSchema.safeParse({ ...v2, other: 1 }).success, false);
+    assert.equal(uiPackManifestSchema.safeParse({ ...v2, audio: { ...audio, other: 1 } }).success, false);
+  });
+  it("只认七个事件、已有资源、十个资产以内、线性增益范围", () => {
+    const assets = Object.fromEntries(Array.from({ length: 11 }, (_, i) => ["x" + i, i + ".wav"]));
+    for (const change of [
+      { assets, bindings: {}, fallbacks: {} }, { volume: 1.01 }, { volume: -0.01 },
+      { bindings: { hover: "constructor" } }, { bindings: { notify: "missing" } },
+      { bindings: { custom: "a" } }, { fallbacks: { x: "x.mp3" } },
+    ]) assert.equal(uiPackManifestSchema.safeParse({ ...v2, audio: { ...audio, ...change } }).success, false);
+    assert.equal(uiPackManifestSchema.safeParse(v2).success, true);
+  });
+  it("主备音频与视频均拒绝路径穿越、远端和错误格式", () => {
+    for (const path of ["../a", "/a", "C:/a", "a\\b", "a\0b", "a/./b", "x/%2e%2e/a", "http://host/a", "a?b", "a#b", "a/.. /b"]) {
+      for (const key of ["assets", "fallbacks"]) {
+        assert.equal(uiPackManifestSchema.safeParse({ ...v2, audio: { ...audio, [key]: { a: path + ".wav" } } }).success, false);
+      }
+      assert.equal(uiPackManifestSchema.safeParse({ ...v2, boot: { asset: path + ".mp4" } }).success, false);
+    }
+    for (const ext of ["mp4", "webm", "flac", "js", "txt"]) {
+      assert.equal(uiPackManifestSchema.safeParse({ ...v2, audio: { ...audio, assets: { a: "x." + ext } } }).success, false);
+    }
+  });
+  it("主题必须带预览色，视频时间轴必须有序且在看门狗时间内", () => {
+    const theme = { tokens: { "--accent": "#F2A262", "--bg-app": "#141414", "--accent-end": "#ffffff", "--text-primary": "#fafafa" } };
+    assert.equal(uiPackManifestSchema.safeParse({ ...v2, theme_role: "theme" }).success, false);
+    assert.equal(uiPackManifestSchema.safeParse({ ...v2, theme_role: "theme", theme }).success, true);
+    const boot = { asset: "intro.mp4", short_start_ms: 10800, hold_start_ms: 11000, end_ms: 12000 };
+    assert.equal(uiPackManifestSchema.safeParse({ ...v2, boot }).success, true);
+    for (const change of [{ timeout_ms: 3000 }, { short_start_ms: 12000 }, { sound: "missing" }]) {
+      assert.equal(uiPackManifestSchema.safeParse({ ...v2, boot: { ...boot, ...change } }).success, false);
+    }
+  });
+  it("旧上下文补默认值，动效只认 0–3 整数", () => {
+    const { host } = uiPackHostContextSchema.parse(hostContextSample);
+    assert.equal(host.motionIntensity, 2);
+    assert.equal(host.soundEnabled, true);
+    assert.equal(host.reduceMotion, false);
+    for (const motionIntensity of [-1, 0.1, 4, true]) {
+      assert.equal(uiPackHostContextSchema.safeParse({ ...hostContextSample, host: { ...host, motionIntensity } }).success, false);
     }
   });
 });

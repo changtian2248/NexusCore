@@ -444,3 +444,15 @@ describe("C19 恢复", () => {
     a.store.close(); b.store.close();
   });
 });
+
+it("界面音量和动效越界不写入，保留旧外观字段", () => {
+  const m = machine();
+  try {
+    const appearance = { density: "compact", soundEnabled: true, soundVolume: 0.42, motionIntensity: 3 };
+    m.center.setUiPreference("appearance", appearance);
+    for (const invalid of [{ soundEnabled: 1 }, { soundVolume: -1 }, { soundVolume: 1.1 }, { motionIntensity: 4 }]) {
+      assert.throws(() => m.center.setUiPreference("appearance", invalid), HttpError);
+    }
+    assert.deepEqual(m.center.uiPreferences()["appearance"], appearance);
+  } finally { m.store.close(); }
+});

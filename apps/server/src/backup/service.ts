@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  ERROR_CODES, loc,
+  ERROR_CODES, loc, uiAppearanceSchema,
   type BackupCategory, type BackupJob, type BackupSummary, type CreateBackupBody,
   type RestorePreview, type UserBackupPreset,
 } from "@nexuscore/contracts";
@@ -240,6 +240,9 @@ export class BackupCenter {
   }
   setUiPreference(name: string, value: unknown): void {
     if (!["theme", "appearance", "pinned_sessions"].includes(name)) throw invalid(localized(loc(`不认识的界面偏好: ${name}`, `Unknown interface preference: ${name}`)));
+    if (name === "appearance" && !uiAppearanceSchema.safeParse(value).success) {
+      throw invalid(localized(loc("外观偏好格式有误，请检查动效和音量范围", "Invalid appearance settings. Check the motion and volume ranges.")));
+    }
     this.store.setKv(`ui.${name}`, JSON.stringify(value), this.now());
   }
 

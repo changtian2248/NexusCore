@@ -8,6 +8,9 @@ import {
   UI_PACK_PROTOCOL_VERSION,
   UI_PACK_RPC_METHODS,
   UI_PACK_CREDENTIAL_HEADER,
+  UI_PACK_SOUND_KEYS,
+  type UiPackSoundKey,
+  type MotionIntensity,
   uiPackCapabilityForRequest,
   type UiPackBridgeChannel,
   type UiPackCapability,
@@ -41,6 +44,7 @@ export interface HostBridgeDeps {
   reloadActive(): void;
   setTitle(title: string): void;
   notify(title: string, body: string | undefined): void;
+  playSound?(key: UiPackSoundKey): void;
   openExternal(url: string): void;
   log(level: string, message: string): void;
   /** 真实实现用 setTimeout；测试可注入控制 */
@@ -64,6 +68,9 @@ export interface HostBridgeOptions {
     locale: string;
     theme: "light" | "dark";
     themeTokens: Record<string, string> | null;
+    reduceMotion?: boolean;
+    motionIntensity?: MotionIntensity;
+    soundEnabled?: boolean;
   };
   deps: HostBridgeDeps;
   onStatus?: (status: HostBridgeStatus) => void;
@@ -277,6 +284,9 @@ export class HostBridge {
         locale: options.host.locale,
         theme: options.host.theme,
         themeTokens: options.host.themeTokens,
+        reduceMotion: options.host.reduceMotion ?? false,
+        motionIntensity: options.host.reduceMotion ? 0 : options.host.motionIntensity ?? 2,
+        soundEnabled: options.host.soundEnabled ?? true,
       },
       generation: options.pack.generation ?? 1,
       entryUrl: options.pack.entry_url ?? "",
@@ -360,12 +370,25 @@ export class HostBridge {
     this.postToPackSafe({ source: "nexus-host", type: "nexus:event", channel, event });
   }
 
-  notifyTheme(theme: "light" | "dark", themeTokens: Record<string, string> | null): void {
+  deactivate(): void {
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:deactivate" });
+  }
+
+  notifyMotion(reduceMotion: boolean, intensity: MotionIntensity): void {
+    const motionIntensity = reduceMotion ? 0 : intensity;
+    const host = this.context.host;
+    if (host.reduceMotion === reduceMotion && host.motionIntensity === motionIntensity) return;
+    this.context = { ...this.context, host: { ...host, reduceMotion, motionIntensity } };
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:motion", reduceMotion, motionIntensity });
+  }
+
+  notifyTheme(theme: "light" | "dark", themeTokens: Record<string, string> | null, soundEnabled = this.context.host.soundEnabled): void {
     this.context = {
       ...this.context,
-      host: { ...this.context.host, theme, themeTokens },
+      host: { ...this.context.host, theme, themeTokens, soundEnabled },
     };
-    this.postToPackSafe({ source: "nexus-host", type: "nexus:theme", theme, tokens: themeTokens });
+    const { reduceMotion, motionIntensity } = this.context.host;
+    this.postToPackSafe({ source: "nexus-host", type: "nexus:theme", theme, tokens: themeTokens, reduceMotion, motionIntensity, soundEnabled });
   }
 
   notifyLocale(locale: string): void {
@@ -490,6 +513,14 @@ export class HostBridge {
       case "nexus:reload":
         this.deps.reloadActive();
         break;
+      case "nexus:play-sound": {
+        const key = message["key"];
+        if (this.status === "ready" && Object.keys(message).length === 3 && typeof key === "string" &&
+            (UI_PACK_SOUND_KEYS as readonly string[]).includes(key)) {
+          this.deps.playSound?.(key as UiPackSoundKey);
+        }
+        break;
+      }
       case "nexus:notify": {
         if (!this.hasCapability("notifications")) {
           this.safeLog("warn", bridgeText.capabilityDeniedLog("nexus:notify"));
@@ -508,6 +539,7 @@ export class HostBridge {
         const title = rawTitle.slice(0, MAX_TITLE_LENGTH);
         const body = typeof rawBody === "string" ? rawBody.slice(0, MAX_NOTIFY_BODY_LENGTH) : undefined;
         this.deps.notify(title, body);
+        this.deps.playSound?.("notify");
         break;
       }
       case "nexus:open-external": {

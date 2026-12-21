@@ -185,3 +185,10 @@
   .composer-chips-label { display: none; }
   .user-bubble { max-width: 92%; }
 }
+
+.m5-volume, .m5-appearance-check {
+  display: flex; gap: 10px; align-items: center; color: var(--text-secondary);
+  font-size: var(--fs-base); margin-top: var(--gap); accent-color: var(--accent);
+}
+.m5-volume input { flex: 1; min-width: 60px; }
+.m5-volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }

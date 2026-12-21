@@ -84,6 +84,7 @@ interface StorageCall {
 const PACK_WINDOW = { name: "fake-pack-window" };
 
 interface HarnessOptions {
+  onSound?: (key: string) => void;
   isBuiltin?: boolean;
   packBuiltin?: boolean;
   timeoutMs?: number;
@@ -143,6 +144,7 @@ function createHarness(options: HarnessOptions = {}): Harness {
     options.requestApi ?? (async () => ({ status: 200, body: { ok: true } }));
 
   const deps: HostBridgeDeps = {
+    playSound: (key) => options.onSound?.(key),
     postToPack: (message) => {
       posted.push(message as Record<string, unknown>);
     },
@@ -356,6 +358,7 @@ describe("HostBridge：握手与启动", () => {
             locale: "zh-CN",
             theme: "dark",
             themeTokens: { "--nx-accent": "#6b9bff" },
+            reduceMotion: false, motionIntensity: 2, soundEnabled: true,
           },
           generation: 3,
           entryUrl: "/api/v1/ui-packs/com.example.demo/files/index.html?gen=3",
@@ -1024,6 +1027,7 @@ describe("HostBridge：宿主能力与生命周期", () => {
     expect(lastPost(h, "nexus:theme")).toEqual({
       source: "nexus-host",
       type: "nexus:theme",
+      reduceMotion: false, motionIntensity: 2, soundEnabled: true,
       theme: "light",
       tokens: { "--nx-accent": "#123456" },
     });
@@ -1047,6 +1051,7 @@ describe("HostBridge：宿主能力与生命周期", () => {
     expect(lastPost(h, "nexus:theme")).toEqual({
       source: "nexus-host",
       type: "nexus:theme",
+      reduceMotion: false, motionIntensity: 2, soundEnabled: true,
       theme: "dark",
       tokens: null,
     });
@@ -1177,5 +1182,43 @@ describe("HostBridge：纯函数 helper", () => {
     expect(formatErrorEnvelope({ error: { code: "ONLY_CODE" } }, "失败")).toBe("ONLY_CODE");
     expect(formatErrorEnvelope(undefined, "失败")).toBe("失败");
     expect(formatErrorEnvelope("<html>", "失败")).toBe("失败");
+  });
+});
+
+describe("HostBridge：音频与动效", () => {
+  it("仅当前已握手窗口可投递七个符号，路径和多余字段无效，单向不回执", () => {
+    const sounds: string[] = [];
+    const h = createHarness({ onSound: (key) => sounds.push(key) });
+    h.bridge.start();
+    h.emit(packMessage("nexus:play-sound", { key: "click" }));
+    h.emit(hello());
+    h.posted.length = 0;
+    for (const key of ["click", "boot", "hover", "notify", "success", "error", "tab-switch", "../x.wav", "constructor", null]) {
+      h.emit(packMessage("nexus:play-sound", { key }));
+    }
+    h.emit(packMessage("nexus:play-sound", { key: "boot", path: "/no" }));
+    h.emit(packMessage("nexus:play-sound", { key: "click" }), {});
+    expect(sounds).toEqual(["click", "boot", "hover", "notify", "success", "error", "tab-switch"]);
+    expect(h.posted).toEqual([]);
+    h.bridge.deactivate();
+    expect(h.postsOfType("nexus:deactivate")).toHaveLength(1);
+  });
+  it("通知音只在通知校验成功后触发", () => {
+    const sounds: string[] = [];
+    const onSound = (key: string) => sounds.push(key);
+    readyHarness({ onSound, capabilities: [] }).emit(packMessage("nexus:notify", { title: "Hello" }));
+    const h = readyHarness({ onSound });
+    h.emit(packMessage("nexus:notify", { title: "" }));
+    h.emit(packMessage("nexus:notify", { title: "Hello" }));
+    expect(sounds).toEqual(["notify"]);
+  });
+  it("减少动效覆盖绚丽档，重新握手保留更新", () => {
+    const h = readyHarness();
+    h.bridge.notifyMotion(true, 3);
+    h.bridge.notifyMotion(true, 1);
+    h.bridge.notifyTheme("light", null, false);
+    expect(h.postsOfType("nexus:motion")).toEqual([{ source: "nexus-host", type: "nexus:motion", reduceMotion: true, motionIntensity: 0 }]);
+    h.emit(hello());
+    expect(lastPost(h, "nexus:init")).toMatchObject({ context: { host: { reduceMotion: true, motionIntensity: 0, soundEnabled: false } } });
   });
 });

@@ -13,7 +13,8 @@ import { type LocalizedText,
   type UiPackCapability,
   UI_PACK_MANIFEST_FILE,
   UI_PACK_PROTOCOL_VERSION,
-  UI_PACK_SCHEMA_VERSION,
+  UI_PACK_INDEX_VERSION,
+  UI_PACK_THEME_IDS,
   uiPackActiveResponseSchema,
   uiPackActiveSchema,
   uiPackDeleteResponseSchema,
@@ -42,6 +43,7 @@ import {
 } from "node:fs";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { HttpError } from "../errors.js";
+import { validatePackMedia } from "./media.js";
 import { NEXUS_UI_SDK_SOURCE } from "./sdk-source.js";
 import { ZipError, extractZip, type ZipEntry } from "./zip.js";
 import { loc } from "@nexuscore/contracts";
@@ -58,6 +60,8 @@ export interface UiPackServiceOptions {
   dataDir: string;
   now?: () => string;
   sdkSource?: string;
+  /** 随安装分发的只读主题目录，不从数据目录发现内置包。 */
+  builtinRoot?: string;
   limits?: UiPackLimits;
   /** C4/C6：导入、确认、激活、签发凭据、超声明调用都进安全审计。 */
   audit?: SecurityAudit;
@@ -92,7 +96,7 @@ interface UiPackRecord extends UiPackView {
 }
 
 interface UiPackIndex {
-  schema_version: typeof UI_PACK_SCHEMA_VERSION;
+  schema_version: typeof UI_PACK_INDEX_VERSION;
   active_id: string;
   packs: UiPackRecord[];
   updated_at: string;
@@ -211,6 +215,7 @@ export class UiPackService {
   private readonly limits: UiPackLimits;
   private readonly audit: SecurityAudit | null;
   private index: UiPackIndex;
+  private readonly themes = new Map<string, UiPackRecord>();
   /** 哈希 → 凭据记录。明文只在签发响应里出现一次。 */
   private readonly credentials = new Map<string, UiPackCredentialRecord>();
 
@@ -223,19 +228,54 @@ export class UiPackService {
     this.limits = { ...(options.limits ?? {}) };
     this.audit = options.audit ?? null;
     mkdirSync(this.packsRoot, { recursive: true });
+    if (options.builtinRoot) this.registerThemes(options.builtinRoot);
     this.index = this.loadIndex();
+  }
+
+  private isBuiltin(id: string): boolean {
+    return id === BUILTIN_UI_PACK_ID || this.themes.has(id);
+  }
+
+  /** 内置主题与导入包使用同一清单和媒体检查。只读安装目录永远不写入用户索引。 */
+  private registerThemes(root: string): void {
+    for (const id of Object.values(UI_PACK_THEME_IDS)) {
+      const dir = resolve(root, id);
+      const path = join(dir, UI_PACK_MANIFEST_FILE);
+      if (!existsSync(path)) continue;
+      const manifest = uiPackManifestSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+      if (manifest.schema_version !== 2 || manifest.theme_role !== "theme" || manifest.id !== id ||
+          manifest.capabilities?.length || !statSync(join(dir, manifest.entry)).isFile()) {
+        throw invalidPack(loc(`内置主题清单有误：${id}`, `Invalid built-in theme manifest: ${id}`));
+      }
+      let size = 0;
+      for (const item of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+        if (item.isFile()) size += statSync(join(item.parentPath, item.name)).size;
+      }
+      validatePackMedia(manifest, (name) => readFileSync(join(dir, name)));
+      this.themes.set(id, {
+        ...this.builtinView(), id, dir, manifest, name: manifest.name, entry: manifest.entry,
+        version: manifest.version, description: manifest.description ?? null, icon: manifest.icon ?? null,
+        schema_version: 2, theme_role: "theme", theme: manifest.theme, audio: manifest.audio,
+        start_path: manifest.start_path ?? null, size_bytes: size,
+        boot: { ...manifest.boot, timeout_ms: manifest.boot?.timeout_ms ?? DEFAULT_BOOT_TIMEOUT_MS, background: manifest.boot?.background ?? null },
+      });
+    }
   }
 
   // ── 索引读写 ─────────────────────────────────────────────────────────
 
   private loadIndex(): UiPackIndex {
     const fresh = (): UiPackIndex => ({
-      schema_version: UI_PACK_SCHEMA_VERSION,
+      schema_version: UI_PACK_INDEX_VERSION,
       active_id: BUILTIN_UI_PACK_ID,
       packs: [],
       updated_at: this.now(),
     });
-    if (!existsSync(this.indexFile)) return fresh();
+    if (!existsSync(this.indexFile)) {
+      const first = fresh();
+      if (this.themes.has(UI_PACK_THEME_IDS.ember)) first.active_id = UI_PACK_THEME_IDS.ember;
+      return first;
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(readFileSync(this.indexFile, "utf8").replace(/^\uFEFF/, ""));
@@ -245,7 +285,7 @@ export class UiPackService {
     }
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return fresh();
     const obj = raw as Record<string, unknown>;
-    if (obj["schema_version"] !== UI_PACK_SCHEMA_VERSION) return fresh();
+    if (obj["schema_version"] !== UI_PACK_INDEX_VERSION) return fresh();
     if (typeof obj["active_id"] !== "string") return fresh();
     if (!Array.isArray(obj["packs"])) return fresh();
     const packs: UiPackRecord[] = [];
@@ -271,11 +311,13 @@ export class UiPackService {
       if (!viewParsed.success || !manifestParsed.success) return fresh();
       const view = viewParsed.data;
       // dir 必须位于 packsRoot 内；ZIP reload 只递增 generation 而文件目录保持不变，故不要求两者相等。
-      if (view.builtin || typeof dir !== "string" || dir.length === 0 || seen.has(view.id)) {
+      if (view.id !== manifestParsed.data.id || view.builtin || typeof dir !== "string" || dir.length === 0 || seen.has(view.id)) {
         return fresh();
       }
       const dirAbs = resolve(this.root, dir);
       if (!dirAbs.startsWith(this.packsRoot + sep)) return fresh();
+      // 升级前恰好与新保留 id 重名的外部包不获得内置身份。
+      if (this.isBuiltin(view.id)) continue;
       seen.add(view.id);
       packs.push({ ...view, dir, manifest: manifestParsed.data });
     }
@@ -284,11 +326,11 @@ export class UiPackService {
     // 确认过，升级后先退回内置界面，用户确认了再激活。不悄悄续跑。
     const activeRecord = packs.find((pack) => pack.id === obj["active_id"]);
     const activeId =
-      obj["active_id"] === BUILTIN_UI_PACK_ID || (activeRecord !== undefined && activeRecord.capabilities_confirmed)
+      this.isBuiltin(obj["active_id"]) || (activeRecord !== undefined && activeRecord.capabilities_confirmed)
         ? obj["active_id"]
         : BUILTIN_UI_PACK_ID;
     return {
-      schema_version: UI_PACK_SCHEMA_VERSION,
+      schema_version: UI_PACK_INDEX_VERSION,
       active_id: activeId,
       packs,
       updated_at: updatedAt,
@@ -314,6 +356,8 @@ export class UiPackService {
       description: "NexusCore 内置默认界面（现有 renderer）",
       author: "NexusCore",
       builtin: true,
+      schema_version: 2,
+      theme_role: "fallback",
       entry: "index.html",
       ui_protocol: UI_PACK_PROTOCOL_VERSION,
       // 内置界面不走桥、没有包能力这回事；列全套是撒谎。
@@ -357,7 +401,7 @@ export class UiPackService {
   private activeFromRecord(record: UiPackRecord): UiPackActive {
     return uiPackActiveSchema.parse({
       id: record.id,
-      builtin: false,
+      builtin: record.builtin,
       name: record.name,
       version: record.version,
       description: record.description,
@@ -384,6 +428,10 @@ export class UiPackService {
       description: record.description,
       author: record.author,
       builtin: record.builtin,
+      schema_version: record.manifest.schema_version,
+      theme_role: record.manifest.schema_version === 2 ? record.manifest.theme_role : undefined,
+      theme: record.manifest.theme,
+      audio: record.manifest.schema_version === 2 ? record.manifest.audio : undefined,
       entry: record.entry,
       ui_protocol: record.ui_protocol,
       capabilities: record.capabilities,
@@ -410,7 +458,7 @@ export class UiPackService {
     });
     return uiPackListResponseSchema.parse({
       active_id: this.index.active_id,
-      packs: [this.builtinView(), ...installed.map((record) => this.viewOf(record))],
+      packs: [this.builtinView(), ...[...this.themes.values(), ...installed].map((record) => this.viewOf(record))],
     });
   }
 
@@ -418,7 +466,7 @@ export class UiPackService {
     if (this.index.active_id === BUILTIN_UI_PACK_ID) {
       return uiPackActiveResponseSchema.parse({ active: this.builtinActive() });
     }
-    const record = this.index.packs.find((item) => item.id === this.index.active_id);
+    const record = this.themes.get(this.index.active_id) ?? this.index.packs.find((item) => item.id === this.index.active_id);
     if (record === undefined) {
       return uiPackActiveResponseSchema.parse({ active: this.builtinActive() });
     }
@@ -427,7 +475,7 @@ export class UiPackService {
 
   getPack(id: string): UiPackView | undefined {
     if (id === BUILTIN_UI_PACK_ID) return this.builtinView();
-    const record = this.index.packs.find((item) => item.id === id);
+    const record = this.themes.get(id) ?? this.index.packs.find((item) => item.id === id);
     return record === undefined ? undefined : this.viewOf(record);
   }
 
@@ -650,8 +698,8 @@ export class UiPackService {
       );
     }
     const manifest = manifestParsed.data;
-    if (manifest.id === BUILTIN_UI_PACK_ID) {
-      throw invalidPack(loc(`id 不能使用保留的内置标识 ${BUILTIN_UI_PACK_ID}`, `The id can't use the reserved built-in identifier ${BUILTIN_UI_PACK_ID}`), loc("请更换包 id", "Change the pack id"));
+    if ([BUILTIN_UI_PACK_ID, ...Object.values(UI_PACK_THEME_IDS)].includes(manifest.id)) {
+      throw invalidPack(loc(`id 不能使用保留的内置标识 ${manifest.id}`, `The id can't use the reserved built-in identifier ${manifest.id}`), loc("请更换包 id", "Change the pack id"));
     }
 
     const normalizedMap = new Map<string, { name: string; data: Buffer }>();
@@ -669,6 +717,8 @@ export class UiPackService {
     if (manifest.icon !== undefined && !normalizedMap.has(manifest.icon)) {
       throw invalidPack(loc(`清单声明的 icon 文件不存在: ${manifest.icon}`, `The icon file the manifest declares doesn't exist: ${manifest.icon}`));
     }
+
+    validatePackMedia(manifest, (name) => normalizedMap.get(name)?.data);
 
     const existing = this.index.packs.find((item) => item.id === manifest.id);
     const replaced = existing !== undefined;
@@ -708,10 +758,7 @@ export class UiPackService {
       capabilities,
       capabilities_confirmed: capabilitiesConfirmed,
       capabilities_confirmed_at: confirmationCarries ? existing.capabilities_confirmed_at : null,
-      boot: {
-        timeout_ms: manifest.boot?.timeout_ms ?? DEFAULT_BOOT_TIMEOUT_MS,
-        background: manifest.boot?.background ?? null,
-      },
+      boot: { ...manifest.boot, timeout_ms: manifest.boot?.timeout_ms ?? DEFAULT_BOOT_TIMEOUT_MS, background: manifest.boot?.background ?? null },
       start_path: manifest.start_path ?? null,
       icon: manifest.icon ?? null,
       source: meta.source,
@@ -754,7 +801,7 @@ export class UiPackService {
           ? BUILTIN_UI_PACK_ID
           : this.index.active_id;
       this.writeIndex({
-        schema_version: UI_PACK_SCHEMA_VERSION,
+        schema_version: UI_PACK_INDEX_VERSION,
         active_id: nextActiveId,
         packs: nextPacks,
         updated_at: now,
@@ -807,7 +854,7 @@ export class UiPackService {
    * 确认盖新能力。
    */
   confirmCapabilities(id: string, capabilities: readonly string[]): UiPackView {
-    if (id === BUILTIN_UI_PACK_ID) {
+    if (this.isBuiltin(id)) {
       throw invalidPack(loc("内置界面没有包能力，不需要确认", "The built-in interface has no pack capabilities, so there's nothing to confirm"));
     }
     const record = this.index.packs.find((item) => item.id === id);
@@ -823,7 +870,7 @@ export class UiPackService {
     const now = this.now();
     const updated: UiPackRecord = { ...record, capabilities_confirmed: true, capabilities_confirmed_at: now, updated_at: now };
     this.writeIndex({
-      schema_version: UI_PACK_SCHEMA_VERSION,
+      schema_version: UI_PACK_INDEX_VERSION,
       active_id: this.index.active_id,
       packs: this.index.packs.map((item) => (item.id === id ? updated : item)),
       updated_at: now,
@@ -900,7 +947,7 @@ export class UiPackService {
   }
 
   activate(id: string): UiPackActiveResponse {
-    if (id !== BUILTIN_UI_PACK_ID && !this.index.packs.some((item) => item.id === id)) {
+    if (!this.isBuiltin(id) && !this.index.packs.some((item) => item.id === id)) {
       throw notFoundPack(id);
     }
     // C4：「装了不能激活」——能力未经确认的包激活不了，这条在服务端
@@ -925,7 +972,7 @@ export class UiPackService {
       detail: { capabilities: target?.capabilities ?? [] },
     });
     this.writeIndex({
-      schema_version: UI_PACK_SCHEMA_VERSION,
+      schema_version: UI_PACK_INDEX_VERSION,
       active_id: id,
       packs: this.index.packs,
       updated_at: this.now(),
@@ -934,6 +981,12 @@ export class UiPackService {
   }
 
   reload(id: string): UiPackReloadResponse {
+    const theme = this.themes.get(id);
+    if (theme) {
+      theme.generation++;
+      theme.updated_at = this.now();
+      return { pack: this.viewOf(theme) };
+    }
     if (id === BUILTIN_UI_PACK_ID) {
       throw invalidPack(loc("内置界面不支持服务端重载", "The built-in interface doesn't support server reload"), loc("内置包始终跟随 renderer 当前版本", "The built-in pack always follows the renderer's current version"));
     }
@@ -965,7 +1018,7 @@ export class UiPackService {
       updated_at: now,
     };
     this.writeIndex({
-      schema_version: UI_PACK_SCHEMA_VERSION,
+      schema_version: UI_PACK_INDEX_VERSION,
       active_id: this.index.active_id,
       packs: this.index.packs.map((item) => (item.id === id ? updated : item)),
       updated_at: now,
@@ -974,8 +1027,8 @@ export class UiPackService {
   }
 
   remove(id: string): UiPackDeleteResponse {
-    if (id === BUILTIN_UI_PACK_ID) {
-      throw invalidPack(loc("内置界面不可删除", "The built-in interface can't be deleted"), loc("内置包 nexus-default 始终可用", "The built-in nexus-default pack is always available"));
+    if (this.isBuiltin(id)) {
+      throw invalidPack(loc("内置界面不可删除", "Built-in packs can't be deleted"));
     }
     const record = this.index.packs.find((item) => item.id === id);
     if (record === undefined) throw notFoundPack(id);
@@ -983,7 +1036,7 @@ export class UiPackService {
     this.revokeCredentials(id);
     const activeId = this.index.active_id === id ? BUILTIN_UI_PACK_ID : this.index.active_id;
     this.writeIndex({
-      schema_version: UI_PACK_SCHEMA_VERSION,
+      schema_version: UI_PACK_INDEX_VERSION,
       active_id: activeId,
       packs: this.index.packs.filter((item) => item.id !== id),
       updated_at: this.now(),
@@ -1017,7 +1070,7 @@ export class UiPackService {
     relativePath: string,
   ): { filePath: string; contentType: string; size: number } | null {
     if (id === BUILTIN_UI_PACK_ID) return null;
-    const record = this.index.packs.find((item) => item.id === id);
+    const record = this.themes.get(id) ?? this.index.packs.find((item) => item.id === id);
     if (record === undefined) return null;
     if (typeof relativePath !== "string" || relativePath.length === 0) return null;
     if (
@@ -1032,8 +1085,8 @@ export class UiPackService {
     if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) {
       return null;
     }
-    const dir = resolve(this.root, record.dir);
-    if (!dir.startsWith(this.packsRoot + sep)) return null;
+    const dir = record.builtin ? record.dir : resolve(this.root, record.dir);
+    if (!record.builtin && !dir.startsWith(this.packsRoot + sep)) return null;
     const full = resolve(dir, relativePath);
     if (!full.startsWith(dir + sep)) return null;
     let st;

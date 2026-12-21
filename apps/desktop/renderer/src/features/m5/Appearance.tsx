@@ -1,94 +1,8 @@
-import { useEffect, useState } from "react";
 import { APPEARANCE_ACCENTS, APPEARANCE_DENSITIES, SHORTCUT_HELP } from "./strings.js";
 import { useLocale, type LocalePreference } from "../../i18n/locale.js";
 import { settingsChrome as sc } from "./chromeStrings.js";
-import { fetchUiPreference, saveUiPreference } from "../../lib/ui-preferences.js";
-
-export type AccentPreference = (typeof APPEARANCE_ACCENTS)[number]["id"];
-export type DensityPreference = (typeof APPEARANCE_DENSITIES)[number]["id"];
-export interface AppearancePreference {
-  readonly accent: AccentPreference;
-  readonly density: DensityPreference;
-  readonly reduceMotion: boolean;
-}
-
-const STORAGE_KEY = "nexuscore.appearance";
-const DEFAULT_PREFERENCE: AppearancePreference = {
-  accent: "cyan",
-  density: "comfortable",
-  reduceMotion: false,
-};
-
-function isAccent(value: unknown): value is AccentPreference {
-  return APPEARANCE_ACCENTS.some((item) => item.id === value);
-}
-function isDensity(value: unknown): value is DensityPreference {
-  return APPEARANCE_DENSITIES.some((item) => item.id === value);
-}
-function readPreference(): AppearancePreference {
-  try {
-    const raw: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null");
-    if (typeof raw !== "object" || raw === null) return DEFAULT_PREFERENCE;
-    const value = raw as Record<string, unknown>;
-    return {
-      accent: isAccent(value["accent"]) ? value["accent"] : DEFAULT_PREFERENCE.accent,
-      density: isDensity(value["density"]) ? value["density"] : DEFAULT_PREFERENCE.density,
-      reduceMotion: typeof value["reduceMotion"] === "boolean" ? value["reduceMotion"] : false,
-    };
-  } catch {
-    return DEFAULT_PREFERENCE;
-  }
-}
-function applyPreference(value: AppearancePreference): void {
-  const root = document.documentElement;
-  root.dataset["accent"] = value.accent;
-  root.dataset["density"] = value.density;
-  root.dataset["reduceMotion"] = String(value.reduceMotion);
-}
-
-export function restoreAppearance(): void {
-  applyPreference(readPreference());
-}
-
-export function useAppearance(): AppearancePreference & {
-  readonly setAccent: (accent: AccentPreference) => void;
-  readonly setDensity: (density: DensityPreference) => void;
-  readonly setReduceMotion: (enabled: boolean) => void;
-} {
-  const [preference, setPreference] = useState<AppearancePreference>(() => readPreference());
-  useEffect(() => {
-    void fetchUiPreference<Record<string, unknown>>("appearance").then((value) => {
-      if (value !== undefined) {
-        setPreference({
-          accent: isAccent(value["accent"]) ? value["accent"] : DEFAULT_PREFERENCE.accent,
-          density: isDensity(value["density"]) ? value["density"] : DEFAULT_PREFERENCE.density,
-          reduceMotion: typeof value["reduceMotion"] === "boolean" ? value["reduceMotion"] : false,
-        });
-      }
-    });
-  }, []);
-  useEffect(() => {
-    applyPreference(preference);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preference));
-    } catch {
-      // 隐私模式或存储配额限制不应影响界面使用。
-    }
-  }, [preference]);
-  const update = (patch: Partial<AppearancePreference>): void => {
-    setPreference((current) => {
-      const next = { ...current, ...patch };
-      saveUiPreference("appearance", next);
-      return next;
-    });
-  };
-  return {
-    ...preference,
-    setAccent: (accent) => update({ accent }),
-    setDensity: (density) => update({ density }),
-    setReduceMotion: (reduceMotion) => update({ reduceMotion }),
-  };
-}
+import { useAppearance } from "../../lib/appearance.js";
+export { useAppearance, restoreAppearance } from "../../lib/appearance.js";
 
 export function ShortcutHelp() {
   return (
@@ -126,13 +40,41 @@ export function AppearanceSettings({
           {languageOptions.map((item) => <button key={item.id} type="button" className={`btn ${preference === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={preference === item.id} onClick={() => setPreference(item.id)}>{item.label}</button>)}
         </div></article>
         <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.accent}</h4></div><div className="m5-actions" role="group" aria-label={sc.accentGroup}>
-          {APPEARANCE_ACCENTS.map((item) => <button key={item.id} type="button" className={`btn ${appearance.accent === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={appearance.accent === item.id} onClick={() => appearance.setAccent(item.id)}>{item.label}</button>)}
+          {APPEARANCE_ACCENTS.map((item) => <button key={item.id} type="button" className={`btn ${appearance.accent === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={appearance.accent === item.id} onClick={() => appearance.update({ accent: item.id })}>{item.label}</button>)}
         </div></article>
         <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.density}</h4></div><div className="m5-actions" role="group" aria-label={sc.densityGroup}>
-          {APPEARANCE_DENSITIES.map((item) => <button key={item.id} type="button" className={`btn ${appearance.density === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={appearance.density === item.id} onClick={() => appearance.setDensity(item.id)}>{item.label}</button>)}
+          {APPEARANCE_DENSITIES.map((item) => <button key={item.id} type="button" className={`btn ${appearance.density === item.id ? "btn-primary" : "btn-secondary"} btn-sm`} aria-pressed={appearance.density === item.id} onClick={() => appearance.update({ density: item.id })}>{item.label}</button>)}
         </div></article>
         <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.themeMode}</h4><span className="m5-tag">{sc.themeCurrent(theme.preference)}</span></div><p className="m5-hint">{sc.themeHint}</p><button type="button" className="btn btn-secondary btn-sm" onClick={theme.cycle}>{sc.themeSwitch}</button></article>
-        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.reduceMotion}</h4><span className="m5-tag">{appearance.reduceMotion ? sc.on : sc.off}</span></div><p className="m5-hint">{sc.reduceMotionHint}</p><button type="button" className="btn btn-secondary btn-sm" aria-pressed={appearance.reduceMotion} onClick={() => appearance.setReduceMotion(!appearance.reduceMotion)}>{appearance.reduceMotion ? sc.reduceMotionOff : sc.reduceMotionOn}</button></article>
+        <article className="m5-card"><div className="m5-card-head"><h4 className="m5-card-title">{sc.reduceMotion}</h4><span className="m5-tag">{appearance.reduceMotion ? sc.on : sc.off}</span></div><p className="m5-hint">{sc.reduceMotionHint}</p><button type="button" className="btn btn-secondary btn-sm" aria-pressed={appearance.reduceMotion} onClick={() => appearance.update({ reduceMotion: !appearance.reduceMotion })}>{appearance.reduceMotion ? sc.reduceMotionOff : sc.reduceMotionOn}</button></article>
+        <article className="m5-card">
+          <div className="m5-card-head"><h4 className="m5-card-title">{sc.sound}</h4>
+            <button type="button" className="btn btn-secondary btn-sm" role="switch" aria-checked={appearance.soundEnabled}
+              aria-label={sc.sound} onClick={() => appearance.update({ soundEnabled: !appearance.soundEnabled })}>
+              {appearance.soundEnabled ? sc.on : sc.off}
+            </button>
+          </div>
+          <label className="m5-volume">{sc.volume}
+            <input type="range" min="0" max="100" value={Math.round(100 * appearance.soundVolume)} disabled={!appearance.soundEnabled}
+              aria-label={sc.volume} onChange={(event) => appearance.update({ soundVolume: Number(event.target.value) / 100 })} />
+            <output>{Math.round(100 * appearance.soundVolume)}%</output>
+          </label>
+          <label className="m5-appearance-check"><input type="checkbox" checked={appearance.hoverSound} disabled={!appearance.soundEnabled}
+            onChange={(event) => appearance.update({ hoverSound: event.target.checked })} />{sc.hoverSound}</label>
+        </article>
+        <article className="m5-card">
+          <h4 className="m5-card-title">{sc.motion}</h4>
+          <div className="m5-actions" role="group" aria-label={sc.motion}>
+            {([0, 1, 2, 3] as const).map((n) => (
+              <button type="button" className={`btn btn-sm ${appearance.intensity === n ? "btn-primary" : "btn-secondary"}`}
+                key={n} aria-pressed={appearance.intensity === n} disabled={appearance.reduced}
+                onClick={() => appearance.update({ motionIntensity: n })}>{sc.motionLevels[n]}</button>
+            ))}
+          </div>
+          <p className="m5-hint">{appearance.reduced ? sc.forcedStatic : sc.motionHint}</p>
+          <label className="m5-appearance-check"><input type="checkbox" checked={appearance.powerSaver}
+            onChange={(event) => appearance.update({ powerSaver: event.target.checked })} />{sc.powerSaver}</label>
+        </article>
       </div>
       <ShortcutHelp />
     </section>

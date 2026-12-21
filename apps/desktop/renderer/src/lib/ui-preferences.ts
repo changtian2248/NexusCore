@@ -16,9 +16,9 @@ export async function fetchUiPreference<T>(name: string): Promise<T | undefined>
   }
 }
 
-export function saveUiPreference(name: string, value: unknown): void {
+export async function saveUiPreference(name: string, value: unknown): Promise<void> {
   try {
-    void fetchWithLocale(`/api/v1/ui-preferences/${encodeURIComponent(name)}`, {
+    await fetchWithLocale(`/api/v1/ui-preferences/${encodeURIComponent(name)}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ value }),
