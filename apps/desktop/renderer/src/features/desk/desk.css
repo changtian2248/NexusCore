@@ -248,8 +248,14 @@ textarea.desk-input { resize: vertical; line-height: 1.6; }
 .preflight-pop { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 6; display: block; }
 .preflight-pop .preflight { margin: 0 4px; }
 
-.team-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 10px 18px 2px; }
-.team-board-card { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid var(--border);
+.team-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 0; }
+.team-board-card { display: grid; gap: 3px; text-align: left; padding: 10px 12px; border: 1px solid var(--border-default);
   border-radius: 12px; background: var(--surface-1); color: var(--text-primary); cursor: pointer;
   transition: border-color .18s, transform .18s; }
 .team-board-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.team-board-card .desk-row-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.team-board-card .desk-row-head > b { overflow-wrap: anywhere; }
+.team-board-card .desk-dot { margin: 0; }
+.team-board-card .desk-dot.is-idle { background: var(--text-tertiary); }
+.team-board-card .desk-dot.is-live { background: var(--success); }
+.desk :is(.desk-health, .desk-rows, .desk-bars) { padding-left: 0; }

@@ -489,3 +489,28 @@
   .ct5-session-wrap { overflow: auto; }
   .ct5-session-wrap > .session-view { min-height: 380px; }
 }
+
+/* ErrorBoundary 的包装不应打断工作区的纵向 flex。否则会话区高度为零，
+   较长的设置和工作台内容也无法在预期的容器内滚动。 */
+.main-area > .panel-boundary { display: contents; }
+.main-area > .panel-boundary > :is(.desk, .ct5-workspace, .evolution-workspace, .m5-workspace, .team-workspace) {
+  flex: 1 1 0; min-height: 0; height: auto;
+}
+.main-area > .panel-boundary > :is(.ct5-workspace, .evolution-workspace, .m5-workspace, .team-workspace) { overflow: auto; }
+.sidebar .brand-text { flex-direction: column; align-items: flex-start; line-height: 1.25; gap: 1px; }
+.brand-text i { display: none; }
+.brand-text > span { white-space: normal; overflow-wrap: anywhere; }
+.harness-reason summary { cursor: pointer; }
+.harness-reason[open] p { margin-block: 4px; }
+.main-area .ct5-mission-item-id { white-space: normal; overflow-wrap: anywhere; max-width: none; }
+.main-area .ct5-mission-item-top { flex-wrap: wrap; }
+@container workspace (max-width: 1060px) {
+  .ct5-workspace-bar .nc-tool kbd { display: none; }
+  .ct5-workspace-bar :is(.ct5-workspace-tab, .nc-tool) { padding-inline: 7px; }
+}
+.ct5-session-wrap .ct5-strip-select { max-width: min(182px, 100%); }
+.session-controls .lock-note { max-width: 100%; overflow-wrap: anywhere; }
+@container workspace (min-width: 920px) {
+  .m5-ws-header .m5-ws-header-main { flex: 1 1 310px; }
+  .m5-ws-header .a5-search { flex: 0 1 300px; }
+}

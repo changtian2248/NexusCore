@@ -5,6 +5,8 @@ import { fetchUiPreference, saveUiPreference } from "./ui-preferences.js";
 export interface AppearancePreference {
   accent: "cyan" | "violet" | "emerald" | "amber";
   density: "comfortable" | "compact";
+  plainDensity: "comfortable" | "compact";
+  plainSoundEnabled: boolean;
   reduceMotion: boolean;
   motionIntensity: MotionIntensity;
   powerSaver: boolean;
@@ -18,6 +20,8 @@ export function parseAppearance(raw: unknown): AppearancePreference {
   return {
     accent: v.accent === "emerald" || v.accent === "amber" || v.accent === "violet" ? v.accent : "cyan",
     density: v.density === "compact" ? "compact" : "comfortable",
+    plainDensity: v.plainDensity === "comfortable" ? "comfortable" : "compact",
+    plainSoundEnabled: v.plainSoundEnabled === true,
     reduceMotion: v.reduceMotion === true,
     motionIntensity: v.motionIntensity === 0 || v.motionIntensity === 1 || v.motionIntensity === 3 ? v.motionIntensity : 2,
     powerSaver: v.powerSaver === true,
@@ -42,13 +46,19 @@ function listenReduced(change: () => void): () => void {
   return () => media?.removeEventListener("change", change);
 }
 
+// Plain 的选择独立记忆。全局静音仍然优先，切换主题不改动用户的主开关。
+export function forSkin<T extends AppearancePreference>(value: T, skin?: string | null): T {
+  if (skin !== "plain") return value;
+  return { ...value, density: value.plainDensity, soundEnabled: value.soundEnabled && value.plainSoundEnabled };
+}
+
 export function applyAppearance(value: AppearancePreference): void {
   const root = document.documentElement;
   const reduced = value.reduceMotion || systemReduced();
   root.dataset["accent"] = value.accent;
-  root.dataset["density"] = value.density;
+  root.dataset["density"] = forSkin(value, root.dataset["skin"]).density;
   root.dataset["reduceMotion"] = String(reduced);
-  root.style?.setProperty("--motion-intensity", String(reduced ? 0 : value.motionIntensity));
+  root.style?.setProperty("--motion-intensity", String(reduced || root.dataset["skin"] === "plain" ? 0 : value.motionIntensity));
 }
 
 export function restoreAppearance(): void {

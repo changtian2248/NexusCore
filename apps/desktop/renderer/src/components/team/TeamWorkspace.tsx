@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import { formatRelativeTime } from "../../lib/format.js";
-import { shortId, teamStatusLabel, teamStatusTone } from "../../lib/teamFormat.js";
+import { memberRoleLabel, taskStatusLabel, shortId, teamStatusLabel, teamStatusTone } from "../../lib/teamFormat.js";
 import { useTeamWorkspace } from "../../lib/useTeamWorkspace.js";
 import type { NexusHook } from "../../lib/useNexus.js";
 import { TeamBudgetPanel } from "./TeamBudgetPanel.js";
@@ -210,11 +210,11 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
               <span className="desk-row-head">
                 <span className={member.status === "running" ? "desk-dot is-live" : member.status === "failed" || member.status === "unavailable" ? "desk-dot is-bad" : "desk-dot is-idle"} aria-hidden="true" />
                 <b>{member.name}</b>
-                <span className="desk-meta">{member.role} · {member.harness_id}</span>
+                <span className="desk-meta">{memberRoleLabel(member.role)} · {member.harness_id}</span>
               </span>
               <span className="desk-meta">
                 {active
-                  ? `${deskText.split.workingOn} · ${active.title} (${active.status})`
+                  ? `${deskText.split.workingOn} · ${active.title} (${taskStatusLabel(active.status)})`
                   : deskText.split.idle}
               </span>
               {blocked.map((task) => (

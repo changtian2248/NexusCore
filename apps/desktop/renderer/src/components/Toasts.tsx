@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useInterfaceSound } from "../lib/interfaceSounds.js";
 import { copy } from "../i18n/index.js";
 import type { ToastItem } from "../lib/useNexus.js";
 import { AlertCircleIcon, AlertTriangleIcon, CheckIcon, InfoIcon, XIcon } from "./Icons.js";
@@ -30,6 +31,10 @@ function ToastCard({
   readonly toast: ToastItem;
   readonly onDismiss: (id: number) => void;
 }) {
+  const play = useInterfaceSound();
+  useEffect(() => {
+    play(toast.kind === "error" || toast.kind === "success" ? toast.kind : "notify");
+  }, [play, toast.id, toast.kind]);
   useEffect(() => {
     const timer = setTimeout(() => onDismiss(toast.id), TOAST_DURATION_MS[toast.kind]);
     return () => clearTimeout(timer);

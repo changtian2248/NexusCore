@@ -235,7 +235,7 @@ export const ct5En = {
     skip: "Turn off automatic extraction", privateLabel: "Private session", privateTitle: "Private sessions stay out of backups by default",
     open: "Open memory", remember: "Remember…", titleLabel: "Title to remember",
     content: "Content", contentLabel: "Content to remember", scopeLabel: "Scope", typeLabel: "Type",
-    scopeAuto: "Pick automatically from the session", reason: "Remembered explicitly in the session",
+    scopeAuto: "From session (auto)", reason: "Remembered explicitly in the session",
     saved: (title: string) => `Remembered (${title})`, enabled: "Automatic extraction is back on for this session", stopped: "This session won't extract memory automatically anymore",
     default: "Back to default: readable and writable, with extraction after each turn",
     no_read: "Not reading this time: no memory index is injected and no search tool is offered; writing still works",

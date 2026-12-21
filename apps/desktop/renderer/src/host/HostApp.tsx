@@ -4,9 +4,11 @@ import { HostBridge, describeError, isManagerHotkey, resolveIframeSrc, type Host
 import { createHostEventSource, type HostEventSource } from "./events.js";
 import { UiPackCenter } from "../features/packs/UiPackCenter.js";
 import { useLocale } from "../i18n/locale.js";
-import { useAppearance } from "../lib/appearance.js";
+import { InterfaceSounds } from "../lib/interfaceSounds.js";
+import { applyAppearance, forSkin, useAppearance } from "../lib/appearance.js";
 import { useTheme } from "../lib/theme.js";
 import { ActivePack, OPEN_MANAGER, PACK_CHANGE, skinOf } from "../lib/themePack.js";
+import { LogoMark } from "../components/Icons.js";
 import { Workbench } from "../App.js";
 import { AudioEngine } from "./AudioEngine.js";
 import { hostText } from "./HostApp.strings.js";
@@ -34,16 +36,19 @@ function toBridgeManifest(active: UiPackActive): BridgeManifest {
 
 export function HostApp() {
   const [audio] = useState(() => new AudioEngine());
-  const appearance = useAppearance();
+  const settings = useAppearance();
+  const playSound = useCallback((key: Parameters<AudioEngine["play"]>[0]) => audio.play(key), [audio]);
   const { locale } = useLocale();
   const bridgeRef = useRef<HostBridge | null>(null);
   const [active, setActive] = useState<UiPackActive | null>(null);
   const skin = skinOf(active);
+  const appearance = forSkin(settings, skin);
   const theme = useTheme(skin === "ember" || skin === "abyss" ? "dark" : undefined);
   const { resolved } = theme;
   useLayoutEffect(() => {
     const root = document.documentElement;
     if (skin) root.dataset["skin"] = skin;
+    applyAppearance(settings);
     // 社区主题只允许四个校验过的十六进制颜色影响工作台，禁止导入任意 CSS。
     if (skin === "custom") {
       for (const name of UI_PACK_PREVIEW_TOKENS) {
@@ -266,7 +271,7 @@ export function HostApp() {
         },
         openManager, reloadActive: reloadActiveLocal,
         setTitle: (title) => { document.title = title; },
-        playSound: (key) => audio.play(key),
+        playSound,
         notify: (title, body) => {
           if (typeof Notification === "undefined") return;
           const show = () => { try { new Notification(title, body ? { body } : undefined); } catch { /* ignore */ } };
@@ -308,10 +313,10 @@ export function HostApp() {
     {active && appearance.ready && <iframe key={frameKey} ref={iframeRef} className="host-frame" aria-hidden={skin ? true : undefined} tabIndex={skin ? -1 : undefined} title={active.name} src={resolveIframeSrc(active)} sandbox={isRecovery(active) ? BUILTIN_SANDBOX : EXTERNAL_SANDBOX} allow="fullscreen" onLoad={handleFrameLoad} onError={() => { if (!isRecovery(active)) setRecovery(true); }} />}
     {skin && appearance.ready && <ActivePack.Provider value={active}>
       <div className="host-workbench" inert={managerOpen}>
-        <Workbench theme={theme} />
+        <InterfaceSounds.Provider value={playSound}><Workbench theme={theme} /></InterfaceSounds.Provider>
       </div>
     </ActivePack.Provider>}
-    {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><span className="host-spinner" aria-hidden="true" /><p className="host-overlay-text">{hostText.loadingTheInterface}</p>{active && <p className="host-overlay-pack">{active.name}</p>}</div>}
+    {fatalError === null && (active === null || loading) && <div className="host-overlay" style={{ background: active?.boot?.background ?? "var(--surface-inset)" }} role="status" aria-live="polite"><LogoMark size={42} /><p className="host-overlay-text">{hostText.loadingTheInterface}</p></div>}
     {fatalError && <div className="host-overlay host-fatal" role="alert"><h1 className="host-fatal-title">{hostText.canTReachTheNexusCore}</h1><p className="host-fatal-detail">{fatalError}</p><p className="host-fatal-hint">{hostText.makeSureTheLocalService}</p><div className="host-fatal-actions"><button type="button" className="host-btn host-btn-primary" onClick={() => { void runFetchActive("boot"); }}>{hostText.retry}</button><button type="button" className="host-btn" onClick={openManager}>{hostText.openTheUiManager}</button></div></div>}
     {recovery && fatalError === null && active && !isRecovery(active) && <div className="host-bar" role="alert"><span className="host-bar-text">{hostText.theCurrentInterfacePackDidn}</span><div className="host-bar-actions"><button type="button" className="host-btn host-btn-sm" onClick={openManager}>{hostText.openTheUiManager}</button><button type="button" className="host-btn host-btn-sm host-btn-primary" onClick={() => { void fetchWithLocale("/api/v1/ui-packs/nexus-default/activate", { method: "POST" }).then(() => runFetchActive("action")); }}>{hostText.restoreTheDefaultInterface}</button></div></div>}
     {managerOpen && <div className="host-manager" role="dialog" aria-modal="true" aria-label={hostText.interfaceManager} onKeyDown={handleManagerKeyDown}><div className="host-manager-panel"><button className="host-manager-close" type="button" onClick={closeManager} aria-label={hostText.closeTheManager}>{hostText.close}</button><UiPackCenter /></div></div>}

@@ -15,8 +15,14 @@
       "--text-primary": "#18181B"
     }
   },
-  "boot": {
-    "timeout_ms": 15000,
-    "background": "#FAFAFA"
+  "audio": {
+    "assets": {
+      "notify": "sounds/notify.wav",
+      "error": "sounds/error.wav"
+    },
+    "bindings": {
+      "notify": "notify",
+      "error": "error"
+    }
   }
 }

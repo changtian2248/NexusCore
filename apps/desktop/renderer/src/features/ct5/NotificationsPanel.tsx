@@ -1,3 +1,4 @@
+import { useInterfaceSound } from "../../lib/interfaceSounds.js";
 import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationView } from "@nexuscore/contracts";
@@ -116,6 +117,16 @@ export function NotificationsPanel({
 
   const [notifications, setNotifications] = useState<readonly NotificationView[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const lastUnread = useRef<number | undefined>(undefined);
+  const playSound = useInterfaceSound();
+  const receiveCount = useCallback((count: number) => {
+    if (lastUnread.current !== undefined && count > lastUnread.current) playSound("notify");
+    lastUnread.current = count;
+    setUnreadCount(count);
+  }, [playSound]);
+  useEffect(() => {
+    if (lastUnread.current !== undefined) lastUnread.current = unreadCount;
+  }, [unreadCount]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -135,7 +146,7 @@ export function NotificationsPanel({
     const poll = async (): Promise<void> => {
       try {
         const res = await ct5Api.listNotifications({ limit: 1 });
-        if (alive) setUnreadCount(res.unread_count);
+        if (alive) receiveCount(res.unread_count);
       } catch {
         /* 未读轮询失败静默；打开面板时再显示错误 */
       }
@@ -155,7 +166,7 @@ export function NotificationsPanel({
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
     };
-  }, []);
+  }, [receiveCount]);
 
   const loadList = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -164,14 +175,14 @@ export function NotificationsPanel({
       const res = await ct5Api.listNotifications({ limit: LIST_LIMIT });
       if (!mountedRef.current) return;
       setNotifications(res.notifications);
-      setUnreadCount(res.unread_count);
+      receiveCount(res.unread_count);
     } catch (cause) {
       if (!mountedRef.current) return;
       setError(ct5ErrorMessage(cause));
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, []);
+  }, [receiveCount]);
 
   useEffect(() => {
     if (open) void loadList();
