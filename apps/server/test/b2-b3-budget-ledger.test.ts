@@ -12,6 +12,8 @@ import { after, describe, it } from "node:test";
 import {
   ADAPTER_PROTOCOL_VERSION,
   cacheHitRate,
+  effectiveInputTokens,
+  normalizedUsageTotals,
   totalFromUsage,
   type AdapterEvent,
   type AdapterRun,
@@ -270,9 +272,38 @@ describe("B2 用量口径", () => {
     assert.equal(total.total_source, "derived");
     // 缓存命中率分母是有效输入（input 不含缓存时要加回去）。
     assert.ok(Math.abs((cacheHitRate(u, "claude-code") ?? 0) - 5000 / 6500) < 1e-9);
-    // OpenAI 风格 input 含缓存，分母就是 input；包含关系未知就给 null。
+    // OpenAI 风格 input 含缓存，分母就是 input；未登记执行器包含关系未知就给 null。
     assert.equal(cacheHitRate(usage({ input_tokens: 1000, cache_read_tokens: 800 }), "codex"), 0.8);
-    assert.equal(cacheHitRate(usage({ input_tokens: 1000, cache_read_tokens: 800 }), "dsh"), null);
+    assert.equal(cacheHitRate(usage({ input_tokens: 1000, cache_read_tokens: 800 }), "unknown-harness"), null);
+    // D21-08 真实样本对齐：dsh/mcode 为 Anthropic 口径（input 不含缓存），hermes 为 OpenAI 口径（input 含缓存），
+    // antigravity 1.6.1 原始 total=in+out 不含 cache_read，需经 normalizedUsageTotals 统一可比总量。
+    assert.ok(Math.abs((cacheHitRate(usage({ input_tokens: 1000, cache_read_tokens: 800 }), "dsh") ?? 0) - 800 / 1800) < 1e-9);
+    assert.ok(Math.abs((cacheHitRate(usage({ input_tokens: 1000, cache_read_tokens: 800 }), "mcode") ?? 0) - 800 / 1800) < 1e-9);
+    assert.equal(cacheHitRate(usage({ input_tokens: 47709, cache_read_tokens: 39424, output_tokens: 458, total_tokens: 48167 }), "hermes"), 39424 / 47709);
+    const agySample = usage({ input_tokens: 2920, cache_read_tokens: 11846, output_tokens: 73, reasoning_tokens: 59, total_tokens: 2993 });
+    assert.equal(effectiveInputTokens(agySample, "antigravity"), 14766);
+    assert.ok(Math.abs((cacheHitRate(agySample, "antigravity") ?? 0) - 11846 / 14766) < 1e-9);
+    assert.deepEqual(normalizedUsageTotals(agySample, "antigravity"), {
+      provider_total_tokens: 2993,
+      effective_input_tokens: 14766,
+      uncached_input_tokens: 2920,
+      comparable_total_tokens: 14839,
+      total_includes_cache: false,
+    });
+    assert.deepEqual(normalizedUsageTotals(usage({ input_tokens: 47709, cache_read_tokens: 39424, output_tokens: 458, total_tokens: 48167 }), "hermes"), {
+      provider_total_tokens: 48167,
+      effective_input_tokens: 47709,
+      uncached_input_tokens: 8285,
+      comparable_total_tokens: 48167,
+      total_includes_cache: true,
+    });
+    assert.deepEqual(normalizedUsageTotals(agySample, "unknown-harness"), {
+      provider_total_tokens: 2993,
+      effective_input_tokens: null,
+      uncached_input_tokens: null,
+      comparable_total_tokens: null,
+      total_includes_cache: null,
+    });
   });
 
   it("推理不重复加（B2-4）；全未知保持未知，不造数", () => {

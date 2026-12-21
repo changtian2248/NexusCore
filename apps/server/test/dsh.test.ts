@@ -363,7 +363,7 @@ describe("dsh events", () => {
     const dir = scratch();
     const events = await collect(adapterWith(dir, fixture("bad-lines.ndjson")).run(input()).events);
     const types = events.map((event) => event.type);
-    assert.deepEqual(types, ["harness.session", "item.text.delta", "adapter.warning"]);
+    assert.deepEqual(types, ["harness.session", "item.text.delta", "adapter.unknown_event", "adapter.warning"]);
     assert.equal((events[1]!.data as { delta: string }).delta, "还能继续");
   });
 

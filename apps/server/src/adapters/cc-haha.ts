@@ -27,7 +27,9 @@ import {
   RunDiagnostics,
   abortError,
   finalizeRun,
+  isRealChild,
   killTree,
+  killTreeAndWait,
   launchSpecFor,
   realSpawn,
   resolveWorkspace,
@@ -356,7 +358,13 @@ export class CcHahaAdapter implements HarnessAdapter {
         return;
       }
       state.aborted = true;
-      if (state.child) killTree(state.child, this.platform);
+      if (state.child) {
+        if (isRealChild(state.child)) {
+          await killTreeAndWait(state.child, this.platform);
+        } else {
+          killTree(state.child, this.platform);
+        }
+      }
       state.finishAbort?.();
     };
 
@@ -631,6 +639,7 @@ export class CcHahaAdapter implements HarnessAdapter {
         diagnostics.degraded("工具调用没等到 content_block_stop，入参可能是半截");
         yield ccToolCall(input.turn_id, pending.callId, pending.name, ccParsedToolInput(pending));
       }
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("cc-haha");
       if (warning) yield warning;
       const failed = finalizeRun({

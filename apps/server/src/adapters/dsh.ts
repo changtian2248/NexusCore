@@ -919,6 +919,7 @@ export class DshAdapter implements HarnessAdapter {
           return { events, fatal: failure };
         },
       );
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("dsh");
       if (warning) yield warning;
       const failed = finalizeRun({

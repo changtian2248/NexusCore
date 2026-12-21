@@ -30,7 +30,9 @@ import {
   finalizeRun,
   isAbort,
   isCmdShim,
+  isRealChild,
   killTree,
+  killTreeAndWait,
   quoteCmdLine,
   realSpawn,
   resolveWorkspace,
@@ -274,7 +276,13 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         return;
       }
       state.aborted = true;
-      if (state.child) killTree(state.child, this.platform);
+      if (state.child) {
+        if (isRealChild(state.child)) {
+          await killTreeAndWait(state.child, this.platform);
+        } else {
+          killTree(state.child, this.platform);
+        }
+      }
       state.finishAbort?.();
     };
 
@@ -569,6 +577,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         diagnostics.degraded("工具调用没等到 content_block_stop，入参可能是半截");
         yield toolCallEvent(input.turn_id, pending.callId, { name: pending.name, input: parsedToolInput(pending) });
       }
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("claude-code");
       if (warning) yield warning;
       const failure = finalizeRun({
@@ -783,6 +792,18 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         } else {
           stream.diagnostics.degraded(`上游重试中（api_retry${status ? ` HTTP ${status}` : "，网络"}）`);
         }
+        return { events, sessionId, usage, fatal, success };
+      }
+      if (record["subtype"] === "compact_boundary") {
+        const meta = asRecord(record["compact_metadata"]);
+        const triggerRaw = meta?.["trigger"];
+        const trigger = triggerRaw === "auto" || triggerRaw === "manual" ? triggerRaw : "unknown";
+        const beforeTokens = typeof meta?.["pre_tokens"] === "number" && Number.isFinite(meta["pre_tokens"]) ? Math.trunc(meta["pre_tokens"]) : null;
+        const afterTokens = typeof meta?.["post_tokens"] === "number" && Number.isFinite(meta["post_tokens"]) ? Math.trunc(meta["post_tokens"]) : null;
+        events.push({
+          type: "context.compacted",
+          data: { trigger, before_tokens: beforeTokens, after_tokens: afterTokens },
+        });
         return { events, sessionId, usage, fatal, success };
       }
       // system/status 是 A9 真调用见到的良性进度帧（requesting），不算未知。

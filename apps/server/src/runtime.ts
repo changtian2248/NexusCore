@@ -1333,6 +1333,13 @@ export class SessionRuntime {
       const live = this.live.get(sessionId);
       if (live !== undefined && live.turnId === turnId) live.toolCalls += 1;
     }
+    if (event.type === "model.replaced") {
+      const parsed = eventDataSchemas["model.replaced"].safeParse(event.data);
+      const live = this.live.get(sessionId);
+      if (parsed.success && live !== undefined && live.turnId === turnId) {
+        live.modelActual = parsed.data.actual;
+      }
+    }
     if (event.type === "adapter.warning") {
       const liveWarn = this.live.get(sessionId);
       const warnData = event.data as { code?: string; message?: string };

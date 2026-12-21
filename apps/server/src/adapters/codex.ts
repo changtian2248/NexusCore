@@ -810,6 +810,7 @@ export class CodexAdapter implements HarnessAdapter {
       if (usage.degradedNote) diagnostics.degraded(usage.degradedNote);
       const finalUsage = usage.final();
       if (finalUsage && sawSuccess) yield { type: "usage", data: { usage: finalUsage } };
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("codex");
       if (warning) yield warning;
       if (state.aborted) throw abortError();

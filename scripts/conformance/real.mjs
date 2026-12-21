@@ -82,6 +82,7 @@ const { DshAdapter } = await import(join(ROOT, "apps/server/dist/adapters/dsh.js
 const { McodeAdapter } = await import(join(ROOT, "apps/server/dist/adapters/mcode.js"));
 const { HermesAdapter } = await import(join(ROOT, "apps/server/dist/adapters/hermes.js"));
 const { AntigravityAdapter } = await import(join(ROOT, "apps/server/dist/adapters/antigravity.js"));
+const { realSpawn } = await import(join(ROOT, "apps/server/dist/adapters/common/process.js"));
 
 const CLAUDE_EXE = join(PROBE_ENV, "installs/claude-code/node_modules/.bin/claude");
 const CCHAHA_SIDECAR = join(
@@ -134,7 +135,7 @@ function makeTee(harness, filePath) {
   writeFileSync(filePath, "");
   fixtureLineCounts.set(harness, 0);
   return (command, spawnArgs, options) => {
-    const child = nodeSpawn(command, spawnArgs, options);
+    const child = realSpawn(command, spawnArgs, options);
     let buf = "";
     child.stdout?.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -208,7 +209,7 @@ const adapters = () => [
 // 注意：每次重启 reuse 同一个 tee 函数会清空文件，因此只在首次 open 时挂载写头，重启后改用 append tee。
 function makeAppendTee(harness, filePath) {
   return (command, spawnArgs, options) => {
-    const child = nodeSpawn(command, spawnArgs, options);
+    const child = realSpawn(command, spawnArgs, options);
     let buf = "";
     child.stdout?.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -465,15 +466,33 @@ try {
 
     // Step 3: 取消长任务（hermes 守护进程不保证即停，cc-haha/mcode/antigravity/claude-code/dsh 真测）
     if (harness !== "hermes") {
-      const marker = `d18_sleep_${harness}_${Date.now()}`;
+      // 用小数秒作为唯一标记，避开 `#` 等 shell 运算符触发 cc-haha 安全拒执行。
+      const markerDigits = String(10000 + Math.floor(Math.random() * 89999));
+      const marker = `60.${markerDigits}`;
       const cancelPrompt = harness === "antigravity"
         ? `不用工具，写一篇关于太阳系八大行星各 300 字的详细介绍。`
-        : `请立刻用 shell/bash 工具运行 sleep 60 # ${marker}，跑完再报告，不要提前结束。`;
+        : `请立刻用 shell/bash 工具运行 sleep ${marker}，跑完再报告，不要提前结束。`;
       const cancelDelay = harness === "antigravity" ? 3000 : 12000;
+      const beforeCheck = { alive: false };
+      let probeTimer = null;
+      if (harness !== "antigravity") {
+        probeTimer = setTimeout(() => {
+          beforeCheck.alive = spawnSync("pgrep", ["-f", `sleep ${marker}`], { encoding: "utf8" }).status === 0;
+        }, Math.max(1000, cancelDelay - 500));
+      }
       const c3 = await runTurn(s.id, cancelPrompt, { cancelAfterMs: cancelDelay, timeoutMs: 120000 });
-      const sleepAlive = harness !== "antigravity" && spawnSync("pgrep", ["-f", marker], { encoding: "utf8" }).status === 0;
-      steps.push({ step: `${harness}_cancel`, harness, executor_version: versions[harness] ?? null, ...c3, sleep_process_alive: sleepAlive });
-      console.log(`[D18] ${harness} cancel: ${c3.status} sleepAlive=${sleepAlive} (${c3.duration_ms}ms)`);
+      if (probeTimer) clearTimeout(probeTimer);
+      const sleepAlive = harness !== "antigravity" && spawnSync("pgrep", ["-f", `sleep ${marker}`], { encoding: "utf8" }).status === 0;
+      steps.push({
+        step: `${harness}_cancel`,
+        harness,
+        executor_version: versions[harness] ?? null,
+        ...c3,
+        sleep_marker: harness === "antigravity" ? null : marker,
+        sleep_alive_before_cancel: harness === "antigravity" ? null : beforeCheck.alive,
+        sleep_process_alive: sleepAlive,
+      });
+      console.log(`[D18] ${harness} cancel: ${c3.status} before=${beforeCheck.alive} sleepAlive=${sleepAlive} (${c3.duration_ms}ms)`);
       checkFuse(`after ${harness}_cancel`);
     }
   }

@@ -21,7 +21,9 @@ import {
   RunDiagnostics,
   finalizeRun,
   killTree,
+  killTreeAndWait,
   launchSpecFor,
+  realSpawn,
   runLineChild,
   type ChildOutcome,
 } from "../src/adapters/common/process.js";
@@ -341,4 +343,35 @@ describe("a9 secret scan call site", () => {
     assert.equal((secretScanWarning(result) ?? "").includes("bbbb"), false);
     assert.equal(secretScanWarning(preRunSecretScan("普通问题", null)), null);
   });
+});
+
+describe("killTreeAndWait & v2 unknownEvents", () => {
+  it("unknownEvents 按原生事件名去重并脱敏摘录", () => {
+    const diag = new RunDiagnostics();
+    diag.unknown("system/thinking_tokens", '{"type":"system","subtype":"thinking_tokens","secret":"sk-abcdefghijklmnopqrstuvwx"}');
+    diag.unknown("system/thinking_tokens", '{"type":"system","subtype":"thinking_tokens","dup":true}');
+    const events = diag.unknownEventItems();
+    assert.equal(events.length, 1);
+    assert.equal(events[0]!.type, "adapter.unknown_event");
+    assert.equal(events[0]!.data.native_type, "system/thinking_tokens");
+    assert.ok(!events[0]!.data.excerpt.includes("sk-abcdefghijklmnopqrstuvwx"));
+  });
+
+  if (process.platform === "linux") {
+    it("Linux 下取消能清理子进程组与 setsid 脱离后的后代进程（有界等待+二次回收）", async () => {
+      const marker = `60.${Math.floor(10000 + Math.random() * 89999)}`;
+      const child = realSpawn("bash", ["-c", `setsid sleep ${marker} </dev/null >/dev/null 2>&1 & wait`], {
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let exited = false;
+      child.once("exit", () => { exited = true; });
+      await new Promise((r) => setTimeout(r, 250));
+      const { spawnSync } = await import("node:child_process");
+      assert.equal(spawnSync("pgrep", ["-f", `sleep ${marker}`]).status, 0, "sleep 应在取消前存活");
+      const res = await killTreeAndWait(child, "linux", { isExited: () => exited, maxWaitMs: 1_500, reapDelayMs: 150 });
+      assert.equal(res.aliveAfter, false);
+      assert.equal(spawnSync("pgrep", ["-f", `sleep ${marker}`]).status, 1, "sleep 应在取消返回后已退出");
+    });
+  }
 });

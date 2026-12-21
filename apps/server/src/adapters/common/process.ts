@@ -24,6 +24,7 @@
  *   测试里的 pid 4242 永远不会被真杀。
  */
 import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { Readable, type Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { ERROR_CODES, NxcError, type AdapterEvent } from "@nexuscore/contracts";
@@ -59,6 +60,10 @@ export function realSpawn(command: string, args: readonly string[], options: Spa
   return child;
 }
 
+export function isRealChild(child: object): boolean {
+  return realChildren.has(child);
+}
+
 /**
  * 自己 spawn 的真子进程也登记进来，这样 killTree 才敢整树杀它。
  * 验收命令那条路就是漏了这一步：Windows 上超时只杀掉 cmd.exe，
@@ -75,6 +80,68 @@ export function markRealChild(child: object): void {
  */
 export function childSpawnOptions(platform: NodeJS.Platform, options: SpawnOptions): SpawnOptions {
   return { windowsHide: true, detached: platform !== "win32", ...options };
+}
+
+function collectLinuxDescendants(rootPid: number): number[] {
+  if (process.platform !== "linux" || !Number.isInteger(rootPid) || rootPid <= 0) return [];
+  const childrenByParent = new Map<number, number[]>();
+  let entries: string[];
+  try {
+    entries = readdirSync("/proc");
+  } catch {
+    return [];
+  }
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (pid <= 0 || pid === process.pid) continue;
+    let stat: string;
+    try {
+      stat = readFileSync(`/proc/${name}/stat`, "utf8");
+    } catch {
+      continue;
+    }
+    const rparen = stat.lastIndexOf(")");
+    if (rparen < 0) continue;
+    const after = stat.slice(rparen + 2).split(" ");
+    const ppid = Number(after[1]);
+    if (!Number.isInteger(ppid) || ppid <= 0) continue;
+    const list = childrenByParent.get(ppid);
+    if (list) list.push(pid);
+    else childrenByParent.set(ppid, [pid]);
+  }
+  const seen = new Set<number>([rootPid]);
+  const order: number[] = [];
+  const stack: number[] = [rootPid];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    const kids = childrenByParent.get(cur);
+    if (!kids) continue;
+    for (const kid of kids) {
+      if (seen.has(kid)) continue;
+      seen.add(kid);
+      order.push(kid);
+      stack.push(kid);
+    }
+  }
+  return order.reverse();
+}
+
+function signalAlive(targetPid: number): boolean {
+  try {
+    process.kill(targetPid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException)?.code === "EPERM";
+  }
+}
+
+function killPidSafe(targetPid: number, killProcess: (pid: number, signal: NodeJS.Signals | number) => void): void {
+  try {
+    killProcess(targetPid, "SIGKILL");
+  } catch {
+    // 进程可能已退出
+  }
 }
 
 export function killTree(child: ChildLike, platform: NodeJS.Platform, hooks: KillHooks = {}): void {
@@ -116,11 +183,102 @@ export function killTree(child: ChildLike, platform: NodeJS.Platform, hooks: Kil
     fallback();
     return;
   }
+  const killProcess = hooks.killProcess ?? process.kill;
+  // 先抓 Linux 后代 PID（覆盖 Bash 等可能另起 PGID / setsid 的子孙），再杀整组。
+  const descendants = real && platform === "linux" ? collectLinuxDescendants(pid) : [];
   try {
-    (hooks.killProcess ?? process.kill)(-pid, "SIGKILL");
+    killProcess(-pid, "SIGKILL");
   } catch {
     fallback();
   }
+  for (const descPid of descendants) {
+    killPidSafe(descPid, killProcess);
+  }
+}
+
+export interface KillWaitOptions {
+  maxWaitMs?: number;
+  reapDelayMs?: number;
+  pollMs?: number;
+  isExited?: () => boolean;
+  waitGate?: () => Promise<void>;
+  killHooks?: KillHooks | undefined;
+}
+
+export interface KillWaitResult {
+  waitedMs: number;
+  reapedAgain: boolean;
+  aliveAfter: boolean;
+}
+
+/**
+ * 取消/终止后的有界等待 + 二次回收。
+ * - 先整树清理并记录 Linux 后代 PID（防 setsid 脱离 PGID）；
+ * - 在有界时间内轮询 leader 退出、进程组 (-pid) 清空及已知后代退出；
+ * - 若 leader 已退但组/后代仍在，或超过 reapDelayMs 仍存活，再做一次二次回收。
+ */
+export async function killTreeAndWait(
+  child: ChildLike,
+  platform: NodeJS.Platform,
+  options: KillWaitOptions = {},
+): Promise<KillWaitResult> {
+  const startedAt = Date.now();
+  const maxWaitMs = options.maxWaitMs ?? 1_500;
+  const reapDelayMs = options.reapDelayMs ?? 200;
+  const pollMs = options.pollMs ?? 25;
+  const pid = child.pid;
+  const real = realChildren.has(child as object);
+  const trackedDescendants = new Set<number>();
+  const trackDescendants = (): void => {
+    if (real && platform === "linux" && pid !== undefined && pid > 0) {
+      for (const d of collectLinuxDescendants(pid)) trackedDescendants.add(d);
+    }
+  };
+  trackDescendants();
+  killTree(child, platform, options.killHooks);
+
+  const anyAlive = (): boolean => {
+    if (!real || platform === "win32" || pid === undefined || pid <= 0) {
+      return options.isExited ? !options.isExited() : false;
+    }
+    if (options.isExited && !options.isExited()) return true;
+    if (signalAlive(-pid)) return true;
+    for (const d of trackedDescendants) {
+      if (signalAlive(d)) return true;
+    }
+    return false;
+  };
+
+  if (!real || platform === "win32" || pid === undefined || pid <= 0) {
+    const fakeDeadline = startedAt + Math.min(maxWaitMs, 100);
+    while (options.isExited && !options.isExited() && Date.now() < fakeDeadline) {
+      await (options.waitGate ? Promise.race([options.waitGate(), sleep(10)]) : sleep(10));
+    }
+    return { waitedMs: Date.now() - startedAt, reapedAgain: false, aliveAfter: anyAlive() };
+  }
+
+  const deadline = startedAt + maxWaitMs;
+  let reapedAgain = false;
+  const killProcess = options.killHooks?.killProcess ?? process.kill;
+  const secondaryReap = (): void => {
+    reapedAgain = true;
+    trackDescendants();
+    killTree(child, platform, options.killHooks);
+    for (const d of trackedDescendants) {
+      if (signalAlive(d)) killPidSafe(d, killProcess);
+    }
+  };
+
+  while (anyAlive() && Date.now() < deadline) {
+    const elapsed = Date.now() - startedAt;
+    const leaderExited = options.isExited ? options.isExited() : !signalAlive(pid);
+    if (!reapedAgain && (leaderExited || elapsed >= reapDelayMs)) {
+      secondaryReap();
+    }
+    await (options.waitGate ? Promise.race([options.waitGate(), sleep(pollMs)]) : sleep(pollMs));
+  }
+  if (anyAlive() && !reapedAgain) secondaryReap();
+  return { waitedMs: Date.now() - startedAt, reapedAgain, aliveAfter: anyAlive() };
 }
 
 /* ───────────────────────── 行缓冲 ───────────────────────── */
@@ -290,6 +448,7 @@ export interface RunDiagnosticsJson {
 export class RunDiagnostics {
   private unknownCount = 0;
   private readonly unknownKinds = new Map<string, number>();
+  private readonly unknownExcerpts = new Map<string, string>();
   private invalidCount = 0;
   private readonly truncatedNotes: string[] = [];
   private readonly degradedNotes: string[] = [];
@@ -318,6 +477,9 @@ export class RunDiagnostics {
     const key = kind.slice(0, 80) || "(空)";
     if (this.unknownKinds.size < 32 || this.unknownKinds.has(key)) {
       this.unknownKinds.set(key, (this.unknownKinds.get(key) ?? 0) + 1);
+      if (line !== undefined && !this.unknownExcerpts.has(key)) {
+        this.unknownExcerpts.set(key, redact(clip(line, 300)));
+      }
     }
     if (line !== undefined) this.sample(line);
   }
@@ -360,6 +522,24 @@ export class RunDiagnostics {
       degraded: [...this.degradedNotes],
       samples: [...this.sampleList],
     };
+  }
+
+  /**
+   * 独立 v2 事件：按去重后的原生事件类型产出 `adapter.unknown_event`，
+   * 摘录已脱敏截断（每种类型最多一条，避免洪流撑爆事件表）。
+   */
+  unknownEventItems(): AdapterEvent<"adapter.unknown_event">[] {
+    const out: AdapterEvent<"adapter.unknown_event">[] = [];
+    for (const nativeType of this.unknownKinds.keys()) {
+      out.push({
+        type: "adapter.unknown_event",
+        data: {
+          native_type: nativeType,
+          excerpt: this.unknownExcerpts.get(nativeType) ?? "",
+        },
+      });
+    }
+    return out;
   }
 
   /**
@@ -555,7 +735,7 @@ export async function* runLineChild(
           yield event;
         }
         if (fatal) {
-          killTree(child, opts.platform, opts.killHooks);
+          await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
           return outcome();
         }
         if (opts.isDone?.()) {
@@ -566,7 +746,9 @@ export async function* runLineChild(
             await Promise.race([gate.wait(), sleep(100)]);
           }
           if (pending.length === 0) {
-            if (!exited) killTree(child, opts.platform, opts.killHooks);
+            if (!exited) {
+              await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
+            }
             return outcome();
           }
           continue;
@@ -587,7 +769,7 @@ export async function* runLineChild(
       lastTickAt = Date.now();
       if (deadline !== null && Date.now() >= deadline) {
         timedOut = true;
-        killTree(child, opts.platform, opts.killHooks);
+        await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
         return outcome();
       }
       // 静默只报「仍在运行」，绝不判失败（BUG-A9-2 的公共语义）。
@@ -615,19 +797,17 @@ export async function* runLineChild(
       }
       if (!exited) {
         stdoutClosedEarly = true;
-        killTree(child, opts.platform, opts.killHooks);
-        const killUntil = Date.now() + 2_000;
-        while (!exited && Date.now() < killUntil) await Promise.race([gate.wait(), sleep(50)]);
+        await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
       }
     }
     if (opts.isAborted()) throw abortError();
     return outcome();
   } catch (error) {
     if (isAbort(error) || opts.isAborted()) {
-      killTree(child, opts.platform, opts.killHooks);
+      await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
       throw abortError();
     }
-    killTree(child, opts.platform, opts.killHooks);
+    await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
     throw error;
   }
 }

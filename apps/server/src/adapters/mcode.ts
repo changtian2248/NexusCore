@@ -853,20 +853,22 @@ export class McodeAdapter implements HarnessAdapter {
         fail(`mcode exec ${status || "unknown"}：${detail}`, trimmed, result["error"]);
       }
       if (type === "model.replaced") {
-        // B2：上游换了模型不许静默。v1 没有结构化事件（契约 v2 有），
-        // 先用警告载体带实际模型，runtime 把它写进预算收据。
+        // B2/v2：上游换了模型不许静默；发出独立一等事件 `model.replaced`，runtime 将实际模型记入收据。
+        const requested =
+          (typeof record["requested"] === "string" && record["requested"]) ||
+          (typeof record["requestedModel"] === "string" && record["requestedModel"]) ||
+          input.model ||
+          null;
         const actual =
           (typeof record["actual"] === "string" && record["actual"]) ||
           (typeof record["actualModel"] === "string" && record["actualModel"]) ||
           (typeof record["model"] === "string" && record["model"]) ||
           null;
+        const reason = typeof record["reason"] === "string" ? record["reason"] : null;
         if (actual) {
           queue.push({
-            type: "adapter.warning",
-            data: {
-              code: "MODEL_REPLACED",
-              message: `上游把模型换成了 ${actual}，账本按实际模型记 model_actual=${actual}`,
-            },
+            type: "model.replaced",
+            data: { requested, actual, reason },
           });
         }
         return;
@@ -897,6 +899,7 @@ export class McodeAdapter implements HarnessAdapter {
           return { events, fatal: failure };
         },
       );
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
       const warning = diagnostics.warning("mcode");
       if (warning) yield warning;
       const failed = finalizeRun({
