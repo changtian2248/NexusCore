@@ -21,6 +21,9 @@ import { ERROR_CODES, loc } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { localized } from "../locale.js";
+import { assembleChildEnv } from "../adapters/child-env.js";
+import { gateExecution } from "../security/execution-policy.js";
+import { killTree, markRealChild, type ChildLike } from "../adapters/common/process.js";
 
 export const MCP_WIRED_HARNESSES = ["claude-code", "cc-haha"];
 export type ExtensionKind = "mcp" | "skill" | "plugin" | "rule";
@@ -130,8 +133,11 @@ export class ExtensionService {
    * 启用。MCP 进审批收件箱（任意命令执行面），返回审批条目；
    * skill/rule/plugin 是文本，直接启用。
    */
-  requestEnable(id: string): Record<string, unknown> {
+  requestEnable(id: string, confirm?: boolean): Record<string, unknown> {
     const r = this.row(id);
+    // C2：MCP 的确认就是收件箱审批本身，不叠第二套；但 deny 在
+    // 进收件箱之前就挡住。非 MCP 没有审批，confirm 档真要确认。
+    gateExecution(this.store, { action: "extension_enable", actor: "owner", objectKind: "extension", objectId: id, confirmed: confirm === true, alreadyApproved: r.kind === "mcp", detail: { kind: r.kind, harness: r.harness } });
     if (r.kind !== "mcp") {
       this.store.db.prepare("UPDATE managed_extensions SET enabled=1, updated_at=? WHERE id=?").run(this.now(), id);
       return { extension: this.get(id), approval: null };
@@ -186,12 +192,16 @@ export class ExtensionService {
 export function probeMcp(command: string, args: string[], env: Record<string, string> | undefined, timeoutMs: number): Promise<{ ok: boolean; tools?: string[]; server?: unknown; error?: string }> {
   return new Promise((resolve) => {
     let child;
-    try { child = spawn(command, args, { env: { ...process.env, ...(env ?? {}) }, stdio: ["pipe", "pipe", "pipe"] }); }
+    // D9/C5：MCP server 是用户配的任意命令，诊断时它以前继承全部
+    // 服务端环境——主人令牌、别家的 Key 全在里面。现在走和适配器
+    // 同一份白名单，只加它自己声明的 env；自己成组，超时整树杀，
+    // 孙进程不许留着握管道。
+    try { child = spawn(command, args, { env: assembleChildEnv({ injected: env ?? {} }), stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true }); markRealChild(child); }
     catch (e) { resolve({ ok: false, error: `起不来：${e instanceof Error ? e.message : String(e)}` }); return; }
     let out = ""; let err = ""; let done = false;
     const finish = (v: { ok: boolean; tools?: string[]; server?: unknown; error?: string }) => {
       if (done) return; done = true; clearTimeout(timer);
-      try { child.kill(); } catch { /* 已死 */ }
+      killTree(child as unknown as ChildLike, process.platform);
       resolve(v);
     };
     const timer = setTimeout(() => finish({ ok: false, error: `超时 ${timeoutMs}ms 没回 MCP 握手${err ? `；stderr：${err.slice(0, 300)}` : "（它可能根本不是 MCP server）"}` }), timeoutMs);

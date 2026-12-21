@@ -13,6 +13,7 @@ import {
 import { CredentialService } from "../credentials/service.js";
 import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { gateExecution } from "../security/execution-policy.js";
 import { localized } from "../locale.js";
 import { CATALOG } from "../install/catalog.js";
 import { readDshSlots } from "../install/slots.js";
@@ -52,6 +53,8 @@ export interface BackupDeps {
   credentials?: CredentialService;
   /** 本机装了哪几家（换机预览报缺家）。没给就按受管目录猜，并明说不准。 */
   installedHarnesses?: () => Promise<string[]> | string[];
+  /** 故障注入缝（只给测试子进程）：journal 已写、文件已应用、库还没换时调。生产不传。 */
+  onRestoreStep?: (phase: "journal_written" | "files_applied") => void;
 }
 
 interface BackupMeta {
@@ -255,6 +258,8 @@ export class BackupCenter {
 
   async createRestoreJob(id: string, opts: { password?: string | undefined; confirm: boolean; strategy?: "replace" | "merge" | undefined; trust_signer_fingerprint?: string | undefined; acknowledge_unverified?: boolean | undefined }): Promise<BackupJob> {
     if (opts.confirm !== true) throw invalid(localized(loc("恢复必须显式确认", "Restoring needs explicit confirmation")));
+    // C2：签名判定管包可不可信，执行策略管这台机器现在许不许恢复。
+    gateExecution(this.store, { action: "backup_restore", actor: "owner", objectKind: "backup", objectId: id, confirmed: opts.confirm, detail: { strategy: opts.strategy ?? "replace" } });
     const opened = await readArchiveAny(this.archivePath(id), opts.password === undefined ? {} : { password: opts.password });
     const verdict = this.judge(opened, opts, "restore");
     const job = this.enqueue({
@@ -619,6 +624,7 @@ export class BackupCenter {
       snapshot = this.takeSnapshot(plan);
       mkdirSync(this.backupsDir(), { recursive: true });
       writeFileSync(this.journalPath(), JSON.stringify({ snapshot, started_at: this.now() }), { mode: 0o600 });
+      this.deps.onRestoreStep?.("journal_written");
       this.patch(jobId, { phase: "applying", progress_message: localized(loc("正在恢复", "Restoring")) });
 
       const legacy = verdict.status === "legacy";
@@ -639,6 +645,7 @@ export class BackupCenter {
         writeFileSync(item.dest, prepare(item.entry));
         filesWritten += 1;
       }
+      this.deps.onRestoreStep?.("files_applied");
       phase = localized(loc("应用设置与会话", "app settings and sessions"));
       for (const item of plan) {
         if (item.kind === "kv") this.applyKv(prepare(item.entry));

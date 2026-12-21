@@ -1,6 +1,6 @@
-import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { nestedTransaction, openGuardedDatabase } from "../db-guard.js";
 
 /** SQLite 可写入的标量类型。 */
 type SqlValue = string | number | bigint | Uint8Array | null;
@@ -612,12 +612,16 @@ export class MemoryStore {
 
   constructor(dataDir: string, options?: { file?: string }) {
     const file = options?.file ?? join(dataDir, "memory", "memory.sqlite3");
-    mkdirSync(dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.db.exec("PRAGMA busy_timeout = 5000");
-    this.migrate();
+    // D10：记忆库和主库同一道开门防护（快照/完整性/新版拒绝）。
+    // 记忆丢了比会话丢了还难补，没道理它反而裸奔。
+    this.db = openGuardedDatabase({
+      file,
+      migrationsTable: "memory_migrations",
+      migrations: MIGRATIONS.map((m) => ({
+        version: m.version,
+        apply: (db) => { if (m.sql) db.exec(m.sql); m.apply?.(db); },
+      })),
+    }).db;
   }
 
   private closed = false;
@@ -626,33 +630,6 @@ export class MemoryStore {
     if (this.closed) return;
     this.closed = true;
     this.db.close();
-  }
-
-  private migrate(): void {
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS memory_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    );
-    const applied = new Set(
-      this.db
-        .prepare("SELECT version FROM memory_migrations")
-        .all()
-        .map((row) => Number((row as { version: number }).version)),
-    );
-    for (const migration of MIGRATIONS) {
-      if (applied.has(migration.version)) continue;
-      this.db.exec("BEGIN");
-      try {
-        if (migration.sql) this.db.exec(migration.sql);
-        migration.apply?.(this.db);
-        this.db
-          .prepare("INSERT INTO memory_migrations (version, applied_at) VALUES (?, ?)")
-          .run(migration.version, new Date().toISOString());
-        this.db.exec("COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        throw error;
-      }
-    }
   }
 
   // ---------- scopes ----------
@@ -1376,15 +1353,11 @@ export class MemoryStore {
           .all(sinceIso)) as unknown as MemoryAccessEventRow[];
   }
 
+  private tx: ReturnType<typeof nestedTransaction> | null = null;
+
+  /** 可嵌套事务，见 db-guard 的 nestedTransaction。 */
   transaction<T>(fn: () => T): T {
-    this.db.exec("BEGIN");
-    try {
-      const result = fn();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    this.tx ??= nestedTransaction(this.db);
+    return this.tx(fn);
   }
 }

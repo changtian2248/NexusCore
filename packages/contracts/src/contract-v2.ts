@@ -5,12 +5,12 @@ import { SESSION_KINDS, type SessionKind } from "./session.js";
 export { SESSION_KINDS, type SessionKind };
 
 /**
- * 契约 v2 类型草案（A3，未冻结）。
+ * 契约 v2 类型草案（A3 已结案，见 docs/CONTRACT_FREEZE.md）。
  *
- * 依据是 docs/CONTRACT_V2_DRAFT.md 和 A2 的真实探针
- * （docs/evidence/a2-probes/）。这个文件只声明形状，v1 运行时一行没动，
- * 也没从 index 导出——冻结之前接口不够用就直接改这里，不许在外围打特例
- * 补丁。冻结条件见草案文档最后一节。
+ * 冻结的是五家真跑证明的语义和 adapter.ts 的落地形状，不是这里的
+ * HarnessAdapterV2——它零实现，已退役。这个文件保留作历史，外加几份
+ * 真在用的 schema（错误枚举、模型目录条目）。新代码不许再往里加
+ * 草案形状；冻结面怎么改，冻结文档里写了规矩。
  */
 
 export const ADAPTER_PROTOCOL_VERSION_V2_DRAFT = 2 as const;

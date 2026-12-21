@@ -2449,4 +2449,11 @@ export class TeamService {
     const hasMore = this.store.listTeamEvents(teamId, lastSeq, 1).length > 0;
     return { events, last_seq: lastSeq, head_seq: headSeq, has_more: hasMore };
   }
+
+  /** D9：WS 断线重放。team_events.seq 全表自增，一个游标够所有团队。 */
+  replayEvents(afterSeq: number, limit: number): TeamEvent[] {
+    const rows = this.store.db.prepare("SELECT * FROM team_events WHERE seq > ? ORDER BY seq ASC LIMIT ?")
+      .all(afterSeq, limit) as unknown as TeamEventRow[];
+    return rows.map(teamEventView);
+  }
 }

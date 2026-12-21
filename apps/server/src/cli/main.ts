@@ -23,11 +23,14 @@ import { CORE_COMMANDS } from "./commands-core.js";
 import { REST_COMMANDS } from "./commands-rest.js";
 import { WORK_COMMANDS } from "./commands-work.js";
 import { SCHEDULING_COMMANDS } from "./commands-scheduling.js";
+import { RELIABILITY_COMMANDS } from "./commands-reliability.js";
+import { inspectDatabase, listDatabaseSnapshots, restoreDatabaseSnapshot } from "../db-guard.js";
+import { basename, join as joinPath } from "node:path";
 import { STRINGS, pick, resolveLocale, type Locale, type Localized } from "./i18n.js";
 import { render } from "./render.js";
 import type { CommandDef, OptionDef } from "./types.js";
 
-export const COMMANDS: CommandDef[] = [...CORE_COMMANDS, ...WORK_COMMANDS, ...REST_COMMANDS, ...SCHEDULING_COMMANDS];
+export const COMMANDS: CommandDef[] = [...CORE_COMMANDS, ...WORK_COMMANDS, ...REST_COMMANDS, ...SCHEDULING_COMMANDS, ...RELIABILITY_COMMANDS];
 export const CLI_VERSION = SERVER_VERSION;
 
 interface Globals {
@@ -537,6 +540,39 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     }
     const failed = checks.filter((c) => c["ok"] !== true);
     return { json: { ok: failed.length === 0, checks }, exitCode: failed.length === 0 ? 0 : EXIT.failure, columns: ["check", "ok", "detail"] };
+  },
+
+  // D10 离线库工具。服务端起不来时也要能用，所以不连 REST。
+  "db-check": async (_parsed, context) => {
+    const dir = context.options.dataDir;
+    const main = inspectDatabase(joinPath(dir, "nexuscore.db"), "schema_migrations");
+    const memory = inspectDatabase(joinPath(dir, "memory", "memory.sqlite3"), "memory_migrations");
+    const ok = [main, memory].every((d) => d["exists"] !== true || d["ok"] === true);
+    return { json: { ok, main, memory }, exitCode: ok ? 0 : EXIT.failure };
+  },
+  "db-snapshots": async (_parsed, context) => {
+    const dir = context.options.dataDir;
+    return { json: { main: listDatabaseSnapshots(joinPath(dir, "nexuscore.db")), memory: listDatabaseSnapshots(joinPath(dir, "memory", "memory.sqlite3")) } };
+  },
+  "db-restore-snapshot": async (parsed, context) => {
+    const state = await serverState(context);
+    if (state["running"]) {
+      throw new CliError(EXIT.conflict, context.locale === "zh-CN"
+        ? "服务端还在跑，不能在它脚下换库。先 nexuscore server stop。"
+        : "The server is still running, and swapping its database underneath it isn't safe. Run nexuscore server stop first.");
+    }
+    const dir = context.options.dataDir;
+    const wanted = parsed.args["snapshot"] as string;
+    const which = (parsed.values.get("database") as string | undefined) ?? (basename(wanted).startsWith("memory") ? "memory" : "main");
+    const file = which === "memory" ? joinPath(dir, "memory", "memory.sqlite3") : joinPath(dir, "nexuscore.db");
+    const found = listDatabaseSnapshots(file).find((s) => s.path === wanted || s.name === basename(wanted));
+    if (found === undefined) {
+      throw new CliError(EXIT.notFound ?? EXIT.failure, context.locale === "zh-CN"
+        ? `没这份快照：${wanted}。nexuscore db snapshots 看现有的。`
+        : `No such snapshot: ${wanted}. nexuscore db snapshots lists what exists.`);
+    }
+    const result = restoreDatabaseSnapshot(file, found.name);
+    return { json: { database: which, ...result, note: context.locale === "zh-CN" ? "当前库已改名保留，快照本身还在。下次启动用快照状态。" : "The previous database was kept under a new name and the snapshot remains. The next start uses the snapshot." } };
   },
 
   "server-status": async (_parsed, context) => {

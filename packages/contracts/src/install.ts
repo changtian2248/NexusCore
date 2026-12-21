@@ -150,6 +150,7 @@ export const createInstallJobBodySchema = z
     allow_incompatible: z.boolean().optional(),
     /** 已知跑不了的版本（如 DSH 无 --json）仍要装，多半是研究用。 */
     allow_unusable: z.boolean().optional(),
+    /** 执行策略 confirm 档下的显式确认。 */ confirm: z.boolean().optional(),
   })
   .strict();
 

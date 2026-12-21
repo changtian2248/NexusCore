@@ -875,6 +875,7 @@ export type ManagedConfigPlanView = z.infer<typeof managedConfigPlanViewSchema>;
 export const applyManagedConfigBodySchema = z
   .object({
     drift_resolution: z.enum(DRIFT_RESOLUTIONS).optional(),
+    confirm: z.boolean().optional(),
     /** manual_merge 时用户合并好的内容，按相对路径给。服务端校验后再写。 */
     merged_files: z
       .array(z.object({ relative_path: z.string().min(1), content: z.string().max(500_000) }).strict())
@@ -934,7 +935,7 @@ export const bindSessionInstanceBodySchema = z
   .strict();
 
 export const rollbackManagedConfigBodySchema = z
-  .object({ version: z.number().int().positive().optional() })
+  .object({ version: z.number().int().positive().optional(), confirm: z.boolean().optional() })
   .strict();
 
 /**

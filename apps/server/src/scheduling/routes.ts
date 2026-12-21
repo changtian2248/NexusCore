@@ -33,7 +33,7 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
   app.get<{ Params: { id: string } }>("/api/v1/extensions/:id", async (r) => ({ extension: s.extensions.get(r.params.id) }));
   app.patch<{ Params: { id: string } }>("/api/v1/extensions/:id", async (r) => ({ extension: s.extensions.patch(r.params.id, body(r) as never) }));
   app.delete<{ Params: { id: string } }>("/api/v1/extensions/:id", async (r) => s.extensions.remove(r.params.id));
-  app.post<{ Params: { id: string } }>("/api/v1/extensions/:id/enable", async (r) => s.extensions.requestEnable(r.params.id));
+  app.post<{ Params: { id: string } }>("/api/v1/extensions/:id/enable", async (r) => s.extensions.requestEnable(r.params.id, (body(r) as unknown as { confirm?: boolean }).confirm));
   app.post<{ Params: { id: string } }>("/api/v1/extensions/:id/disable", async (r) => ({ extension: s.extensions.disable(r.params.id) }));
   app.post<{ Params: { id: string } }>("/api/v1/extensions/:id/diagnose", async (r) => ({ diagnostic: await s.extensions.diagnose(r.params.id) }));
 

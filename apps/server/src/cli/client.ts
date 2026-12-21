@@ -249,6 +249,9 @@ export async function startServerDetached(options: ClientOptions): Promise<Runti
     childGone = true;
     childExit = code;
   });
+  // D9：spawn 的异步 error 没监听就是 uncaughtException，CLI 会以
+  // 一坨堆栈死掉而不是说「服务端没起来」。
+  child.on("error", () => { childGone = true; });
   child.unref();
 
   const deadline = Date.now() + 30_000;

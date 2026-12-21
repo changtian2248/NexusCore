@@ -23,6 +23,7 @@ import {
 import type { Store, InstallJobRow } from "../db.js";
 import { assembleChildEnv } from "../adapters/child-env.js";
 import { HttpError } from "../errors.js";
+import { gateExecution } from "../security/execution-policy.js";
 import type { AdapterRegistry } from "../registry.js";
 import { CATALOG, catalogEntry, detectVia, isRecommended } from "./catalog.js";
 import {
@@ -401,7 +402,8 @@ export class InstallCenter {
     return ids;
   }
 
-  async createJob(body: { harness: string; version: string; slot_id?: string; allow_incompatible?: boolean; allow_unusable?: boolean }): Promise<InstallJob> {
+  async createJob(body: { harness: string; version: string; slot_id?: string; allow_incompatible?: boolean; allow_unusable?: boolean; confirm?: boolean }): Promise<InstallJob> {
+    gateExecution(this.store, { action: "tool_install", actor: "owner", objectKind: "harness", objectId: body.harness, confirmed: body.confirm === true, detail: { version: body.version } });
     const entry = catalogEntry(body.harness);
     if (!entry) {
       throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, loc(localized(loc(`未知执行器: ${body.harness}`, `Unknown executor: ${body.harness}`)), `Unknown executor: ${body.harness}`), loc(localized(loc("检查 harness id", "Check the harness id")), "Check the harness id"));

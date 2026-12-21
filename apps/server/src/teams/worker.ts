@@ -428,7 +428,7 @@ export class TeamWorker {
           this.requeueTask(teamId, task);
           continue;
         }
-        if (turn.status === "interrupted") {
+        if (turn.status === "interrupted" || turn.status === "unknown") {
           // B4：崩溃时正在跑的任务不自动重跑。副作用做没做完不知道，
           // 进 review 带上最后事件，用户/lead 看过隔离区再裁决。
           this.store.updateTeamAttempt(attempt.id, {
@@ -653,7 +653,11 @@ export class TeamWorker {
     const lastTs = lastRow === undefined ? turn.started_at : lastRow.ts;
     const silent = nowMs - Date.parse(lastTs);
     const overMax = elapsed > this.maxAttemptMs;
-    const overSilent = silent > this.noOutputTimeoutMs;
+    // D11：最后一条是工具调用、结果还没回来，那多半是长构建/长测试在
+    // 跑，不是卡死。静默时限放宽到总时限兜底——12 分钟的工具不该被
+    // 10 分钟无输出误杀。进程真死了适配器会先报终局，轮不到这里猜。
+    const toolInFlight = lastRow?.type === "item.tool_call";
+    const overSilent = !toolInFlight && silent > this.noOutputTimeoutMs;
     if (!overMax && !overSilent) return;
 
     try {
@@ -685,8 +689,18 @@ export class TeamWorker {
           usageTotalTokens(turn.usage_json),
         );
       }
-      this.requeueTask(team.id, this.store.getTeamTask(attempt.task_id), retryActionOf(error).action);
-      await this.finalizeIsolation(attempt.isolation_id, "keep", this.store.getTeamTask(attempt.task_id)?.title ?? null);
+      // D10：超时取消和崩溃同理——工具可能已经写了一半。写任务进
+      // review 带隔离区等裁决，不自动重跑；探索任务没副作用，照常重排。
+      const timedOutTask = this.store.getTeamTask(attempt.task_id);
+      if (timedOutTask !== undefined && timedOutTask.task_kind !== "exploration") {
+        this.store.updateTeamAttempt(attempt.id, { status: "unknown" });
+        this.moveTask(team.id, timedOutTask, "review", {
+          status_reason: `任务${overMax ? "超过最大执行时限" : "长时间无输出"}被取消，结果未知${attempt.isolation_id ? `（隔离区 ${attempt.isolation_id}）` : ""}。确认隔离区 diff 后再裁决重跑，系统没自动重跑。`,
+        });
+      } else {
+        this.requeueTask(team.id, timedOutTask, retryActionOf(error).action);
+      }
+      await this.finalizeIsolation(attempt.isolation_id, "keep", timedOutTask?.title ?? null);
     }
 
     this.setMemberStatus(team.id, this.store.getTeamMember(member.id) ?? member, "idle");

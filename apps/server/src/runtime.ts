@@ -265,19 +265,26 @@ export class SessionRuntime {
     return () => this.listeners.delete(listener);
   }
 
-  /** 启动恢复：running 的轮次标 interrupted，会话回 idle，不重跑。 */
+  /**
+   * 启动恢复：running/waiting_approval 的轮次标 unknown，会话回 idle，不重跑。
+   *
+   * D10 以前标 interrupted——那个词暗示「我们知道它没做完」。崩溃时
+   * Harness 那边工具动没动、文件写没写、请求计没计费，一概不知道。
+   * unknown 才是事实，团队那条路据此把写任务送 review 而不是自动
+   * 重跑。旧库里的 interrupted 行不回头改，恢复路径两样都认。
+   */
   recover(): NexusEvent[] {
     const emitted: NexusEvent[] = [];
     for (const turn of this.store.runningTurns()) {
       const error: TurnError = {
         code: ERROR_CODES.SESSION_INTERRUPTED,
-        message: "服务重启，进行中的轮次已中断",
-        hint: "可以重新发送消息",
+        message: "服务崩溃或重启时这一轮正跑着，结果未知（工具可能已经动过文件或发过请求）",
+        hint: "先看这一轮已有的事件和工作区状态，确认没重复副作用再重发",
       };
       const now = new Date().toISOString();
       this.store.transaction(() => {
         this.store.updateTurn(turn.id, {
-          status: "interrupted",
+          status: "unknown",
           error_json: JSON.stringify(error),
           ended_at: now,
         });
@@ -290,7 +297,7 @@ export class SessionRuntime {
           "turn.completed",
           {
             turn_id: turn.id,
-            status: "interrupted",
+            status: "unknown",
             error,
           },
           now,
@@ -300,6 +307,15 @@ export class SessionRuntime {
     }
     // 残留预留跟着轮次一起恢复，不等谁想起来再扫（B3-4）。
     this.budgetGate.recoverAll();
+    // D10：工具幂等账里还标 running 的，上个进程崩在中途，结果未知。
+    // 以前它们永远停在 running——清理只删终态，用户也看不见，重调
+    // 只会得到一句「还在执行或结果未知」。现在如实标 unknown 并留
+    // 时间，诊断能列出来，调用方也分得清「真在跑」和「崩过」。
+    try {
+      this.store.db
+        .prepare("UPDATE tool_call_log SET status='unknown', finished_at=? WHERE status='running'")
+        .run(new Date().toISOString());
+    } catch { /* 老库没这张表时不挡恢复 */ }
     // A7：上个进程挂着的审批作废。等待的进程没了，批准了也没人执行，
     // 留着 pending 只会骗用户去批一个空壳。
     this.approvals.recover();

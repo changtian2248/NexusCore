@@ -394,7 +394,8 @@ export class ToolBridgeService {
             { tool: tool.name, call_id: callId },
           );
         }
-        // running：还在执行，或者崩在中途结果未知。不确定就不自动重做。
+        // running = 本进程里真在执行；unknown = 上个进程崩在中途
+        // （启动恢复标的）。两种都不自动重做，但话要分开说。
         audit("denied", ERROR_CODES.SESSION_BUSY);
         throw new HttpError(
           ERROR_CODES.SESSION_BUSY,
