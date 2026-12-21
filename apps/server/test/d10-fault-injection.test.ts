@@ -197,6 +197,146 @@ describe("D10 故障注入（真杀进程）", () => {
     assert.deepEqual(ids, ["after", "before"], "半套恢复不许留下：要么全恢复，要么原样");
     reopened.db.close();
   });
+
+  it("8.7 唤醒冻结：暂停后杀进程重启，不触发不吞单；恢复后恰好补发一次", async () => {
+    const dir = scratch();
+    await killAtBarrier("wake-freeze-pause", dir);
+    const wakeId = readFileSync(join(dir, "wake-freeze-id"), "utf8");
+    const store = new Store(dir);
+    let fired = 0;
+    const wakes = new WakeService(store, { postMessage: async () => { fired += 1; } });
+    try {
+      const whilePaused = await wakes.tick();
+      assert.equal(whilePaused.fired, 0);
+      assert.equal(fired, 0);
+      const pausedRow = store.db.prepare("SELECT status FROM wake_schedules WHERE id = ?").get(wakeId) as { status: string };
+      assert.equal(pausedRow.status, "paused", "重启后冻结态必须保留");
+
+      wakes.patch(wakeId, { status: "active" });
+      const afterResume = await wakes.tick();
+      assert.equal(afterResume.fired, 1);
+      assert.equal(fired, 1);
+      const firedRow = store.db.prepare("SELECT status FROM wake_schedules WHERE id = ?").get(wakeId) as { status: string };
+      assert.equal(firedRow.status, "fired");
+    } finally {
+      store.db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("8.7 租约续租与过期回收：死进程过期租约重启被标 interrupted，活租约续租延长过期点", async () => {
+    const dir = scratch();
+    await killAtBarrier("mission-lease", dir);
+    const app = await createApp(
+      { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: "lease-token" },
+      undefined,
+      { missions: { startWorker: false } },
+    );
+    try {
+      // 1. 触发一次 missionWorker tick 恢复死进程的过期租约
+      await app.missionWorker.tick();
+      const deadCycle = app.store.db.prepare("SELECT status, summary, lease_owner FROM mission_cycles WHERE id = 'c-lease'").get() as {
+        status: string;
+        summary: string | null;
+        lease_owner: string | null;
+      };
+      assert.equal(deadCycle.status, "interrupted", "过期死租约必须被回收为 interrupted");
+      assert.match(deadCycle.summary ?? "", /进程重启中断|租约过期|lease|restart/i);
+      assert.equal(deadCycle.lease_owner, null);
+
+      // 2. 记忆任务真实租约续租验证（lease_expires_at 前推）
+      const scope = app.memory.createScope({ kind: "owner" }, { kind: "user", name: "lease-scope", owner: "owner" });
+      const ts = new Date().toISOString();
+      app.memory.store.insertMemoryJob({
+        id: "mj-lease",
+        kind: "extract",
+        scope_id: scope.id,
+        mission_id: null,
+        agent_id: null,
+        cycle_id: null,
+        status: "pending",
+        idempotency_key: "lease-dk",
+        payload_json: "{}",
+        result_json: null,
+        error_json: null,
+        attempts: 0,
+        max_attempts: 3,
+        lease_owner: null,
+        lease_expires_at: null,
+        budget_entry_id: null,
+        created_at: ts,
+        updated_at: ts,
+        started_at: null,
+        ended_at: null,
+      });
+      const claimed = app.memory.store.claimNextMemoryJob("worker-a", 10_000, ts);
+      assert.ok(claimed);
+      const firstExp = Date.parse(claimed!.lease_expires_at!);
+      const renewedIso = new Date(Date.now() + 60_000).toISOString();
+      assert.equal(app.memory.store.renewMemoryJobLease("mj-lease", "worker-a", renewedIso, ts), true);
+      assert.equal(app.memory.store.renewMemoryJobLease("mj-lease", "wrong-owner", renewedIso, ts), false);
+      const afterRenew = app.memory.store.getMemoryJob("mj-lease");
+      assert.ok(Date.parse(afterRenew!.lease_expires_at!) > firstExp, "续租必须延长过期时间");
+    } finally {
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("8.7 工具幂等账崩溃恢复：unknown 记录重放被拒且不重复执行副作用", async () => {
+    const dir = scratch();
+    const detail = await killAtBarrier("slow-turn", dir);
+    const app = await createApp(
+      { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: "idem-token" },
+      undefined,
+      { missions: { startWorker: false } },
+    );
+    try {
+      const sid = detail["session_id"] as string;
+      const row = app.store.db.prepare("SELECT status, args_hash FROM tool_call_log WHERE session_id = ? AND call_id = 'call-1'").get(sid) as {
+        status: string;
+        args_hash: string;
+      };
+      assert.equal(row.status, "unknown");
+
+      // 在工具桥里挂一个带副作用的测试工具，验证同号重放（unknown）绝对不执行第二次
+      let sideEffects = 0;
+      const { createHash } = await import("node:crypto");
+      const { ToolBridgeService } = await import("../src/tool-bridge/service.js");
+      const { ToolRegistry } = await import("../src/tool-bridge/registry.js");
+      const hash = createHash("sha256").update("{}").digest("hex");
+      app.store.db.prepare("UPDATE tool_call_log SET args_hash = ?, tool = 'fx_tool' WHERE session_id = ? AND call_id = 'call-1'").run(hash, sid);
+      const registry = new ToolRegistry();
+      registry.register({
+        name: "fx_tool",
+        mcp_name: "fx_tool",
+        description: "test side effect",
+        budget: "none",
+        side_effect: true,
+        input_schema: { type: "object", properties: {} },
+        handler: async () => { sideEffects += 1; return { ok: true }; },
+      } as never);
+      const bridge = new ToolBridgeService(app.store, { dataDir: dir, memory: () => null, registry });
+      const credential = {
+        credential_id: "c-idem-87",
+        session_id: sid,
+        turn_id: detail["turn_id"] as string,
+        harness: "mock",
+        affiliation: { kind: "normal", team_id: null, mission_id: null, member_id: null, review_run_id: null },
+        tools: ["fx_tool"],
+        issued_at: new Date().toISOString(),
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
+      } as never;
+      await assert.rejects(
+        () => bridge.callTool(credential, "fx_tool", { call_id: "call-1" }, "mcp_stdio"),
+        /未知|unknown|still running/i,
+      );
+      assert.equal(sideEffects, 0, "unknown 幂等账重放绝不能再次执行副作用");
+    } finally {
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("D10 数据库开门防护", () => {

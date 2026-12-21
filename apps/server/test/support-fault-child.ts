@@ -129,6 +129,35 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (scenario === "mission-lease") {
+    const { Store } = await import("../src/db.js");
+    const store = new Store(dir);
+    const ts = new Date().toISOString();
+    store.db.prepare(
+      "INSERT INTO missions (id, owner_id, title, status, current_version, contract_json, created_at, updated_at) VALUES ('m-lease', 'owner', 'lease test', 'ready', 1, '{}', ?, ?)",
+    ).run(ts, ts);
+    store.db.prepare(
+      "INSERT INTO mission_cycles (id, mission_id, cycle_no, trigger_kind, status, lease_owner, lease_expires_at, started_at, created_at) VALUES ('c-lease', 'm-lease', 1, 'manual', 'running', 'dead-worker', ?, ?, ?)",
+    ).run(new Date(Date.now() - 5000).toISOString(), ts, ts);
+    arrive({ mission_id: "m-lease", cycle_id: "c-lease" });
+  }
+
+  if (scenario === "wake-freeze-pause") {
+    const { Store } = await import("../src/db.js");
+    const { WakeService } = await import("../src/scheduling/wakes.js");
+    const store = new Store(dir);
+    const wakes = new WakeService(store, { postMessage: async () => { throw new Error("should not fire while paused"); } });
+    store.db.prepare("INSERT INTO sessions (id,title,harness,status,adapter_protocol_version,created_at,updated_at) VALUES ('s-wf','t','mock','idle',1,'t','t')").run();
+    const wake = wakes.create({
+      owner_kind: "session", owner_id: "s-wf", kind: "once",
+      at: new Date(Date.now() - 3000).toISOString(),
+      prompt: "freeze-me", user_request: "冻结测试",
+    });
+    wakes.patch(wake.id, { status: "paused" });
+    writeFileSync(join(dir, "wake-freeze-id"), wake.id);
+    arrive({ wake_id: wake.id });
+  }
+
   throw new Error(`unknown scenario ${scenario}`);
 }
 
