@@ -43,7 +43,7 @@ describe("第六阶段适配器真形状", () => {
     const exe=join(dir,"hermes"); writeFileSync(exe,`#!/bin/sh\nexec ${inner} "$@"\n`);
     assert.equal(findHermesInstallHome(exe,""),install);
     const home=join(dir,"instance"); mkdirSync(join(home,"tools"),{recursive:true});
-    assert.deepEqual(linkHermesInstallDeps(home,install,"linux"),["installs"]);
+    assert.deepEqual(linkHermesInstallDeps(home,install,process.platform),["installs"]);
     assert.ok(existsSync(join(home,"installs")));
   });
   it("Hermes 自己播种 plugins 不算漂移，用户改模型照算", () => {

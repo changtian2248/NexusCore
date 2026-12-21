@@ -212,8 +212,11 @@ export function findHermesInstallHome(exe: string | null, homeDir: string): stri
       if (!stat || stat.size > 262144) break;
       text = readFileSync(current, "utf8");
     } catch { break; }
-    for (const match of text.matchAll(/(\/[^\s'"\\]+?)\/tools\/python-[^\s'"\\]+\/bin\/python3?/g)) candidates.push(match[1]!);
-    const next = /exec\s+"?(\/[^\s"]+)"?/.exec(text)?.[1];
+    // Windows 的临时/安装路径是 C:\…，shim 里还常和正斜杠混着写。
+    // 只认 POSIX 形状的话 Windows 上整条链解析不出，实例 home 就
+    // 链不上依赖（CI 真撞到了）。
+    for (const match of text.matchAll(/((?:[A-Za-z]:)?[\\/][^\s'"]+?)[\\/]tools[\\/]python-[^\s'"\\/]+[\\/]bin[\\/]python3?(?:\.exe)?/g)) candidates.push(match[1]!);
+    const next = /exec\s+"?((?:[A-Za-z]:)?[\\/][^\s"]+?)"?(?:\s|$)/m.exec(text)?.[1];
     if (!next || next === current) break;
     current = next;
   }
