@@ -970,6 +970,16 @@ async function createAppInner(
       stopWorker?.();
       stopAutomationWorker?.();
       memoryAutomationWorker.stop();
+      // B13-4 / B14：退出前取消全部活跃轮次并短等进程树清理，防止子进程变孤儿继续烧额度。
+      try {
+        await runtime.cancelAll();
+        const drainDeadline = Date.now() + 3000;
+        while (runtime.liveSessionIds().length > 0 && Date.now() < drainDeadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      } catch {
+        // 清理失败不阻断后续关库与释放单实例锁。
+      }
       // 即使 server.close 抛异常也要关闭 SQLite（主库与记忆库），避免句柄泄漏。
       try {
         await server.close();

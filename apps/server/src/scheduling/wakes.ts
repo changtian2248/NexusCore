@@ -355,12 +355,16 @@ export class WakeService {
       background_service: false,
       tray: false,
       autostart: false,
+      tray_status: "pending_decision",
+      autostart_status: "pending_decision",
+      clean_shutdown: true,
+      misfire_policy: "catchup_once_or_skip_with_dedupe",
       active_missions: activeMissions.length,
       active_wakes: wakes.length,
       next_wake_at: next,
       warning: localized(loc(
-        "NexusCore 现在没有后台服务和托盘：关掉窗口或退出程序，使命、团队和定时唤醒都会停，电脑开着也没用。下次打开时错过的唤醒只补一次并记数。想让它夜里干活，就得让程序一直开着。",
-        "NexusCore has no background service or tray yet: closing the window or quitting stops missions, teams, and scheduled wakes, even if the computer stays on. Missed wakes run once when you reopen it, with the count recorded. To let it work overnight, keep the program open.",
+        "NexusCore 现在没有后台服务和托盘（等拍板）：关掉窗口或退出程序，使命、团队和定时唤醒都会停，在跑的子进程会被干净取消不留孤儿。下次打开时错过的唤醒按策略只补一次并去重记数，或直接跳过。想让它夜里干活，就得让程序一直开着。",
+        "NexusCore has no background service or tray yet (pending decision): closing the window or quitting stops missions, teams, and scheduled wakes, and active child processes are cancelled cleanly with no orphans. On reopen, missed wakes follow the misfire policy (catch up once with dedupe, or skip). To let it work overnight, keep the program open.",
       )),
     };
   }
