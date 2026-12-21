@@ -71,6 +71,7 @@ const HOME_ENV: Record<string, string> = {
   "cc-haha": "CLAUDE_CONFIG_DIR",
   mcode: "MINIMAX_DATA_DIR",
   dsh: "DSH_HOME",
+  hermes: "HERMES_HOME",
 };
 
 const CLI_NAME: Record<string, string> = {
@@ -218,6 +219,13 @@ export class SettingsService {
     // 包内清单只在没有供应商目录时补：挂了中转还把 grok-4.7 混进目录，
     // 用户选了只会打到一个不存在的模型上。
     const bundledUseful = provider === null || provider.official || provider.models.length === 0;
+    let officialReason: string | null = null;
+    const adapter = this.adapter(harness) as { official_model_catalog?: () => Promise<{ entries: ModelCatalogEntry[]; unavailable_reason: string | null }> } | undefined;
+    if (bundledUseful && adapter?.official_model_catalog && (provider === null || provider.official)) {
+      const official = await adapter.official_model_catalog();
+      officialReason = official.unavailable_reason;
+      for (const model of official.entries) if (!seen.has(model.id)) { seen.add(model.id); entries.push(model); }
+    }
     if (bundledUseful) {
       for (const model of descriptor.models) {
         if (seen.has(model.id)) continue;
@@ -237,7 +245,9 @@ export class SettingsService {
     let reason: string | null = null;
     if (provider !== null && !provider.official && provider.models.length === 0) {
       reason = localized(loc(`供应商「${provider.name}」的目录还没拉过，也没手填。可以点「拉取模型目录」（会向 ${provider.base_url ?? localized(loc("供应商", "the provider"))} 发一次 GET /models，不消耗输出额度），或者直接手填。`, `The catalog for provider “${provider.name}” hasn't been pulled, and nothing's hand-entered either. Pull the model catalog (one GET /models to ${provider.base_url ?? localized(loc("供应商", "the provider"))}, no output quota spent), or hand-enter directly.`));
-    } else if (entries.length === 0 || (provider?.official === true)) {
+    } else if (officialReason !== null) {
+      reason = officialReason;
+    } else if (entries.length === 0) {
       reason = localized(support?.catalog_note ?? null);
     } else if (provider !== null && provider.models_fetched_at === null && provider.models.length > 0) {
       reason = localized(loc("这份目录全是手填的，没向上游核对过。", "This catalog is entirely hand-entered; it hasn't been checked against the upstream."));

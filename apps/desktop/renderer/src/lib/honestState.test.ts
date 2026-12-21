@@ -91,7 +91,7 @@ describe("A1 界面诚实状态", () => {
     // A7：审批 RPC 接通了，但没账号跑真模型，所以是 implemented_unverified 不是 verified。
     expect(approval.level).toBe("implemented_unverified");
     expect(approval.reason).toContain("等账号");
-    expect(tags.find((tag) => tag.key === "tool_bridge")!.level).toBe("unsupported");
+    expect(tags.find((tag) => tag.key === "tool_bridge")!.level).toBe("implemented_unverified");
   });
 
   it("旧服务端没给两条轴时按最保守口径：未验证、不推荐", () => {

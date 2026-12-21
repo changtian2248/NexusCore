@@ -543,7 +543,7 @@ describe("hermes through the app", () => {
     assert.equal(health.status, 200);
   });
 
-  it("lists eight harnesses including a not_installed hermes from the default registry", async () => {
+  it("lists eight harnesses including hermes from the default registry", async () => {
     const app = await boot();
     apps.push(app);
     const res = await api(app, "GET", "/api/v1/harnesses");
@@ -555,8 +555,8 @@ describe("hermes through the app", () => {
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
     const hermes = harnesses.find((item) => item.id === "hermes")!;
-    assert.equal(hermes.availability, "not_installed");
-    assert.equal(hermes.version, null);
+    // 这台机器可能真装了 Hermes；注册表要列出它，但不能报 ready。
+    assert.ok(["not_installed", "not_configured", "unverified"].includes(hermes.availability));
     assert.match(hermes.unavailable_reason ?? "", /Hermes/);
   });
 });

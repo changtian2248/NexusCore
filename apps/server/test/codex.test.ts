@@ -131,7 +131,7 @@ describe("codex describe", () => {
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.resume, true);
     assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "max"]); // A5 补 max
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]); // A5 补 max
     assert.deepEqual(descriptor.capabilities.permission_modes, [
       "read-only",
       "workspace-write",

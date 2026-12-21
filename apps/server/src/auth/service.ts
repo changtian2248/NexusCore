@@ -41,6 +41,7 @@ const HOME_ENV: Record<string, string> = {
   "cc-haha": "CLAUDE_CONFIG_DIR",
   mcode: "MINIMAX_DATA_DIR",
   dsh: "DSH_HOME",
+  hermes: "HERMES_HOME",
 };
 
 /** 导入时只看这些已知文件，不爬用户真实目录。 */
@@ -146,6 +147,12 @@ export class AuthService {
       mkdirSync(instance.home_path, { recursive: true, mode: 0o700 });
       manual[homeKey] = instance.home_path;
     }
+    if (instance.harness === "antigravity" && instance.home_path !== null) {
+      // agy 认 HOME（Linux 实测）；Windows 给 USERPROFILE，没真机验过。
+      mkdirSync(instance.home_path, { recursive: true, mode: 0o700 });
+      manual["HOME"] = instance.home_path;
+      if (process.platform === "win32") manual["USERPROFILE"] = instance.home_path;
+    }
     return {
       env: assembleChildEnv({ base: this.env, injected: { ...instance.declared_env, ...manual } }),
       manual,
@@ -208,7 +215,7 @@ export class AuthService {
         if (loggedIn === "true") {
           return { ...base, state: "logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）确认已登录`, `The official probe (${probeMethod.probe_argv.join(" ")}) confirms a sign-in`)), next_step: null };
         }
-        if (loggedIn === "false" || /Not logged in|Please sign in|none connected/i.test(text)) {
+        if (loggedIn === "false" || /Not logged in|Please sign in|none connected|not signed in|Sign in to /i.test(text)) {
           return { ...base, state: "not_logged_in", basis: "probe_command", detail: localized(loc(`官方探测（${probeMethod.probe_argv.join(" ")}）说没登录`, `The official probe (${probeMethod.probe_argv.join(" ")}) says not signed in`)), next_step: localized(loc("点「官方登录」", "Use “official sign-in”")) };
         }
         // 认证文件缺失时，探测退出 0 但输出认不出不算已登录：

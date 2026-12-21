@@ -2,6 +2,7 @@ import type { HarnessDescriptor } from "./harness.js";
 import type { EventDataMap, EventType } from "./events.js";
 import type { MemoryInjection } from "./nxm/tools.js";
 import type { ApprovalCallback, ResolvedPermission } from "./approvals.js";
+import type { ModelCatalogEntry } from "./contract-v2.js";
 
 /** 由 server 统一收口的事件类型，适配器不得产出。 */
 export const SERVER_OWNED_EVENT_TYPES = [
@@ -104,11 +105,29 @@ export interface AdapterRunInput {
   approval_waiting?: () => boolean;
 }
 
+/**
+ * 第六阶段：这一轮的供应商事实。DSH 要靠它现生成每轮的 Cordis patch，
+ * Hermes 要知道 config.yaml 里命名供应商叫什么，所以光给 env 不够。
+ * 这里故意没有凭据字段：明文只活在 `InstanceRunContext.env` 的专用
+ * 变量里（或 mcode 那份轮次物化的受限配置里），这个对象可以安全地
+ * 进诊断和测试断言。
+ */
+export interface ProviderRunContext {
+  provider_id: string;
+  name: string;
+  protocol: string;
+  base_url: string | null;
+  official: boolean;
+  /** 这家原生配置里用的稳定标识（Hermes providers.<id>、DSH patch 的 provider、mcode slug）。 */
+  native_id: string;
+  models: ModelCatalogEntry[];
+}
+
 export interface InstanceRunContext {
   instance_id: string;
   provider_id: string;
   provider_protocol: string;
-  /** 解析后的实例 home；这家隔离不了（Hermes/AG）或 home 由槽位决定（dsh）时为 null。 */
+  /** 解析后的实例 home；home 由槽位决定（dsh）时为 null。Hermes 是隔离配置/会话加共享安装依赖，agy 是受管 HOME/USERPROFILE。 */
   home_path: string | null;
   /**
    * 实例声明变量 + 供应商注入（Base URL、代理、凭据）。不含基础白名单——
@@ -134,6 +153,8 @@ export interface InstanceRunContext {
    * null/缺省 = 默认两次。
    */
   run_retries?: number | null;
+  /** 供应商事实（不含凭据）。旧调用方和裸建单测可以不给。 */
+  provider_run?: ProviderRunContext | null;
 }
 
 export interface AdapterRun {
@@ -160,5 +181,7 @@ export interface HarnessAdapter {
    * 不执行任何东西；没实现的家登录仍走 PATH。
    */
   detected_executable?(): { command: string; prefix: string[] } | null;
+  /** 官方模型目录（能免登录现拉的家才实现）。失败回空和原因，不抛到设置页。 */
+  official_model_catalog?(): Promise<{ entries: ModelCatalogEntry[]; unavailable_reason: string | null }>;
   run(input: AdapterRunInput): AdapterRun;
 }

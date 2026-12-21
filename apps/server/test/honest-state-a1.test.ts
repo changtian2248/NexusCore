@@ -153,6 +153,10 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
           const earnedBy: Record<string, string[]> = {
             "claude-code": ["tool_bridge", "tool_approval", "streaming", "resume", "cancel"],
             "cc-haha": ["streaming", "resume", "tool_bridge"],
+            // 第六阶段 stage6-adapters 真测挣来的；mcode 取消、Hermes 取消/工具桥、Codex/agy 都没进。
+            dsh: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
+            mcode: ["streaming", "resume", "tool_bridge", "usage"],
+            hermes: ["streaming", "resume", "usage"],
           };
           const earned = (earnedBy[harness.id] ?? []).includes(key);
           if (!earned) assert.notEqual(claim.level, "verified", `${harness.id}.${key} 无证据标 verified`);
@@ -349,7 +353,7 @@ describe("A1 调度能力筛选", () => {
     const allowed = capabilitySatisfied(claims, "streaming", true);
     assert.equal(allowed.satisfied, true);
     assert.match(allowed.warning ?? "", /显式放行/);
-    assert.equal(capabilitySatisfied(claims, "tool_bridge", true).satisfied, false);
+    assert.equal(capabilitySatisfied(claims, "profiles", true).satisfied, false);
 
     const dir = scratch();
     const b = await boot(dir, cleanAdapters(dir));

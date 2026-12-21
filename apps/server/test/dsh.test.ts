@@ -152,8 +152,8 @@ describe("dsh describe", () => {
       "workspace-write",
       "danger-full-access",
     ]);
-    assert.equal(descriptor.capabilities.models, false);
-    assert.deepEqual(descriptor.capabilities.efforts, []);
+    assert.equal(descriptor.capabilities.models, true);
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "max"]);
   });
 
   it("drops permission modes for a 0.1.7-rc.2 slot and skips an invalid slot", async () => {
@@ -325,7 +325,7 @@ describe("dsh events", () => {
     assert.equal(total.cache_read_tokens, 1);
     assert.equal(total.cache_write_tokens, 2);
     assert.equal(total.reasoning_tokens, 3);
-    assert.equal(total.total_tokens, 31);
+    assert.equal(total.total_tokens, 28, "step total 是单请求上下文，累加会重复计数");
 
     const texts = events.filter((event) => event.type === "item.text.delta");
     assert.equal(texts.length, 2);
