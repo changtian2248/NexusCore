@@ -864,3 +864,122 @@ test("12. C1：远程已禁用——remote.json、环境变量、options 任一�
   t.after(() => gw.close());
   assert.equal(gw.mode, "local");
 });
+
+test("13. W4：网关静态媒体路由支持单区间 Range/206/Content-Range/416、媒体 MIME 与缓存一致性，且 /api 代理透传 206/416", async (t) => {
+  const { rendererDir, dataDir } = makeRenderer(t);
+  const mp4Bytes = Buffer.concat([
+    Buffer.from([0x00, 0x00, 0x00, 0x18]),
+    Buffer.from("ftypmp420123456789abcdefXYZ", "ascii"),
+  ]);
+  fs.writeFileSync(path.join(rendererDir, "assets", "intro.mp4"), mp4Bytes);
+  fs.writeFileSync(path.join(rendererDir, "assets", "intro.webm"), Buffer.from("webm-stub-data"));
+  fs.writeFileSync(path.join(rendererDir, "assets", "sfx.ogg"), Buffer.from("ogg-stub-data"));
+  fs.writeFileSync(path.join(rendererDir, "assets", "sfx.mp3"), Buffer.from("mp3-stub-data"));
+  fs.writeFileSync(path.join(rendererDir, "assets", "empty.mp4"), Buffer.alloc(0));
+
+  // 假上游模拟 UI 包媒体路由返回 206/416，验证网关原样透传 Range 与响应头。
+  const upstream = http.createServer((req, res) => {
+    if (req.headers.range === "bytes=0-3") {
+      res.writeHead(206, {
+        "Content-Type": "video/mp4",
+        "Accept-Ranges": "bytes",
+        "Content-Range": "bytes 0-3/10",
+        "Content-Length": "4",
+        "Cache-Control": "no-store",
+      });
+      res.end("ftyp");
+      return;
+    }
+    if (req.headers.range === "bytes=999-") {
+      res.writeHead(416, {
+        "Accept-Ranges": "bytes",
+        "Content-Range": "bytes */10",
+        "Content-Length": "0",
+      });
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "video/mp4", "Accept-Ranges": "bytes", "Content-Length": "10" });
+    res.end("0123456789");
+  });
+  await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => { upstream.closeAllConnections?.(); upstream.close(() => resolve()); }));
+  writeServerJson(dataDir, { port: upstream.address().port, token: "up-token" });
+
+  const gw = await startTestGateway({ dataDir, rendererDir, log: () => {} });
+  t.after(() => gw.close());
+
+  // 媒体 MIME
+  for (const [name, expected] of [
+    ["intro.mp4", "video/mp4"],
+    ["intro.webm", "video/webm"],
+    ["sfx.ogg", "audio/ogg"],
+    ["sfx.mp3", "audio/mpeg"],
+  ]) {
+    const res = await fetch(`${gw.url}/assets/${name}`);
+    assert.equal(res.status, 200, name);
+    assert.equal(res.headers.get("content-type"), expected, name);
+    assert.equal(res.headers.get("accept-ranges"), "bytes", name);
+    assert.equal(res.headers.get("cache-control"), "public, max-age=31536000, immutable", name);
+  }
+
+  const full = await fetch(`${gw.url}/assets/intro.mp4`);
+  const etag = full.headers.get("etag") ?? "";
+  const lastMod = full.headers.get("last-modified") ?? "";
+  assert.match(etag, /^"[0-9a-f]{16}"$/);
+  assert.ok(lastMod.length > 0);
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), mp4Bytes);
+
+  // HEAD 带 Range 返回完整元信息
+  const head = await fetch(`${gw.url}/assets/intro.mp4`, { method: "HEAD", headers: { range: "bytes=0-3" } });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), String(mp4Bytes.length));
+  assert.equal(head.headers.get("accept-ranges"), "bytes");
+  assert.equal((await head.arrayBuffer()).byteLength, 0);
+
+  // 206 闭区间 / 开放区间 / 后缀区间 + 缓存头一致
+  const part = await fetch(`${gw.url}/assets/intro.mp4`, { headers: { range: "bytes=4-11" } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get("content-range"), `bytes 4-11/${mp4Bytes.length}`);
+  assert.equal(part.headers.get("content-length"), "8");
+  assert.equal(part.headers.get("etag"), etag);
+  assert.equal(part.headers.get("last-modified"), lastMod);
+  assert.equal(part.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), mp4Bytes.subarray(4, 12));
+
+  const tail = await fetch(`${gw.url}/assets/intro.mp4`, { headers: { range: "bytes=-3" } });
+  assert.equal(tail.status, 206);
+  assert.equal(tail.headers.get("content-range"), `bytes ${mp4Bytes.length - 3}-${mp4Bytes.length - 1}/${mp4Bytes.length}`);
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), mp4Bytes.subarray(mp4Bytes.length - 3));
+
+  // If-Range 不匹配 / 弱 ETag → 200 整文件
+  const mismatch = await fetch(`${gw.url}/assets/intro.mp4`, { headers: { range: "bytes=0-3", "if-range": '"0000000000000000"' } });
+  assert.equal(mismatch.status, 200);
+  assert.deepEqual(Buffer.from(await mismatch.arrayBuffer()), mp4Bytes);
+  const weak = await fetch(`${gw.url}/assets/intro.mp4`, { headers: { range: "bytes=0-3", "if-range": `W/${etag}` } });
+  assert.equal(weak.status, 200);
+
+  // 416 越界/空文件 + 多区间忽略回 200
+  const oob = await fetch(`${gw.url}/assets/intro.mp4`, { headers: { range: "bytes=999-" } });
+  assert.equal(oob.status, 416);
+  assert.equal(oob.headers.get("content-range"), `bytes */${mp4Bytes.length}`);
+  assert.equal((await oob.arrayBuffer()).byteLength, 0);
+
+  const empty = await fetch(`${gw.url}/assets/empty.mp4`, { headers: { range: "bytes=0-0" } });
+  assert.equal(empty.status, 416);
+  assert.equal(empty.headers.get("content-range"), "bytes */0");
+
+  const multi = await fetch(`${gw.url}/assets/intro.mp4`, { headers: { range: "bytes=0-1, 4-5" } });
+  assert.equal(multi.status, 200);
+  assert.deepEqual(Buffer.from(await multi.arrayBuffer()), mp4Bytes);
+
+  // /api/* 反向代理原样透传 Range → 206 / 416
+  const proxied206 = await fetch(`${gw.url}/api/v1/ui-packs/demo/files/boot.mp4`, { headers: { range: "bytes=0-3" } });
+  assert.equal(proxied206.status, 206);
+  assert.equal(proxied206.headers.get("content-range"), "bytes 0-3/10");
+  assert.equal(await proxied206.text(), "ftyp");
+
+  const proxied416 = await fetch(`${gw.url}/api/v1/ui-packs/demo/files/boot.mp4`, { headers: { range: "bytes=999-" } });
+  assert.equal(proxied416.status, 416);
+  assert.equal(proxied416.headers.get("content-range"), "bytes */10");
+});

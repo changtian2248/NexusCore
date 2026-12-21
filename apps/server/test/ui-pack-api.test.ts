@@ -773,4 +773,124 @@ describe("UI 包管理 API", () => {
       await b.app.close();
     }
   });
+
+  it("13. 媒体文件单区间 Range：206/Content-Range/416/HEAD/If-Range/MIME/缓存一致性（免 token）", async () => {
+    const b = await bootApp();
+    try {
+      const mp4Bytes = Buffer.concat([
+        Buffer.from([0x00, 0x00, 0x00, 0x18]),
+        Buffer.from("ftypmp420123456789abcdefGHIJKLMN", "ascii"),
+      ]);
+      const specs: ZipSpec[] = [
+        ...packSpecs({ manifest: { id: "com.example.media" } }),
+        { name: "media/boot.mp4", data: mp4Bytes, method: 0 },
+        { name: "media/empty.bin", data: Buffer.alloc(0), method: 0 },
+      ];
+      const imported = uiPackImportResponseSchema.parse(
+        (
+          await requestRaw(b.base, "POST", "/api/v1/ui-packs/import", {
+            body: buildZip(specs),
+            contentType: "application/zip",
+          })
+        ).json,
+      );
+      const id = imported.pack.id;
+      const mediaUrl = `${b.base}/api/v1/ui-packs/${id}/files/media/boot.mp4?gen=1`;
+      const emptyUrl = `${b.base}/api/v1/ui-packs/${id}/files/media/empty.bin?gen=1`;
+
+      // 完整 200：带 Accept-Ranges、强 ETag、Last-Modified 与一致缓存/MIME 头
+      const full = await fetch(mediaUrl);
+      assert.equal(full.status, 200);
+      assert.equal(full.headers.get("content-type"), "video/mp4");
+      assert.equal(full.headers.get("accept-ranges"), "bytes");
+      assert.equal(full.headers.get("content-length"), String(mp4Bytes.length));
+      assert.equal(full.headers.get("cache-control"), "no-store");
+      const etag = full.headers.get("etag") ?? "";
+      const lastMod = full.headers.get("last-modified") ?? "";
+      assert.match(etag, /^"[0-9a-f]{16}"$/);
+      assert.ok(lastMod.length > 0);
+      assert.match(full.headers.get("access-control-expose-headers") ?? "", /Content-Range/);
+      assert.deepEqual(Buffer.from(await full.arrayBuffer()), mp4Bytes);
+
+      // HEAD（免 token，带 Range 也按 RFC 9110 §14.2 返回完整 200 元信息）
+      const head = await fetch(mediaUrl, { method: "HEAD", headers: { range: "bytes=0-3" } });
+      assert.equal(head.status, 200);
+      assert.equal(head.headers.get("content-type"), "video/mp4");
+      assert.equal(head.headers.get("accept-ranges"), "bytes");
+      assert.equal(head.headers.get("content-length"), String(mp4Bytes.length));
+      assert.equal(head.headers.get("etag"), etag);
+      assert.equal((await head.arrayBuffer()).byteLength, 0);
+
+      // 闭区间 bytes=4-11
+      const part1 = await fetch(mediaUrl, { headers: { range: "bytes=4-11" } });
+      assert.equal(part1.status, 206);
+      assert.equal(part1.headers.get("content-type"), "video/mp4");
+      assert.equal(part1.headers.get("accept-ranges"), "bytes");
+      assert.equal(part1.headers.get("content-range"), `bytes 4-11/${mp4Bytes.length}`);
+      assert.equal(part1.headers.get("content-length"), "8");
+      assert.equal(part1.headers.get("etag"), etag);
+      assert.equal(part1.headers.get("last-modified"), lastMod);
+      assert.equal(part1.headers.get("cache-control"), "no-store");
+      assert.deepEqual(Buffer.from(await part1.arrayBuffer()), mp4Bytes.subarray(4, 12));
+
+      // 开放区间 bytes=20- 与越界末尾截断 bytes=20-9999
+      const openEnd = await fetch(mediaUrl, { headers: { range: "bytes=20-" } });
+      assert.equal(openEnd.status, 206);
+      assert.equal(openEnd.headers.get("content-range"), `bytes 20-${mp4Bytes.length - 1}/${mp4Bytes.length}`);
+      assert.deepEqual(Buffer.from(await openEnd.arrayBuffer()), mp4Bytes.subarray(20));
+
+      const clamped = await fetch(mediaUrl, { headers: { range: "bytes=20-9999" } });
+      assert.equal(clamped.status, 206);
+      assert.equal(clamped.headers.get("content-range"), `bytes 20-${mp4Bytes.length - 1}/${mp4Bytes.length}`);
+      assert.deepEqual(Buffer.from(await clamped.arrayBuffer()), mp4Bytes.subarray(20));
+
+      // 后缀区间 bytes=-6
+      const suffix = await fetch(mediaUrl, { headers: { range: "bytes=-6" } });
+      assert.equal(suffix.status, 206);
+      assert.equal(suffix.headers.get("content-range"), `bytes ${mp4Bytes.length - 6}-${mp4Bytes.length - 1}/${mp4Bytes.length}`);
+      assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), mp4Bytes.subarray(mp4Bytes.length - 6));
+
+      // 不可满足区间：越界、倒置、后缀为 0、空文件 → 416 + bytes */total
+      for (const badRange of ["bytes=9999-", "bytes=10-4", "bytes=-0"]) {
+        const res = await fetch(mediaUrl, { headers: { range: badRange } });
+        assert.equal(res.status, 416, badRange);
+        assert.equal(res.headers.get("content-range"), `bytes */${mp4Bytes.length}`);
+        assert.equal(res.headers.get("accept-ranges"), "bytes");
+        assert.equal(res.headers.get("etag"), etag);
+        assert.equal(res.headers.get("cache-control"), "no-store");
+        assert.equal((await res.arrayBuffer()).byteLength, 0);
+      }
+      const emptyRange = await fetch(emptyUrl, { headers: { range: "bytes=0-0" } });
+      assert.equal(emptyRange.status, 416);
+      assert.equal(emptyRange.headers.get("content-range"), "bytes */0");
+      assert.equal((await emptyRange.arrayBuffer()).byteLength, 0);
+
+      // 多区间 / 非 bytes 单位 / 畸形语法 → 忽略 Range，返回完整 200
+      for (const ignoredRange of ["bytes=0-1, 4-5", "items=0-3", "bytes=abc-def", "bytes=-"]) {
+        const res = await fetch(mediaUrl, { headers: { range: ignoredRange } });
+        assert.equal(res.status, 200, ignoredRange);
+        assert.equal(res.headers.get("content-length"), String(mp4Bytes.length));
+        assert.deepEqual(Buffer.from(await res.arrayBuffer()), mp4Bytes);
+      }
+
+      // If-Range 缓存一致性：强 ETag / Last-Modified 命中 → 206；弱 ETag / 不匹配 ETag → 200 整文件
+      const hitEtag = await fetch(mediaUrl, { headers: { range: "bytes=0-3", "if-range": etag } });
+      assert.equal(hitEtag.status, 206);
+      assert.deepEqual(Buffer.from(await hitEtag.arrayBuffer()), mp4Bytes.subarray(0, 4));
+
+      const hitDate = await fetch(mediaUrl, { headers: { range: "bytes=0-3", "if-range": lastMod } });
+      assert.equal(hitDate.status, 206);
+      assert.deepEqual(Buffer.from(await hitDate.arrayBuffer()), mp4Bytes.subarray(0, 4));
+
+      const missEtag = await fetch(mediaUrl, { headers: { range: "bytes=0-3", "if-range": '"deadbeef00000000"' } });
+      assert.equal(missEtag.status, 200);
+      assert.deepEqual(Buffer.from(await missEtag.arrayBuffer()), mp4Bytes);
+
+      const weakEtag = await fetch(mediaUrl, { headers: { range: "bytes=0-3", "if-range": `W/${etag}` } });
+      assert.equal(weakEtag.status, 200);
+      assert.deepEqual(Buffer.from(await weakEtag.arrayBuffer()), mp4Bytes);
+    } finally {
+      await b.app.close();
+    }
+  });
 });

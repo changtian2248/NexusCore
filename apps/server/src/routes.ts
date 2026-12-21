@@ -186,6 +186,7 @@ import type { NotificationService } from "./notifications/service.js";
 import type { SessionRuntime } from "./runtime.js";
 import type { TeamService } from "./teams/service.js";
 import type { UiPackService } from "./ui-packs/service.js";
+import { isIfRangeSatisfied, parseSingleByteRange } from "./ui-packs/range.js";
 import type { Store } from "./db.js";
 import {
   teamIdentityActorMayAccess,
@@ -247,10 +248,10 @@ export async function registerRoutes(
 
   app.addHook("onRequest", async (request) => {
     if (!request.url.startsWith("/api/")) return;
-    // D-045：仅 GET 的 SDK 脚本与已安装包静态资源免 Bearer（iframe 加载）；其余 /api/ 一律鉴权。
+    // D-045：仅 GET/HEAD 的 SDK 脚本与已安装包静态资源免 Bearer（iframe/媒体探测）；其余 /api/ 一律鉴权。
     const pathname = request.url.split("?")[0] ?? "";
     if (
-      request.method === "GET" &&
+      (request.method === "GET" || request.method === "HEAD") &&
       (pathname === "/api/v1/ui-packs/_sdk/nexus-ui.js" ||
         /^\/api\/v1\/ui-packs\/[a-z0-9][a-z0-9._-]*\/files\/.+/.test(pathname))
     ) {
@@ -2142,14 +2143,64 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
       if (file === null) {
         throw new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, loc("UI 包资源不存在", "That UI pack resource doesn't exist"), null);
       }
+      const baseHeaders: Record<string, string> = {
+        "Content-Type": file.contentType,
+        "Accept-Ranges": "bytes",
+        ETag: file.etag,
+        "Last-Modified": file.lastModified,
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length, ETag, Last-Modified",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "X-Content-Type-Options": "nosniff",
+      };
+      // RFC 9110 §14.2：仅对 GET 处理 Range；HEAD 直接写头，避免 Fastify 自动把 Content-Length 改成 0。
+      if (request.method === "HEAD") {
+        reply.hijack();
+        reply.raw.writeHead(200, {
+          ...baseHeaders,
+          "Content-Length": String(file.size),
+        });
+        reply.raw.end();
+        return reply;
+      }
+
+      for (const [key, value] of Object.entries(baseHeaders)) {
+        reply.header(key, value);
+      }
+      const rawRange = Array.isArray(request.headers.range) ? request.headers.range[0] : request.headers.range;
+      const rawIfRange = Array.isArray(request.headers["if-range"]) ? request.headers["if-range"][0] : request.headers["if-range"];
+      const shouldApplyRange =
+        rawRange !== undefined &&
+        isIfRangeSatisfied(rawIfRange, file.etag, file.lastModified);
+      const parsedRange = shouldApplyRange ? parseSingleByteRange(rawRange, file.size) : { kind: "none" as const };
+
+      if (parsedRange.kind === "unsatisfiable") {
+        return reply
+          .code(416)
+          .header("Content-Range", `bytes */${file.size}`)
+          .header("Content-Length", "0")
+          .send();
+      }
+      if (parsedRange.kind === "range") {
+        const length = parsedRange.end - parsedRange.start + 1;
+        const stream = createReadStream(file.filePath, { start: parsedRange.start, end: parsedRange.end });
+        request.raw.on("close", () => {
+          stream.destroy();
+        });
+        return reply
+          .code(206)
+          .header("Content-Range", `bytes ${parsedRange.start}-${parsedRange.end}/${file.size}`)
+          .header("Content-Length", String(length))
+          .send(stream);
+      }
+      const stream = createReadStream(file.filePath);
+      request.raw.on("close", () => {
+        stream.destroy();
+      });
       return reply
-        .header("Content-Type", file.contentType)
         .header("Content-Length", String(file.size))
-        .header("Cache-Control", "no-store")
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Cross-Origin-Resource-Policy", "cross-origin")
-        .header("X-Content-Type-Options", "nosniff")
-        .send(createReadStream(file.filePath));
+        .send(stream);
     },
   );
 }

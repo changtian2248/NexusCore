@@ -11,7 +11,7 @@
 //  3. 可选拉起并看护本地 runtime 子进程，退出时只终止自己启动的子进程。
 
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
@@ -25,19 +25,93 @@ const UNAVAILABLE_MESSAGE = "未连接到本地服务";
 const UNAVAILABLE_HINT =
   "请确认 NexusCore 本地运行时已启动（runtime/server.json 存在）；界面会自动重试。";
 
-/** 静态资源 MIME 表（与工单口径一致；未知扩展名回退 application/octet-stream）。 */
+/** 静态资源 MIME 表（与 UI 包口径一致，覆盖常见图片/字体/音视频；未知扩展名回退 application/octet-stream）。 */
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
+  ".cjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".map": "application/json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
   ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
   ".wasm": "application/wasm",
-  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".opus": "audio/ogg",
+  ".ogg": "audio/ogg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
 };
+
+function buildStrongEtag(stat) {
+  const digest = createHash("sha256")
+    .update(`${stat.size}:${Math.trunc(stat.mtimeMs)}:${stat.ino}`, "utf8")
+    .digest("hex")
+    .slice(0, 16);
+  return `"${digest}"`;
+}
+
+function isIfRangeSatisfied(ifRangeHeader, etag, lastModified) {
+  if (ifRangeHeader === undefined) return true;
+  const value = String(ifRangeHeader).trim();
+  if (value.length === 0) return true;
+  if (value.startsWith("W/") || value.startsWith("w/")) return false;
+  if (value.startsWith('"')) return value === etag;
+  const candidateMs = Date.parse(value);
+  const lastModMs = Date.parse(lastModified);
+  if (!Number.isFinite(candidateMs) || !Number.isFinite(lastModMs)) return false;
+  return candidateMs === Math.floor(lastModMs / 1000) * 1000;
+}
+
+function parseSingleByteRange(rangeHeader, size) {
+  if (rangeHeader === undefined) return { kind: "none" };
+  const raw = String(rangeHeader).trim();
+  if (raw.length === 0) return { kind: "none" };
+  const match = /^bytes=(.+)$/i.exec(raw);
+  if (match === null) return { kind: "ignore" };
+  const spec = match[1].trim();
+  if (spec.length === 0 || spec.includes(",")) return { kind: "ignore" };
+  const parts = /^(\d*)-(\d*)$/.exec(spec);
+  if (parts === null) return { kind: "ignore" };
+  const [, startStr, endStr] = parts;
+  if (startStr.length === 0 && endStr.length === 0) return { kind: "ignore" };
+  if (startStr.length === 0) {
+    const suffix = Number(endStr);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0 || size <= 0) return { kind: "unsatisfiable" };
+    return { kind: "range", start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(startStr);
+  if (!Number.isSafeInteger(start) || start < 0) return { kind: "ignore" };
+  if (endStr.length === 0) {
+    if (size <= 0 || start >= size) return { kind: "unsatisfiable" };
+    return { kind: "range", start, end: size - 1 };
+  }
+  const rawEnd = Number(endStr);
+  if (!Number.isSafeInteger(rawEnd) || rawEnd < 0) return { kind: "ignore" };
+  if (size <= 0 || start >= size || start > rawEnd) return { kind: "unsatisfiable" };
+  return { kind: "range", start, end: Math.min(rawEnd, size - 1) };
+}
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
@@ -554,19 +628,55 @@ export function createGateway(options = {}) {
     const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
     const cacheControl =
       ext === ".html" ? "no-store" : isAsset ? "public, max-age=31536000, immutable" : "no-store";
-    const headers = {
+    const etag = buildStrongEtag(stat);
+    const lastModified = new Date(stat.mtimeMs).toUTCString();
+    const baseHeaders = {
       "Content-Type": contentType,
-      "Content-Length": stat.size,
+      "Accept-Ranges": "bytes",
+      ETag: etag,
+      "Last-Modified": lastModified,
       "Cache-Control": cacheControl,
       ...SECURITY_HEADERS,
     };
     if (req.method === "HEAD") {
-      res.writeHead(200, headers);
+      res.writeHead(200, { ...baseHeaders, "Content-Length": stat.size });
       res.end();
       return;
     }
-    res.writeHead(200, headers);
-    const stream = fs.createReadStream(real);
+    const rawRange = req.headers["range"];
+    const rawIfRange = req.headers["if-range"];
+    const shouldApplyRange =
+      rawRange !== undefined && isIfRangeSatisfied(rawIfRange, etag, lastModified);
+    const parsedRange = shouldApplyRange
+      ? parseSingleByteRange(rawRange, stat.size)
+      : { kind: "none" };
+    if (parsedRange.kind === "unsatisfiable") {
+      res.writeHead(416, {
+        ...baseHeaders,
+        "Content-Range": `bytes */${stat.size}`,
+        "Content-Length": 0,
+      });
+      res.end();
+      return;
+    }
+    const status = parsedRange.kind === "range" ? 206 : 200;
+    const responseHeaders =
+      parsedRange.kind === "range"
+        ? {
+            ...baseHeaders,
+            "Content-Range": `bytes ${parsedRange.start}-${parsedRange.end}/${stat.size}`,
+            "Content-Length": parsedRange.end - parsedRange.start + 1,
+          }
+        : {
+            ...baseHeaders,
+            "Content-Length": stat.size,
+          };
+    const streamOptions =
+      parsedRange.kind === "range"
+        ? { start: parsedRange.start, end: parsedRange.end }
+        : undefined;
+    res.writeHead(status, responseHeaders);
+    const stream = fs.createReadStream(real, streamOptions);
     stream.on("error", () => {
       res.destroy();
     });

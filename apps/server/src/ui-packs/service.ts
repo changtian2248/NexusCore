@@ -44,6 +44,7 @@ import {
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { HttpError } from "../errors.js";
 import { validatePackMedia } from "./media.js";
+import { buildStrongEtag } from "./range.js";
 import { NEXUS_UI_SDK_SOURCE } from "./sdk-source.js";
 import { ZipError, extractZip, type ZipEntry } from "./zip.js";
 import { loc } from "@nexuscore/contracts";
@@ -161,7 +162,13 @@ const MIME_TYPES: Record<string, string> = {
   ".xml": "application/xml",
   ".webmanifest": "application/manifest+json",
   ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".opus": "audio/ogg",
   ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
   ".webm": "video/webm",
   ".ogg": "audio/ogg",
   ".wav": "audio/wav",
@@ -1068,7 +1075,7 @@ export class UiPackService {
   resolveFile(
     id: string,
     relativePath: string,
-  ): { filePath: string; contentType: string; size: number } | null {
+  ): { filePath: string; contentType: string; size: number; etag: string; lastModified: string } | null {
     if (id === BUILTIN_UI_PACK_ID) return null;
     const record = this.themes.get(id) ?? this.index.packs.find((item) => item.id === id);
     if (record === undefined) return null;
@@ -1096,6 +1103,12 @@ export class UiPackService {
       return null;
     }
     if (!st.isFile()) return null;
-    return { filePath: full, contentType: contentTypeFor(relativePath), size: st.size };
+    return {
+      filePath: full,
+      contentType: contentTypeFor(relativePath),
+      size: st.size,
+      etag: buildStrongEtag(st.size, st.mtimeMs, st.ino),
+      lastModified: new Date(st.mtimeMs).toUTCString(),
+    };
   }
 }
