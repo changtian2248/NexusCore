@@ -37,6 +37,13 @@ export const RELIABILITY_COMMANDS: CommandDef[] = [
     summary: { zh: "收紧或放开执行策略（支持外部配置/安装/恢复/扩展/清理/导出/项目注册/附件上传）。关掉的动作自动路径也过不去", en: "Tighten or loosen the execution policy (external config, install, restore, extension, cleanup, export, project register, attachment upload). A denied action stops automatic paths too" },
     example: "nexuscore security execution-policy-set --actions '{\"backup_restore\":\"confirm\",\"tool_install\":\"deny\"}'" },
 
+  { path: ["security", "sandbox"], method: "GET", route: "/api/v1/security/sandbox",
+    summary: { zh: "探测本机 OS 级进程沙箱能力（Linux bubblewrap：file_view / clean_profile / network / pid）", en: "Probe OS-level process sandbox support (Linux bubblewrap: file_view / clean_profile / network / pid)" },
+    example: "nexuscore security sandbox" },
+  { path: ["security", "sandbox-verify"], method: "POST", route: "/api/v1/security/sandbox/verify",
+    summary: { zh: "执行内核级金丝雀验证（宿主数据目录不可见、只读工作区拒写、空 clean_profile HOME、断网）", en: "Run kernel-level canary checks (host dataDir hidden, read-only workspace, clean_profile HOME, unshared network)" },
+    example: "nexuscore security sandbox-verify" },
+
   { path: ["mission", "policy"], method: "GET", route: "/api/v1/missions/{id}/policy", args: [arg("id", "使命 id", "Mission id")],
     summary: { zh: "使命策略：预设三件套、逐动作覆盖项和修订历史", en: "Mission policy: the presets, per-action overrides, and revision history" },
     example: "nexuscore mission policy <id>" },

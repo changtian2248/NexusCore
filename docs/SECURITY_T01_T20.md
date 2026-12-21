@@ -21,8 +21,8 @@
 | T06 | 周期整理不覆盖新版本 | UNVERIFIED | CAS 服务层有测试；真模型整理+中途写入没跑 |
 | T07 | 超大索引守预算 | 服务层已证 | memory-injection 预算裁剪测试 |
 | T08 | 并发写冲突可见 | 服务层已证（单进程） | 双进程并发 UNVERIFIED |
-| T09 | 未授权四路全拒 | 服务层已证 | C1 身份测试 + C4 恶意包（security-stage6）；视图文件直读是同用户进程边界，见下 |
-| T10 | 独立审查读不到历史 | 服务层已证（注入/工具半边） | C11 核验+临时目录空工作区；`file_view`/`clean_profile` unverified，真模型主动读没测 |
+| T09 | 未授权四路全拒 | 服务层+Linux 沙箱已证 | C1 身份测试 + C4 恶意包（security-stage6）+ 8.3 Linux `bubblewrap` 内核金丝雀验证宿主 `dataDir` 不可见/只读拒写（`stage8-process-sandbox.test.js`）；Windows/macOS OS 沙箱未做 |
+| T10 | 独立审查读不到历史 | 服务层+Linux 沙箱原语已证 | C11 核验+临时目录空工作区；8.3 已提供 `bubblewrap` 一次性 `clean_profile` + `file_view` 内核隔离及 `POST /api/v1/security/sandbox/verify` 实证。注意：共用受管登录态 home 的第三方 harness 会话本身尚未套入 `bwrap` 运行，故单次 `fresh-eyes` 会话仍按事实保留 `unverified`，真模型主动读待验 |
 | T11 | resume/compaction | UNVERIFIED | compaction 和原生子代理逐家没测，声明里挂着 |
 | T12 | 忘记不复活 | 服务层已证 | 记忆删除+整理回归测试；真模型再聊同一事实没测 |
 | T13 | 预算不足不产生未批调用 | 服务层已证 | 账本闸测试；C2 严格监督同批 |
@@ -44,7 +44,10 @@
 | 停止 | 紧急停止取消在跑+拒新轮次+重启仍在、使命暂停真停、工具同号不执行两遍 | security-stage6 C6 |
 | 备份 | 不在本线范围，见备份线交付 | — |
 
-没验证的边界，集中写清：真账号和真模型（额度未申请）、真实浏览器
+没验证的边界，集中写清：真账号和真模型（额度未申请，8.10 仅跑已登录 agy）、真实浏览器
 里的宿主桥（渲染器单测顶替了 iframe）、Windows 权限位（0600/0700
-在 Windows 只是尽力）、操作系统沙箱（同用户进程按绝对路径读文件
-保证不了读不到，`file_view` 因此 unverified）。
+在 Windows 只是尽力）、Windows/macOS OS 级沙箱未实现（Linux 已通过
+`bubblewrap` 验证 `file_view`/`clean_profile`/`network` 内核金丝雀，
+详见 `stage8-process-sandbox.test.js`；但共用受管登录态目录的第三方
+harness 轮次本身尚未套进 `bwrap` 执行，故单次审查会话仍如实标
+`unverified`）。

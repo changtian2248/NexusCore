@@ -12,6 +12,7 @@ import type { SecurityAudit } from "./audit.js";
 import { EmergencyStop } from "./emergency-stop.js";
 import type { DiagnosticsService } from "../diagnostics.js";
 import { executionPolicy, setExecutionPolicy, type ExecutionAction, type ExecutionDecision } from "./execution-policy.js";
+import { probeProcessSandbox, verifyHighRiskSandbox } from "../isolation/process-sandbox.js";
 import { localized } from "../locale.js";
 
 export interface SecurityServices {
@@ -100,6 +101,16 @@ export function registerSecurityRoutes(
     const body = (request.body ?? {}) as { actions?: Partial<Record<ExecutionAction, ExecutionDecision>> };
     return { policy: setExecutionPolicy(store, body.actions ?? {}) };
   });
+
+  /* 8.3 高风险能力进程级隔离探测与金丝雀核验（bubblewrap）。 */
+  app.get("/api/v1/security/sandbox", async (request) => {
+    const refresh = (request.query as Record<string, string | undefined>)["refresh"] === "1";
+    return probeProcessSandbox(refresh);
+  });
+
+  app.post("/api/v1/security/sandbox/verify", async () =>
+    verifyHighRiskSandbox(store.dataDir),
+  );
 
   /* D11 诊断：库健康、崩溃留下的 unknown、worker 异常，一处看全。 */
   app.get("/api/v1/diagnostics", async (request) => {

@@ -38,6 +38,7 @@ import type { MissionService } from "./service.js";
 import type { SessionRuntime } from "../runtime.js";
 import { permissionDeclaration } from "../approvals/permissions.js";
 import { declarationOf } from "../memory/takeover.js";
+import { probeProcessSandbox, type ProcessSandboxProbe } from "../isolation/process-sandbox.js";
 import type { TeamInstancePort } from "../teams/service.js";
 import { awaitTurnText, createSessionFromSpec } from "./session-spec.js";
 import { extractJsonValue } from "./executor.js";
@@ -108,6 +109,9 @@ export class FreshEyesService {
     harnessSessionId: string | null;
     injectionScopes: number;
     explicitWorkspace: boolean;
+    /** 8.3：本轮是否真的在 OS 级进程沙箱（bubblewrap）内执行；未实际进沙箱绝不假报 passed。 */
+    sandboxApplied?: boolean;
+    sandboxProbe?: ProcessSandboxProbe;
   }): ReviewIsolation {
     const checks: ReviewIsolation["checks"] = [];
     const decl = declarationOf(input.harness);
@@ -155,15 +159,25 @@ export class FreshEyesService {
       status: simulated ? "blocked" : permission === null ? "blocked" : readOnly?.unsupported ? "failed" : "passed",
       detail: simulated ? "mock 演练" : permission === null ? `${input.harness} 没有权限声明` : readOnly?.unsupported ?? (readOnly?.degradation ? `只读预设真带上了，降级说明：${readOnly.degradation}` : "只读预设真带上了（沙箱/禁写工具，不是提示词劝自觉）"),
     });
+    const sandbox = input.sandboxProbe ?? probeProcessSandbox();
+    const actuallySandboxed = !simulated && input.sandboxApplied === true && sandbox.supported;
     checks.push({
       id: "file_view",
-      status: "unverified",
-      detail: "同用户进程没有操作系统沙箱：工作区是空的、提示词不给路径、只读禁了写和 shell（这家支持时），但模型按绝对路径主动读数据目录，我们保证不了读不到。口径待青柠确认，不假装这条验过。",
+      status: actuallySandboxed ? "passed" : "unverified",
+      detail: actuallySandboxed
+        ? `8.3 进程级隔离已生效（${sandbox.backend} mount/user/pid/ipc/uts/net namespace）：宿主 dataDir 与 /home 未挂载，工作区只读`
+        : sandbox.supported
+          ? `宿主支持 ${sandbox.backend} 进程隔离，但本次审查会话未在沙箱内启动（共用受管登录态目录），故如实保留 unverified`
+          : `当前环境无可用 OS 沙箱（${sandbox.reason}）；模型按绝对路径主动读数据目录无内核级保障，故如实保留 unverified`,
     });
     checks.push({
       id: "clean_profile",
-      status: "unverified",
-      detail: "审查员没有自己的一次性干净 profile：它用所选实例的受管 home（没选实例就用这家的受管目录），和别的会话共用。原生记忆开关是关的（native_memory 那条），但受管 home 里的全局规则文件（CLAUDE.md/AGENTS.md 一类）如果用户放过，这次审查也会加载。一次性 profile 要每家单独做登录态转移，还没做——这条如实挂 unverified，不算进关键项是因为记忆通道本身验过了，但 independent 的含义不含「全局规则也没进」。",
+      status: actuallySandboxed ? "passed" : "unverified",
+      detail: actuallySandboxed
+        ? `8.3 一次性干净 profile 已生效（${sandbox.backend} 空 /home/sandbox + --clearenv），无宿主全局规则与凭据环境变量`
+        : sandbox.supported
+          ? `宿主支持 ${sandbox.backend} 一次性干净 profile，但本次审查会话仍共用实例受管 home（需每家登录态隔离迁移），故如实保留 unverified`
+          : `当前无可用 OS 级干净 profile 隔离（${sandbox.reason}），审查员仍共用受管 home，故如实保留 unverified`,
     });
     const critical = checks.filter((c) => c.id !== "file_view" && c.id !== "clean_profile");
     const independent = critical.every((c) => c.status === "passed");
