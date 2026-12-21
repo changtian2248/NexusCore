@@ -60,6 +60,7 @@ describe("contracts", () => {
     const keys = Object.keys(sessionViewSchema.shape);
     assert.deepEqual(keys.sort(), [
       "adapter_protocol_version",
+      "archived_at",
       "created_at",
       "effort",
       "harness",
@@ -73,6 +74,7 @@ describe("contracts", () => {
       "mission_id",
       "model",
       "permission_mode",
+      "project_id",
       "status",
       "title",
       "updated_at",

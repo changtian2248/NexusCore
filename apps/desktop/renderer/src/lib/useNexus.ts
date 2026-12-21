@@ -68,7 +68,7 @@ export interface NexusHook {
     patch: PatchSessionBody,
     failureTitle?: string,
   ) => Promise<boolean>;
-  readonly sendMessage: (id: string, text: string) => Promise<boolean>;
+  readonly sendMessage: (id: string, text: string, attachmentIds?: readonly string[]) => Promise<boolean>;
   readonly cancelTurn: (id: string) => Promise<boolean>;
   /** 订阅团队事件；返回取消订阅函数。 */
   readonly onTeamEvent: (listener: (event: TeamEvent) => void) => () => void;
@@ -359,9 +359,9 @@ export function useNexus(): NexusHook {
   );
 
   const sendMessage = useCallback(
-    async (id: string, text: string): Promise<boolean> => {
+    async (id: string, text: string, attachmentIds?: readonly string[]): Promise<boolean> => {
       try {
-        const result = await api.postMessage(id, text);
+        const result = await api.postMessage(id, text, undefined, attachmentIds);
         dispatch({ type: "session.upsert", session: result.session });
         return true;
       } catch (error) {
@@ -376,7 +376,7 @@ export function useNexus(): NexusHook {
             const result = await api.postMessage(id, text, {
               allow_fingerprints: findings.map((f) => String((f as Record<string, unknown>)["fingerprint"])),
               remember,
-            });
+            }, attachmentIds);
             dispatch({ type: "session.upsert", session: result.session });
             return true;
           } catch (retryError) {

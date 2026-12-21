@@ -44,6 +44,7 @@ import type {
   TriggerEventRow,
 } from "../db.js";
 import { HttpError } from "../errors.js";
+import { ensureProject } from "../work/projects.js";
 import { loc } from "@nexuscore/contracts";
 import { redactDeep } from "../tool-bridge/redact.js";
 
@@ -100,6 +101,7 @@ export function missionView(row: MissionRow): Mission {
     lead_session_id: leadConfig?.session_id ?? null,
     rehearsal: leadConfig?.rehearsal === true || leadConfig?.harness_id === "mock",
     workspace_path: row.workspace_path ?? null,
+    project_id: row.project_id ?? null,
     next_wake_at: row.next_wake_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -400,6 +402,9 @@ export class MissionService {
     const id = this.newId();
     const ts = this.now();
     const contractJson = JSON.stringify(contract);
+    // D5：没明写工作区就继承 lead 会话的，会话/团队/使命认同一个项目。
+    const leadSession = lead?.session_id ? this.store.getSession(lead.session_id) : undefined;
+    const missionWorkspace = lead?.workspace_path ?? leadSession?.workspace_path ?? null;
 
     this.store.insertMission({
       id,
@@ -416,7 +421,8 @@ export class MissionService {
       archived_at: null,
       lead_mode: lead?.mode ?? null,
       lead_config_json: lead === undefined ? null : JSON.stringify(lead),
-      workspace_path: lead?.workspace_path ?? null,
+      workspace_path: missionWorkspace,
+      project_id: missionWorkspace ? ensureProject(this.store, missionWorkspace)?.id ?? null : null,
     });
 
     const leadAgentId = this.newId();

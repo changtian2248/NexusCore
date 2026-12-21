@@ -1,0 +1,78 @@
+{
+  "anthropic": {
+    "status": "200",
+    "json": {
+      "id": "0777c841c664c1ccec1bdf0076dfcc49",
+      "type": "message",
+      "role": "assistant",
+      "model": "MiniMax-M3.1-Flash",
+      "content": [
+        {
+          "thinking": "We need answer exact two lines. Image number 7391. Bar red. Need English word \"red\". Ensure only lines.",
+          "signature": "19dc116bd90331a57b71bbf4a69a1008be76a9b2ebea0bec1e42aafac4ac1251",
+          "type": "thinking"
+        },
+        {
+          "text": "7391\nred",
+          "type": "text"
+        }
+      ],
+      "usage": {
+        "input_tokens": 372,
+        "output_tokens": 33,
+        "cache_read_input_tokens": 197,
+        "output_tokens_details": {
+          "thinking_tokens": 26
+        }
+      },
+      "stop_reason": "end_turn",
+      "base_resp": {
+        "status_code": 0,
+        "status_msg": ""
+      }
+    },
+    "text": "{\"id\":\"0777c841c664c1ccec1bdf0076dfcc49\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"MiniMax-M3.1-Flash\",\"content\":[{\"thinking\":\"We need answer exact two lines. Image number 7391. Bar red. Need English word \\\"red\\\". Ensure only lines.\",\"signature\":\"19dc116bd90331a57b71bbf4a69a1008be76a9b2ebea0bec1e42aafac4ac1251\",\"type\":\"thinking\"},{\"text\":\"7391\\nred\",\"type\":\"text\"}],\"usage\":{\"input_tokens\":372,\"output_tokens\":33,\"cache_read_input_tokens\":197,\"output_tokens_details\":{\"thinking_tokens\":26}},\"stop_reason\":\"end_turn\",\"base_resp\":{\"status_code\":0,\"status_msg\":\"\"}}"
+  },
+  "openai": {
+    "status": "200",
+    "json": {
+      "id": "0777c8445fe0de002158572c40329358",
+      "choices": [
+        {
+          "finish_reason": "stop",
+          "index": 0,
+          "message": {
+            "content": "7391\nred",
+            "role": "assistant",
+            "reasoning_content": "We need answer image. Need inspect: number 7391, bar red. Need exactly two lines, first digits, second color English word. \"7391\\nred\". Ensure no extra."
+          }
+        }
+      ],
+      "created": 1797821764,
+      "model": "MiniMax-M3.1-Flash",
+      "object": "chat.completion",
+      "usage": {
+        "total_tokens": 615,
+        "total_characters": 0,
+        "prompt_tokens": 569,
+        "completion_tokens": 46,
+        "completion_tokens_details": {
+          "reasoning_tokens": 39
+        },
+        "prompt_tokens_details": {
+          "cached_tokens": 568
+        }
+      },
+      "input_sensitive": false,
+      "output_sensitive": false,
+      "input_sensitive_type": 0,
+      "output_sensitive_type": 0,
+      "output_sensitive_int": 0,
+      "base_resp": {
+        "status_code": 0,
+        "status_msg": ""
+      }
+    },
+    "text": "{\"id\":\"0777c8445fe0de002158572c40329358\",\"choices\":[{\"finish_reason\":\"stop\",\"index\":0,\"message\":{\"content\":\"7391\\nred\",\"role\":\"assistant\",\"reasoning_content\":\"We need answer image. Need inspect: number 7391, bar red. Need exactly two lines, first digits, second color English word. \\\"7391\\\\nred\\\". Ensure no extra.\"}}],\"created\":1797821764,\"model\":\"MiniMax-M3.1-Flash\",\"object\":\"chat.completion\",\"usage\":{\"total_tokens\":615,\"total_characters\":0,\"prompt_tokens\":569,\"completion_tokens\":46,\"completion_tokens_details\":{\"reasoning_tokens\":39},\"prompt_tokens_details\":{\"cached_tokens\":568}},\"input_sensitive\":false,\"output_sensitive\":false,\"input_sensitive_type\":0,\"output_sensitive_type\":0,\"output_sensitive_int\":0,\"base_resp\":{\"status_code\":0,\"status_msg\":\"\"}}\n"
+  }
+}

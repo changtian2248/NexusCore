@@ -151,6 +151,7 @@ export const teamSchema = z.object({
   closeout: z.record(z.unknown()).nullable().optional(),
   // B6：项目目录（默认继承父会话）；null = 没选项目，文件任务会被拦下，界面明说。
   workspace_path: z.string().nullable().optional(),
+  project_id: z.string().nullable().optional(),
   created_at: z.string(),
   updated_at: z.string(),
 });

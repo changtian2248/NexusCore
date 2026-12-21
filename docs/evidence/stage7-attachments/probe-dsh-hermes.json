@@ -1,0 +1,106 @@
+{
+  "steps": [
+    {
+      "step": "dsh_image_toolread",
+      "turn_id": "4377600f-37f3-4074-9416-dff7b5486e67",
+      "status": "succeeded",
+      "duration_ms": 22615,
+      "native_session_id": "session-4eb2025f-c2de-4fab-8418-cda12a5d6172",
+      "usage": {
+        "input_tokens": 12696,
+        "cache_read_tokens": 13568,
+        "cache_write_tokens": null,
+        "output_tokens": 62,
+        "reasoning_tokens": null,
+        "total_tokens": 26326,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 2,
+      "tool_calls": [
+        {
+          "tool": "read_image",
+          "input": {
+            "file_path": "/tmp/nexuscore-stage7probe-iUZ3Ta/ws-dsh/probe.png"
+          }
+        }
+      ],
+      "tool_results": 1,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：dsh 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你；工作区外动作会被沙箱直接拒绝，不会来问你"
+        }
+      ],
+      "assistant_text": "I'll open the image file directly with the image reader.7391",
+      "assistant_chars": 60
+    },
+    {
+      "step": "hermes_image_toolread",
+      "turn_id": "5457f4b6-9264-4852-81b2-fc2f677dc53c",
+      "status": "succeeded",
+      "duration_ms": 50104,
+      "native_session_id": "local-561642b56ef244937d5330876c5d72bb940dd1b4db85a038ee5c8e4730026fb9",
+      "usage": {
+        "input_tokens": 37809,
+        "cache_read_tokens": 29696,
+        "cache_write_tokens": 0,
+        "output_tokens": 264,
+        "reasoning_tokens": null,
+        "total_tokens": 38073,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "text_deltas": 4,
+      "tool_calls": [
+        {
+          "tool": "search_files",
+          "input": {
+            "pattern": "probe.png",
+            "target": "files",
+            "path": "/tmp/nexuscore-stage7probe-iUZ3Ta/ws-hermes"
+          }
+        },
+        {
+          "tool": "vision_analyze",
+          "input": {
+            "image_url": "/tmp/nexuscore-stage7probe-iUZ3Ta/ws-hermes/probe.png",
+            "question": "What 4-digit number is shown in this image? Read it exactly."
+          }
+        },
+        {
+          "tool": "vision_analyze",
+          "input": {
+            "image_url": "/tmp/nexuscore-stage7probe-iUZ3Ta/ws-hermes/probe.png",
+            "question": "Read the four large digits exactly, one by one.",
+            "region": [
+              0,
+              0,
+              1200,
+              700
+            ]
+          }
+        }
+      ],
+      "tool_results": 3,
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "assistant_text": "I'll locate and view the image.\n\n7391",
+      "assistant_chars": 37
+    }
+  ]
+}

@@ -323,6 +323,9 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("team reservations", ["team", "reservations", tid]);
     await J("team approvals", ["team", "approvals", tid]);
     await J("team update", ["team", "update", tid, "--max-messages", "500"]);
+    // 第七阶段：以前任务是被旧默认预留（1000 万撞 100 万硬顶）挡住才
+    // 没跑起来，改派才碰巧成功。现在真暂停团队，后面已有 team resume。
+    await J("team pause", ["team", "pause", tid]);
     const task = (await J("team task create", ["team", "task", "create", tid, "--title", "fix parser", "--description", "make it parse", "--auto-dispatch", "false", "--assignee", scout.id])).json?.task;
     await J("team task list", ["team", "task", "list", tid]);
     await J("team task update", ["team", "task", "update", tid, task.id, "--priority", "10"]);
@@ -342,11 +345,11 @@ describe("CLI 全剧本（干净数据目录，服务端由 CLI 自己拉起）"
     await J("team member inbox", ["team", "member", "inbox", tid, scout.id]);
     await J("team member inbox-repair", ["team", "member", "inbox-repair", tid, scout.id]);
     await J("team member instance", ["team", "member", "instance", extra.id]);
+    await J("team task cancel", ["team", "task", "cancel", tid, task.id]); // 恢复前取消：恢复后任务会真跑完，终态不许再取消
     await J("team resume", ["team", "resume", tid]);
     await J("team message", ["team", "message", tid, "--from", lead.id, "--kind", "dm", "--to", scout.id, "--body-text", "ping"]);
     await new Promise(r => setTimeout(r, 2500));
     await J("team events", ["team", "events", tid, "--limit", "50"]);
-    await J("team task cancel", ["team", "task", "cancel", tid, task.id]);
     await J("team member remove", ["team", "member", "remove", tid, extra.id, "--yes"]);
     await J("team complete", ["team", "complete", tid, "--summary", "done here", "--force"]);
 
@@ -707,5 +710,79 @@ describe("CLI 审批与实例会话（脚本化适配器）", () => {
     const { run } = makeRunner(dir);
     await run("bad server", ["health", "--server", "http://127.0.0.1:1", "--timeout", "3"], { expect: 5 });
     assert.equal(existsSync(join(dir, "runtime", "server.json")), false, "不该偷偷拉起本地服务端");
+  });
+});
+
+describe("CLI 第七阶段线一（mock 执行器，验接线不是真模型）", () => {
+  const apps: TestApp[] = [];
+  after(async () => { for (const app of apps) await app.close(); });
+
+  it("项目、附件、草稿、队列、交接、搜索、生命周期、产物全走 CLI 正门", async () => {
+    const app = await boot();
+    apps.push(app);
+    const { J } = makeRunner(app.dir);
+    const ws = mkdtempSync(join(tmpdir(), "nxc7-cli-ws-"));
+    spawnSync("git", ["init", "-q", "-b", "main"], { cwd: ws });
+    writeFileSync(join(ws, "README.md"), "# 项目\n");
+    spawnSync("git", ["add", "."], { cwd: ws });
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"], { cwd: ws });
+
+    const project = (await J("project add", ["project", "add", ws])).json.project;
+    assert.equal(project.is_git, true);
+    await J("project list", ["project", "list"]);
+    await J("project show", ["project", "show", project.id]);
+    await J("project files", ["project", "files", project.id]);
+    await J("project git", ["project", "git", project.id]);
+    await J("project terminal", ["project", "terminal", project.id]);
+    await J("input capabilities", ["input", "capabilities"]);
+
+    const session = (await J("session create --project", ["session", "create", "--harness", "mock", "--title", "CLI 线一", "--project", project.id])).json.session;
+    assert.equal(session.project_id, project.id);
+    await J("session last-selection", ["session", "last-selection"]);
+
+    const noteFile = join(ws, "日志.txt");
+    writeFileSync(noteFile, "错误码 E7391\n");
+    const attached = await J("session attach", ["session", "attach", session.id, noteFile]);
+    assert.equal(attached.json.attachment.kind, "text");
+    await J("session attachments", ["session", "attachments", session.id]);
+    const sent = await J("session send --file", ["session", "send", session.id, "--wait", "--file", noteFile, "看日志里的红石比较器问题"]);
+    assert.equal(sent.json.status, "succeeded");
+
+    await J("session draft-set", ["session", "draft-set", session.id, "--text", "没写完"]);
+    assert.equal((await J("session draft", ["session", "draft", session.id])).json.draft.text, "没写完");
+    await J("session draft-clear", ["session", "draft-clear", session.id]);
+
+    const queued = await J("session queue-add", ["session", "queue-add", session.id, "排队的话"]);
+    const itemId = queued.json.queue_item.id;
+    await J("session queue", ["session", "queue", session.id]);
+    await J("session queue-update", ["session", "queue-update", session.id, itemId, "--text", "改过的排队话"]);
+    await J("session queue-reorder", ["session", "queue-reorder", session.id, "--ids", itemId]);
+    const extra = await J("session queue-add 2", ["session", "queue-add", session.id, "删我"]);
+    await J("session queue-remove", ["session", "queue-remove", session.id, extra.json.queue_item.id]);
+    await J("session queue-drain", ["session", "queue-drain", session.id]);
+
+    await J("session handoff-preview", ["session", "handoff-preview", session.id]);
+    const handed = await J("session handoff", ["session", "handoff", session.id, "--harness", "mock", "--note", "接着"]);
+    await J("session handoffs", ["session", "handoffs", handed.json.session.id]);
+    await J("session continue", ["session", "continue", handed.json.session.id]);
+
+    const found = await J("search", ["search", "红石比较器"]);
+    assert.ok(found.json.hits.length >= 1);
+    const out = join(ws, "导出.md");
+    await J("session export", ["session", "export", session.id, "--format", "md", "--out", out]);
+    assert.ok(readFileSync(out, "utf8").includes("CLI 线一"));
+    await J("session archive", ["session", "archive", handed.json.session.id]);
+    await J("session list archived", ["session", "list", "--archived", "1"]);
+    await J("session restore", ["session", "restore", handed.json.session.id]);
+
+    await J("artifact list", ["artifact", "list", "--session-id", session.id]);
+    await J("lifecycle show", ["lifecycle", "show"]);
+    await J("lifecycle retention", ["lifecycle", "retention", "--orphan-days", "30"]);
+    await J("lifecycle cleanup-preview", ["lifecycle", "cleanup-preview"]);
+    await J("lifecycle cleanup", ["lifecycle", "cleanup", "--kinds", "empty_drafts", "--confirm", "--yes"]);
+    await J("project update", ["project", "update", project.id, "--name", "改过名的项目"]);
+    await J("session attachment-remove", ["session", "attachment-remove", session.id, attached.json.attachment.id, "--yes"]);
+    await J("project remove", ["project", "remove", project.id, "--yes"]);
+    assert.ok(existsSync(ws), "取消注册不碰目录");
   });
 });

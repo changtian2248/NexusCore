@@ -224,7 +224,7 @@ export const zhCN = {
   composer: {
     inputLabel: "消息输入",
     placeholder: "给 {harness} 发送消息…",
-    placeholderRunning: "本轮执行中，可点击「停止」中断…",
+    placeholderRunning: "本轮在跑。现在发的会进队列，轮次结束按序自动发…",
     placeholderUnavailable: "执行器 {harness} 当前不可用，暂时无法发送消息",
     send: "发送",
     sendLabel: "发送消息",

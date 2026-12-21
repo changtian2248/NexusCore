@@ -458,8 +458,10 @@ export interface HealthInfo {
 }
 
 export interface PostMessageResult {
-  readonly turn_id: string;
-  readonly user_item_id: string;
+  /** 排队时没有轮次，turn_id 为 null——别把排队当坏响应。 */
+  readonly turn_id: string | null;
+  readonly user_item_id: string | null;
+  readonly queued: boolean;
   readonly session: SessionView;
 }
 
@@ -480,7 +482,7 @@ export interface NexusApi {
   listSessions(): Promise<SessionView[]>;
   createSession(body: CreateSessionBody): Promise<SessionView>;
   patchSession(id: string, body: PatchSessionBody): Promise<SessionView>;
-  postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }): Promise<PostMessageResult>;
+  postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }, attachmentIds?: readonly string[]): Promise<PostMessageResult>;
   cancelSession(id: string): Promise<CancelResult>;
   listEvents(afterSeq: number, limit?: number): Promise<EventsPage>;
   // ---- A7 审批收件箱 ----
@@ -615,22 +617,20 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
       return readSession(raw);
     },
 
-    async postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }): Promise<PostMessageResult> {
+    async postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }, attachmentIds?: readonly string[]): Promise<PostMessageResult> {
       const raw = await request(
         `/api/v1/sessions/${encodeURIComponent(id)}/messages`,
-        { method: "POST", body: { text, ...(secretScan ? { secret_scan: secretScan } : {}) } },
+        { method: "POST", body: { text, ...(attachmentIds?.length ? { attachment_ids: [...attachmentIds] } : {}), ...(secretScan ? { secret_scan: secretScan } : {}) } },
       );
-      if (
-        !isRecord(raw) ||
-        typeof raw["turn_id"] !== "string" ||
-        typeof raw["user_item_id"] !== "string" ||
-        !isRecord(raw["session"])
-      ) {
+      if (!isRecord(raw) || !isRecord(raw["session"])) throw badResponseError();
+      const queued = raw["queued"] === true;
+      if (!queued && (typeof raw["turn_id"] !== "string" || typeof raw["user_item_id"] !== "string")) {
         throw badResponseError();
       }
       return {
-        turn_id: raw["turn_id"],
-        user_item_id: raw["user_item_id"],
+        turn_id: typeof raw["turn_id"] === "string" ? raw["turn_id"] : null,
+        user_item_id: typeof raw["user_item_id"] === "string" ? raw["user_item_id"] : null,
+        queued,
         session: raw["session"] as unknown as SessionView,
       };
     },

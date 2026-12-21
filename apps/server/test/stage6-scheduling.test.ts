@@ -337,7 +337,14 @@ describe("B15/B16", () => {
     const teamId = app.store.getMission(missionId)!.team_id!;
     const lead = app.store.listTeamMembers(teamId)[0]!;
     await api("POST", `/api/v1/teams/${teamId}/tasks`, { title: "已派任务", description: "x", assignee_member_id: lead.id });
-    await api("POST", `/api/v1/missions/${missionId}/pause`, {});
+    // 第七阶段修：这条以前没先 start，使命还是 draft，pause 被 409
+    // 拒了也没人看；任务没启动纯粹因为旧默认预留 1000 万撞 500 万
+    // 预算直接 budget_blocked。预留降下来后假绿露馅，现在真启动真暂停。
+    const started = await api("POST", `/api/v1/missions/${missionId}/start`, {});
+    assert.ok(started.status < 300, JSON.stringify(started.json).slice(0, 300));
+    const paused = await api("POST", `/api/v1/missions/${missionId}/pause`, {});
+    assert.ok(paused.status < 300, JSON.stringify(paused.json).slice(0, 300));
+    assert.equal(app.store.getMission(missionId)?.status, "paused");
     const before = adapter.calls.length;
     await app.worker.tick();
     assert.equal(adapter.calls.length, before, "暂停后没启动");

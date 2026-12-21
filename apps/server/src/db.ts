@@ -29,6 +29,10 @@ export interface SessionRow {
   kind?: string;
   /** B4：原生续接失败后待投的结构化交接（投一次即清）。 */
   pending_handoff?: string | null;
+  /** D5：项目一等引用（v19）。workspace_path 是兼容字段。 */
+  project_id?: string | null;
+  /** D2：归档时刻（v19）。null = 活跃。 */
+  archived_at?: string | null;
 }
 
 export interface TurnRow {
@@ -96,6 +100,7 @@ export interface TeamRow {
   broadcast_cooldown_seconds?: number;
   closeout_json?: string | null;
   workspace_path?: string | null;
+  project_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -340,6 +345,7 @@ export interface MissionRow {
   /** 创建时选的 lead 配置（实例/执行器/模型/工作区/演练），绑定时消费。 */
   lead_config_json?: string | null;
   workspace_path?: string | null;
+  project_id?: string | null;
 }
 
 export interface MissionRevisionRow {
@@ -1894,12 +1900,127 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // 第七阶段线一（D5/D3/D1/D2/D7）：项目注册表、草稿、队列、附件、
+    // 交接关系、产物、运行前基线和全文索引。旧会话/团队/使命的路径
+    // 不在迁移 SQL 里编项目——目录在不在、是不是 Git 要真查，归组在
+    // 服务启动时按事实做（work/projects.ts 的 backfill），这里只建表。
+    // search_fts 是可重建的派生索引，不进备份（backup/database.ts 排除了它和影子表）。
+    version: 19,
+    sql: `
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        git_remote TEXT,
+        is_git INTEGER NOT NULL DEFAULT 0,
+        default_instance_id TEXT,
+        default_harness TEXT,
+        memory_scope_id TEXT,
+        acceptance_commands_json TEXT NOT NULL DEFAULT '[]',
+        last_opened_at TEXT,
+        archived_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      ALTER TABLE sessions ADD COLUMN project_id TEXT;
+      ALTER TABLE sessions ADD COLUMN archived_at TEXT;
+      ALTER TABLE teams ADD COLUMN project_id TEXT;
+      ALTER TABLE missions ADD COLUMN project_id TEXT;
+      CREATE INDEX sessions_project_idx ON sessions(project_id, archived_at);
+      CREATE TABLE session_drafts (
+        session_id TEXT PRIMARY KEY,
+        text TEXT NOT NULL DEFAULT '',
+        attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        stored_rel TEXT NOT NULL,
+        turn_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX attachments_session_idx ON attachments(session_id, created_at);
+      CREATE TABLE turn_attachments (
+        turn_id TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        delivery TEXT NOT NULL,
+        PRIMARY KEY (turn_id, attachment_id)
+      );
+      CREATE TABLE session_queue (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+        position INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX session_queue_idx ON session_queue(session_id, status, position);
+      CREATE TABLE session_handoffs (
+        id TEXT PRIMARY KEY,
+        from_session_id TEXT NOT NULL,
+        to_session_id TEXT NOT NULL,
+        note TEXT,
+        envelope_text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX session_handoffs_from_idx ON session_handoffs(from_session_id);
+      CREATE INDEX session_handoffs_to_idx ON session_handoffs(to_session_id);
+      CREATE TABLE work_artifacts (
+        id TEXT PRIMARY KEY,
+        project_id TEXT,
+        session_id TEXT,
+        turn_id TEXT,
+        task_id TEXT,
+        mission_id TEXT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        path TEXT NOT NULL,
+        stored_rel TEXT,
+        sha256 TEXT,
+        size_bytes INTEGER,
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX work_artifacts_session_idx ON work_artifacts(session_id, created_at);
+      CREATE INDEX work_artifacts_project_idx ON work_artifacts(project_id, created_at);
+      CREATE INDEX work_artifacts_task_idx ON work_artifacts(task_id);
+      CREATE TABLE turn_baselines (
+        turn_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        project_id TEXT,
+        workspace_path TEXT NOT NULL,
+        branch TEXT,
+        head TEXT,
+        dirty_json TEXT NOT NULL DEFAULT '[]',
+        captured_at TEXT NOT NULL
+      );
+      CREATE VIRTUAL TABLE search_fts USING fts5(
+        session_id UNINDEXED, turn_id UNINDEXED, kind UNINDEXED, title, body,
+        tokenize = 'trigram'
+      );
+      UPDATE team_budgets SET unknown_reserve_tokens = 1000000 WHERE unknown_reserve_tokens = 10000000;
+    `,
+  },
 ];
 
 export class Store {
   readonly db: DatabaseSync;
+  /** 第七阶段线一：附件/产物文件要落数据目录，别再让每个服务各传一份。 */
+  readonly dataDir: string;
 
   constructor(dataDir: string) {
+    this.dataDir = dataDir;
     mkdirSync(dataDir, { recursive: true });
     this.db = new DatabaseSync(join(dataDir, "nexuscore.db"));
     this.db.exec("PRAGMA journal_mode = WAL");
@@ -1974,8 +2095,8 @@ export class Store {
         `INSERT INTO sessions (
           id, title, harness, harness_locked, harness_session_id, harness_slot,
           harness_profile, model, effort, permission_mode, workspace_path, status,
-          adapter_protocol_version, created_at, updated_at, mission_id, kind
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          adapter_protocol_version, created_at, updated_at, mission_id, kind, project_id, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1995,6 +2116,8 @@ export class Store {
         row.updated_at,
         row.mission_id ?? null,
         row.kind ?? "user_chat",
+        row.project_id ?? null,
+        row.archived_at ?? null,
       );
   }
 
@@ -2260,8 +2383,8 @@ export class Store {
         `INSERT OR REPLACE INTO sessions (
           id, title, harness, harness_locked, harness_session_id, harness_slot,
           harness_profile, model, effort, permission_mode, workspace_path, status,
-          adapter_protocol_version, created_at, updated_at, mission_id, kind
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          adapter_protocol_version, created_at, updated_at, mission_id, kind, project_id, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -2282,6 +2405,8 @@ export class Store {
         // C7：以前恢复会把 mission_id 抹掉，使命会话恢复完就漏进普通列表。
         row.mission_id ?? null,
         row.kind ?? "user_chat",
+        row.project_id ?? null,
+        row.archived_at ?? null,
       );
   }
 
@@ -2425,6 +2550,15 @@ export class Store {
       this.db.prepare("DELETE FROM user_request_records WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM preflight_estimates WHERE session_id = ?").run(sessionId);
       this.db.prepare("DELETE FROM tool_call_log WHERE session_id = ?").run(sessionId);
+      // 第七阶段线一：草稿/队列/附件行/产物/基线/全文索引跟着会话走。
+      // 附件和 diff 的磁盘文件由 work 服务在删行前清（这里只有库）。
+      this.db.prepare("DELETE FROM session_drafts WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM session_queue WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM turn_attachments WHERE attachment_id IN (SELECT id FROM attachments WHERE session_id = ?)").run(sessionId);
+      this.db.prepare("DELETE FROM attachments WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM work_artifacts WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM turn_baselines WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM search_fts WHERE session_id = ?").run(sessionId);
       this.deleteIdentityCredentials("session", sessionId);
       this.db
         .prepare("UPDATE agent_bindings SET session_id = NULL WHERE session_id = ?")
@@ -3819,6 +3953,8 @@ const SESSION_COLUMNS = new Set([
   "effort",
   "permission_mode",
   "workspace_path",
+  "project_id",
+  "archived_at",
   "status",
   "adapter_protocol_version",
   "created_at",
@@ -3904,6 +4040,7 @@ const TEAM_COLUMNS = [
   "broadcast_cooldown_seconds",
   "closeout_json",
   "workspace_path",
+  "project_id",
   "created_at",
   "updated_at",
 ] as const;
@@ -4236,6 +4373,7 @@ const MISSION_COLUMNS = [
   "lead_mode",
   "lead_config_json",
   "workspace_path",
+  "project_id",
 ] as const;
 const MISSION_PATCH_COLUMNS = new Set([
   "title",
@@ -4250,6 +4388,7 @@ const MISSION_PATCH_COLUMNS = new Set([
   "lead_mode",
   "lead_config_json",
   "workspace_path",
+  "project_id",
 ]);
 
 const MISSION_REVISION_COLUMNS = [

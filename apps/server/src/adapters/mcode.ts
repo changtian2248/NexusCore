@@ -580,6 +580,9 @@ export class McodeAdapter implements HarnessAdapter {
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.model && !config.omitModelFlag ? ["--model", input.model] : []),
       ...(state.systemPromptFile !== null ? ["--append-system-prompt-file", state.systemPromptFile] : []),
+      // D3：mcode exec 自己的 --file 附件旗（help 实测，可重复）。
+      // 传的是数据目录里的受管副本路径，argv 里只有路径没有内容。
+      ...(input.attachments ?? []).flatMap((a) => ["--file", a.managed_path]),
       "--cwd",
       cwd,
     ];

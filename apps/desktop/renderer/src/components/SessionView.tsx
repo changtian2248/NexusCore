@@ -15,7 +15,7 @@ export interface SessionViewProps {
   readonly sessionState: SessionEventState | undefined;
   readonly harnesses: readonly HarnessDescriptor[];
   readonly onPatch: (patch: PatchSessionBody, failureTitle?: string) => Promise<boolean>;
-  readonly onSend: (text: string) => Promise<boolean>;
+  readonly onSend: (text: string, attachmentIds?: readonly string[]) => Promise<boolean>;
   readonly onCancel: () => Promise<boolean>;
 }
 
@@ -47,6 +47,7 @@ export function SessionView({
         harnessName={harnessName}
         descriptor={descriptor}
         running={running}
+        sessionId={session.id}
         onSend={onSend}
         onCancel={onCancel}
       />

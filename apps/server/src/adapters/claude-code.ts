@@ -52,6 +52,7 @@ import {
 import type { HarnessDetection } from "@nexuscore/contracts";
 import { fakeChild } from "./common/fake.js";
 import { resultErrorText, resumeArg } from "./common/claude-transcript.js";
+import { hasNativeImages, streamJsonUserMessage } from "./common/attachments.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -470,7 +471,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    writeStdin(child, promptText);
+    writeStdin(child, hasNativeImages(input) ? streamJsonUserMessage(input, promptText) : promptText);
 
     if (memoryControl) {
       const { warning } = recordInjection(this.dataDirOf(), {
@@ -636,6 +637,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       "--verbose",
       "--output-format",
       "stream-json",
+      // D3：带图才切 stream-json 输入（图片块，探针实测）；没图照旧纯文本。
+      ...(hasNativeImages(input) ? ["--input-format", "stream-json"] : []),
       "--include-partial-messages",
       ...(systemPromptFile !== null ? ["--append-system-prompt-file", systemPromptFile] : []),
       // C10：--settings 是正式旗（2.1.353 --help），文件里只有记忆开关。

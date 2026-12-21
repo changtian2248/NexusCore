@@ -235,7 +235,7 @@ export const en: DictionaryOf<typeof zhCN> = {
   composer: {
     inputLabel: "Message input",
     placeholder: "Message {harness}…",
-    placeholderRunning: "A turn is running. Use Stop to interrupt it…",
+    placeholderRunning: "A turn is running. Anything you send now queues and goes out in order…",
     placeholderUnavailable: "Executor {harness} isn't available, so you can't send messages right now",
     send: "Send",
     sendLabel: "Send message",

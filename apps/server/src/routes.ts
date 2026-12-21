@@ -379,9 +379,15 @@ export async function registerRoutes(
 
   app.get("/api/v1/sessions", async (request) => {
     // 默认只含普通会话；include_mission=1/true 时带上使命内部会话。
-    const includeMission = (request.query as Record<string, unknown>)["include_mission"];
-    const all = includeMission === "1" || includeMission === "true";
-    return { sessions: all ? runtime.listAllSessions() : runtime.listSessions() };
+    const query = request.query as Record<string, unknown>;
+    const all = query["include_mission"] === "1" || query["include_mission"] === "true";
+    // D2：默认列表不带归档；archived=1 只看归档，archived=all 全带。
+    if (all) return { sessions: runtime.listAllSessions() };
+    const projectId = typeof query["project_id"] === "string" ? query["project_id"] : undefined;
+    if (query["archived"] === "all") {
+      return { sessions: runtime.listSessionsIncludingArchived().filter((x) => projectId === undefined || x.project_id === projectId) };
+    }
+    return { sessions: runtime.listSessions({ archived: query["archived"] === "1" || query["archived"] === "true", ...(projectId ? { projectId } : {}) }) };
   });
 
   app.post("/api/v1/sessions", async (request, reply) => {
@@ -402,11 +408,14 @@ export async function registerRoutes(
 
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/messages", async (request, reply) => {
     const body = parseBody(postMessageBodySchema, request.body);
-    const result = await runtime.postMessage(request.params.id, body.text, {}, {
+    // D3：忙就进队列（queue:false 恢复硬拒），附件按探针能力投递。
+    const result = await runtime.sendMessage(request.params.id, body.text, {
       ...(body.secret_scan ? { secretScanAllow: body.secret_scan.allow_fingerprints, secretScanRemember: body.secret_scan.remember } : {}),
+      ...(body.attachment_ids ? { attachmentIds: body.attachment_ids } : {}),
+      ...(body.queue !== undefined ? { queue: body.queue } : {}),
     });
     // B4：直接介入成员会话进收件箱留痕，不绕过团队悄悄发生。
-    teams?.recordIntervention(request.params.id, body.text, result.turn_id);
+    if (typeof result["turn_id"] === "string") teams?.recordIntervention(request.params.id, body.text, result["turn_id"]);
     return reply.status(202).send(result);
   });
 

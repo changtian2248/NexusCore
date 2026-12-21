@@ -310,7 +310,7 @@ export function App() {
                 onPatch={(patch, failureTitle) =>
                   nexus.patchSession(selectedView.id, patch, failureTitle)
                 }
-                onSend={(text) => nexus.sendMessage(selectedView.id, text)}
+                onSend={(text, attachmentIds) => nexus.sendMessage(selectedView.id, text, attachmentIds)}
                 onCancel={() => nexus.cancelTurn(selectedView.id)}
               />
             </div>

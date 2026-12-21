@@ -38,6 +38,7 @@ import {
 import { classifiedError, clip, redact } from "./common/errors.js";
 import { fakeChild } from "./common/fake.js";
 import { resultErrorText, resumeArg } from "./common/claude-transcript.js";
+import { hasNativeImages, streamJsonUserMessage } from "./common/attachments.js";
 import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
 import { loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -509,6 +510,9 @@ export class CcHahaAdapter implements HarnessAdapter {
       "--verbose",
       "--output-format",
       "stream-json",
+      // D3：带图才切 stream-json 输入。官方 sidecar 黑盒实测，桩在
+      // 供应商请求里抓到了完整图片块（stage7-attachments 证据）。
+      ...(hasNativeImages(input) ? ["--input-format", "stream-json"] : []),
       // A13：以前没要 partial，stream_event 还被整段忽略，界面上是
       // 整段蹦出来。旗表是 A2 黑盒 help 证据，增量形态 2026-12-21
       // 对官方二进制真跑过（见 docs/evidence/stage5-claude/）。
@@ -544,7 +548,7 @@ export class CcHahaAdapter implements HarnessAdapter {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    writeStdin(child, promptText);
+    writeStdin(child, hasNativeImages(input) ? streamJsonUserMessage(input, promptText) : promptText);
 
     // manifest 只在 spawn 成功之后写；写失败发可见警告，不静默吞（C10）。
     if (settings.control || isolated !== undefined) {
