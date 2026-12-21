@@ -18,7 +18,7 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import { BudgetExceededError, BudgetGate, type ModelCallContext } from "./budget/gate.js";
-import { CircuitBreakers, type BreakerKey } from "./adapters/common/breaker.js";
+import { CircuitBreakers, type BreakerKey, type BreakerState } from "./adapters/common/breaker.js";
 import { retryActionOf, runRetriesOf } from "./adapters/common/errors.js";
 import { preRunSecretScan, scanPromptSecrets, secretScanWarning } from "./adapters/common/secret-scan.js";
 import { SecurityAudit } from "./security/audit.js";
@@ -201,6 +201,7 @@ export function capEventData(value: unknown, depth = 0): unknown {
 
 export class SessionRuntime {
   readonly breakers: CircuitBreakers;
+  private onBreakerOpened: ((state: BreakerState) => void) | null = null;
   private readonly live = new Map<string, LiveTurn>();
   /** 正在做异步预检/启动预留的会话 id（postMessage 的 await 区间互斥）。 */
   private readonly posting = new Set<string>();
@@ -246,6 +247,11 @@ export class SessionRuntime {
     this.budgetGate = options?.budgetGate ?? new BudgetGate(store);
     this.breakers = new CircuitBreakers(store);
     this.approvals = options?.approvals ?? new ApprovalService(store);
+  }
+
+  /** 9.1：断路器打开（限流/额度耗尽）时通知额度中心挂起受影响队列。 */
+  setBreakerOpenedHook(fn: (state: BreakerState) => void): void {
+    this.onBreakerOpened = fn;
     // A7：审批条目的事件和轮次状态由 runtime 收口，服务只管判定和等待。
     this.approvals.attachHooks({
       onRequested: (item) => {
@@ -1356,13 +1362,20 @@ export class SessionRuntime {
       // A9：结局喂断路器（取消不算失败），诊断进收据——未知事件、
       // 截断、降级、注入构成和耗时都不许无声。
       if (status !== "cancelled" && live.breakerKey.harness !== "mock") {
-        this.breakers.record(live.breakerKey, {
+        const breakerState = this.breakers.record(live.breakerKey, {
           ok: status === "succeeded",
           error_code: error?.code ?? null,
           error_class: error?.error_class ?? null,
           message: error?.message ?? "",
           retry_after_ms: error?.retry_after_ms ?? null,
         });
+        if (breakerState && breakerState.state === "open") {
+          try {
+            this.onBreakerOpened?.(breakerState);
+          } catch {
+            // 冷却记录异常不应破坏轮次收尾。
+          }
+        }
       }
       const diagnostics = {
         duration_ms: Date.now() - live.startedAt,

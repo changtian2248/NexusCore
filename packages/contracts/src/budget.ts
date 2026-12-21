@@ -537,3 +537,124 @@ export const patchGlobalBudgetBodySchema = z
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
 export type PatchGlobalBudgetBody = z.infer<typeof patchGlobalBudgetBodySchema>;
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 9.1：额度中心（窗口用量来源标注 + 冷却到期自动解除暂停并续跑排队任务）
+ * ════════════════════════════════════════════════════════════════════════ */
+
+export const QUOTA_CENTER_SOURCES = ["official", "manual", "estimated", "unknown"] as const;
+export type QuotaCenterSource = (typeof QUOTA_CENTER_SOURCES)[number];
+
+export const QUOTA_CENTER_WINDOW_KINDS = ["five_hours", "day", "week", "month", "custom"] as const;
+export type QuotaCenterWindowKind = (typeof QUOTA_CENTER_WINDOW_KINDS)[number];
+
+export const QUOTA_CENTER_UNITS = ["tokens", "requests", "percent", "usd", "credits"] as const;
+export type QuotaCenterUnit = (typeof QUOTA_CENTER_UNITS)[number];
+
+export const QUOTA_COOLDOWN_STATES = ["active", "resumed", "cleared"] as const;
+export type QuotaCooldownState = (typeof QUOTA_COOLDOWN_STATES)[number];
+
+export const quotaWindowStatusSchema = z
+  .object({
+    id: z.string(),
+    provider_id: z.string(),
+    account_id: z.string().nullable(),
+    instance_id: z.string().nullable(),
+    harness: z.string().nullable(),
+    label: z.string(),
+    window_kind: z.enum(QUOTA_CENTER_WINDOW_KINDS),
+    custom_minutes: z.number().int().positive().nullable(),
+    unit: z.enum(QUOTA_CENTER_UNITS),
+    limit: z.number().nonnegative().nullable(),
+    used: z.number().nonnegative().nullable(),
+    remaining: z.number().nonnegative().nullable(),
+    source: z.enum(QUOTA_CENTER_SOURCES),
+    source_detail: z.string().nullable(),
+    window_start: z.string().nullable(),
+    window_end: z.string().nullable(),
+    resets_at: z.string().nullable(),
+    observed_at: z.string().nullable(),
+    cooldown_active: z.boolean(),
+    cooldown_reason: z.string().nullable(),
+    cooldown_until: z.string().nullable(),
+    remaining_seconds: z.number().int().min(0).nullable(),
+    paused_items_count: z.number().int().min(0),
+    editable: z.boolean(),
+  })
+  .strict();
+export type QuotaWindowStatus = z.infer<typeof quotaWindowStatusSchema>;
+
+export const quotaCooldownSchema = z
+  .object({
+    id: z.string(),
+    breaker_key: z.string(),
+    harness: z.string(),
+    instance_id: z.string().nullable(),
+    provider_id: z.string().nullable(),
+    state: z.enum(QUOTA_COOLDOWN_STATES),
+    source: z.enum(QUOTA_CENTER_SOURCES),
+    reason: z.string(),
+    started_at: z.string(),
+    until_at: z.string(),
+    remaining_seconds: z.number().int().min(0),
+    auto_resume: z.boolean(),
+    paused_items_count: z.number().int().min(0),
+    resumed_at: z.string().nullable(),
+    resumed_summary: z.record(z.unknown()).nullable(),
+  })
+  .strict();
+export type QuotaCooldown = z.infer<typeof quotaCooldownSchema>;
+
+export const quotaCenterSnapshotSchema = z
+  .object({
+    generated_at: z.string(),
+    windows: z.array(quotaWindowStatusSchema),
+    cooldowns: z.array(quotaCooldownSchema),
+    active_cooldown_count: z.number().int().min(0),
+    paused_queue_count: z.number().int().min(0),
+    summary_by_source: z.object({
+      official: z.number().int().min(0),
+      manual: z.number().int().min(0),
+      estimated: z.number().int().min(0),
+      unknown: z.number().int().min(0),
+    }),
+  })
+  .strict();
+export type QuotaCenterSnapshot = z.infer<typeof quotaCenterSnapshotSchema>;
+
+export const upsertQuotaWindowBodySchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    provider_id: z.string().trim().min(1).max(120),
+    harness: z.string().trim().min(1).max(80).nullable().optional(),
+    account_id: z.string().trim().min(1).max(120).nullable().optional(),
+    instance_id: z.string().trim().min(1).max(120).nullable().optional(),
+    label: z.string().trim().min(1).max(160).optional(),
+    window_kind: z.enum(QUOTA_CENTER_WINDOW_KINDS),
+    custom_minutes: z.number().int().positive().nullable().optional(),
+    unit: z.enum(QUOTA_CENTER_UNITS),
+    limit: z.number().nonnegative().nullable().optional(),
+    used: z.number().nonnegative().nullable().optional(),
+    source: z.enum(QUOTA_CENTER_SOURCES).default("manual"),
+    source_detail: z.string().max(400).nullable().optional(),
+    resets_at: z.string().nullable().optional(),
+  })
+  .strict();
+export type UpsertQuotaWindowBody = z.infer<typeof upsertQuotaWindowBodySchema>;
+
+export const enterCooldownBodySchema = z
+  .object({
+    harness: z.string().trim().min(1).max(80),
+    instance_id: z.string().trim().min(1).max(120).nullable().optional(),
+    provider_id: z.string().trim().min(1).max(120).nullable().optional(),
+    source: z.enum(QUOTA_CENTER_SOURCES).default("manual"),
+    reason: z.string().trim().min(1).max(400).optional(),
+    until_at: z.string().optional(),
+    duration_seconds: z.number().int().min(1).max(7 * 86400).optional(),
+    auto_resume: z.boolean().default(true),
+  })
+  .strict()
+  .refine((v) => v.until_at !== undefined || v.duration_seconds !== undefined, {
+    message: "必须指定 until_at 或 duration_seconds",
+  });
+export type EnterCooldownBody = z.infer<typeof enterCooldownBodySchema>;

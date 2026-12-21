@@ -2028,6 +2028,64 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON team_messages(identity_credential_id);
     `,
   },
+  {
+    // 9.1：额度中心（窗口用量来源标注 + 冷却到期自动解除暂停并续跑排队任务）。
+    version: 21,
+    sql: `
+      CREATE TABLE IF NOT EXISTS quota_center_windows (
+        id TEXT PRIMARY KEY,
+        provider_id TEXT NOT NULL,
+        account_id TEXT,
+        instance_id TEXT,
+        harness TEXT,
+        label TEXT NOT NULL,
+        window_kind TEXT NOT NULL,
+        custom_minutes INTEGER,
+        unit TEXT NOT NULL,
+        limit_value REAL,
+        used_value REAL,
+        source TEXT NOT NULL,
+        source_detail TEXT,
+        resets_at TEXT,
+        observed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS quota_center_windows_provider_idx
+        ON quota_center_windows(provider_id, instance_id);
+
+      CREATE TABLE IF NOT EXISTS quota_cooldowns (
+        id TEXT PRIMARY KEY,
+        breaker_key TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        instance_id TEXT,
+        provider_id TEXT,
+        state TEXT NOT NULL DEFAULT 'active',
+        source TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        until_at TEXT NOT NULL,
+        auto_resume INTEGER NOT NULL DEFAULT 1,
+        resumed_at TEXT,
+        resumed_summary_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS quota_cooldowns_state_until_idx
+        ON quota_cooldowns(state, until_at);
+
+      CREATE TABLE IF NOT EXISTS quota_cooldown_holds (
+        id TEXT PRIMARY KEY,
+        cooldown_id TEXT NOT NULL REFERENCES quota_cooldowns(id) ON DELETE CASCADE,
+        target_kind TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        session_id TEXT,
+        created_at TEXT NOT NULL,
+        released_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS quota_cooldown_holds_cd_idx
+        ON quota_cooldown_holds(cooldown_id, released_at);
+    `,
+  },
 ];
 
 export class Store {

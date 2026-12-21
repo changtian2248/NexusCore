@@ -43,6 +43,8 @@ import type { AuthService } from "./auth/service.js";
 import type { ToolBridgeService } from "./tool-bridge/service.js";
 import { registerSettingsRoutes } from "./settings/routes.js";
 import { registerSchedulingRoutes, type SchedulingServices } from "./scheduling/routes.js";
+import { registerQuotaCenterRoutes } from "./budget/quota-center-routes.js";
+import type { QuotaCenterService } from "./budget/quota-center.js";
 import { registerWorkRoutes } from "./work/routes.js";
 import type { WorkService } from "./work/service.js";
 import type { SettingsService } from "./settings/service.js";
@@ -100,6 +102,7 @@ export async function startServer(
     /** C6/C5：紧急停止、统一审计、秘密扫描名单。 */
     security?: SecurityServices;
     scheduling?: SchedulingServices;
+    quotaCenter?: QuotaCenterService;
     work?: WorkService;
   } = {},
 ): Promise<RunningServer> {
@@ -169,6 +172,7 @@ export async function startServer(
   if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime); registerAuthRoutes(app, options.a4.auth); }
   if (options.settings) registerSettingsRoutes(app, options.settings);
   if (options.scheduling) registerSchedulingRoutes(app, options.scheduling);
+  if (options.quotaCenter) registerQuotaCenterRoutes(app, options.quotaCenter);
   if (options.work) registerWorkRoutes(app, options.work, runtime);
 
   // 本轮启动时间：runtime 信息端点与 runtime/server.json 共用同一个值。

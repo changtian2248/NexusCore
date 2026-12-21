@@ -9,6 +9,7 @@ import { defaultAdapters } from "./adapters/index.js";
 import { BackupCenter, type BackupDeps } from "./backup/service.js";
 import { BudgetGate } from "./budget/gate.js";
 import { ProviderQuotaSupply } from "./budget/quota-supply.js";
+import { QuotaCenterService } from "./budget/quota-center.js";
 import { ledgerBudgetGate } from "./tool-bridge/budget.js";
 import { BudgetService, type BudgetWiringOptions } from "./budget/service.js";
 import { resolveConfig, type ServerConfig } from "./config.js";
@@ -96,6 +97,8 @@ export interface AppHandle {
   budget: BudgetService;
   /** B3：全产品唯一预算闸。供给默认是 A4 真额度池，options.quotaSupply 只供测试。 */
   budgetGate: BudgetGate;
+  /** 9.1：额度中心（窗口用量来源 + 冷却到期自动解除暂停续跑）。 */
+  quotaCenter: QuotaCenterService;
   isolation: IsolationService;
   missions: MissionService;
   missionWorker: MissionWorker;
@@ -745,6 +748,38 @@ async function createAppInner(
     }
   }, 5000);
   if (wakeTimer && typeof wakeTimer.unref === "function") wakeTimer.unref();
+  const quotaCenter = new QuotaCenterService({
+    store,
+    providers,
+    breakers: runtime.breakers,
+    emergencyStop,
+    resumeSessionQueue: (sessionId) => runtime.drainQueue(sessionId),
+    onCooldownEvent: ({ kind, cooldown }) => {
+      try {
+        securityAudit.record({
+          actor: "quota-center",
+          action: `quota.cooldown.${kind}`,
+          objectKind: "quota_cooldown",
+          objectId: cooldown.id,
+          result: "allowed",
+          authorization: kind === "resumed" ? "cooldown_expired_auto_resume" : "quota_center",
+          detail: {
+            harness: cooldown.harness,
+            instance_id: cooldown.instance_id,
+            provider_id: cooldown.provider_id,
+            until_at: cooldown.until_at,
+            resumed_summary: cooldown.resumed_summary,
+          },
+        });
+      } catch {
+        // 审计写入失败不挡续跑。
+      }
+    },
+  });
+  runtime.setBreakerOpenedHook((state) => {
+    quotaCenter.onBreakerOpened(state);
+  });
+  if (options?.missions?.startWorker !== false) quotaCenter.start(15_000);
   const server = await startServer(config, runtime, {
     log: env["NEXUSCORE_LOG"] === "1",
     install,
@@ -769,6 +804,7 @@ async function createAppInner(
     toolBridge,
     security: { audit: securityAudit, emergencyStop, diagnostics: new DiagnosticsService(store, config.dataDir) },
     scheduling,
+    quotaCenter,
     work,
   });
   return {
@@ -782,6 +818,7 @@ async function createAppInner(
     dispatch,
     budget,
     budgetGate,
+    quotaCenter,
     isolation,
     missions,
     missionWorker,
@@ -814,6 +851,7 @@ async function createAppInner(
     scheduling,
     work,
     close: async () => {
+      quotaCenter.stop();
       if (wakeTimer) clearInterval(wakeTimer);
       stopMissionWorker?.();
       stopWorker?.();
