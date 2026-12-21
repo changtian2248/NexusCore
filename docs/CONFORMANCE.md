@@ -26,16 +26,22 @@
 
 ## 真档（显式触发，先报额度）
 
-入口 `scripts/conformance/real.mjs`。它默认只打印计划和额度上限
-就退出；真跑要带 `--run --budget-output-tokens <上限>`，而且
-凭据只从环境进子进程。骨架和阶段五/六同一套：读+写、暗号续接、
-长任务真取消、服务端重启恢复、工具桥状态工具。每步记执行器
-版本、NexusCore 版本、日期、对端类型和用量，产出可以直接进
-`docs/evidence/` 再建格子的 JSON。
+入口 `scripts/conformance/real.mjs`。默认只打印计划不花钱；真跑要带
+`--run --budget-output-tokens <上限>`（可选 `--only=a,b`），现已接入：
 
-第七阶段线三没跑付费真档——五家格子来自阶段五/六已经入库的真
-证据，Codex 真链路归补验线。真档脚本的骨架步骤还没被这条线
-实跑过，补验线第一次用的时候要当新工具盯着，别当成验过的。
+1. 凭据库 `passphrase_vault` + 认证代理正式通道；
+2. **真实中途输出上限熔断**（超出即中止后续家/步骤）；
+3. 脱敏原始 NDJSON 夹具自动录制到 `docs/evidence/d18-fixtures/`；
+4. 显式记录各家版本（含 Hermes `pyproject.toml` 版本），并拒绝运行约定跳过的 Codex。
+
+2026-12-21 实跑记录：`docs/evidence/d18-fixtures/conformance-real-2026-12-21.json`
+（MiniMax 输出 9,479 token、`agy` 输出 232 token、零密钥泄露）：
+- `mcode 0.8.9` 在 `permission_mode=full` 隔离沙箱下真跑起 `sleep 60` 并真取消，`cancel` 升 `verified`；
+- `antigravity 1.6.1` 经认证代理通道解卡，`streaming`/`resume`/`cancel` 升 `verified`，`tool_bridge` 如实标 `limited`；
+- `cc-haha 0.9.6` 的 `#` 注释触发安全拒执行，`cancel` 保持 `implemented_unverified`；
+- `hermes 1.0.6` 实测对生成的自定义供应商名报 `Unknown provider`，捕获真实版本回归；
+- `claude-code 2.1.353` 捕获 `system/thinking_tokens` 协议漂移及取消瞬间 `sleep_process_alive=true` 待排查项；
+- `codex` 按约定跳过（额度留给 Ember）。
 
 ## 矩阵怎么保持诚实
 

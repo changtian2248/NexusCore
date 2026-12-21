@@ -67,18 +67,22 @@ describe("A19 证据对账", () => {
     const evidence = JSON.parse(readFileSync(join(ROOT, cell.evidence), "utf8")) as { steps: { step: string; status: string }[] };
     evidence.steps.find((s) => s.step === "dsh_cancel")!.status = "succeeded";
     assert.ok(checkCell(cell, evidence).length > 0, "套件抓不住改坏的取消证据");
-    // mcode 的取消那步就是 succeeded（sleep 被权限拦下），所以它
-    // 没有 cancel 格子、矩阵只能 limited。这条钉死那个判断。
-    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "mcode" && c.capability === "cancel"));
-    assert.equal(CAPABILITY_MATRIX["mcode"]!.claims.cancel.level, "limited");
+    // cc-haha 在 D18 带 # 注释的 sleep 被安全策略拒执行，所以它没有 cancel 格子、矩阵保持 implemented_unverified；
+    // mcode 0.8.9 已在 D18 隔离沙箱 permission_mode=full 下真跑起 sleep 60 并真取消，现已建格并标 verified。
+    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "cc-haha" && c.capability === "cancel"));
+    assert.equal(CAPABILITY_MATRIX["cc-haha"]!.claims.cancel.level, "implemented_unverified");
+    assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "mcode" && c.capability === "cancel"));
+    assert.equal(CAPABILITY_MATRIX["mcode"]!.claims.cancel.level, "verified");
   });
 
-  it("unknown 格子都有解锁条件，Codex/agy 一格 verified 都没有", () => {
+  it("unknown 格子都有解锁条件，Codex 一格 verified 都没有，agy 仅 verified 三格且 tool_bridge 保持 limited", () => {
     for (const unknown of CONFORMANCE_UNKNOWNS) assert.ok(unknown.unlock.length > 10);
-    for (const harness of ["codex", "antigravity"]) {
-      assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === harness));
-      assert.ok(Object.values(CAPABILITY_MATRIX[harness]!.claims).every((c) => c.level !== "verified"));
-    }
+    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex"));
+    assert.ok(Object.values(CAPABILITY_MATRIX["codex"]!.claims).every((c) => c.level !== "verified"));
+    assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.streaming.level, "verified");
+    assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.resume.level, "verified");
+    assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.cancel.level, "verified");
+    assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.tool_bridge.level, "limited");
   });
 });
 
