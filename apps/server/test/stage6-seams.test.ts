@@ -92,7 +92,7 @@ describe("迁移改号：安全 v17、调度 v18", () => {
       DELETE FROM schema_migrations WHERE version IN (17, 18);`);
     store.close();
     const up = new Store(dir); stores.push(up);
-    assert.equal((up.db.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number }).v, 19);
+    assert.equal((up.db.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number }).v, 22);
     assert.equal((up.db.prepare("SELECT title FROM missions WHERE id='m-old'").get() as { title: string }).title, "旧使命");
     for (const t of ["security_audit", "tool_call_log", "secret_scan_allowlist", "wake_schedules", "managed_extensions", "profile_samples", "user_request_records", "preflight_estimates"]) {
       assert.ok(up.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(t), `${t} 该建出来`);

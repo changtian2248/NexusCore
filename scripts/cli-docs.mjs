@@ -18,7 +18,12 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { COMMANDS } = await import(join(ROOT, "apps/server/dist/cli/main.js"));
 
 /* ---------- 测试证据 ---------- */
-const test = readFileSync(join(ROOT, "apps/server/test/cli.test.ts"), "utf8");
+const test = [
+  readFileSync(join(ROOT, "apps/server/test/cli.test.ts"), "utf8"),
+  existsSync(join(ROOT, "apps/server/test/stage89-cli.test.ts"))
+    ? readFileSync(join(ROOT, "apps/server/test/stage89-cli.test.ts"), "utf8")
+    : "",
+].join("\n");
 const names = COMMANDS.map((c) => c.path.join(" ")).sort((a, b) => b.split(" ").length - a.split(" ").length);
 const evidence = new Map(); // name -> {ok:boolean, refusals:Set<number>}
 for (const line of test.split("\n")) {

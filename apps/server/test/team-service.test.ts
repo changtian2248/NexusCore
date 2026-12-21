@@ -112,11 +112,19 @@ describe("TeamService 04a", () => {
     const { team } = await service.createTeam(threeMemberBody(parent));
     assert.deepEqual(
       events.map((e) => e.type),
-      ["team.created", "member.created", "member.created", "member.created"],
+      [
+        "team.created",
+        "team.identity_issued",
+        "team.identity_issued",
+        "team.identity_issued",
+        "member.created",
+        "member.created",
+        "member.created",
+      ],
     );
 
     const rows = store.listTeamEvents(team.id, 0, 100);
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 7);
     for (let i = 1; i < rows.length; i += 1) {
       assert.ok((rows[i]?.seq ?? 0) > (rows[i - 1]?.seq ?? 0), "seq 应递增");
     }
@@ -128,7 +136,7 @@ describe("TeamService 04a", () => {
     unsubscribe();
     const parent2 = await makeParent(runtime, "parent2");
     await service.createTeam({ name: "二队", parent_session_id: parent2, lead: { name: "lead", harness_id: "mock" } });
-    assert.equal(events.length, 4, "取消订阅后不再收到事件");
+    assert.equal(events.length, 7, "取消订阅后不再收到事件");
     store.close();
   });
 
@@ -270,7 +278,7 @@ describe("TeamService 04a", () => {
     assert.equal(runtime.getSession(added.session_id).harness, "mock");
     assert.deepEqual(
       events.map((e) => e.type),
-      ["member.created"],
+      ["team.identity_issued", "member.created"],
     );
 
     await expectCode(

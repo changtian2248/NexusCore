@@ -482,6 +482,12 @@ export const WORK_COMMANDS: CommandDef[] = [
     example: "nexuscore dispatch rules",
   },
   {
+    path: ["dispatch", "rule-show"], method: "GET", route: "/api/v1/dispatch/rules/{rule-id}",
+    args: [arg("rule-id", "规则 id", "Rule id")],
+    summary: { zh: "查看单条分工规则详情", en: "Show details of one routing rule" },
+    example: "nexuscore dispatch rule-show <rule-id>",
+  },
+  {
     path: ["dispatch", "rule-create"], method: "POST", route: "/api/v1/dispatch/rules",
     summary: { zh: "新增一条模型/harness 分工规则（按任务类型或文件路径）", en: "Create a model/harness routing rule (by task kind or path globs)" },
     options: [

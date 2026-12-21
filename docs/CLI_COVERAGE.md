@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **354 条 `/api/v1` 路由注册**，命令表有
-**361 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **375 条 `/api/v1` 路由注册**，命令表有
+**385 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 336 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 360 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -196,7 +196,16 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore team task handoff-update` | 改交接包的判断部分，或存档它（程序核实的事实改不了） | `PATCH /api/v1/teams/{team-id}/tasks/{task-id}/handoffs/{handoff-id}` | B | 要真跑完的任务才有交接包；测到不存在交接包的明确 404 |
 | `nexuscore team acceptance-commands` | 这个项目记住的常用验收命令（你批过的才记住） | `GET /api/v1/teams/{team-id}/acceptance-commands` | A |  |
 | `nexuscore team message` | 以某个成员的身份发团队消息（私信或广播） | `POST /api/v1/teams/{team-id}/messages` | A |  |
+| `nexuscore team identity` | 查看团队自签发身份元数据（只显示指纹和作用域，不含明文令牌） | `GET /api/v1/teams/{team-id}/identity` | A |  |
+| `nexuscore team identity-rotate` | 轮换团队 lead 或指定成员的自签发身份令牌（明文仅返回一次） | `POST /api/v1/teams/{team-id}/identity/rotate` | A |  |
+| `nexuscore team message-verify` | 核验团队消息的身份来源、凭据归属和内容摘要 | `GET /api/v1/teams/{team-id}/messages/{message-id}/verify` | A |  |
 | `nexuscore dispatch recommend` | 问派单器这个活该给谁，以及为什么 | `POST /api/v1/dispatch/recommend` | A |  |
+| `nexuscore dispatch rules` | 列出全部可编辑的模型/harness 分工规则（按优先级降序） | `GET /api/v1/dispatch/rules` | A |  |
+| `nexuscore dispatch rule-show` | 查看单条分工规则详情 | `GET /api/v1/dispatch/rules/{rule-id}` | A |  |
+| `nexuscore dispatch rule-create` | 新增一条模型/harness 分工规则（按任务类型或文件路径） | `POST /api/v1/dispatch/rules` | A |  |
+| `nexuscore dispatch rule-update` | 修改一条分工规则，下次派单立即生效 | `PATCH /api/v1/dispatch/rules/{rule-id}` | A |  |
+| `nexuscore dispatch rule-delete` | 删除一条分工规则 | `DELETE /api/v1/dispatch/rules/{rule-id}` | A |  |
+| `nexuscore dispatch rule-match` | 预览某个任务类型或文件路径会命中哪条分工规则 | `POST /api/v1/dispatch/rules/match` | A |  |
 | `nexuscore mission list` | 使命列表 | `GET /api/v1/missions` | A |  |
 | `nexuscore mission create` | 建使命。CLI 补上契约里必填但多半不用改的项，帮助里都写了默认值 | `POST /api/v1/missions` | A |  |
 | `nexuscore mission show` | 使命详情与当前契约版本 | `GET /api/v1/missions/{mission-id}` | A |  |
@@ -307,6 +316,9 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore agent binding-set` | 给 Agent 换执行器或模型 | `PATCH /api/v1/agents/{agent-id}/binding` | A |  |
 | `nexuscore agent derive` | 派生 Agent（不复制权限、不自动启用） | `POST /api/v1/agents/{agent-id}/derive` | A |  |
 | `nexuscore agent activate` | 启用派生 Agent 并真入队（可补绑定，不给就继承 lead） | `POST /api/v1/agents/{agent-id}/activate` | A |  |
+| `nexuscore theme list` | 列出内置主题和当前选择 | `GET /api/v1/ui-packs` | A |  |
+| `nexuscore theme current` | 查看当前主题或正在使用的其他界面包 | `GET /api/v1/ui-packs/active` | A |  |
+| `nexuscore theme set` | 立即切换并记住内置主题 | `POST /api/v1/ui-packs/{pack-id}/activate` | A |  |
 | `nexuscore ui-pack list` | 装了的 UI 包 | `GET /api/v1/ui-packs` | A |  |
 | `nexuscore ui-pack active` | 现在桌面在用哪个 UI 包 | `GET /api/v1/ui-packs/active` | A |  |
 | `nexuscore ui-pack import` | 导入 UI 包：ZIP 文件或本地目录 | 本地 / 组合 | A |  |
@@ -348,6 +360,8 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore ops resume` | 解除紧急停止 | `POST /api/v1/ops/resume` | A |  |
 | `nexuscore ops stop` | 单停在跑清单里的一项 | `POST /api/v1/ops/stop/{kind}/{id}` | A |  |
 | `nexuscore ops digest` | 放学摘要：花了多少、推进了什么、卡在哪、等你拍什么、空转几次 | `GET /api/v1/ops/digest` | A |  |
+| `nexuscore ops resource-budget` | 查看后台任务资源限流档位（团队运行时/CT 调度/AutoDream 并发与轮询预算） | `GET /api/v1/ops/resource-budget` | A |  |
+| `nexuscore ops resource-budget-set` | 切换后台任务资源限流档位，立即同步团队运行时并发上限 | `PUT /api/v1/ops/resource-budget` | A |  |
 | `nexuscore ops notification-prefs` | 通知节奏：分级和免打扰时段 | `GET /api/v1/ops/notification-prefs` | A |  |
 | `nexuscore ops notification-prefs-set` | 改通知节奏 | `PUT /api/v1/ops/notification-prefs` | A |  |
 | `nexuscore dispatch concurrency` | 并发上限（全局/每执行器） | `GET /api/v1/dispatch/concurrency` | A |  |
@@ -358,6 +372,14 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore budget dashboard` | 预算仪表板：按天/执行器/供应商/模型/入口/使命/团队，含缓存命中率和燃烧速率 | `GET /api/v1/budget/dashboard` | A |  |
 | `nexuscore budget waste-review` | 浪费复盘：重试、返工、缓存差，数字出收据可下钻 | `GET /api/v1/budget/waste-review` | A |  |
 | `nexuscore budget export` | 导出账本 JSON（--format csv 出 CSV） | `GET /api/v1/budget/export` | A |  |
+| `nexuscore quota status` | 额度中心总览：各供应商窗口用量（标官方/手填/推算/未知）、活跃冷却与倒计时 | `GET /api/v1/quota-center` | A |  |
+| `nexuscore quota windows` | 列出全部额度窗口及来源标签 | `GET /api/v1/quota-center/windows` | A |  |
+| `nexuscore quota window-set` | 手填或登记一个供应商额度窗口 | `POST /api/v1/quota-center/windows` | A |  |
+| `nexuscore quota window-delete` | 删除一条手填或登记的额度窗口 | `DELETE /api/v1/quota-center/windows/{window-id}` | A |  |
+| `nexuscore quota cooldowns` | 查看全部冷却记录与自动续跑结果 | `GET /api/v1/quota-center/cooldowns` | A |  |
+| `nexuscore quota cooldown-start` | 登记账号/执行器进入冷却，并自动挂起受影响的排队任务 | `POST /api/v1/quota-center/cooldowns` | A |  |
+| `nexuscore quota cooldown-clear` | 手动提前解除冷却并立刻续跑挂起的排队任务 | `POST /api/v1/quota-center/cooldowns/{cooldown-id}/clear` | A |  |
+| `nexuscore quota tick` | 立即检查到期冷却并自动续跑排队任务 | `POST /api/v1/quota-center/tick` | A |  |
 | `nexuscore project list` | 项目注册表（最近打开在前） | `GET /api/v1/projects` | A |  |
 | `nexuscore project add` | 注册一个项目目录。坏目录当场拒；非 Git 会明说没有 diff 基线，不会替你 git init | `POST /api/v1/projects` | A |  |
 | `nexuscore project show` | 一个项目：Git 状态、会话/团队/使命、用量、规则文件 | `GET /api/v1/projects/{project-id}` | A |  |
@@ -409,5 +431,7 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore diagnostics export` | 导出脱敏诊断包。只含 id 和健康状态，没有会话正文、记忆或凭据 | `POST /api/v1/diagnostics/export` | A |  |
 | `nexuscore security execution-policy` | 执行策略：外部配置写入、安装、备份恢复、扩展启用、清理、导出、注册项目、上传附件，各自允许/要确认/关掉 | `GET /api/v1/security/execution-policy` | A |  |
 | `nexuscore security execution-policy-set` | 收紧或放开执行策略（支持外部配置/安装/恢复/扩展/清理/导出/项目注册/附件上传）。关掉的动作自动路径也过不去 | `PUT /api/v1/security/execution-policy` | A |  |
+| `nexuscore security sandbox` | 探测本机 OS 级进程沙箱能力（Linux bubblewrap：file_view / clean_profile / network / pid） | `GET /api/v1/security/sandbox` | A |  |
+| `nexuscore security sandbox-verify` | 执行内核级金丝雀验证（宿主数据目录不可见、只读工作区拒写、空 clean_profile HOME、断网） | `POST /api/v1/security/sandbox/verify` | A |  |
 | `nexuscore mission policy` | 使命策略：预设三件套、逐动作覆盖项和修订历史 | `GET /api/v1/missions/{id}/policy` | A |  |
 | `nexuscore mission policy-overrides` | 逐动作细调使命策略。永远要审批的动作设不了 allow，契约那层就挡 | `PUT /api/v1/missions/{id}/policy/overrides` | A |  |

@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（336 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（360 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -2466,6 +2466,56 @@ nexuscore team message <team-id> [options]
 nexuscore team message <team-id> --from <lead-id> --kind broadcast --body-text 'standup in five'
 ```
 
+#### `nexuscore team identity`
+
+查看团队自签发身份元数据（只显示指纹和作用域，不含明文令牌）。
+
+```sh
+nexuscore team identity <team-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+
+```sh
+nexuscore team identity <team-id>
+```
+
+#### `nexuscore team identity-rotate`
+
+轮换团队 lead 或指定成员的自签发身份令牌（明文仅返回一次）。
+
+```sh
+nexuscore team identity-rotate <team-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+| `--member <string>` |  | 成员 id；不写轮换 lead |
+
+```sh
+nexuscore team identity-rotate <team-id>
+```
+
+#### `nexuscore team message-verify`
+
+核验团队消息的身份来源、凭据归属和内容摘要。
+
+```sh
+nexuscore team message-verify <team-id> <message-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <team-id> | 必填 | 团队 id |
+| <message-id> | 必填 | 消息 id |
+
+```sh
+nexuscore team message-verify <team-id> <message-id>
+```
+
 
 ### dispatch
 
@@ -2485,12 +2535,123 @@ nexuscore dispatch recommend [options]
 | `--task <string>` |  | 任务 id |
 | `--strategy <string>` | balanced \| quality \| budget \| reserve_flagship | 策略 |
 | `--task-kind <string>` |  | 任务种类 |
+| `--paths <csv>` |  | 涉及文件路径，逗号分隔（匹配分工规则） |
 | `--exclude <csv>` |  | 排除的成员，逗号分隔 |
 | `--required-capabilities <csv>` |  | 必须具备的能力，逗号分隔 |
 | `--allow-unverified-capabilities` |  | 未验证能力也算数（带警告） |
 
 ```sh
 nexuscore dispatch recommend --team <team-id>
+```
+
+#### `nexuscore dispatch rules`
+
+列出全部可编辑的模型/harness 分工规则（按优先级降序）。
+
+```sh
+nexuscore dispatch rules
+```
+
+```sh
+nexuscore dispatch rules
+```
+
+#### `nexuscore dispatch rule-show`
+
+查看单条分工规则详情。
+
+```sh
+nexuscore dispatch rule-show <rule-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <rule-id> | 必填 | 规则 id |
+
+```sh
+nexuscore dispatch rule-show <rule-id>
+```
+
+#### `nexuscore dispatch rule-create`
+
+新增一条模型/harness 分工规则（按任务类型或文件路径）。
+
+```sh
+nexuscore dispatch rule-create [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--name <string>` | 必填 | 规则名称 |
+| `--enabled <boolean>` |  | 是否启用（默认 true） |
+| `--priority <number>` |  | 优先级（数值越大越先命中，默认 100） |
+| `--task-kind <string>` |  | 任务类型（如 ui/backend/docs/*） |
+| `--path-globs <csv>` |  | 路径 glob，逗号分隔（如 apps/desktop/renderer/**） |
+| `--target-harness <string>` |  | 目标执行器 id |
+| `--target-model <string>` |  | 目标模型 id |
+| `--target-member <string>` |  | 目标成员名 |
+| `--reason <string>` |  | 备注原因 |
+
+```sh
+nexuscore dispatch rule-create --name ui-to-codex --path-globs 'apps/desktop/renderer/**' --target-harness codex
+```
+
+#### `nexuscore dispatch rule-update`
+
+修改一条分工规则，下次派单立即生效。
+
+```sh
+nexuscore dispatch rule-update <rule-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <rule-id> | 必填 | 规则 id |
+| `--name <string>` |  | 规则名称 |
+| `--enabled <boolean>` |  | 是否启用 |
+| `--priority <number>` |  | 优先级 |
+| `--task-kind <string>` |  | 任务类型 |
+| `--path-globs <csv>` |  | 路径 glob，逗号分隔 |
+| `--target-harness <string>` |  | 目标执行器 id |
+| `--target-model <string>` |  | 目标模型 id |
+| `--target-member <string>` |  | 目标成员名 |
+| `--reason <string>` |  | 备注原因 |
+
+```sh
+nexuscore dispatch rule-update <rule-id> --enabled false
+```
+
+#### `nexuscore dispatch rule-delete`
+
+删除一条分工规则。
+
+```sh
+nexuscore dispatch rule-delete <rule-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <rule-id> | 必填 | 规则 id |
+
+```sh
+nexuscore dispatch rule-delete <rule-id>
+```
+
+#### `nexuscore dispatch rule-match`
+
+预览某个任务类型或文件路径会命中哪条分工规则。
+
+```sh
+nexuscore dispatch rule-match [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--task-kind <string>` |  | 任务类型 |
+| `--paths <csv>` |  | 文件路径，逗号分隔 |
+
+```sh
+nexuscore dispatch rule-match --paths apps/server/src/db.ts
 ```
 
 
@@ -4304,6 +4465,49 @@ nexuscore agent activate <agent-id> --instance <instance-id>
 ```
 
 
+### theme
+
+#### `nexuscore theme list`
+
+列出内置主题和当前选择。
+
+```sh
+nexuscore theme list
+```
+
+```sh
+nexuscore theme list
+```
+
+#### `nexuscore theme current`
+
+查看当前主题或正在使用的其他界面包。
+
+```sh
+nexuscore theme current
+```
+
+```sh
+nexuscore theme current
+```
+
+#### `nexuscore theme set`
+
+立即切换并记住内置主题。
+
+```sh
+nexuscore theme set <theme>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <theme> | 必填 | 主题名，选 ember、plain 或 abyss |
+
+```sh
+nexuscore theme set plain
+```
+
+
 ### ui-pack
 
 #### `nexuscore ui-pack list`
@@ -4986,6 +5190,34 @@ nexuscore ops digest [options]
 nexuscore ops digest --hours 12
 ```
 
+#### `nexuscore ops resource-budget`
+
+查看后台任务资源限流档位（团队运行时/CT 调度/AutoDream 并发与轮询预算）。
+
+```sh
+nexuscore ops resource-budget
+```
+
+```sh
+nexuscore ops resource-budget
+```
+
+#### `nexuscore ops resource-budget-set`
+
+切换后台任务资源限流档位，立即同步团队运行时并发上限。
+
+```sh
+nexuscore ops resource-budget-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--profile <string>` | 必填 auto \| low_spec \| balanced \| performance | 档位：auto/low_spec/balanced/performance |
+
+```sh
+nexuscore ops resource-budget-set --profile low_spec
+```
+
 #### `nexuscore ops notification-prefs`
 
 通知节奏：分级和免打扰时段。
@@ -5161,6 +5393,141 @@ nexuscore budget export [options]
 
 ```sh
 nexuscore budget export --days 30
+```
+
+
+### quota
+
+#### `nexuscore quota status`
+
+额度中心总览：各供应商窗口用量（标官方/手填/推算/未知）、活跃冷却与倒计时。
+
+```sh
+nexuscore quota status
+```
+
+```sh
+nexuscore quota status
+```
+
+#### `nexuscore quota windows`
+
+列出全部额度窗口及来源标签。
+
+```sh
+nexuscore quota windows
+```
+
+```sh
+nexuscore quota windows
+```
+
+#### `nexuscore quota window-set`
+
+手填或登记一个供应商额度窗口。
+
+```sh
+nexuscore quota window-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--id <string>` |  | 已有窗口 id（更新时传） |
+| `--provider <string>` | 必填 | 供应商 id |
+| `--harness <string>` |  | 执行器 id |
+| `--account <string>` |  | 订阅账号 id |
+| `--instance <string>` |  | 实例 id |
+| `--label <string>` |  | 显示名称 |
+| `--window-kind <string>` | 必填 five_hours \| day \| week \| month \| custom | 窗口类型：five_hours/day/week/month/custom |
+| `--custom-minutes <number>` |  | custom 窗口分钟数 |
+| `--unit <string>` | 必填 tokens \| requests \| percent \| usd \| credits | 单位：tokens/requests/percent/usd/credits |
+| `--limit <number>` |  | 窗口总量（未知可省略） |
+| `--used <number>` |  | 已用量（省略时 tokens 单位按账本推算） |
+| `--source <string>` | official \| manual \| estimated \| unknown | 来源：official/manual/estimated/unknown |
+| `--source-detail <string>` |  | 来源说明 |
+| `--resets-at <string>` |  | 重置时间 ISO |
+
+```sh
+nexuscore quota window-set --provider openai-codex --harness codex --window-kind five_hours --unit percent --limit 100 --used 100 --source manual
+```
+
+#### `nexuscore quota window-delete`
+
+删除一条手填或登记的额度窗口。
+
+```sh
+nexuscore quota window-delete <window-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <window-id> | 必填 | 额度窗口 id |
+
+```sh
+nexuscore quota window-delete <window-id>
+```
+
+#### `nexuscore quota cooldowns`
+
+查看全部冷却记录与自动续跑结果。
+
+```sh
+nexuscore quota cooldowns
+```
+
+```sh
+nexuscore quota cooldowns
+```
+
+#### `nexuscore quota cooldown-start`
+
+登记账号/执行器进入冷却，并自动挂起受影响的排队任务。
+
+```sh
+nexuscore quota cooldown-start [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--harness <string>` | 必填 | 执行器 id |
+| `--instance <string>` |  | 实例 id |
+| `--provider <string>` |  | 供应商 id |
+| `--source <string>` | official \| manual \| estimated \| unknown | 来源：official/manual/estimated/unknown |
+| `--reason <string>` |  | 冷却原因 |
+| `--until-at <string>` |  | 冷却截止时间 ISO |
+| `--duration-seconds <number>` |  | 冷却持续秒数 |
+| `--auto-resume <boolean>` |  | 到期自动续跑（默认 true） |
+
+```sh
+nexuscore quota cooldown-start --harness codex --duration-seconds 18000 --source manual --reason 'Plus 5h window'
+```
+
+#### `nexuscore quota cooldown-clear`
+
+手动提前解除冷却并立刻续跑挂起的排队任务。
+
+```sh
+nexuscore quota cooldown-clear <cooldown-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <cooldown-id> | 必填 | 冷却记录 id |
+
+```sh
+nexuscore quota cooldown-clear <cooldown-id>
+```
+
+#### `nexuscore quota tick`
+
+立即检查到期冷却并自动续跑排队任务。
+
+```sh
+nexuscore quota tick
+```
+
+```sh
+nexuscore quota tick
 ```
 
 
@@ -6052,6 +6419,30 @@ nexuscore security execution-policy-set [options]
 
 ```sh
 nexuscore security execution-policy-set --actions '{"backup_restore":"confirm","tool_install":"deny"}'
+```
+
+#### `nexuscore security sandbox`
+
+探测本机 OS 级进程沙箱能力（Linux bubblewrap：file_view / clean_profile / network / pid）。
+
+```sh
+nexuscore security sandbox
+```
+
+```sh
+nexuscore security sandbox
+```
+
+#### `nexuscore security sandbox-verify`
+
+执行内核级金丝雀验证（宿主数据目录不可见、只读工作区拒写、空 clean_profile HOME、断网）。
+
+```sh
+nexuscore security sandbox-verify
+```
+
+```sh
+nexuscore security sandbox-verify
 ```
 
 

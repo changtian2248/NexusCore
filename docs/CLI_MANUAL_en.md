@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (336 of them). Commands that exist without that
+test suite** (360 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -2479,6 +2479,56 @@ nexuscore team message <team-id> [options]
 nexuscore team message <team-id> --from <lead-id> --kind broadcast --body-text 'standup in five'
 ```
 
+#### `nexuscore team identity`
+
+List NexusCore-issued team identity metadata (fingerprint and scopes only, no plaintext tokens).
+
+```sh
+nexuscore team identity <team-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+
+```sh
+nexuscore team identity <team-id>
+```
+
+#### `nexuscore team identity-rotate`
+
+Rotate the self-issued team identity token for the lead or a member (plaintext shown once).
+
+```sh
+nexuscore team identity-rotate <team-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| `--member <string>` |  | Member id; omit to rotate the lead's token |
+
+```sh
+nexuscore team identity-rotate <team-id>
+```
+
+#### `nexuscore team message-verify`
+
+Verify a team message's identity source, credential binding, and integrity digest.
+
+```sh
+nexuscore team message-verify <team-id> <message-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <team-id> | required | Team id |
+| <message-id> | required | Message id |
+
+```sh
+nexuscore team message-verify <team-id> <message-id>
+```
+
 
 ### dispatch
 
@@ -2498,12 +2548,123 @@ nexuscore dispatch recommend [options]
 | `--task <string>` |  | Task id |
 | `--strategy <string>` | balanced \| quality \| budget \| reserve_flagship | Strategy |
 | `--task-kind <string>` |  | Task kind |
+| `--paths <csv>` |  | Touched file paths, comma-separated (matches routing rules) |
 | `--exclude <csv>` |  | Members to exclude |
 | `--required-capabilities <csv>` |  | Required capabilities |
 | `--allow-unverified-capabilities` |  | Count unverified capabilities (with a warning) |
 
 ```sh
 nexuscore dispatch recommend --team <team-id>
+```
+
+#### `nexuscore dispatch rules`
+
+List all editable model/harness routing rules (by priority descending).
+
+```sh
+nexuscore dispatch rules
+```
+
+```sh
+nexuscore dispatch rules
+```
+
+#### `nexuscore dispatch rule-show`
+
+Show details of one routing rule.
+
+```sh
+nexuscore dispatch rule-show <rule-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <rule-id> | required | Rule id |
+
+```sh
+nexuscore dispatch rule-show <rule-id>
+```
+
+#### `nexuscore dispatch rule-create`
+
+Create a model/harness routing rule (by task kind or path globs).
+
+```sh
+nexuscore dispatch rule-create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--name <string>` | required | Rule name |
+| `--enabled <boolean>` |  | Enabled (default true) |
+| `--priority <number>` |  | Priority (higher wins, default 100) |
+| `--task-kind <string>` |  | Task kind (e.g. ui/backend/docs/*) |
+| `--path-globs <csv>` |  | Path globs, comma-separated |
+| `--target-harness <string>` |  | Target harness id |
+| `--target-model <string>` |  | Target model id |
+| `--target-member <string>` |  | Target member name |
+| `--reason <string>` |  | Reason note |
+
+```sh
+nexuscore dispatch rule-create --name ui-to-codex --path-globs 'apps/desktop/renderer/**' --target-harness codex
+```
+
+#### `nexuscore dispatch rule-update`
+
+Update a routing rule; takes effect immediately on the next dispatch.
+
+```sh
+nexuscore dispatch rule-update <rule-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <rule-id> | required | Rule id |
+| `--name <string>` |  | Rule name |
+| `--enabled <boolean>` |  | Enabled |
+| `--priority <number>` |  | Priority |
+| `--task-kind <string>` |  | Task kind |
+| `--path-globs <csv>` |  | Path globs, comma-separated |
+| `--target-harness <string>` |  | Target harness id |
+| `--target-model <string>` |  | Target model id |
+| `--target-member <string>` |  | Target member name |
+| `--reason <string>` |  | Reason note |
+
+```sh
+nexuscore dispatch rule-update <rule-id> --enabled false
+```
+
+#### `nexuscore dispatch rule-delete`
+
+Delete a routing rule.
+
+```sh
+nexuscore dispatch rule-delete <rule-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <rule-id> | required | Rule id |
+
+```sh
+nexuscore dispatch rule-delete <rule-id>
+```
+
+#### `nexuscore dispatch rule-match`
+
+Preview which routing rule matches a task kind or file paths.
+
+```sh
+nexuscore dispatch rule-match [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--task-kind <string>` |  | Task kind |
+| `--paths <csv>` |  | File paths, comma-separated |
+
+```sh
+nexuscore dispatch rule-match --paths apps/server/src/db.ts
 ```
 
 
@@ -4317,6 +4478,49 @@ nexuscore agent activate <agent-id> --instance <instance-id>
 ```
 
 
+### theme
+
+#### `nexuscore theme list`
+
+List built-in themes and the current selection.
+
+```sh
+nexuscore theme list
+```
+
+```sh
+nexuscore theme list
+```
+
+#### `nexuscore theme current`
+
+Show the current theme or other active UI pack.
+
+```sh
+nexuscore theme current
+```
+
+```sh
+nexuscore theme current
+```
+
+#### `nexuscore theme set`
+
+Switch to a built-in theme and remember it.
+
+```sh
+nexuscore theme set <theme>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <theme> | required | Theme name, one of ember, plain or abyss |
+
+```sh
+nexuscore theme set plain
+```
+
+
 ### ui-pack
 
 #### `nexuscore ui-pack list`
@@ -4999,6 +5203,34 @@ nexuscore ops digest [options]
 nexuscore ops digest --hours 12
 ```
 
+#### `nexuscore ops resource-budget`
+
+Show background worker resource budget (team runtime, CT scheduler, AutoDream concurrency and polling).
+
+```sh
+nexuscore ops resource-budget
+```
+
+```sh
+nexuscore ops resource-budget
+```
+
+#### `nexuscore ops resource-budget-set`
+
+Set background worker resource budget profile and immediately sync team concurrency limits.
+
+```sh
+nexuscore ops resource-budget-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--profile <string>` | required auto \| low_spec \| balanced \| performance | Profile: auto/low_spec/balanced/performance |
+
+```sh
+nexuscore ops resource-budget-set --profile low_spec
+```
+
 #### `nexuscore ops notification-prefs`
 
 Notification rhythm: levels and quiet hours.
@@ -5174,6 +5406,141 @@ nexuscore budget export [options]
 
 ```sh
 nexuscore budget export --days 30
+```
+
+
+### quota
+
+#### `nexuscore quota status`
+
+Quota center overview: provider windows (official/manual/estimated/unknown), active cooldowns and countdowns.
+
+```sh
+nexuscore quota status
+```
+
+```sh
+nexuscore quota status
+```
+
+#### `nexuscore quota windows`
+
+List all quota windows with source labels.
+
+```sh
+nexuscore quota windows
+```
+
+```sh
+nexuscore quota windows
+```
+
+#### `nexuscore quota window-set`
+
+Manually enter or update a provider quota window.
+
+```sh
+nexuscore quota window-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--id <string>` |  | Existing window id (for updates) |
+| `--provider <string>` | required | Provider id |
+| `--harness <string>` |  | Harness id |
+| `--account <string>` |  | Subscription account id |
+| `--instance <string>` |  | Instance id |
+| `--label <string>` |  | Display label |
+| `--window-kind <string>` | required five_hours \| day \| week \| month \| custom | Window kind: five_hours/day/week/month/custom |
+| `--custom-minutes <number>` |  | Custom window minutes |
+| `--unit <string>` | required tokens \| requests \| percent \| usd \| credits | Unit: tokens/requests/percent/usd/credits |
+| `--limit <number>` |  | Window limit (omit if unknown) |
+| `--used <number>` |  | Used amount (tokens unit estimates from ledger when omitted) |
+| `--source <string>` | official \| manual \| estimated \| unknown | Source: official/manual/estimated/unknown |
+| `--source-detail <string>` |  | Source detail |
+| `--resets-at <string>` |  | Reset timestamp (ISO) |
+
+```sh
+nexuscore quota window-set --provider openai-codex --harness codex --window-kind five_hours --unit percent --limit 100 --used 100 --source manual
+```
+
+#### `nexuscore quota window-delete`
+
+Delete a recorded quota window.
+
+```sh
+nexuscore quota window-delete <window-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <window-id> | required | Quota window id |
+
+```sh
+nexuscore quota window-delete <window-id>
+```
+
+#### `nexuscore quota cooldowns`
+
+List cooldown records and auto-resume summaries.
+
+```sh
+nexuscore quota cooldowns
+```
+
+```sh
+nexuscore quota cooldowns
+```
+
+#### `nexuscore quota cooldown-start`
+
+Mark a harness/instance as cooling down and hold affected queued tasks.
+
+```sh
+nexuscore quota cooldown-start [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--harness <string>` | required | Harness id |
+| `--instance <string>` |  | Instance id |
+| `--provider <string>` |  | Provider id |
+| `--source <string>` | official \| manual \| estimated \| unknown | Source: official/manual/estimated/unknown |
+| `--reason <string>` |  | Cooldown reason |
+| `--until-at <string>` |  | Cooldown expiry timestamp (ISO) |
+| `--duration-seconds <number>` |  | Cooldown duration in seconds |
+| `--auto-resume <boolean>` |  | Auto-resume on expiry (default true) |
+
+```sh
+nexuscore quota cooldown-start --harness codex --duration-seconds 18000 --source manual --reason 'Plus 5h window'
+```
+
+#### `nexuscore quota cooldown-clear`
+
+Clear a cooldown early and immediately resume held tasks.
+
+```sh
+nexuscore quota cooldown-clear <cooldown-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <cooldown-id> | required | Cooldown id |
+
+```sh
+nexuscore quota cooldown-clear <cooldown-id>
+```
+
+#### `nexuscore quota tick`
+
+Check expired cooldowns now and auto-resume held tasks.
+
+```sh
+nexuscore quota tick
+```
+
+```sh
+nexuscore quota tick
 ```
 
 
@@ -6065,6 +6432,30 @@ nexuscore security execution-policy-set [options]
 
 ```sh
 nexuscore security execution-policy-set --actions '{"backup_restore":"confirm","tool_install":"deny"}'
+```
+
+#### `nexuscore security sandbox`
+
+Probe OS-level process sandbox support (Linux bubblewrap: file_view / clean_profile / network / pid).
+
+```sh
+nexuscore security sandbox
+```
+
+```sh
+nexuscore security sandbox
+```
+
+#### `nexuscore security sandbox-verify`
+
+Run kernel-level canary checks (host dataDir hidden, read-only workspace, clean_profile HOME, unshared network).
+
+```sh
+nexuscore security sandbox-verify
+```
+
+```sh
+nexuscore security sandbox-verify
 ```
 
 
