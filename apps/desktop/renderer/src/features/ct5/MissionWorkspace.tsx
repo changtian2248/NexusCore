@@ -309,6 +309,23 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
   </>;
 }
 
+/**
+ * B13/B14 的诚实口径（无条件 P1）：没有后台服务和托盘之前，关掉
+ * 窗口使命就会停。这句话必须在使命页上看得见，不能只躺在手册里。
+ * 文案读服务端的 /runtime/presence，界面和 CLI 说同一份话。
+ */
+function PresenceBanner() {
+  const [presence, setPresence] = useState<{ warning: string; active_missions: number; active_wakes: number; background_service: boolean } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/v1/runtime/presence").then((r) => r.json()).then((j) => { if (alive) setPresence(j); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  if (!presence || presence.background_service) return null;
+  if (presence.active_missions === 0 && presence.active_wakes === 0) return null;
+  return <div className="ct5-notice ct5-notice-warning" role="status" data-testid="runtime-presence-warning">{presence.warning}</div>;
+}
+
 export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }: MissionWorkspaceProps) {
   const list = useCardData(useCallback(() => ct5Api.listMissions(), []));
   const missions = list.data ?? [];
@@ -356,6 +373,7 @@ export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }:
         </div>
       </header>
       <Notice notice={notice} close={() => setNotice(null)} />
+      <PresenceBanner />
       <div className="ct5-mission-grid">
         <aside className="ct5-card ct5-col-left">
           <div className="ct5-card-head"><h2 className="ct5-card-title">{t.list}</h2><span className="ct5-tag">{ui.items(filtered.length)}</span></div>

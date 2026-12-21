@@ -11,6 +11,8 @@ import type {
 } from "../db.js";
 import { cycleView, triggerView, type MissionService } from "./service.js";
 import { EmergencyStop } from "../security/emergency-stop.js";
+import { approvedIncreaseTokens, ensureMissionPeriod, ensureMissionPool, usageInScope } from "../budget/ledger.js";
+import { emergencyStopActive } from "../scheduling/ops.js";
 
 /** MissionWorker 构造参数。 */
 export interface MissionWorkerOptions {
@@ -180,6 +182,8 @@ export class MissionWorker {
     if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
+      if (emergencyStopActive(this.store)) return;
+      this.refreshBudgetBlocked();
       this.promoteDueSchedules();
       await this.processTriggers();
     } finally {
@@ -188,6 +192,48 @@ export class MissionWorker {
   }
 
   // ───────────────────────── §4.1 到期调度 → 触发事件 ─────────────────────────
+
+  /**
+   * B13-1：周额度刷新不用等用户开使命页。以前 ensureMissionPeriod
+   * 只在有人读预算时才发现新周期，budget_blocked 又列在不可唤醒里，
+   * 使命就永久躺着。worker 每 tick 主动查：新周期或增额让额度回来，
+   * 就拉回 ready 并发 budget_refresh 触发。
+   */
+  private refreshBudgetBlocked(): void {
+    for (const mission of this.store.listMissions({})) {
+      if (mission.status !== "budget_blocked") continue;
+      try {
+        const pool = ensureMissionPool(this.store, mission, this.now, this.newId);
+        const period = ensureMissionPeriod(this.store, mission, pool, this.now, this.newId);
+        const usage = usageInScope(this.store, { missionId: mission.id, missionPeriodId: period.id, legacy: "mission" });
+        const hard = period.hard_limit_tokens === null ? null : period.hard_limit_tokens + approvedIncreaseTokens(this.store, period.id);
+        const available = hard === null ? null : hard - usage.used - usage.reserved;
+        const fresh = this.store.getMission(mission.id);
+        if (available !== null && available <= 0) continue;
+        // 还剩一点零头不算刷新：使命是因一次预留放不下才被堵的，
+        // 只有真发生了变化（进了新周期，或增额获批）才拉回来，
+        // 不然每 tick 都把刚堵上的使命放出来空转。
+        const changed = period.created_at > mission.updated_at
+          || approvedIncreaseTokens(this.store, period.id) > 0;
+        // 无硬上限被堵的只有上游额度耗尽：本地账本看不出它恢复没，
+        // 不许自己放出来重试（断路器的 half_open 试探管普通轮次）。
+        if (!changed) continue;
+        if (fresh?.status === "budget_blocked") {
+          this.store.updateMission(mission.id, { status: "ready", updated_at: this.now() });
+        }
+        const dedupe = `budget_refresh:${period.id}:${hard ?? "none"}`;
+        if (this.store.findTriggerEventByDedupe(mission.id, dedupe) === undefined) {
+          this.store.insertTriggerEvent({
+            id: this.newId(), mission_id: mission.id, kind: "budget_refresh", source: "worker",
+            dedupe_key: dedupe,
+            payload_json: JSON.stringify({ period_id: period.id, available_tokens: available }),
+            status: "pending", cycle_id: null, received_at: this.now(), processed_at: null,
+          });
+          this.service.appendEvent(mission.id, "mission.resumed", { mission_id: mission.id, reason: "budget_refresh" });
+        }
+      } catch { /* 一个使命的预算坏了不拖垮调度 */ }
+    }
+  }
 
   private promoteDueSchedules(): void {
     const ts = this.now();
@@ -275,14 +321,24 @@ export class MissionWorker {
 
   // ───────────────────────── §4.2 处理待处理触发 ─────────────────────────
 
+  private rotate = 0;
   private async processTriggers(): Promise<void> {
-    for (const row of this.store.listMissions({})) {
-      try {
-        await this.processMissionTriggers(row.id);
-      } catch {
-        // 单个使命出错不拖垮整个 tick。
+    // B13 公平调度：以前串行 await，一个使命的长回合堵住全部。
+    // 现在每 tick 轮换起点、最多两个使命并行（并发上限防进程风暴，
+    // 团队侧另有全局闸）。
+    const missions = this.store.listMissions({});
+    if (missions.length === 0) return;
+    const start = this.rotate % missions.length;
+    this.rotate += 1;
+    const ordered = [...missions.slice(start), ...missions.slice(0, start)];
+    let i = 0;
+    const lane = async (): Promise<void> => {
+      while (i < ordered.length) {
+        const row = ordered[i++]!;
+        try { await this.processMissionTriggers(row.id); } catch { /* 单个出错不拖垮 */ }
       }
-    }
+    };
+    await Promise.all([lane(), lane()]);
   }
 
   private async processMissionTriggers(missionId: string): Promise<void> {
@@ -357,7 +413,23 @@ export class MissionWorker {
         });
       }
       if (this.cycleExecutor !== undefined) {
-        await this.cycleExecutor.run(begun.mission, cycle, first);
+        // B13 租约续租：周期租约 5 分钟、轮次能跑 10 分钟，单进程靠
+        // ticking 标志侥幸不自抢。真跑期间定期续，GUI/runtime 分离后
+        // 这条就是命。
+        const cycleId = cycle.id;
+        const renew = setInterval(() => {
+          try {
+            const cur = this.store.getMissionCycle(cycleId);
+            if (cur?.status === "running" && cur.lease_owner === this.leaseOwner) {
+              this.store.updateMissionCycle(cycleId, {
+                lease_expires_at: new Date(Date.parse(this.now()) + this.leaseMs).toISOString(),
+              });
+            }
+          } catch { /* 库关了就别闹 */ }
+        }, Math.max(1000, Math.floor(this.leaseMs / 3)));
+        if (typeof renew.unref === "function") renew.unref();
+        try { await this.cycleExecutor.run(begun.mission, cycle, first); }
+        finally { clearInterval(renew); }
       } else {
         this.runStubCycle(begun.mission, cycle, first);
       }

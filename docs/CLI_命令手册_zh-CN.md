@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（253 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（274 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -480,8 +480,6 @@ nexuscore session send <session-id> <text...> [options]
 | <text> | 必填 | 要发的话；剩下的参数都会拼进来，- 表示读 stdin |
 | `--wait` |  | 等这一轮结束 |
 | `--wait-timeout <number>` | = 1800 | 最多等多少秒 |
-| `--allow-secret <csv>` |  | 放行被秘密扫描拦下的指纹（逗号分隔；报错里会给你指纹） |
-| `--remember-secret` |  | 把这次放行记成误报，以后同一串不再拦 |
 
 ```sh
 nexuscore session send <session-id> --wait 'explain this repo'
@@ -4388,140 +4386,6 @@ nexuscore ui-pack delete <pack-id>
 nexuscore ui-pack delete <pack-id> --yes
 ```
 
-#### `nexuscore ui-pack capabilities`
-
-UI 包能申请的全部能力（逐项含义和风险），和任何能力都给不了的事。
-
-```sh
-nexuscore ui-pack capabilities
-```
-
-```sh
-nexuscore ui-pack capabilities
-```
-
-#### `nexuscore ui-pack confirm-capabilities`
-
-确认这个包声明的能力（必须原样提交你看到的完整清单；没确认激活不了）。
-
-```sh
-nexuscore ui-pack confirm-capabilities <pack-id> [options]
-```
-
-| 选项 | 取值 | 说明 |
-| --- | --- | --- |
-| <pack-id> | 必填 | UI 包 id |
-| `--capabilities <csv>` | 必填 | 能力，逗号分隔 |
-
-```sh
-nexuscore ui-pack confirm-capabilities <pack-id> --capabilities read-sessions,storage
-```
-
-
-### security
-
-#### `nexuscore security stop status`
-
-紧急停止闸现在开没开，加上此刻在跑什么。
-
-```sh
-nexuscore security stop status
-```
-
-```sh
-nexuscore security stop status
-```
-
-#### `nexuscore security stop engage`
-
-按下紧急停止：取消全部在跑轮次，停派单停唤醒，重启后闸还在。
-
-```sh
-nexuscore security stop engage [options]
-```
-
-| 选项 | 取值 | 说明 |
-| --- | --- | --- |
-| `--reason <string>` |  | 为什么停（进审计） |
-
-会删东西或改状态，非交互要 `--yes`。
-
-```sh
-nexuscore security stop engage --reason 'something looks wrong' --yes
-```
-
-#### `nexuscore security stop release`
-
-解除紧急停止，派单和唤醒恢复。
-
-```sh
-nexuscore security stop release
-```
-
-```sh
-nexuscore security stop release
-```
-
-#### `nexuscore security running`
-
-此刻在跑的轮次、任务、周期和后台活。
-
-```sh
-nexuscore security running
-```
-
-```sh
-nexuscore security running
-```
-
-#### `nexuscore security audit`
-
-统一安全审计：审批决定、身份拒绝、策略判定、秘密扫描、紧急停止。
-
-```sh
-nexuscore security audit [options]
-```
-
-| 选项 | 取值 | 说明 |
-| --- | --- | --- |
-| `--limit <number>` |  | 最多几条 1..500 |
-| `--actor <string>` |  | 按行动者筛 |
-| `--action <string>` |  | 按动作筛 |
-| `--result <string>` |  | 按结果筛 |
-| `--object <string>` |  | 按对象 id 筛 |
-
-```sh
-nexuscore security audit --limit 50
-```
-
-#### `nexuscore security secret-allowlist`
-
-秘密扫描的误报名单（只有指纹，没有原文）。
-
-```sh
-nexuscore security secret-allowlist
-```
-
-```sh
-nexuscore security secret-allowlist
-```
-
-#### `nexuscore security secret-allowlist-remove`
-
-把一条误报移出名单，之后同一串会再拦。
-
-```sh
-nexuscore security secret-allowlist-remove <fingerprint>
-```
-
-| 选项 | 取值 | 说明 |
-| --- | --- | --- |
-| <fingerprint> | 必填 | 指纹 |
-
-```sh
-nexuscore security secret-allowlist-remove <fingerprint>
-```
-
 
 ### instance
 
@@ -4622,4 +4486,533 @@ nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> [options
 
 ```sh
 nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> --disposition adopt
+```
+
+
+### wake
+
+#### `nexuscore wake list`
+
+全部唤醒（使命/会话/系统），含下次触发、错过次数和「关窗会停」的如实口径。
+
+```sh
+nexuscore wake list [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--owner-kind <string>` |  | mission/session/system |
+| `--owner-id <string>` |  | 所有者 id |
+| `--status <string>` |  | active/paused/cancelled/fired |
+
+```sh
+nexuscore wake list
+```
+
+#### `nexuscore wake create`
+
+排一个唤醒：一次性/定频/每天/每周/监控。普通会话必须带 --user-request（你的原话）。
+
+```sh
+nexuscore wake create [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--owner-kind <string>` | 必填 mission \| session \| system | mission/session/system |
+| `--owner-id <string>` | 必填 | 使命或会话 id |
+| `--kind <string>` | 必填 once \| interval \| daily \| weekly \| monitor | once/interval/daily/weekly/monitor |
+| `--timezone <string>` |  | IANA 时区，默认 UTC |
+| `--at <string>` |  | 一次性时刻 ISO |
+| `--interval-seconds <number>` |  | 定频间隔秒 |
+| `--time-of-day <string>` |  | HH:MM |
+| `--weekday <number>` |  | 0=周日..6=周六 |
+| `--monitor <json>` |  | 监控 JSON，如 {"check":"file_exists","path":"/x"} |
+| `--prompt <string>` |  | 醒来时说的话 |
+| `--reason <string>` |  | 为什么排 |
+| `--catchup <string>` | once \| skip | once=错过只补一次，skip=不补 |
+| `--user-request <string>` |  | 你的明确请求原话（普通会话必填） |
+
+```sh
+nexuscore wake create --owner-kind session --owner-id <id> --kind daily --time-of-day 09:00 --timezone Asia/Shanghai --user-request '明早九点提醒我看结果'
+```
+
+#### `nexuscore wake show`
+
+一条唤醒。
+
+```sh
+nexuscore wake show <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore wake show <id>
+```
+
+#### `nexuscore wake update`
+
+暂停/恢复/取消或改一条唤醒。
+
+```sh
+nexuscore wake update <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--status <string>` | active \| paused \| cancelled | active/paused/cancelled |
+| `--prompt <string>` |  | 醒来时说的话 |
+| `--at <string>` |  | 新时刻 |
+| `--catchup <string>` |  | once/skip |
+
+```sh
+nexuscore wake update <id> --status paused
+```
+
+#### `nexuscore wake tick`
+
+立刻跑一轮唤醒调度（正常每 5 秒自己跑）。
+
+```sh
+nexuscore wake tick
+```
+
+```sh
+nexuscore wake tick
+```
+
+
+### runtime
+
+#### `nexuscore runtime presence`
+
+后台在不在：关掉窗口使命会不会停，如实说。
+
+```sh
+nexuscore runtime presence
+```
+
+```sh
+nexuscore runtime presence
+```
+
+
+### user-request
+
+#### `nexuscore user-request record`
+
+记一条明确的用户请求（会话唤醒绑定用）。
+
+```sh
+nexuscore user-request record [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--session-id <string>` |  | 会话 id |
+| `--text <string>` | 必填 | 原话 |
+
+```sh
+nexuscore user-request record --text '明早九点提醒我'
+```
+
+
+### extension
+
+#### `nexuscore extension list`
+
+MCP/Skills/插件/规则统一清单，含内置工具桥和每家注入是否真接。
+
+```sh
+nexuscore extension list [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--kind <string>` |  | mcp/skill/plugin/rule |
+| `--harness <string>` |  | 执行器 |
+
+```sh
+nexuscore extension list
+```
+
+#### `nexuscore extension create`
+
+加一个受管扩展（不改你的外部原配置）。
+
+```sh
+nexuscore extension create [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--kind <string>` | 必填 mcp \| skill \| plugin \| rule | mcp/skill/plugin/rule |
+| `--name <string>` | 必填 | 名字 |
+| `--harness <string>` |  | 只给这家，缺省全部 |
+| `--workspace-path <string>` |  | 项目级：只在这个工作目录生效 |
+| `--config <json>` |  | 配置 JSON（MCP 要 command） |
+| `--content <string>` |  | 规则/技能正文 |
+| `--priority <number>` |  | 规则优先级，小的先 |
+
+```sh
+nexuscore extension create --kind mcp --name fs --config '{"command":"node","args":["server.mjs"]}'
+```
+
+#### `nexuscore extension show`
+
+一个扩展。
+
+```sh
+nexuscore extension show <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore extension show <id>
+```
+
+#### `nexuscore extension update`
+
+改扩展；MCP 改了命令要重新批。
+
+```sh
+nexuscore extension update <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--config <json>` |  | 配置 JSON |
+| `--content <string>` |  | 正文 |
+| `--priority <number>` |  | 优先级 |
+
+```sh
+nexuscore extension update <id> --priority 10
+```
+
+#### `nexuscore extension remove`
+
+删受管扩展。
+
+```sh
+nexuscore extension remove <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore extension remove <id> --yes
+```
+
+#### `nexuscore extension enable`
+
+启用。MCP 是任意命令执行面，进审批收件箱等你批。
+
+```sh
+nexuscore extension enable <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore extension enable <id>
+```
+
+#### `nexuscore extension disable`
+
+停用。
+
+```sh
+nexuscore extension disable <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore extension disable <id>
+```
+
+#### `nexuscore extension diagnose`
+
+真起进程做 MCP 握手，列工具；坏命令说清为什么。
+
+```sh
+nexuscore extension diagnose <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+
+```sh
+nexuscore extension diagnose <id>
+```
+
+
+### ops
+
+#### `nexuscore ops running`
+
+在跑清单：轮次、团队任务、使命周期、安装，含预留 token 和时长。
+
+```sh
+nexuscore ops running
+```
+
+```sh
+nexuscore ops running
+```
+
+#### `nexuscore ops emergency-stop`
+
+紧急停止：停派单停唤醒，取消全部在跑轮次。状态留着对账。
+
+```sh
+nexuscore ops emergency-stop [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--reason <string>` |  | 为什么停 |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore ops emergency-stop --yes
+```
+
+#### `nexuscore ops resume`
+
+解除紧急停止。
+
+```sh
+nexuscore ops resume
+```
+
+```sh
+nexuscore ops resume
+```
+
+#### `nexuscore ops stop`
+
+单停在跑清单里的一项。
+
+```sh
+nexuscore ops stop <kind> <id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <kind> | 必填 | turn/team_task/mission_cycle |
+| <id> | 必填 | id |
+
+```sh
+nexuscore ops stop team_task <attempt-id>
+```
+
+#### `nexuscore ops digest`
+
+放学摘要：花了多少、推进了什么、卡在哪、等你拍什么、空转几次。
+
+```sh
+nexuscore ops digest [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--hours <number>` |  | 回看几小时 |
+
+```sh
+nexuscore ops digest --hours 12
+```
+
+#### `nexuscore ops notification-prefs`
+
+通知节奏：分级和免打扰时段。
+
+```sh
+nexuscore ops notification-prefs
+```
+
+```sh
+nexuscore ops notification-prefs
+```
+
+#### `nexuscore ops notification-prefs-set`
+
+改通知节奏。
+
+```sh
+nexuscore ops notification-prefs-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--default-level <string>` |  | immediate/batched/digest_only |
+| `--quiet-hours <json>` |  | JSON {start,end,timezone} 或 null |
+| `--levels <json>` |  | 按类别覆盖 JSON |
+
+```sh
+nexuscore ops notification-prefs-set --quiet-hours '{"start":"23:00","end":"07:00","timezone":"Asia/Shanghai"}'
+```
+
+
+### dispatch
+
+#### `nexuscore dispatch concurrency`
+
+并发上限（全局/每执行器）。
+
+```sh
+nexuscore dispatch concurrency
+```
+
+```sh
+nexuscore dispatch concurrency
+```
+
+#### `nexuscore dispatch concurrency-set`
+
+改并发上限。
+
+```sh
+nexuscore dispatch concurrency-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--global <number>` |  | 全局同时在跑的任务数 |
+| `--per-harness <number>` |  | 每家上限 |
+
+```sh
+nexuscore dispatch concurrency-set --global 4 --per-harness 2
+```
+
+
+### team
+
+#### `nexuscore team task-contract`
+
+给任务写结构化派单契约（类别/复杂度/工具/权限/上下文估计）。
+
+```sh
+nexuscore team task-contract <id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <id> | 必填 | id |
+| `--category <string>` |  | 类别，如 coding/research |
+| `--complexity <number>` |  | 1..5 |
+| `--required-tools <csv>` |  | 所需工具，逗号分隔 |
+| `--permission <string>` |  | 权限要求 |
+| `--context-estimate-tokens <number>` |  | 上下文估计 |
+
+```sh
+nexuscore team task-contract <task-id> --category coding --complexity 4
+```
+
+
+### session
+
+#### `nexuscore session preflight`
+
+发送前预飞：构成估算、池子余量、上轮实际做锚、超阈值选项。
+
+```sh
+nexuscore session preflight <session-id> [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+| `--draft <string>` |  | 准备发的话 |
+| `--reduce-memory` |  | 按减记忆估 |
+| `--threshold-tokens <number>` |  | 提醒阈值 |
+
+```sh
+nexuscore session preflight <session-id> --draft '继续'
+```
+
+#### `nexuscore session preflight-accuracy`
+
+预飞估算 vs 实际 usage 的误差。
+
+```sh
+nexuscore session preflight-accuracy <session-id>
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| <session-id> | 必填 | 会话 id |
+
+```sh
+nexuscore session preflight-accuracy <session-id>
+```
+
+
+### budget
+
+#### `nexuscore budget dashboard`
+
+预算仪表板：按天/执行器/供应商/模型/入口/使命/团队，含缓存命中率和燃烧速率。
+
+```sh
+nexuscore budget dashboard [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--days <number>` |  | 几天 |
+
+```sh
+nexuscore budget dashboard --days 7
+```
+
+#### `nexuscore budget waste-review`
+
+浪费复盘：重试、返工、缓存差，数字出收据可下钻。
+
+```sh
+nexuscore budget waste-review [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--days <number>` |  | 几天 |
+
+```sh
+nexuscore budget waste-review
+```
+
+#### `nexuscore budget export`
+
+导出账本 JSON（--format csv 出 CSV）。
+
+```sh
+nexuscore budget export [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--format <string>` |  | json/csv |
+| `--days <number>` |  | 几天 |
+
+```sh
+nexuscore budget export --days 30
 ```

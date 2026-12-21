@@ -61,6 +61,11 @@ import { MemoryTakeoverService } from "./memory/takeover.js";
 import { MemoryCanaryService } from "./memory/canary.js";
 import { SecurityAudit } from "./security/audit.js";
 import { EmergencyStop } from "./security/emergency-stop.js";
+import { WakeService } from "./scheduling/wakes.js";
+import { ExtensionService } from "./scheduling/extensions.js";
+import { OpsService } from "./scheduling/ops.js";
+import { BudgetFaceService } from "./scheduling/budget-face.js";
+import type { SchedulingServices } from "./scheduling/routes.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -125,6 +130,7 @@ export interface AppHandle {
   /** C6/C5：统一安全审计与紧急停止闸。 */
   securityAudit: SecurityAudit;
   emergencyStop: EmergencyStop;
+  scheduling: SchedulingServices;
   close(): Promise<void>;
 }
 
@@ -369,6 +375,7 @@ async function createAppInner(
     runtime,
     profiles,
     service: teams,
+    dataDir: config.dataDir,
     ...(options?.m4?.dispatch ?? {}),
   });
   const budget = new BudgetService({
@@ -700,6 +707,20 @@ async function createAppInner(
       providers.bindSession(sessionId, instanceId);
     },
   });
+  const scheduling: SchedulingServices = {
+    wakes: new WakeService(store, runtime, clockNow),
+    extensions: new ExtensionService(store),
+    ops: new OpsService(store, runtime),
+    budgetFace: new BudgetFaceService(store),
+    store,
+  };
+  // B13：唤醒 tick 和使命/团队 worker 同节奏但独立——一个使命长回合
+  // 不该拖住会话唤醒。紧急停止时不触发。
+  const { emergencyStopActive } = await import("./scheduling/ops.js");
+  const wakeTimer = options?.missions?.startWorker === false ? null : setInterval(() => {
+    if (!emergencyStopActive(store)) void scheduling.wakes.tick().catch(() => undefined);
+  }, 5000);
+  if (wakeTimer && typeof wakeTimer.unref === "function") wakeTimer.unref();
   const server = await startServer(config, runtime, {
     log: env["NEXUSCORE_LOG"] === "1",
     install,
@@ -723,6 +744,7 @@ async function createAppInner(
     settings,
     toolBridge,
     security: { audit: securityAudit, emergencyStop },
+    scheduling,
   });
   return {
     server,
@@ -764,7 +786,9 @@ async function createAppInner(
     memoryCanary,
     securityAudit,
     emergencyStop,
+    scheduling,
     close: async () => {
+      if (wakeTimer) clearInterval(wakeTimer);
       stopMissionWorker?.();
       stopWorker?.();
       stopAutomationWorker?.();

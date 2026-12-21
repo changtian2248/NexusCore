@@ -258,7 +258,7 @@ describe("主库 v15 老库升 v16", () => {
     store.close();
     const upgraded = new Store(dir);
     stores.push(upgraded);
-    assert.equal((upgraded.db.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number }).v, 17);
+    assert.equal((upgraded.db.prepare("SELECT MAX(version) v FROM schema_migrations").get() as { v: number }).v, 18);
     const mission = upgraded.db.prepare("SELECT title, status, lead_mode, lead_config_json FROM missions WHERE id='m-old'").get() as { title: string; status: string; lead_mode: string | null; lead_config_json: string | null };
     assert.equal(mission.title, "旧使命");
     assert.equal(mission.status, "paused");

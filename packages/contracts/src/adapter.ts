@@ -46,6 +46,8 @@ export interface ToolChannelHandle {
   node_path: string;
   /** 本轮真能调的工具（canonical 名，如 nexus_memory.search），和注入模板对齐。 */
   tools: string[];
+  /** B9：用户批过的受管 MCP 工具全名（mcp__<server>__<tool>），适配器一并放行。 */
+  extra_allowed_tools?: string[];
   expires: "turn_end";
 }
 

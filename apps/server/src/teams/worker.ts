@@ -46,6 +46,15 @@ import {
   type TeamService,
   type TeamSessionPort,
 } from "./service.js";
+import { emergencyStopActive } from "../scheduling/ops.js";
+
+/** B8 并发上限：十个团队不许在一个 tick 里拉起几十个 Harness 进程。 */
+export function concurrencyLimits(store: Store): { global: number; per_harness: number } {
+  try {
+    const v = JSON.parse(store.getKv("b8.concurrency") ?? "{}") as { global?: number; per_harness?: number };
+    return { global: Math.max(1, v.global ?? 4), per_harness: Math.max(1, v.per_harness ?? 3) };
+  } catch { return { global: 4, per_harness: 3 }; }
+}
 
 /** worker 需要的 runtime 子集：在 TeamSessionPort 上再加 postMessage。 */
 export interface TeamWorkerRuntime extends TeamSessionPort {
@@ -505,6 +514,9 @@ export class TeamWorker {
     if (new EmergencyStop(this.store).engaged()) return;
     this.ticking = true;
     try {
+      // B15 紧急停止：旗子立着就不派单、不投递、不启动。收尾也不做，
+      // 状态原样留着对账，恢复后下一 tick 自然接上。
+      if (emergencyStopActive(this.store)) return;
       for (const team of this.store.listTeams()) {
         if (team.status !== "active") continue;
         try {
@@ -520,6 +532,13 @@ export class TeamWorker {
 
   private async processTeam(team: TeamRow): Promise<void> {
     const teamId = team.id;
+    // B15-1/B15-2：使命暂停/停止后已派出的团队任务真停。以前使命
+    // 暂停只改数据库，worker 对使命状态一无所知，用户按了暂停还在
+    // 烧额度。收尾照做（在跑的那轮由暂停动作按用户选择取消或跑完），
+    // 但不投递、不派单、不启动新任务。
+    const missionId = this.service.missionIdOfTeam(teamId);
+    const mission = missionId ? this.store.getMission(missionId) : undefined;
+    const missionHeld = mission !== undefined && ["paused", "archived", "completed", "budget_blocked"].includes(mission.status);
     // 本 tick 开始前就存在的 pending 投递（避免同 tick 内自动回复立刻被投递造成级联）。
     const pendingSnapshot = new Set(
       this.store.listTeamDeliveries(teamId, { status: "pending" }).map((row) => row.id),
@@ -573,6 +592,7 @@ export class TeamWorker {
     //    下游解锁和返工都靠它。
     await this.processPendingGates(team);
 
+    if (missionHeld) return;
     // 4. 收件箱投递。
     for (const member of this.store.listTeamMembers(teamId)) {
       if (skipMembers.has(member.id)) continue;
@@ -583,6 +603,11 @@ export class TeamWorker {
       }
     }
 
+    // 4.4 B8 故障改派：断路/成员坏了的自动任务先改派或回池。
+    if (this.dispatchService !== null) {
+      try { await this.dispatchService.recoverUnavailable(teamId); }
+      catch (error) { this.noteWorkerError(teamId, "recoverUnavailable", error); }
+    }
     // 4.5 自动派单：未指派且 auto_dispatch=1 的 ready 任务交给派单服务。
     if (this.dispatchService !== null) {
       for (const task of this.store.listTeamTasks(teamId)) {
@@ -1412,6 +1437,15 @@ export class TeamWorker {
     if (this.sessionRunning(fresh.session_id)) return;
     const activeAttempts = this.store.listTeamAttemptsByStatus(teamId, ["queued", "starting", "running"]);
     if (activeAttempts.some((a) => a.member_id === fresh.id)) return;
+    // B8 全局/每 Harness 并发上限。数的是全部团队在跑的 attempt。
+    {
+      const limits = concurrencyLimits(this.store);
+      const running = this.store.db.prepare(
+        "SELECT team_attempts.id, team_members.harness_id FROM team_attempts JOIN team_members ON team_members.id=team_attempts.member_id WHERE team_attempts.status IN ('starting','running')",
+      ).all() as unknown as Array<{ harness_id: string }>;
+      if (running.length >= limits.global) return;
+      if (running.filter((r) => r.harness_id === fresh.harness_id).length >= limits.per_harness) return;
+    }
 
     const task = pickNextReadyTask(this.store.listTeamTasks(teamId).map(taskView), fresh.id);
     if (task === null) return;

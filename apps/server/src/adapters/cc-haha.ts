@@ -500,9 +500,8 @@ export class CcHahaAdapter implements HarnessAdapter {
             ...(input.tool_channel.tools.length > 0
               ? [
                   "--allowedTools",
-                  input.tool_channel.tools
-                    .map((t) => `mcp__${input.tool_channel!.server_name}__${t.replaceAll(".", "_")}`)
-                    .join(","),
+                  [...input.tool_channel.tools.map((t) => `mcp__${input.tool_channel!.server_name}__${t.replaceAll(".", "_")}`),
+                   ...(input.tool_channel.extra_allowed_tools ?? [])].join(","),
                 ]
               : []),
           ]

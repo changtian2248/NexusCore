@@ -652,7 +652,7 @@ return row;
 /** 没人等着的 pending（比如定时器被清了）按时钟过期，列表不显示假待批。 */
 private expireStale(): void {
 const rows = this.store.db
-.prepare("SELECT id FROM approval_items WHERE status = 'pending' AND expires_at <=?")
+.prepare("SELECT id FROM approval_items WHERE status = 'pending' AND expires_at <=? AND kind NOT IN ('mission_decision','budget_increase')")
 .all(this.now()) as unknown as { id: string}[];
 for (const { id} of rows) {
 if (this.waiters.has(id)) continue; // 定时器会连 promise 一起收

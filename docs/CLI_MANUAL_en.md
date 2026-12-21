@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (253 of them). Commands that exist without that
+test suite** (274 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -493,8 +493,6 @@ nexuscore session send <session-id> <text...> [options]
 | <text> | required | The message; remaining arguments are joined, and - reads stdin |
 | `--wait` |  | Wait for the turn to finish |
 | `--wait-timeout <number>` | = 1800 | Seconds to wait at most |
-| `--allow-secret <csv>` |  | Allow fingerprints the secret scan stopped (comma-separated; the error gives them to you) |
-| `--remember-secret` |  | Remember this as a false alarm so the same string isn't stopped again |
 
 ```sh
 nexuscore session send <session-id> --wait 'explain this repo'
@@ -4401,140 +4399,6 @@ Deletes or rewrites state; non-interactive use needs `--yes`.
 nexuscore ui-pack delete <pack-id> --yes
 ```
 
-#### `nexuscore ui-pack capabilities`
-
-Every capability a UI pack may ask for, with meaning and risk, plus what no capability grants.
-
-```sh
-nexuscore ui-pack capabilities
-```
-
-```sh
-nexuscore ui-pack capabilities
-```
-
-#### `nexuscore ui-pack confirm-capabilities`
-
-Confirm a pack's declared capabilities (submit the full list you reviewed; unconfirmed packs can't activate).
-
-```sh
-nexuscore ui-pack confirm-capabilities <pack-id> [options]
-```
-
-| Option | Value | Meaning |
-| --- | --- | --- |
-| <pack-id> | required | Pack id |
-| `--capabilities <csv>` | required | Capabilities, comma-separated |
-
-```sh
-nexuscore ui-pack confirm-capabilities <pack-id> --capabilities read-sessions,storage
-```
-
-
-### security
-
-#### `nexuscore security stop status`
-
-Whether the emergency stop is engaged, and what is running right now.
-
-```sh
-nexuscore security stop status
-```
-
-```sh
-nexuscore security stop status
-```
-
-#### `nexuscore security stop engage`
-
-Engage the emergency stop: cancel every running turn, halt dispatch and wake-ups; the gate survives restarts.
-
-```sh
-nexuscore security stop engage [options]
-```
-
-| Option | Value | Meaning |
-| --- | --- | --- |
-| `--reason <string>` |  | Why you stopped it (goes into the audit) |
-
-Deletes or rewrites state; non-interactive use needs `--yes`.
-
-```sh
-nexuscore security stop engage --reason 'something looks wrong' --yes
-```
-
-#### `nexuscore security stop release`
-
-Release the emergency stop; dispatch and wake-ups resume.
-
-```sh
-nexuscore security stop release
-```
-
-```sh
-nexuscore security stop release
-```
-
-#### `nexuscore security running`
-
-Turns, tasks, cycles and background jobs running right now.
-
-```sh
-nexuscore security running
-```
-
-```sh
-nexuscore security running
-```
-
-#### `nexuscore security audit`
-
-Unified security audit: approval decisions, identity denials, policy calls, secret scans, emergency stops.
-
-```sh
-nexuscore security audit [options]
-```
-
-| Option | Value | Meaning |
-| --- | --- | --- |
-| `--limit <number>` |  | Maximum entries, 1..500 |
-| `--actor <string>` |  | Filter by actor |
-| `--action <string>` |  | Filter by action |
-| `--result <string>` |  | Filter by result |
-| `--object <string>` |  | Filter by object id |
-
-```sh
-nexuscore security audit --limit 50
-```
-
-#### `nexuscore security secret-allowlist`
-
-Secret-scan false-alarm list (fingerprints only, never the originals).
-
-```sh
-nexuscore security secret-allowlist
-```
-
-```sh
-nexuscore security secret-allowlist
-```
-
-#### `nexuscore security secret-allowlist-remove`
-
-Remove a false alarm; the same string gets stopped again afterwards.
-
-```sh
-nexuscore security secret-allowlist-remove <fingerprint>
-```
-
-| Option | Value | Meaning |
-| --- | --- | --- |
-| <fingerprint> | required | Fingerprint |
-
-```sh
-nexuscore security secret-allowlist-remove <fingerprint>
-```
-
 
 ### instance
 
@@ -4635,4 +4499,533 @@ nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> [options
 
 ```sh
 nexuscore mission fresh-eyes-dispose <mission-id> <run-id> <finding-id> --disposition adopt
+```
+
+
+### wake
+
+#### `nexuscore wake list`
+
+All wakes (mission/session/system), with next fire, missed counts, and the honest closing-the-window warning.
+
+```sh
+nexuscore wake list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--owner-kind <string>` |  | mission/session/system |
+| `--owner-id <string>` |  | Owner id |
+| `--status <string>` |  | Status |
+
+```sh
+nexuscore wake list
+```
+
+#### `nexuscore wake create`
+
+Schedule a wake: once, interval, daily, weekly, or monitor. Plain sessions need --user-request with your own words.
+
+```sh
+nexuscore wake create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--owner-kind <string>` | required mission \| session \| system | Owner kind |
+| `--owner-id <string>` | required | Mission or session id |
+| `--kind <string>` | required once \| interval \| daily \| weekly \| monitor | Kind |
+| `--timezone <string>` |  | IANA timezone, default UTC |
+| `--at <string>` |  | One-time moment, ISO |
+| `--interval-seconds <number>` |  | Interval seconds |
+| `--time-of-day <string>` |  | HH:MM |
+| `--weekday <number>` |  | 0=Sunday..6=Saturday |
+| `--monitor <json>` |  | Monitor JSON |
+| `--prompt <string>` |  | What to say when it fires |
+| `--reason <string>` |  | Why |
+| `--catchup <string>` | once \| skip | once or skip |
+| `--user-request <string>` |  | Your explicit request, in your words |
+
+```sh
+nexuscore wake create --owner-kind session --owner-id <id> --kind daily --time-of-day 09:00 --timezone Asia/Shanghai --user-request '明早九点提醒我看结果'
+```
+
+#### `nexuscore wake show`
+
+One wake.
+
+```sh
+nexuscore wake show <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore wake show <id>
+```
+
+#### `nexuscore wake update`
+
+Pause, resume, cancel, or edit one wake.
+
+```sh
+nexuscore wake update <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--status <string>` | active \| paused \| cancelled | Status |
+| `--prompt <string>` |  | Prompt |
+| `--at <string>` |  | New moment |
+| `--catchup <string>` |  | Catchup |
+
+```sh
+nexuscore wake update <id> --status paused
+```
+
+#### `nexuscore wake tick`
+
+Run one wake-scheduling pass now (it normally runs every five seconds).
+
+```sh
+nexuscore wake tick
+```
+
+```sh
+nexuscore wake tick
+```
+
+
+### runtime
+
+#### `nexuscore runtime presence`
+
+Is anything running in the background, and does closing the window stop missions? Said plainly.
+
+```sh
+nexuscore runtime presence
+```
+
+```sh
+nexuscore runtime presence
+```
+
+
+### user-request
+
+#### `nexuscore user-request record`
+
+Record an explicit user request (session wakes bind to one).
+
+```sh
+nexuscore user-request record [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--session-id <string>` |  | Session id |
+| `--text <string>` | required | Your words |
+
+```sh
+nexuscore user-request record --text '明早九点提醒我'
+```
+
+
+### extension
+
+#### `nexuscore extension list`
+
+One list for MCP, skills, plugins, and rules, including the built-in bridge and which harnesses really inject.
+
+```sh
+nexuscore extension list [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--kind <string>` |  | Kind |
+| `--harness <string>` |  | Harness |
+
+```sh
+nexuscore extension list
+```
+
+#### `nexuscore extension create`
+
+Add a managed extension (your external configuration stays untouched).
+
+```sh
+nexuscore extension create [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--kind <string>` | required mcp \| skill \| plugin \| rule | Kind |
+| `--name <string>` | required | Name |
+| `--harness <string>` |  | Only this harness |
+| `--workspace-path <string>` |  | Project-level workspace |
+| `--config <json>` |  | Config JSON |
+| `--content <string>` |  | Rule or skill text |
+| `--priority <number>` |  | Rule priority |
+
+```sh
+nexuscore extension create --kind mcp --name fs --config '{"command":"node","args":["server.mjs"]}'
+```
+
+#### `nexuscore extension show`
+
+One extension.
+
+```sh
+nexuscore extension show <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore extension show <id>
+```
+
+#### `nexuscore extension update`
+
+Edit an extension; changing an MCP command needs a fresh approval.
+
+```sh
+nexuscore extension update <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--config <json>` |  | Config JSON |
+| `--content <string>` |  | Text |
+| `--priority <number>` |  | Priority |
+
+```sh
+nexuscore extension update <id> --priority 10
+```
+
+#### `nexuscore extension remove`
+
+Remove a managed extension.
+
+```sh
+nexuscore extension remove <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore extension remove <id> --yes
+```
+
+#### `nexuscore extension enable`
+
+Enable it. An MCP server runs arbitrary commands, so it waits in the approval inbox.
+
+```sh
+nexuscore extension enable <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore extension enable <id>
+```
+
+#### `nexuscore extension disable`
+
+Disable it.
+
+```sh
+nexuscore extension disable <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore extension disable <id>
+```
+
+#### `nexuscore extension diagnose`
+
+Really start it, do the MCP handshake, and list tools; a bad command gets a readable reason.
+
+```sh
+nexuscore extension diagnose <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+
+```sh
+nexuscore extension diagnose <id>
+```
+
+
+### ops
+
+#### `nexuscore ops running`
+
+Everything running: turns, team tasks, mission cycles, installs, with reserved tokens and elapsed time.
+
+```sh
+nexuscore ops running
+```
+
+```sh
+nexuscore ops running
+```
+
+#### `nexuscore ops emergency-stop`
+
+Emergency stop: halt dispatch and wakes, cancel every running turn, keep state for reconciliation.
+
+```sh
+nexuscore ops emergency-stop [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--reason <string>` |  | Why |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore ops emergency-stop --yes
+```
+
+#### `nexuscore ops resume`
+
+Lift the emergency stop.
+
+```sh
+nexuscore ops resume
+```
+
+```sh
+nexuscore ops resume
+```
+
+#### `nexuscore ops stop`
+
+Stop one item from the running list.
+
+```sh
+nexuscore ops stop <kind> <id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <kind> | required | Kind |
+| <id> | required | Id |
+
+```sh
+nexuscore ops stop team_task <attempt-id>
+```
+
+#### `nexuscore ops digest`
+
+The after-school digest: spend, progress, what's stuck, what waits for you, and empty cycles.
+
+```sh
+nexuscore ops digest [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--hours <number>` |  | Hours to look back |
+
+```sh
+nexuscore ops digest --hours 12
+```
+
+#### `nexuscore ops notification-prefs`
+
+Notification rhythm: levels and quiet hours.
+
+```sh
+nexuscore ops notification-prefs
+```
+
+```sh
+nexuscore ops notification-prefs
+```
+
+#### `nexuscore ops notification-prefs-set`
+
+Change the notification rhythm.
+
+```sh
+nexuscore ops notification-prefs-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--default-level <string>` |  | Default level |
+| `--quiet-hours <json>` |  | Quiet hours JSON |
+| `--levels <json>` |  | Per-kind levels |
+
+```sh
+nexuscore ops notification-prefs-set --quiet-hours '{"start":"23:00","end":"07:00","timezone":"Asia/Shanghai"}'
+```
+
+
+### dispatch
+
+#### `nexuscore dispatch concurrency`
+
+Concurrency limits, global and per harness.
+
+```sh
+nexuscore dispatch concurrency
+```
+
+```sh
+nexuscore dispatch concurrency
+```
+
+#### `nexuscore dispatch concurrency-set`
+
+Change concurrency limits.
+
+```sh
+nexuscore dispatch concurrency-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--global <number>` |  | Global |
+| `--per-harness <number>` |  | Per harness |
+
+```sh
+nexuscore dispatch concurrency-set --global 4 --per-harness 2
+```
+
+
+### team
+
+#### `nexuscore team task-contract`
+
+Give a task a structured dispatch contract.
+
+```sh
+nexuscore team task-contract <id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <id> | required | Id |
+| `--category <string>` |  | Category |
+| `--complexity <number>` |  | Complexity |
+| `--required-tools <csv>` |  | Required tools |
+| `--permission <string>` |  | Permission |
+| `--context-estimate-tokens <number>` |  | Context estimate |
+
+```sh
+nexuscore team task-contract <task-id> --category coding --complexity 4
+```
+
+
+### session
+
+#### `nexuscore session preflight`
+
+Preflight before sending: composition estimate, pool headroom, last actual as anchor, options over threshold.
+
+```sh
+nexuscore session preflight <session-id> [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+| `--draft <string>` |  | The draft |
+| `--reduce-memory` |  | Estimate with reduced memory |
+| `--threshold-tokens <number>` |  | Threshold |
+
+```sh
+nexuscore session preflight <session-id> --draft '继续'
+```
+
+#### `nexuscore session preflight-accuracy`
+
+Preflight estimates against actual usage.
+
+```sh
+nexuscore session preflight-accuracy <session-id>
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| <session-id> | required | Session id |
+
+```sh
+nexuscore session preflight-accuracy <session-id>
+```
+
+
+### budget
+
+#### `nexuscore budget dashboard`
+
+Budget dashboard by day, harness, provider, model, entry, mission, and team, with cache hit rate and burn rate.
+
+```sh
+nexuscore budget dashboard [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--days <number>` |  | Days |
+
+```sh
+nexuscore budget dashboard --days 7
+```
+
+#### `nexuscore budget waste-review`
+
+Waste review: retries, rework, poor caching, all from receipts and drillable.
+
+```sh
+nexuscore budget waste-review [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--days <number>` |  | Days |
+
+```sh
+nexuscore budget waste-review
+```
+
+#### `nexuscore budget export`
+
+Export the ledger as JSON, or CSV with --format csv.
+
+```sh
+nexuscore budget export [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--format <string>` |  | Format |
+| `--days <number>` |  | Days |
+
+```sh
+nexuscore budget export --days 30
 ```

@@ -246,11 +246,18 @@ export class MissionService {
    */
   private async stopLiveTurns(missionId: string): Promise<{ cancelled: unknown[]; failed: unknown[] }> {
     if (this.cancelTurns === undefined) return { cancelled: [], failed: [] };
-    const rows = this.store.db
+    const sessions = new Set<string>();
+    for (const row of this.store.db
       .prepare("SELECT id FROM sessions WHERE mission_id = ?")
-      .all(missionId) as unknown as { id: string }[];
-    if (rows.length === 0) return { cancelled: [], failed: [] };
-    return this.cancelTurns(rows.map((row) => row.id));
+      .all(missionId) as unknown as { id: string }[]) sessions.add(row.id);
+    // B15 那半边：团队成员的会话不一定带 mission_id，按成员表再收一遍，
+    // 否则暂停停了 lead、成员还在烧钱。
+    const mission = this.store.getMission(missionId);
+    if (mission?.team_id) {
+      for (const member of this.store.listTeamMembers(mission.team_id)) sessions.add(member.session_id);
+    }
+    if (sessions.size === 0) return { cancelled: [], failed: [] };
+    return this.cancelTurns([...sessions]);
   }
 
   /** 数据目录（worker 后续可能需要；本单只保存）。 */
@@ -606,7 +613,11 @@ export class MissionService {
     // paused，不会再唤醒新周期把刚停下的活又派出去。
     this.cancelRunningCycles(id, reason, ts);
     this.store.updateMission(id, { status: "paused", updated_at: ts });
-    const stopped = await this.stopLiveTurns(id);
+    // B15 暂停语义：默认立刻取消（C6 的 awaited 取消，结果进事件对账），
+    // 用户显式选了「跑完这轮」才让在跑轮次收尾；worker 查状态挡新派单。
+    const stopped = body?.finish_current_turn === true
+      ? { cancelled: [] as unknown[], failed: [] as unknown[] }
+      : await this.stopLiveTurns(id);
     this.appendEvent(id, "mission.paused", {
       mission: missionView(this.latestMissionRow(id)),
       reason: body?.reason ?? null,
@@ -651,6 +662,7 @@ export class MissionService {
       this.appendEvent(id, "wake.skipped", { trigger_id: trigger.id, reason: "mission_stopped" });
     }
 
+    // 停止是终局：不认 finish_current_turn，归档后下面统一真取消。
     this.store.updateMission(id, {
       status: "archived",
       next_wake_at: null,

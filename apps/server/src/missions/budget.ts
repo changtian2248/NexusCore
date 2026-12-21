@@ -448,6 +448,19 @@ export class MissionBudgetService {
         reason: "budget_granted",
       });
     }
+    // B13：增额获批要补触发。以前只改状态，agent_decides 模式下
+    // 没有下一次唤醒，批了钱使命照样躺着。
+    if (mission !== undefined && !["archived", "completed", "paused", "draft"].includes(mission.status)) {
+      const dedupe = `budget_granted:${decision.id}`;
+      if (this.store.findTriggerEventByDedupe(mission.id, dedupe) === undefined) {
+        this.store.insertTriggerEvent({
+          id: this.newId(), mission_id: mission.id, kind: "budget_refresh", source: "budget_grant",
+          dedupe_key: dedupe,
+          payload_json: JSON.stringify({ decision_id: decision.id, amount_tokens: amount }),
+          status: "pending", cycle_id: null, received_at: ts, processed_at: null,
+        });
+      }
+    }
   }
 
   /* ── 预留 / 结算 / 释放：全部转闸，旧形状保留 ── */

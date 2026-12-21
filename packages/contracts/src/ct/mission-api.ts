@@ -15,6 +15,8 @@ import { MISSION_STATUSES, missionSchema } from "./mission.js";
 export const missionActionBodySchema = z
   .object({
     reason: z.string().min(1).max(500).optional(),
+    /** B15：true = 在跑的那轮跑完再停；缺省立即取消在跑轮次。 */
+    finish_current_turn: z.boolean().optional(),
   })
   .strict();
 

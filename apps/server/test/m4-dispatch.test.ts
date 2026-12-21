@@ -299,7 +299,7 @@ describe("M4 派单端点", () => {
       assert.equal(decision.locked_member_id, f.lowId);
       assert.equal(decision.recommended_member_id, f.lowId);
       assert.equal(decision.candidates.length, 1);
-      assert.equal(decision.task_kind, "写一个模块");
+      assert.equal(decision.task_kind, "work"); // B8：类别不再拿标题冒充
       const others = decision.excluded as Json[];
       assert.ok(others.some((c) => c.member_id === f.highId));
       for (const c of others) {

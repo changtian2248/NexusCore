@@ -115,7 +115,7 @@ describe("迁移重排：三条旧库升级路径", () => {
     it(`${shape} 升到 17：账本、kind、作用域、诊断、审批、团队齐全，旧数据还在`, () => {
       const store = new Store(oldDb(shape));
       const versions = (store.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[]).map((r) => Number(r.version));
-      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
       const tables = new Set((store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name));
       assert.ok(tables.has("usage_receipts") && tables.has("budget_increase_requests"));
       assert.ok(tables.has("approval_items") && tables.has("approval_session_grants"));

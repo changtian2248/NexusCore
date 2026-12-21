@@ -22,11 +22,12 @@ import {
 import { CORE_COMMANDS } from "./commands-core.js";
 import { REST_COMMANDS } from "./commands-rest.js";
 import { WORK_COMMANDS } from "./commands-work.js";
+import { SCHEDULING_COMMANDS } from "./commands-scheduling.js";
 import { STRINGS, pick, resolveLocale, type Locale, type Localized } from "./i18n.js";
 import { render } from "./render.js";
 import type { CommandDef, OptionDef } from "./types.js";
 
-export const COMMANDS: CommandDef[] = [...CORE_COMMANDS, ...WORK_COMMANDS, ...REST_COMMANDS];
+export const COMMANDS: CommandDef[] = [...CORE_COMMANDS, ...WORK_COMMANDS, ...REST_COMMANDS, ...SCHEDULING_COMMANDS];
 export const CLI_VERSION = SERVER_VERSION;
 
 interface Globals {

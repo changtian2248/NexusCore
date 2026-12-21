@@ -391,7 +391,7 @@ describe("CT2 策略引擎 API + 决策中心 API", () => {
       assert.equal(minimal.version, 1);
       assert.equal(minimal.background, "");
       assert.equal(minimal.why_now, "");
-      assert.deepEqual(minimal.options, []);
+      assert.deepEqual(minimal.options.map((o: any) => o.id), ["do_nothing"]); // B10：服务端补「不做」
       assert.deepEqual(minimal.risks, []);
       assert.equal(minimal.reversibility, "unknown");
       assert.equal(minimal.cost_impact_tokens, null);
