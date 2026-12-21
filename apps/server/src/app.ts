@@ -36,6 +36,7 @@ import { InsightsService } from "./missions/insights.js";
 import { MemoryService } from "./memory/service.js";
 import { MemoryProvisioner } from "./memory/provisioning.js";
 import { MemoryAutomationService, MemoryAutomationWorker } from "./memory/automation.js";
+import { getResourceBudget } from "./scheduling/resource-budget.js";
 import { migrateLegacyMainMemory } from "./memory/legacy.js";
 import {
   RuntimeMemoryModelRunner,
@@ -560,9 +561,11 @@ async function createAppInner(
   });
   // 启动恢复：租约过期的记忆任务回 pending/failed，同步 dream run。
   memoryAutomation.recover();
+  // 9.5：按硬件档位解析后台任务（团队运行时/CT 调度/AutoDream）默认轮询周期。
+  const resourceBudget = getResourceBudget(store);
   const memoryAutomationWorker = new MemoryAutomationWorker({
     service: memoryAutomation,
-    ...(automationIntervalMs !== undefined ? { intervalMs: automationIntervalMs } : {}),
+    intervalMs: automationIntervalMs ?? resourceBudget.limits.autodream_poll_interval_ms,
   });
   const stopAutomationWorker =
     automationStartWorker === false ? undefined : memoryAutomationWorker.start();
@@ -680,6 +683,7 @@ async function createAppInner(
   const missionWorker = new MissionWorker({
     store,
     service: missions,
+    intervalMs: resourceBudget.limits.mission_poll_interval_ms,
     ...(options?.missions?.worker ?? {}),
     ...(options?.ct4?.cycleExecutor === "stub" ? {} : { cycleExecutor: missionExecutor }),
   });
@@ -691,6 +695,7 @@ async function createAppInner(
     dispatch,
     budget,
     isolation,
+    intervalMs: resourceBudget.limits.team_poll_interval_ms,
     // 实例/供应商的重试次数封顶唤醒重试（测试可以覆盖）。
     runRetries: (sessionId) => providers.retriesForSession(sessionId),
     ...(options?.teams?.worker ?? {}),

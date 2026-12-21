@@ -5,6 +5,7 @@ import { concurrencyLimits } from "../teams/worker.js";
 import type { BudgetFaceService } from "./budget-face.js";
 import type { ExtensionService } from "./extensions.js";
 import type { OpsService } from "./ops.js";
+import { getResourceBudget, setResourceBudgetProfile } from "./resource-budget.js";
 import type { WakeService } from "./wakes.js";
 
 export interface SchedulingServices {
@@ -45,6 +46,13 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
   app.get("/api/v1/ops/digest", async (r) => s.ops.digest(Number((r.query as Record<string,string>)["hours"] ?? 24)));
   app.get("/api/v1/ops/notification-prefs", async () => ({ prefs: s.ops.prefs(), quiet_now: s.ops.inQuietHours() }));
   app.put("/api/v1/ops/notification-prefs", async (r) => ({ prefs: s.ops.setPrefs(body(r) as never) }));
+
+  /* 9.5 后台任务资源限流（团队运行时 / CT 调度 / AutoDream 低配档并发与 CPU 预算） */
+  app.get("/api/v1/ops/resource-budget", async () => getResourceBudget(s.store));
+  app.put("/api/v1/ops/resource-budget", async (r) => {
+    const b = body(r) as unknown as { profile?: string };
+    return setResourceBudgetProfile(s.store, String(b.profile ?? ""));
+  });
 
   /* B8 并发与任务派单契约 */
   app.get("/api/v1/dispatch/concurrency", async () => concurrencyLimits(s.store));
