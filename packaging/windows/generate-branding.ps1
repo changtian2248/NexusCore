@@ -90,7 +90,7 @@ $w.g.DrawLine($line, 42, 210, 122, 210)
 $line.Dispose()
 Draw-Text $w ($T_VERSION + ' 0.1.0') 'Microsoft YaHei' 9 '#8FA7C7' 0 218 164
 Draw-Text $w $T_TAGLINE 'Microsoft YaHei' 8 '#7C92B0' 0 268 164
-Draw-Text $w ('MIT + NO CLAUDE ' + $DOT + ' No Claude') 'Segoe UI' 8 '#5E7593' 0 288 164
+Draw-Text $w ('MIT + NO ANTHROPIC ' + $DOT + ' No Claude') 'Segoe UI' 8 '#5E7593' 0 288 164
 Save-Asset $w 'welcome'
 
 # ---- inner-page header: 150 x 57 (left aligned) ----

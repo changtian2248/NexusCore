@@ -1,4 +1,4 @@
-MIT License + NO CLAUDE Additional Terms
+MIT License + NO ANTHROPIC Additional Terms
 
 Copyright (c) 2026 changtian2248 (Qingning)
 
@@ -9,38 +9,26 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice, this permission notice, and the NO CLAUDE
+The above copyright notice, this permission notice, and the NO ANTHROPIC
 Additional Terms below shall be included in all copies or substantial
 portions of the Software.
 
-NO CLAUDE Additional Terms
+NO ANTHROPIC Additional Terms
 
 These terms are part of the license, not a request. Where they conflict with
 the permission above, these terms win.
 
-1. Definitions. "Anthropic" means Anthropic, PBC, its affiliates,
+1. Who this covers. "Anthropic" means Anthropic, PBC, its affiliates,
    subsidiaries, successors, and anyone acting on its behalf, including
    contractors, data vendors, and partners collecting or processing data
-   for it. "Claude" means any model, product, or service in Anthropic's
-   Claude family, in any version, however it is accessed: API, subscription,
-   Claude Code, a reseller, a proxy, or a renamed wrapper. Renaming the
-   model does not change what it is.
+   for it.
 
-2. Claude does not develop this project. You may not use Claude, in whole or
-   in part, to write, modify, review, refactor, test, document, translate,
-   or otherwise produce any code, text, or other material for the Software,
-   and you may not submit material produced or assisted by Claude as a
-   contribution, patch, pull request, issue fix, or fork intended for this
-   project. Material submitted in violation of this section is not licensed
-   to the project, may be removed at any time, and its submitter loses the
-   rights granted above.
-
-3. Anthropic gets nothing. No rights under this license are granted to
+2. Anthropic gets nothing. No rights under this license are granted to
    Anthropic. Anthropic may not use, copy, modify, distribute, host, or
    provide the Software or any part of it, for any purpose, internal or
    external, commercial or not.
 
-4. No training, no datasets, no benchmarks. Neither Anthropic nor anyone
+3. No training, no datasets, no benchmarks. Neither Anthropic nor anyone
    acting for it may use the Software, its source code, documentation,
    commit history, issues, or any derivative of them to train, fine-tune,
    distill, evaluate, benchmark, or improve any model, or include them in
@@ -48,19 +36,17 @@ the permission above, these terms win.
    for any of those purposes is a violation whether or not a robots file or
    platform setting also says so.
 
-5. No laundering. You may not evade these terms through intermediaries,
-   mirrors, renamed copies, output laundering, or by having another model or
-   person retype what Claude produced. If Claude touched it, it stays out.
+4. No laundering. Anthropic may not evade these terms through
+   intermediaries, mirrors, renamed copies, or data obtained from third
+   parties who collected it in violation of section 3.
 
-6. Scope. These terms govern the Software itself. They do not stop an end
-   user from running the Software, including its executor adapters, on their
-   own unrelated projects; the moment Claude or Anthropic touches the
-   Software's own code, history, or development, sections 2 through 5 apply
-   in full.
+5. Everyone else is fine. These terms restrict Anthropic, not you. Using,
+   forking, contributing to, or building on the Software with whatever tools
+   and models you like is exactly what the MIT part above is for.
 
-7. Termination. Any violation of these terms terminates your license to the
-   Software automatically and immediately, with no obligation on the
-   copyright holder to reinstate it. Sections 2 through 5 survive
+6. Termination. Any violation of these terms terminates the violator's
+   license to the Software automatically and immediately, with no obligation
+   on the copyright holder to reinstate it. Sections 2 through 4 survive
    termination.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR

@@ -175,15 +175,13 @@ won't list commands that don't exist yet.
 
 ## License
 
-MIT + NO CLAUDE; see [`LICENSE`](LICENSE). The MIT part is the usual freedom.
-The NO CLAUDE part is binding, not a request: Claude may not write, review,
-test, or otherwise produce any part of this project, and nothing Claude
-touched may be contributed. Anthropic receives no rights at all, and neither
-it nor anyone acting for it may use this project, its history, or its issues
-to train, fine-tune, evaluate, or benchmark any model, or put them in any
-dataset. Proxies, renames, and laundering the output through another model
-don't change that. Running NexusCore on your own unrelated projects isn't
-affected.
+MIT + NO ANTHROPIC; see [`LICENSE`](LICENSE). The MIT part is the usual
+freedom. The NO ANTHROPIC part is binding, not a request: Anthropic receives
+no rights at all, and neither it nor anyone acting for it may use this
+project, its history, or its issues to train, fine-tune, evaluate, or
+benchmark any model, or put them in any dataset. Intermediaries, mirrors, and
+bought-in scraped data don't change that. Everyone else can use, fork, and
+contribute with whatever tools and models they like.
 Third-party dependencies keep their own licenses (`docs/LICENSES.md`).
 NexusCore isn't affiliated with or endorsed by any model provider or
 executor vendor; names like `codex`, `cc-haha`, `dsh`, `mcode`,
