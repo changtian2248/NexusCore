@@ -15,23 +15,23 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem -Nam)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem -Nam)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT1_SPEC.md')
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT1_SPEC.md')
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
 - tool [completed]
 - tool
 - tool
@@ -41,30 +41,30 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 search_files(context=4, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ht)
-- 🔧 search_files(context=2, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 search_files(context=4, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ht)
+- 🔧 search_files(context=2, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(limit=92, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
-- tool [completed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Write-Output "=== )
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem apps)
+- 🔧 read_file(limit=92, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ro)
 - tool [completed]
-- 🔧 search_files(context=14, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
-- 🔧 search_files(context=3, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Write-Output "=== )
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem apps)
+- tool [completed]
+- 🔧 search_files(context=14, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ro)
+- 🔧 search_files(context=3, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [failed]
 - tool [completed]
 - tool
 - tool
-- 🔧 search_files(context=10, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ro)
-- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- 🔧 search_files(context=10, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ro)
+- 🔧 search_files(context=6, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ap)
 - tool [completed]
 - tool [completed]
 - tool
@@ -81,19 +81,19 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, timeout=600)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=900)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=900)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
@@ -101,7 +101,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(offset=272, path='C:\\chang_tian_\\NexusCore\\README.md')
+- 🔧 read_file(offset=272, path='<开发机工作区>\\NexusCore\\README.md')
 - tool [completed]
 - tool
 - tool
@@ -139,15 +139,15 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --porce)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; git status --porce)
 - tool [failed]
-- 🔧 read_file(offset=758, path='C:\\chang_tian_\\NexusCore\\docs\\contracts\\API_)
+- 🔧 read_file(offset=758, path='<开发机工作区>\\NexusCore\\docs\\contracts\\API_)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(offset=284, path='C:\\chang_tian_\\NexusCore\\README.md')
+- 🔧 read_file(offset=284, path='<开发机工作区>\\NexusCore\\README.md')
 - tool [completed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool

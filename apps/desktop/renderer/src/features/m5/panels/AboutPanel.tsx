@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ABOUT_SHORTCUTS,
   ABOUT_VERSION, m5Notes } from "../logic.js";
@@ -9,6 +9,15 @@ import {
 } from "../perf.js";
 import { aboutText } from "./AboutPanel.strings.js";
 import { commonText } from "../../../i18n/common.js";
+import { fetchWithLocale } from "../../../i18n/locale.js";
+
+interface BuildInfoView {
+  version: string;
+  commit: string | null;
+  dirty: boolean | null;
+  built_at: string;
+  platform: string;
+}
 
 function msLabel(value: number | null): string {
   return value === null ? "—" : `${value.toFixed(2)} ms`;
@@ -22,6 +31,17 @@ function msLabel(value: number | null): string {
  */
 export function AboutPanel() {
   const [result, setResult] = useState<LocalPerfSelfTestResult | null>(null);
+  // D19：版本和 commit 从服务端现读（它读安装包里的 build-info.json），
+  // 不再靠前端硬编码一个 0.1.0。读不到就退回常量，并如实说开发构建。
+  const [build, setBuild] = useState<BuildInfoView | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    fetchWithLocale("/api/v1/runtime")
+      .then(async (response) => (response.ok ? ((await response.json()) as { build?: BuildInfoView | null }) : null))
+      .then((body) => { if (alive) setBuild(body?.build ?? null); })
+      .catch(() => { if (alive) setBuild(null); });
+    return () => { alive = false; };
+  }, []);
 
   const handleSelfTest = (): void => {
     setResult(runLocalPerfSelfTest(30));
@@ -38,13 +58,21 @@ export function AboutPanel() {
 
       <div className="m5-card-grid">
         <article className="m5-card">
-          <h4 className="m5-card-title">NexusCore {ABOUT_VERSION}</h4>
+          <h4 className="m5-card-title">NexusCore {build?.version ?? ABOUT_VERSION}</h4>
           <p className="m5-text">
             {aboutText.aLocalFirstDesktopApp}
           </p>
           <p className="m5-hint">
             {aboutText.repositoryHttpsGithubComChangtian}
           </p>
+          {build !== undefined && (
+            <p className="m5-hint">
+              {build === null || build.commit === null
+                ? aboutText.buildDev
+                : `${aboutText.buildLine(build.commit.slice(0, 12), build.built_at, build.platform)}${build.dirty ? aboutText.buildDirty : ""}`}
+            </p>
+          )}
+          <p className="m5-hint">{aboutText.closeWindowStops}</p>
           <p className="m5-hint">
             {aboutText.theseDocumentPathsArePlain}
           </p>

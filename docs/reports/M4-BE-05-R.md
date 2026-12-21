@@ -120,7 +120,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='git -C C:\\chang_tian_\\NexusCore status --short', timeout=120)
+- 🔧 bash(command='git -C <开发机工作区>\\NexusCore status --short', timeout=120)
 - tool [failed]
 - tool
 - tool

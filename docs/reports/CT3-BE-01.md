@@ -15,31 +15,31 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem -Nam)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem -Nam)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT3_SPEC.md')
-- tool [completed]
-- tool
-- tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\packages\\contract)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT3_SPEC.md')
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\packages\\contract)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\packages\\contract)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\packages\\contract)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\packages\\contract)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\packages\\contract)
 - tool [failed]
 - tool
 - tool
@@ -47,27 +47,27 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：记忆作用域与授权（CT3_SPEC §2）。, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：记忆作用域与授权（CT3_SPEC §2）。, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：记忆条目/修订/索引/搜索/遗忘/审计（CT, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：记忆条目/修订/索引/搜索/遗忘/审计（CT, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：统一工具协议输入/输出与会话注入清单（CT3, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：统一工具协议输入/输出与会话注入清单（CT3, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：旧记忆只读扫描与逐项确认导入（CT3_SPE, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：旧记忆只读扫描与逐项确认导入（CT3_SPE, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：Fresh-Eyes 零记忆审查请求/响应（, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT3 NexusMemory 契约：Fresh-Eyes 零记忆审查请求/响应（, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
@@ -87,11 +87,11 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, timeout=300)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, timeout=300)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=300)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=300)
 - tool [failed]
 - tool
 - tool
@@ -100,24 +100,24 @@
 - tool
 - tool
 - tool
-- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem pack)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem pack)
 - tool [failed]
 - tool
 - tool

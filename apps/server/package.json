@@ -7,6 +7,9 @@
     "nexuscore": "./dist/cli/main.js",
     "nexuscore-server": "./dist/main.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "pretypecheck": "pnpm --filter @nexuscore/contracts build",
     "typecheck": "tsc -p tsconfig.json --noEmit",

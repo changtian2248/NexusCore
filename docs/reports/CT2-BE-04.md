@@ -17,69 +17,69 @@
 - tool
 - 🔧 bash(command='Get-ChildItem -Name; Write-Output "---"; Get-Chil)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT2_SPEC.md')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT2_SPEC.md')
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\s)
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\s)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
-- tool [completed]
-- 🔧 bash(command='Select-String -Path "C:\\chang_tian_\\NexusCore\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='Get-Content "C:\\chang_tian_\\NexusCore\\apps\\se)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
 - tool [completed]
-- 🔧 bash(command='Select-String -Path "C:\\chang_tian_\\NexusCore\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- tool
+- tool
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
+- tool [completed]
+- 🔧 bash(command='Select-String -Path "<开发机工作区>\\NexusCore\\)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='Get-Content "<开发机工作区>\\NexusCore\\apps\\se)
+- tool [completed]
+- 🔧 bash(command='Select-String -Path "<开发机工作区>\\NexusCore\\)
 - tool [completed]
 - tool
 - tool
 - 🔧 read_file(limit=180, offset=160)
 - tool [completed]
-- 🔧 bash(command='Select-String -Path "C:\\chang_tian_\\NexusCore\\)
+- 🔧 bash(command='Select-String -Path "<开发机工作区>\\NexusCore\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='Select-String -Path "C:\\chang_tian_\\NexusCore\\)
+- 🔧 bash(command='Select-String -Path "<开发机工作区>\\NexusCore\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='Get-Content "C:\\chang_tian_\\NexusCore\\apps\\se)
+- 🔧 bash(command='Get-Content "<开发机工作区>\\NexusCore\\apps\\se)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, run_in_background=True)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, run_in_background=True)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\tsconfi)
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\tsconfi)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\tsconfi)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\tsconfig.base.json')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\tsconfi)
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='// CT2-BE-04：CT2 验收测试（T04 / T05 / T06 / T07 / T08, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\tsconfig.base.json')
+- tool [completed]
+- tool
+- tool
+- 🔧 write_file(content='// CT2-BE-04：CT2 验收测试（T04 / T05 / T06 / T07 / T08, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
@@ -96,47 +96,47 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; & "C:\\Users\\Admi, timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; & "C:\\Users\\Admi, timeout=900)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --ver)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --ver)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; $fil, timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; $fil, timeout=900)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content logs\\)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content logs\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=600)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --porce)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; git status --porce)
 - tool [failed]
 - tool
 - tool

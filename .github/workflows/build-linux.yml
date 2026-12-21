@@ -68,7 +68,9 @@ jobs:
       - name: Install the .deb and verify the CLI from a clean home
         run: |
           set -euo pipefail
-          sudo apt-get install -y ./dist-package/linux/NexusCore-0.1.0-linux-x64.deb
+          sudo apt-get install -y ./dist-package/linux/NexusCore-*-linux-x64.deb
+          (cd dist-package/linux && sha256sum -c SHA256SUMS)
+          dpkg -s nexuscore | grep -E "^(Package|Version|Status):"
           command -v nexuscore
           test "$(command -v nexuscore)" = /usr/bin/nexuscore
           test -x /usr/bin/nexuscore-desktop
@@ -85,3 +87,5 @@ jobs:
           path: |
             dist-package/linux/*.deb
             dist-package/linux/*.AppImage
+            dist-package/linux/SHA256SUMS
+            dist-package/linux/build-info.txt

@@ -78,5 +78,5 @@
 - `server build`：exit 0
 
 **未验证项**
-- 目录 `C:\chang_tian_\NexusCore` 不是 git 仓库（`git status` 报 not a git repository），改动范围仅凭编辑工具的两处记录核对，未做 diff 二次确认。
+- 目录 `<开发机工作区>\NexusCore` 不是 git 仓库（`git status` 报 not a git repository），改动范围仅凭编辑工具的两处记录核对，未做 diff 二次确认。
 - 未做人工界面/端到端功能验证（工单未要求）；未联网、未安装依赖。

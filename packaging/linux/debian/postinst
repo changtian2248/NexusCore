@@ -1,0 +1,19 @@
+#!/bin/sh
+# NexusCore deb postinst: refresh desktop/icon caches when the tools exist.
+# User data lives in ~/.nexuscore; the package never touches it.
+set -e
+
+case "$1" in
+  configure)
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q /usr/share/applications || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || true
+    fi
+    echo "NexusCore installed. The 'nexuscore' command works in any terminal now;"
+    echo "the desktop app is 'nexuscore-desktop' (also in your applications menu)."
+    ;;
+esac
+
+exit 0

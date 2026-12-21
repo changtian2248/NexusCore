@@ -16,6 +16,22 @@ export const runtimeInfoSchema = z
     started_at: z.string(),
     ws_path: z.literal("/ws"),
     /**
+     * D19：打包时写进安装包的构建信息（commit / 时间 / 工具链）。
+     * 开发目录直跑没有这份文件，就是 null——如实标开发构建，不编 commit。
+     */
+    build: z
+      .object({
+        version: z.string(),
+        commit: z.string().nullable(),
+        dirty: z.boolean().nullable(),
+        built_at: z.string(),
+        platform: z.string(),
+        toolchain: z.record(z.string(), z.string()),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+    /**
      * A1：后台功能实际指定的执行器，null 就是没配置。界面靠它显示
      * 「未配置执行器」，不许在没配置时装作使命能自己跑。模拟执行器只有
      * 用户显式指定时才会出现在这里。

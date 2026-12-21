@@ -15,51 +15,51 @@
 - tool
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT1_SPEC.md')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT1_SPEC.md')
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
 - tool [completed]
 - tool
 - tool
 - 🔧 read_file(limit=310, offset=500)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ap)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(limit=120, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 read_file(limit=120, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
-- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 search_files(context=6, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 search_files(context=3, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 search_files(context=3, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
 - tool
 - tool
 - 🔧 read_file(limit=110, offset=258)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\te)
 - tool [completed]
 - tool
 - tool
 - 🔧 read_file(limit=60, offset=900)
 - tool [completed]
-- 🔧 search_files(context=2, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 search_files(context=2, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(offset=3600, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 read_file(offset=3600, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
-- 🔧 read_file(offset=959, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\te)
+- 🔧 read_file(offset=959, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\te)
 - tool [completed]
 - tool
 - tool
@@ -72,15 +72,15 @@
 - tool
 - tool
 - tool
-- 🔧 search_files(context=12, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 search_files(context=12, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [failed]
 - tool
 - tool
-- 🔧 search_files(context=10, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 search_files(context=10, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='// CT1 使命 worker（CT1-BE-02b）：持久调度（到期 schedule → t, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\mi)
+- 🔧 write_file(content='// CT1 使命 worker（CT1-BE-02b）：持久调度（到期 schedule → t, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\mi)
 - tool [completed]
 - tool
 - tool
@@ -121,17 +121,17 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - 🔧 read_file(limit=80, offset=120)
 - tool [completed]
 - tool
 - tool
-- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 search_files(context=6, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='// CT1-BE-02b：MissionWorker（持久调度 / 租约 / 占位周期 / 启动, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 write_file(content='// CT1-BE-02b：MissionWorker（持久调度 / 租约 / 占位周期 / 启动, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
@@ -164,7 +164,7 @@
 - tool [failed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\package)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\package)
 - tool [completed]
 - 🔧 bash(command='pnpm.cmd --filter @nexuscore/server test 2>&1 | S, timeout=1200)
 - tool [failed]

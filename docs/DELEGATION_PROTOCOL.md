@@ -40,7 +40,7 @@
    - 先干跑自检（不启动小浣熊、不消耗额度，同时校验默认模型是 MiniMax M4）：  
      `node scripts/dispatch_raccoon.mjs --task-id <id> --prompt-file docs/workorders/<id>.md --dry-run`
    - 正式执行：  
-     `node scripts/dispatch_raccoon.mjs --task-id <id> --prompt-file docs/workorders/<id>.md --cwd C:\chang_tian_\NexusCore --timeout 3600000`
+     `node scripts/dispatch_raccoon.mjs --task-id <id> --prompt-file docs/workorders/<id>.md --cwd <开发机工作区>\NexusCore --timeout 3600000`
    - 产出：`docs/reports/<id>.md`（工具调用摘要 + 模型最终答复）+ `logs/raccoon/<id>.log`（完整协议日志，git 忽略）。默认超时 3600s，可用 `--timeout` 调整。
    - 同一时间只派一个写代码的工单（避免并发写冲突）；需要并行时必须是互不重叠的目录且明确在工单中写清。
    - （历史）`scripts/dispatch_grok47.py` 停用；历史做法（`--resume` 续接 cc-haha 会话）不再作为默认流程。小浣熊当前派单器每次新开会话（ACP `session/new`）。
@@ -61,10 +61,10 @@
 你是 NexusCore 的后端实现者（cc-haha CLI / grok-4.7）。只做后端，不写任何前端代码。
 
 ## 0. 工作区与硬约束
-- 工作区根：C:\chang_tian_\NexusCore
+- 工作区根：<开发机工作区>\NexusCore
 - 只允许写入：<目录/文件清单>（不要写 docs/reports/<task-id>.md：主控派单器会自动生成报告；也不要在仓库根留 verify.txt 之类临时文件）
 - 只允许读取：工作区内 + 下列指定路径；禁止读取任何凭据值（只可判断文件/键是否存在）
-- 禁止写入：%APPDATA%\cn.org.hermesagent.desktop.teams、%LOCALAPPDATA%\Hermes Agent CN Teams、~/.codex、~/.claude、~/.dsh、~/.minimax、~/.mavis、C:\Users\Administrator\grok-proxy\mihomo.yaml
+- 禁止写入：%APPDATA%\cn.org.hermesagent.desktop.teams、%LOCALAPPDATA%\Hermes Agent CN Teams、~/.codex、~/.claude、~/.dsh、~/.minimax、~/.mavis、%USERPROFILE%\grok-proxy\mihomo.yaml
 - 不执行外部 CLI 的 --version 探测；密钥不进 argv/日志/报告/测试；临时文件清理用 ignore_errors 且不掩盖主错误
 - 进程管理红线：**只能按自己启动的 PID 或监听端口的 PID 精确终止**（如 taskkill /PID <pid> /T /F）；**禁止按镜像名批量杀进程**（如 `taskkill /IM node.exe`、`Stop-Process -Name node`），以免误伤用户其它程序
 - 不复制来源不明的代码；不绕过任何授权/地区/封禁

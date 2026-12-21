@@ -1,15 +1,15 @@
 # 多 Harness 工作台后端改造规范（交付给 cc-haha / grok-4.7）
 
-> 目标工作目录：`c:\chang_tian_\Hermes改进\unpacked\runtime\_internal\`
-> 同步补丁目录：`c:\chang_tian_\Hermes改进\unpacked\installer\hermes-patch\`（如需同步维护补丁脚本/新模块）
-> Python 解释器：`c:\chang_tian_\Hermes改进\unpacked\runtime\python\python.exe`
+> 目标工作目录：`<开发机工作区>\Hermes改进\unpacked\runtime\_internal\`
+> 同步补丁目录：`<开发机工作区>\Hermes改进\unpacked\installer\hermes-patch\`（如需同步维护补丁脚本/新模块）
+> Python 解释器：`<开发机工作区>\Hermes改进\unpacked\runtime\python\python.exe`
 
 ---
 
 ## 0. 硬性安全与范围约束（必读）
 
-1. **只改工作区**：所有代码改动与测试只允许在 `c:\chang_tian_\Hermes改进\` 下进行。
-2. **严禁改动本机运行态与外部配置**：绝不写入或删除 `%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`C:\Users\Administrator\grok-proxy\mihomo.yaml`。对 `%APPDATA%\...` 中的 Teams 文件只能只读对照（差异已整理在 `c:\chang_tian_\Hermes改进\docs\teams_deployed_vs_unpacked.diff`）。
+1. **只改工作区**：所有代码改动与测试只允许在 `<开发机工作区>\Hermes改进\` 下进行。
+2. **严禁改动本机运行态与外部配置**：绝不写入或删除 `%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`%USERPROFILE%\grok-proxy\mihomo.yaml`。对 `%APPDATA%\...` 中的 Teams 文件只能只读对照（差异已整理在 `<开发机工作区>\Hermes改进\docs\teams_deployed_vs_unpacked.diff`）。
 3. **只负责后端**：不要修改 `unpacked\installer\hermes-ui\` 下的前端 JS/CSS/HTML 文件（前端由协调者负责）。
 4. **不要把任何 API key / OAuth token / secret 写入代码、日志或 HTTP 返回值**。
 5. **保持向后兼容**：默认 `harness="hermes"` 时，原有 Hermes 模型会话、Teams、MCP、技能、记忆等行为必须 100% 不回归。
@@ -18,7 +18,7 @@
 
 ## 1. 任务一：补齐此前基线包遗漏的 Agent Teams 后端修复
 
-参考文件：`c:\chang_tian_\Hermes改进\docs\teams_deployed_vs_unpacked.diff`
+参考文件：`<开发机工作区>\Hermes改进\docs\teams_deployed_vs_unpacked.diff`
 
 需要将 2026-12-13 修复版中缺失的改动干净合入 `unpacked\runtime\_internal\`：
 1. `hermes_cli/teams/board.py`：合入 `_promote()` 依赖就绪唤醒 `_notify(ctx, row, "task_assignment")`、`_new()` 仅在无依赖时发唤醒、新增 `held_manual_claim()`、以及 `claim()` 对 `worker_pid` 和 `leaseKind == "manual"` 租约的安全领用逻辑。
@@ -244,13 +244,13 @@
 
 ## 5. 验收要求（grok-4.7 交付前自测清单）
 
-请使用 `c:\chang_tian_\Hermes改进\unpacked\runtime\python\python.exe` 运行测试并保证全部通过（**不要修改或重启本机运行态**）：
+请使用 `<开发机工作区>\Hermes改进\unpacked\runtime\python\python.exe` 运行测试并保证全部通过（**不要修改或重启本机运行态**）：
 1. 所有新增/修改的 `.py` 文件 `py_compile` 全部通过。
-2. 编写针对性的单元测试/集成测试（放在 `c:\chang_tian_\Hermes改进\tests\test_multi_harness.py`）：
+2. 编写针对性的单元测试/集成测试（放在 `<开发机工作区>\Hermes改进\tests\test_multi_harness.py`）：
    - Teams 合并后的 `held_manual_claim` / `task_assignment` / `/api/teams/events` 校验。
    - `/api/harnesses` 检测结果校验（至少检出本机 `hermes` / `codex` / `cc-haha` / `antigravity`，`claude-code` 正确识别为未安装且不与 `cc-haha` 混淆）。
    - `/api/harnesses/models?harness=...` 对 5 个 harness 全部返回合法且非空的真实模型列表（`hermes`/`codex`/`cc-haha`/`antigravity`/`claude-code`）。
    - `/api/harnesses/config` GET/PUT 读写测试（使用临时目录 mock `~/.codex` / `~/.claude` / `HERMES_HOME`，验证不破坏原有 section 且不泄露密钥）。
    - 会话 Harness 锁定校验：草稿状态可 `config.set harness`；首轮发送锁定后再次 `config.set harness` 必须被拒（4009）。
    - `codex`（通过 `codex_app_server` mock 或轻量真测）、`cc-haha`（流式 JSON 解析 + 临时 `--settings` 隔离 + `--resume` 续聊参数构造）、`antigravity`（`stream-json` 解析 + `--conversation` 参数构造）端到端或干跑/真实轻量调用验证，确保 `state.db` 正确落库对话与 `model_config["harness"]` / `harness_session_id`。
-3. 同步更新 `c:\chang_tian_\Hermes改进\unpacked\installer\hermes-patch\`，确保从零安装时补丁也能完整落地（或明确说明新增文件与 patch 更新）。
+3. 同步更新 `<开发机工作区>\Hermes改进\unpacked\installer\hermes-patch\`，确保从零安装时补丁也能完整落地（或明确说明新增文件与 patch 更新）。

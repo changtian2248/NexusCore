@@ -1,0 +1,15 @@
+# 行尾不取决于用户 Git 配置：shell 脚本带 CRLF 在 Linux 上直接跑不起来，
+# NSIS/PowerShell 反过来更认 CRLF。其余文本统一 LF 入库。
+* text=auto eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.nsi text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.ico binary
+*.bmp binary
+*.zip binary
+*.deb binary
+*.exe binary
+*.woff2 binary

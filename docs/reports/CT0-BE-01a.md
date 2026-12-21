@@ -15,8 +15,8 @@
 - tool
 - tool
 - tool
-- 🔧 search_files(limit=100, path='C:\\chang_tian_\\NexusCore')
-- 🔧 search_files(limit=50, path='C:\\chang_tian_\\NexusCore\\docs')
+- 🔧 search_files(limit=100, path='<开发机工作区>\\NexusCore')
+- 🔧 search_files(limit=50, path='<开发机工作区>\\NexusCore\\docs')
 - tool [completed]
 - tool [completed]
 - tool
@@ -27,64 +27,64 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT0_SPEC.md')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT0_SPEC.md')
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- tool
-- tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\tsconfig.base.json')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- tool
-- tool
-- 🔧 write_file(content='/**\n * CT 预设与策略常量（CT0_SPEC §2）。\n * 只放常量与类型；策略配置, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- tool
-- 🔧 write_file(content='/**\n * CT 循环与调度契约（CT0_SPEC §3.3）。\n * `wakePolic, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- tool [completed]
-- tool
-- 🔧 write_file(content='/**\n * CT 决策契约（CT0_SPEC §3.5）。\n * 不 import `pol, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
-- tool
-- 🔧 write_file(content='/**\n * CT 使命契约（CT0_SPEC §3.1）。\n * `wake_policy`, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\tsconfig.base.json')
+- tool [completed]
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
-- 🔧 write_file(content='/**\n * CT Agent 契约（CT0_SPEC §3.2）。\n */\nimport , path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- tool
+- 🔧 write_file(content='/**\n * CT 预设与策略常量（CT0_SPEC §2）。\n * 只放常量与类型；策略配置, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
-- 🔧 write_file(content='/**\n * CT 策略契约（CT0_SPEC §2.4 / §3.4）。\n * 从 `dec, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT 循环与调度契约（CT0_SPEC §3.3）。\n * `wakePolic, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- 🔧 write_file(content='/**\n * CT 决策契约（CT0_SPEC §3.5）。\n * 不 import `pol, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 write_file(content='/**\n * CT 使命事件契约（CT0_SPEC §3.9）。\n * 本阶段不改 `even, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT 使命契约（CT0_SPEC §3.1）。\n * `wake_policy`, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
-- 🔧 write_file(content='/**\n * CT Runtime 契约（CT0_SPEC §3.10）。\n */\nimpo, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='/**\n * CT Agent 契约（CT0_SPEC §3.2）。\n */\nimport , path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- 🔧 write_file(content='/**\n * CT 策略契约（CT0_SPEC §2.4 / §3.4）。\n * 从 `dec, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- tool
+- tool
+- 🔧 write_file(content='/**\n * CT 使命事件契约（CT0_SPEC §3.9）。\n * 本阶段不改 `even, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- tool [completed]
+- tool
+- 🔧 write_file(content='/**\n * CT Runtime 契约（CT0_SPEC §3.10）。\n */\nimpo, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
@@ -105,7 +105,7 @@
 - tool
 - tool
 - tool
-- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool

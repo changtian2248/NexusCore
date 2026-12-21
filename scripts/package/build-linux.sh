@@ -3,8 +3,8 @@
 # 目标环境：Ubuntu 22.04 x86_64（GitHub Actions ubuntu-22.04 或本机 Linux）。
 #
 # 重要说明：
-#   - 本脚本在 Windows 开发机上没有执行验证（见 docs/M6_PACKAGING.md 的本机限制记录）；
-#     只做了 `bash -n` 语法检查。
+#   - 本脚本由 GitHub Actions 在干净 Ubuntu runner 上真跑：构建、真装 .deb、
+#     干净 HOME 里验 CLI、卸载（2026-12-21 首次全绿，run 50689918447）。
 #   - 默认允许 cargo 在需要时联网拉取依赖；设置 TAURI_OFFLINE=1 时追加 --offline 与
 #     CARGO_NET_OFFLINE=true（要求本机已有完整 crate 缓存）。
 #   - 产物：dist-package/linux/NexusCore-0.1.0-linux-x64.deb
@@ -14,11 +14,12 @@
 #     /usr/share/applications/nexuscore.desktop、/usr/share/icons/hicolor/128x128/apps/nexuscore.png。
 set -euo pipefail
 
-VERSION="0.1.0"
 ARCH="amd64"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
+# 版本只有一个来源：根 package.json。以前各脚本各硬编码 0.1.0，改一处漏一处。
+VERSION="$(node scripts/package/build-info.mjs version)"
 
 log() { printf '[build-linux] %s\n' "$*"; }
 die() { printf '[build-linux] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -82,6 +83,11 @@ pnpm --filter @nexuscore/server deploy --prod --config.node-linker=hoisted "$APP
 [ -f "$APP/runtime/dist/main.js" ] || die "runtime deploy incomplete: missing dist/main.js"
 [ -f "$APP/runtime/node_modules/fastify/fastify.js" ] || die "runtime deploy incomplete: missing node_modules/fastify/fastify.js"
 [ -f "$APP/runtime/package.json" ] || die "runtime deploy incomplete: missing package.json"
+# D19：源码和测试不进安装包。files 白名单管 deploy，这里再断言一遍，
+# 白名单哪天被改坏，打包当场红，而不是把 test/ 发给用户。
+for leaked in "$APP/runtime/src" "$APP/runtime/test" "$APP/runtime/dist-test" "$APP/runtime/node_modules/@nexuscore/contracts/src" "$APP/runtime/node_modules/@nexuscore/contracts/test"; do
+  [ ! -e "$leaked" ] || die "runtime deploy leaked sources/tests into the package: $leaked"
+done
 
 # ---- 3. 网关 / 渲染界面 / 随包 Node ----
 cp "apps/desktop/gateway/server.mjs" "$APP/gateway/server.mjs"
@@ -108,6 +114,9 @@ cp -R "$NPM_SRC" "$RES/node/lib/node_modules/npm"
 log "bundled npm from $NPM_SRC"
 # 构建断言：node+npm 都在，且随包 Node 满足已知执行器的 engines 交集。
 node scripts/package/check-bundled-runtime.mjs "$RES/node" node
+
+# 构建信息进包：服务端 / CLI / 关于页都读它，用户装的是哪份代码能对齐到 commit。
+node scripts/package/build-info.mjs write "$RES/build-info.json" "linux-x64"
 
 # ---- 4. 文档 ----
 cp "docs/使用手册_zh-CN.md" "$RES/docs/使用手册.md"
@@ -181,10 +190,19 @@ Description: NexusCore multi-harness AI coding workbench
  The desktop UI is a shell over the same server the `nexuscore` command uses,
  so the CLI works in a terminal as soon as the package is installed.
  Runtime data is stored in ~/.nexuscore by default and is kept on uninstall.
- The Linux packages are built by scripts/CI and are NOT code-signed; they have
- not been verified on the Windows build machine.
+ The Linux packages are built in CI and are NOT code-signed; SHA256SUMS
+ ships next to the .deb so a download can be checked.
 EOF
 chmod 0644 "$DEB_ROOT/DEBIAN/control"
+# D19 maintainer scripts：装完刷桌面/图标缓存，卸载前提醒还开着（不强杀），
+# 卸载后数据保留并说清在哪。脚本在 packaging/linux/debian/，不在这里抄 heredoc。
+for script in postinst prerm postrm; do
+  cp "packaging/linux/debian/$script" "$DEB_ROOT/DEBIAN/$script"
+  chmod 0755 "$DEB_ROOT/DEBIAN/$script"
+done
+# dpkg 的文件校验清单：dpkg --verify 靠它查包内文件有没有被动过。
+( cd "$DEB_ROOT" && find opt usr -type f -print0 | sort -z | xargs -0 md5sum ) > "$DEB_ROOT/DEBIAN/md5sums"
+chmod 0644 "$DEB_ROOT/DEBIAN/md5sums"
 
 log "building .deb -> $DEB_FILE"
 DPKG_HELP="$(dpkg-deb --help 2>&1 || true)"
@@ -232,5 +250,17 @@ else
   log "appimagetool not found; skipping AppImage (install appimagetool to enable it). The .deb is the primary Linux artifact."
 fi
 
+# D19 发布校验：SHA256SUMS + build-info.txt（Windows 早就有，Linux 跟上）。
+# 未签名就如实写未签名；校验和只能证明下载没坏/没被换，不能证明来源。
+( cd "$OUT_DIR" && sha256sum ./*.deb $(ls ./*.AppImage >/dev/null 2>&1 && echo ./*.AppImage) > SHA256SUMS )
+{
+  echo "NexusCore Linux build info"
+  echo "=========================="
+  cat "$RES/build-info.json"
+  echo "signed: false (the .deb/AppImage are NOT code-signed; SHA256SUMS proves the download is intact, not who built it)"
+  echo ""
+  echo "artifacts:"
+  cat "$OUT_DIR/SHA256SUMS"
+} > "$OUT_DIR/build-info.txt"
 log "done. artifacts in $OUT_DIR"
 ls -lh "$OUT_DIR"/*.deb 2>/dev/null || true

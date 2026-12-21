@@ -130,15 +130,15 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, timeout=600)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=600)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=600)
 - tool [completed]
 - tool
 - tool
@@ -161,23 +161,23 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content apps\\)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content apps\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "pnpm --fil, timeout=1200)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content .box-a)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content .box-a)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=300)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=300)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content .box-a)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content .box-a)
 - tool [completed]
 - tool
 - tool
@@ -189,7 +189,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=180)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=180)
 - tool [completed]
 - tool
 - tool
@@ -209,35 +209,35 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; cmd /c "node .box-, timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; cmd /c "node .box-, timeout=120)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=180)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=180)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content .box-a)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content .box-a)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; Get-)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; Get-)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; @\'\, timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; @\'\, timeout=120)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content .box-a)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content .box-a)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; Sele)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; Sele)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; $p=\, timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; $p=\, timeout=120)
 - tool [failed]
 - tool
 - tool
@@ -246,7 +246,7 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=120)
 - tool [completed]
 - tool
 - tool
@@ -255,45 +255,45 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=120)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; Copy)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; Copy)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=120)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [completed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [completed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
-- tool [completed]
-- tool
-- tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-Content .box-a)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; node, timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-Content .box-a)
+- tool [completed]
+- tool
+- tool
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; node, timeout=90)
 - tool [failed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; node, timeout=90)
-- tool [failed]
-- tool
-- tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; $env, timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; node, timeout=90)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; node, timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; $env, timeout=90)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; node, timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; node, timeout=90)
+- tool [failed]
+- tool
+- tool
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; node, timeout=90)
 - tool [failed]
 - tool
 - tool
@@ -302,7 +302,7 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; node, timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; node, timeout=120)
 - tool [failed]
 - tool
 - tool
@@ -310,11 +310,11 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=120)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=120)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [failed]
 - tool
 - tool
@@ -329,15 +329,15 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [failed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [failed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=90)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=90)
 - tool [completed]
 - tool
 

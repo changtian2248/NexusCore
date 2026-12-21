@@ -8,11 +8,13 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+// Windows 上动态 import 不能吃 D:\... 绝对路径（ERR_UNSUPPORTED_ESM_URL_SCHEME，
+// 2026-12-21 打包首跑当场撞上），必须转 file://。
 const { bundledNodeVerdicts } = await import(
-  join(root, "packages", "contracts", "dist", "engines.js")
+  pathToFileURL(join(root, "packages", "contracts", "dist", "engines.js")).href
 );
 
 const dir = process.argv[2];

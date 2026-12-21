@@ -176,6 +176,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms));
 }
 
+/**
+ * 已有实例的健康探测：pid 还活着就多给它一会儿。
+ *
+ * 一次 2.5 秒探测没回，不等于服务端死了——同步重活（使命唤醒、备份、
+ * 迁移）或机器整体很卡时，事件循环能堵好几秒。以前 CLI 探一次没回就
+ * 判定没服务端、自己拉一个，新进程撞上单实例锁退出，CLI 再把「已经有
+ * 一个在跑」当失败报给用户（2026-12-21 Windows 打包 CI 真撞上过）。
+ * pid 死了才立刻放弃；pid 活着就重试到截止，期间它死了也停。
+ */
+export async function probeExistingServer(
+  runtime: RuntimeFile,
+  totalMs = 20_000,
+): Promise<boolean> {
+  if (!pidAlive(runtime.pid)) return false;
+  const deadline = Date.now() + totalMs;
+  for (;;) {
+    if (await probeHealth(baseUrlOf(runtime), runtime.token, 2_500)) return true;
+    if (!pidAlive(runtime.pid) || Date.now() >= deadline) return false;
+    await sleep(250);
+  }
+}
+
 function logTail(file: string, lines = 12): string {
   try {
     const text = readFileSync(file, "utf8").trimEnd();
@@ -264,15 +286,26 @@ export async function connect(options: ClientOptions): Promise<Connection> {
   }
 
   const existing = readRuntimeFile(options.dataDir);
-  if (existing !== null && (await probeHealth(baseUrlOf(existing), existing.token, 2_500))) {
+  if (existing !== null && (await probeExistingServer(existing))) {
     return { base: baseUrlOf(existing), token: existing.token, startedByUs: false, runtime: existing };
   }
   if (options.noStart) {
     throw new CliError(EXIT.unreachable, pick(options.locale, STRINGS.noServer));
   }
   if (options.announce) process.stderr.write(`${pick(options.locale, STRINGS.startingServer)}\n`);
-  const runtime = await startServerDetached(options);
-  return { base: baseUrlOf(runtime), token: runtime.token, startedByUs: true, runtime };
+  try {
+    const runtime = await startServerDetached(options);
+    return { base: baseUrlOf(runtime), token: runtime.token, startedByUs: true, runtime };
+  } catch (error) {
+    // 拉起失败可能正是单实例锁在说「已经有一个在跑」：比如探测窗口里
+    // 桌面刚把服务端拉起来。重读 server.json 再探一次，能接上就接上，
+    // 接不上才把原来的失败（带日志尾巴）抛出去。
+    const retry = readRuntimeFile(options.dataDir);
+    if (retry !== null && (await probeExistingServer(retry, 10_000))) {
+      return { base: baseUrlOf(retry), token: retry.token, startedByUs: false, runtime: retry };
+    }
+    throw error;
+  }
 }
 
 export interface ApiResponse {

@@ -3,7 +3,7 @@
 > 写给：接手这个新项目的 AI。
 > 增强版说明：保留原交接文档第 0–14 节的技术事实、置信度、硬性约束与路线；第 15–22 节补充最终体验、自主设计授权及工程验收要求。新增技术方案为待验证的设计要求，不代表已经实现或实测。
 > 写于：2026-12-17。上一版（基于 Hermes Agent CN 桌面版改）**已决定放弃**，本文件是新项目的唯一起点。
-> 旧工作区 `C:\chang_tian_\Hermes改进\` 只作为**事实来源 / 图纸**使用：**抄语义，不抄代码**。
+> 旧工作区 `<开发机工作区>\Hermes改进\` 只作为**事实来源 / 图纸**使用：**抄语义，不抄代码**。
 
 ---
 
@@ -247,7 +247,7 @@ API 层
 - C 盘约 54G 可用。
 - **未安装** `mcode`（MiniMax Code CLI）；**未安装** dsh 的独立 CLI 也未在本机验证（只有旧项目里播种的假槽位）。
 - 用户的 Antigravity 账号**已被 403 TOS 封禁**。
-- 旧项目里 Python 用 `C:\chang_tian_\Hermes改进\unpacked\runtime\python\python.exe`（系统 Python 缺 `orjson`）；新项目自选解释器即可。
+- 旧项目里 Python 用 `<开发机工作区>\Hermes改进\unpacked\runtime\python\python.exe`（系统 Python 缺 `orjson`）；新项目自选解释器即可。
 
 ---
 
@@ -279,7 +279,7 @@ API 层
 
 ## 13. 硬性约束（新项目同样适用）
 
-- **不写用户运行态**：不要写入/删除 `%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.dsh`、`~/.minimax`、`~/.mavis`、`C:\Users\Administrator\grok-proxy\mihomo.yaml`。测试与验证一律注入临时目录；确需只读探测时只读。
+- **不写用户运行态**：不要写入/删除 `%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.dsh`、`~/.minimax`、`~/.mavis`、`%USERPROFILE%\grok-proxy\mihomo.yaml`。测试与验证一律注入临时目录；确需只读探测时只读。
 - **不泄露密钥**：任何 API key / OAuth token / secret 不进代码、日志、HTTP 返回值、报告、测试产物。
 - **要花钱或消耗用户会员额度的事，先问用户**（一句话说清用在哪、大概花多少）。
 

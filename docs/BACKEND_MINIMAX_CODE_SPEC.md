@@ -1,9 +1,9 @@
 # NexusCore Backend Spec: MiniMax Code（mcode）Harness 适配
 
-Target workspace: `c:\chang_tian_\Hermes改进\unpacked\runtime\_internal\`
-Sync target: `c:\chang_tian_\Hermes改进\unpacked\installer\hermes-patch\`（含 `apply_kernel_patch.py`）
-Tests: `c:\chang_tian_\Hermes改进\tests\test_multi_harness.py`
-Python: `c:\chang_tian_\Hermes改进\unpacked\runtime\python\python.exe`
+Target workspace: `<开发机工作区>\Hermes改进\unpacked\runtime\_internal\`
+Sync target: `<开发机工作区>\Hermes改进\unpacked\installer\hermes-patch\`（含 `apply_kernel_patch.py`）
+Tests: `<开发机工作区>\Hermes改进\tests\test_multi_harness.py`
+Python: `<开发机工作区>\Hermes改进\unpacked\runtime\python\python.exe`
 
 > **CRITICAL RULE**：本轮为**只读调研**。禁止写入/删除 `~/.minimax`、`~/.mavis`、已安装的 MiniMax Code 目录；
 > 禁止启动 MiniMax Code 图形界面；禁止安装任何包；禁止打印任何 token / key / secret。

@@ -138,7 +138,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; $out = pnpm.cmd --, timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; $out = pnpm.cmd --, timeout=900)
 - tool [failed]
 - tool
 - tool

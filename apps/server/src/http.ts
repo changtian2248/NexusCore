@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastif
 import { WebSocketServer, type WebSocket } from "ws";
 import type { ServerConfig } from "./config.js";
 import { SERVER_VERSION } from "./config.js";
+import { readBuildInfo } from "./build-info.js";
 import { HttpError } from "./errors.js";
 import type { BackupCenter } from "./backup/service.js";
 import type { DispatchService } from "./dispatch/service.js";
@@ -172,6 +173,7 @@ export async function startServer(
     port: actualPort,
     started_at: startedAt,
     ws_path: "/ws" as const,
+    build: readBuildInfo(),
     executor_assignments: options.executorAssignments ?? {
       mission_lead: null,
       memory_automation: null,

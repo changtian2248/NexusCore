@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { SERVER_VERSION } from "../config.js";
+import { readBuildInfo } from "../build-info.js";
 import {
   CliError, EXIT, baseUrlOf, connect, pidAlive, readRuntimeFile, request, requestBytes,
   resolveDataDir, runtimeFilePath, serverEntry, startServerDetached,
@@ -442,7 +443,14 @@ async function serverState(context: Context): Promise<Record<string, unknown>> {
   if (runtime === null) {
     return { running: false, stale: false, data_dir: context.options.dataDir, runtime_file: runtimeFilePath(context.options.dataDir) };
   }
-  const health = await probe(baseUrlOf(runtime), runtime.token);
+  // pid 活着但一次探测没回，多半是忙不是死了（同步重活会堵事件循环）。
+  // 多探几轮再判 running，免得 status 把忙着的服务端报成没在跑。
+  let health = await probe(baseUrlOf(runtime), runtime.token);
+  const deadline = Date.now() + 8_000;
+  while (health === null && pidAlive(runtime.pid) && Date.now() < deadline) {
+    await sleep(250);
+    health = await probe(baseUrlOf(runtime), runtime.token);
+  }
   return {
     running: health !== null,
     stale: health === null,
@@ -465,6 +473,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
         node: process.version,
         platform: `${process.platform}-${process.arch}`,
         data_dir: context.options.dataDir,
+        build: readBuildInfo(),
         server_running: state["running"],
         server_version: state["running"] ? state["server_version"] : null,
         api_version: state["running"] ? state["api_version"] : null,
