@@ -1,5 +1,5 @@
 import type { SpawnOptions } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -12,6 +12,7 @@ import {
   type AdapterRunInput,
   type HarnessAdapter,
   type HarnessDescriptor,
+  type ToolChannelHandle,
 } from "@nexuscore/contracts";
 import {
   composeMemoryInjectionText,
@@ -20,6 +21,7 @@ import {
   recordInjection,
   sha256Hex,
 } from "../memory/harness-control.js";
+import { BRIDGE_CONFIG_ENV } from "../tool-bridge/service.js";
 import { assembleChildEnv } from "./child-env.js";
 import {
   RunDiagnostics,
@@ -141,9 +143,69 @@ function numberOrNull(value: unknown): number | null {
 
 
 
+const agyBridgeRefs = new Map<string, { count: number; original: string | null }>();
+
+/**
+ * agy 工具桥（.gemini/config/mcp_config.json，2026-12-21 `agy mcp add` 实测形状）。
+ * 文件里只写 command/args（无明文令牌）；本轮 bridge 配置文件路径通过子进程 env
+ * 传递，并发轮次各自读取自己的 0600 文件。轮次结束引用计数归零时恢复原文件。
+ */
+export function syncAgyToolBridge(homeDir: string, channel: ToolChannelHandle | null): () => void {
+  const configDir = join(homeDir, ".gemini", "config");
+  const file = join(configDir, "mcp_config.json");
+  if (!channel) return () => undefined;
+
+  let entry = agyBridgeRefs.get(file);
+  if (entry) {
+    entry.count += 1;
+    return () => releaseAgyToolBridge(file);
+  }
+
+  const original = existsSync(file) ? readFileSync(file, "utf8") : null;
+  let root: Record<string, unknown> = {};
+  if (original !== null && original.trim() !== "") {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(original);
+    } catch {
+      throw new Error("mcp_config.json 不是合法 JSON，NexusCore 不会覆盖它");
+    }
+    const rec = asRecord(parsed);
+    if (!rec) throw new Error("mcp_config.json 顶层不是对象，NexusCore 不会覆盖它");
+    root = rec;
+  }
+  const servers = asRecord(root["mcpServers"]) ?? {};
+  servers[channel.server_name] = {
+    command: channel.node_path,
+    args: [channel.shim_path],
+    disabled: false,
+  };
+  root["mcpServers"] = servers;
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${JSON.stringify(root, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch { /* Windows */ }
+  agyBridgeRefs.set(file, { count: 1, original });
+  return () => releaseAgyToolBridge(file);
+}
+
+function releaseAgyToolBridge(file: string): void {
+  const entry = agyBridgeRefs.get(file);
+  if (!entry) return;
+  entry.count -= 1;
+  if (entry.count > 0) return;
+  agyBridgeRefs.delete(file);
+  try {
+    if (entry.original === null) rmSync(file, { force: true });
+    else writeFileSync(file, entry.original, { encoding: "utf8", mode: 0o600 });
+  } catch {
+    // 尽力恢复；不掩盖轮次结果
+  }
+}
+
 export class AntigravityAdapter implements HarnessAdapter {
   readonly id = "antigravity";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly platform: NodeJS.Platform;
   private readonly spawnImpl: SpawnImpl;
@@ -369,10 +431,26 @@ export class AntigravityAdapter implements HarnessAdapter {
       PRINT_TIMEOUT,
       ...(input.effort ? ["--effort", input.effort] : []),
       ...(input.harness_session_id ? ["--conversation", input.harness_session_id] : []),
+      // 避免附着到旧的共享 CLI server（旧进程可能缓存了上一轮的工具桥 env 或变孤儿）。
+      ...(input.tool_channel ? ["--no-server"] : []),
       // C10：print 模式下 /learn 这类知识固化命令不展开（1.6.1 旗表）。
       // 这只堵显式固化，自动回忆和隔离都没有开关，状态如实封顶。
       ...(memoryControl ? ["--disable-slash-commands"] : []),
     ];
+
+    const effectiveHome = input.instance_run?.home_path ?? this.homeDir;
+    let releaseBridge = (): void => undefined;
+    if (input.tool_channel) {
+      try {
+        releaseBridge = syncAgyToolBridge(effectiveHome, input.tool_channel);
+      } catch (error) {
+        throw new NxcError(
+          ERROR_CODES.HARNESS_BLOCKED,
+          localized(loc(`agy 工具桥配置没写成：${error instanceof Error ? error.message : String(error)}`, `Failed to write agy tool bridge config: ${error instanceof Error ? error.message : String(error)}`)),
+          localized(loc("检查 .gemini/config/mcp_config.json 是否为合法 JSON，NexusCore 不会覆盖坏文件", "Check that .gemini/config/mcp_config.json is valid JSON; NexusCore will not overwrite a broken file")),
+        );
+      }
+    }
 
     let child: SpawnedProcess;
     try {
@@ -381,15 +459,20 @@ export class AntigravityAdapter implements HarnessAdapter {
         // 第六阶段：HOME 隔离在 Linux 实测成立（agy 真把配置写进
         // $HOME/.gemini）。代价是子进程看不见原来的 HOME，git 配置
         // 之类不在里面；Windows 对应 USERPROFILE，没真机验过。
-        env: assembleChildEnv({ injected: { ...(input.instance_run?.env ?? {}), ...(() => {
-          const home = input.instance_run?.home_path;
-          if (!home) return {};
-          mkdirSync(home, { recursive: true });
-          return this.platform === "win32" ? { USERPROFILE: home, HOME: home } : { HOME: home };
-        })() } }),
+        env: assembleChildEnv({ injected: {
+          ...(input.instance_run?.env ?? {}),
+          ...(input.tool_channel ? { [BRIDGE_CONFIG_ENV]: input.tool_channel.bridge_config_file } : {}),
+          ...(() => {
+            const home = input.instance_run?.home_path;
+            if (!home) return {};
+            mkdirSync(home, { recursive: true });
+            return this.platform === "win32" ? { USERPROFILE: home, HOME: home } : { HOME: home };
+          })(),
+        } }),
         stdio: ["pipe", "pipe", "pipe"],
       }));
     } catch (error) {
+      releaseBridge();
       throw this.spawnFailure(error);
     }
     state.child = child;
@@ -458,7 +541,7 @@ export class AntigravityAdapter implements HarnessAdapter {
         ["output_tokens", ["output_tokens", "outputTokens"]],
         ["cache_read_tokens", ["cache_read_input_tokens", "cache_read_tokens", "cacheReadTokens", "cachedReadTokens"]],
         ["cache_write_tokens", ["cache_write_tokens", "cacheWriteTokens"]],
-        ["reasoning_tokens", ["reasoning_tokens", "thoughtTokens", "reasoningTokens"]],
+        ["reasoning_tokens", ["reasoning_tokens", "thinking_tokens", "thoughtTokens", "reasoningTokens"]],
         ["total_tokens", ["total_tokens", "totalTokens"]],
       ];
       let hit = false;
@@ -535,17 +618,17 @@ export class AntigravityAdapter implements HarnessAdapter {
               input: toolInput,
             },
           });
-        } else if (status === "DONE") {
-          const rawError = step["error"];
-          const errored = rawError !== undefined && rawError !== null && rawError !== "";
+        } else if (status === "DONE" || status === "ERROR") {
+          const rawError = info["error"] ?? step["error"];
+          const errored = status === "ERROR" || (rawError !== undefined && rawError !== null && rawError !== "");
           queue.push({
             type: "item.tool_result",
             data: {
               item_id: `${input.turn_id}:tool:${callId}`,
               call_id: callId,
               status: errored ? "error" : "ok",
-              output: step["output"] ?? null,
-              error: errored ? errorText(rawError) || String(rawError) : null,
+              output: info["output"] ?? step["output"] ?? null,
+              error: errored ? errorText(rawError) || String(rawError ?? "tool error") : null,
             },
           });
         }
@@ -610,6 +693,9 @@ export class AntigravityAdapter implements HarnessAdapter {
         const message = errorText(result["error"]);
         if (status === "SUCCESS" || (status === "" && message === "")) {
           sawResult = true;
+          if (Array.isArray(result["denied_actions"]) && result["denied_actions"].length > 0) {
+            diagnostics.degraded(`agy 拒绝了 ${result["denied_actions"].length} 个动作（如 MCP 或工具权限受限于当前模式）`);
+          }
           if (!sawTextDelta && typeof result["response"] === "string" && result["response"] !== "") {
             queue.push({ type: "item.text.delta", data: { item_id: `${input.turn_id}:text:${textN++}`, delta: result["response"] } });
           }
@@ -679,6 +765,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       });
       if (failed) throw failed;
     } finally {
+      releaseBridge();
       state.settled = true;
       state.finishAbort = null;
     }

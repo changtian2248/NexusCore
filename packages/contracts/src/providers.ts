@@ -256,6 +256,14 @@ export const SECRET_FIELD_DECLARATIONS: readonly SecretFieldDeclaration[] = [
     note: loc("只出现在创建/替换的请求体里。供应商表里只有 credential_ref，响应形状里没有这个字段。", "It appears only in create/replace request bodies. The provider table holds a credential_ref, and the response shape has no such field."),
   },
   {
+    scope: "provider",
+    path: "request_overrides.proxy_credential_ref",
+    secret: true,
+    kind: "api_key",
+    backup: "password_gated",
+    note: loc("代理认证凭据（username:password）只在凭据库里，数据库只存引用和脱敏后的代理 URL；启动子进程那一刻才按需注入 env。", "Proxy authentication credentials (username:password) live only in the credential vault; SQLite keeps only the reference and the stripped proxy URL, injected into env only when spawning the child process."),
+  },
+  {
     scope: "credential",
     path: "secret",
     secret: true,
@@ -380,7 +388,8 @@ export const PROVIDER_CONFIG_FIELDS: readonly LocalizedConfigField[] = [
   { key: "default_model", label: loc("默认模型", "Default model"), type: "string", secret: false, required: false, default: null, applies: "next_run", description: null },
   { key: "request_overrides.timeout_ms", label: loc("请求超时", "Request timeout"), type: "number", secret: false, required: false, default: null, applies: "next_run", description: null },
   { key: "request_overrides.retries", label: loc("重试次数", "Retry count"), type: "number", secret: false, required: false, default: null, applies: "next_run", description: null },
-  { key: "request_overrides.proxy", label: loc("代理", "Proxy"), type: "url", secret: false, required: false, default: null, applies: "next_run", description: loc("只给这个供应商的子进程，不再七家全看见服务端的代理。", "Only this provider's child processes get it; the seven executors no longer all see the server's proxy.") },
+  { key: "request_overrides.proxy", label: loc("代理", "Proxy"), type: "url", secret: false, required: false, default: null, applies: "next_run", description: loc("只给这个供应商或实例的子进程，不再七家全看见服务端的代理。若带用户名密码，保存时会自动剥离进凭据库，只在启动子进程时按需注入 env。", "Only this provider's or instance's child processes get it; the seven executors no longer all see the server's proxy. Userinfo in the URL is stripped into the credential vault on save and injected into env only when spawning.") },
+  { key: "request_overrides.proxy_credential_ref", label: loc("代理认证凭据", "Proxy auth credential"), type: "secret_ref", secret: true, required: false, default: null, applies: "next_run", description: loc("只写不读。格式为 username:password，或直接从环境变量导入完整代理 URL；不落明文、不进日志和 argv。", "Write-only. Format username:password, or import a full proxy URL from the environment; never stored in plaintext, logs, or argv.") },
 ];
 
 
@@ -468,6 +477,8 @@ export const requestOverridesSchema = z
     timeout_ms: z.number().int().positive().nullable(),
     retries: z.number().int().min(0).max(10).nullable(),
     proxy: z.string().nullable(),
+    /** 代理认证凭据引用（明文 username:password 只在凭据库，绝不进库/日志/argv）。 */
+    proxy_credential_ref: z.string().nullable().optional(),
   })
   .strict();
 
@@ -481,6 +492,8 @@ export const providerViewSchema = z
     /** 凭据引用，不是明文。 */
     credential_ref: z.string().nullable(),
     credential: credentialStatusSchema.nullable(),
+    /** 代理认证凭据状态（只有引用/已设置/末四位，绝无明文）。 */
+    proxy_credential: credentialStatusSchema.nullable().optional(),
     models: z.array(modelCatalogEntrySchema),
     /** 目录拉取时间；手填/包内为 null。 */
     models_fetched_at: z.string().nullable(),
@@ -650,6 +663,8 @@ export const executorInstanceViewSchema = z
     /** 实例自己的凭据覆盖；null = 用供应商的那把。 */
     credential_ref: z.string().nullable(),
     credential: credentialStatusSchema.nullable(),
+    /** 实例专属代理认证凭据状态（只有引用/已设置/末四位，绝无明文）。 */
+    proxy_credential: credentialStatusSchema.nullable().optional(),
     profile: z.string().nullable(),
     defaults: z
       .object({

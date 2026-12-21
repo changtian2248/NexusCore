@@ -83,6 +83,11 @@ export async function handleMcpMessage(
           title: tool.name,
           description: tool.description,
           inputSchema: tool.input_schema,
+          ...(tool.side_effect === false
+            ? { annotations: { readOnlyHint: true, destructiveHint: false } }
+            : tool.side_effect === true
+              ? { annotations: { readOnlyHint: false } }
+              : {}),
         })),
       });
     case "tools/call": {

@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-21T14:21:48.165Z",
+  "agy_version": "1.6.1",
+  "mode": "auto",
+  "no_server_flag": true,
+  "turn_id": "d3f3799b-3f78-4fa9-9ca7-567f1dc30276",
+  "turn_status": "succeeded",
+  "turn_error": null,
+  "reply": "",
+  "tool_calls": [
+    "call_mcp_tool"
+  ],
+  "tool_results": [
+    {
+      "status": "error",
+      "error": "permission check failed for mcp \"nexuscore/nexus_status_session\": user denied permission for mcp(nexuscore/nexus_status_"
+    }
+  ],
+  "warnings": [
+    {
+      "code": "MEMORY_TAKEOVER_COMPAT",
+      "message": "兼容模式运行：antigravity 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+    },
+    {
+      "code": "RUN_DIAGNOSTICS",
+      "message": "antigravity 本轮诊断：降级：agy 拒绝了 1 个动作（如 MCP 或工具权限受限于当前模式）。diagnostics={\"unknown_events\":0,\"unknown_kinds\":{},\"invalid_lines\":0,\"truncated\":[],\"degraded\":[\"agy 拒绝了 1 个动作（如 MCP 或工具权限受限于当前模式）\"],\"samples\":[]}"
+    }
+  ],
+  "final_usage_event": {
+    "input_tokens": 13248,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": null,
+    "output_tokens": 175,
+    "reasoning_tokens": 138,
+    "total_tokens": 13423,
+    "source": "provider",
+    "final": false
+  },
+  "receipts": [
+    {
+      "turn_id": "d3f3799b-3f78-4fa9-9ca7-567f1dc30276",
+      "status": "settled",
+      "reserved_tokens": 200000,
+      "settled_tokens": 13423,
+      "input_tokens": 13248,
+      "output_tokens": 175,
+      "reasoning_tokens": 138,
+      "cache_read_tokens": 0,
+      "total_tokens": 13423,
+      "usage_source": "provider",
+      "total_source": "provider",
+      "outcome": "succeeded"
+    }
+  ],
+  "tool_bridge_audit": [],
+  "mcp_config_restored_verbatim": true
+}

@@ -390,10 +390,13 @@ export class SettingsService {
     };
     const overrideSource = (key: "timeout_ms" | "retries" | "proxy"): EffectiveValueView["source"] =>
       instance.request_overrides[key] !== null ? "instance" : provider.request_overrides[key] !== null ? "provider" : "none";
+    const proxyHasAuth = instance.request_overrides.proxy !== null
+      ? instance.proxy_credential?.set === true
+      : (instance.proxy_credential?.set === true || provider.proxy_credential?.set === true);
     push({
-      key: "proxy", label: localized(loc("代理", "Proxy")), value: overrides.proxy, source: overrideSource("proxy"),
+      key: "proxy", label: localized(loc("代理", "Proxy")), value: overrides.proxy === null ? null : (proxyHasAuth ? `${overrides.proxy} (auth in vault)` : overrides.proxy), source: overrideSource("proxy"),
       source_label: overrides.proxy === null ? localized(loc("未设（服务端环境里的代理不会透传给子进程）", "Not set (the proxy in the server's environment doesn't pass through to child processes)")) : overrideSource("proxy") === "instance" ? localized(loc("实例", "Instance")) : localized(loc("供应商", "Provider")),
-      applies: "next_run", note: localized(loc("只给这个实例的子进程，七家不再全看见服务端的代理。", "Only this instance's child processes get it; the seven executors no longer all see the server's proxy.")),
+      applies: "next_run", note: localized(loc("只给这个实例的子进程，七家不再全看见服务端的代理；代理认证凭据走凭据库，只在拉起子进程时注入 env。", "Only this instance's child processes get it; the seven executors no longer all see the server's proxy. Proxy auth credentials live in the vault and are injected into env only when spawning.")),
     });
     push({
       key: "timeout", label: localized(loc("请求超时", "Request timeout")), value: overrides.timeout_ms === null ? null : `${overrides.timeout_ms} ms`,

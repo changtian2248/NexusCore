@@ -91,6 +91,7 @@ export function builtinRegistry(deps: {
       additionalProperties: false,
     },
     budget: "none",
+    side_effect: false,
     affiliations: ["normal", "team_member", "mission", "reviewer", "internal"],
     handler: (ctx, args) => ({
       bridge: "ok",

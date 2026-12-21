@@ -384,6 +384,29 @@ export const CORE_COMMANDS: CommandDef[] = [
     example: "nexuscore provider credential clear <provider-id> --yes",
   },
   {
+    path: ["provider", "proxy-credential", "set"], method: "PUT", route: "/api/v1/providers/{provider-id}/proxy-credential", args: [PROVIDER],
+    summary: { zh: "写入或更换代理认证凭据（username:password 或完整代理 URL，只进不出）", en: "Store or replace proxy auth credentials (username:password or full proxy URL, write-only)" },
+    secretField: "secret", secretRequired: true,
+    example: "nexuscore provider proxy-credential set <provider-id> --secret-env HTTPS_PROXY",
+  },
+  {
+    path: ["provider", "proxy-credential", "import"], handler: "proxy-credential-import-provider", args: [PROVIDER],
+    summary: { zh: "从环境变量或文件导入代理认证凭据（完整代理 URL 会自动剥离入库）", en: "Import proxy auth credentials from env or file (full proxy URLs are stripped into the vault)" },
+    options: [
+      opt("env", "服务端进程环境里的变量名", "Variable name in the server's environment"),
+      opt("env-file", "env 文件路径（要配 --variable）", "Path to an env file (needs --variable)"),
+      opt("variable", "env 文件里的变量名", "Variable name inside the env file"),
+      opt("raw-file", "装代理凭据或代理 URL 的文件路径", "Path to a file holding the proxy credential or URL"),
+    ],
+    example: "nexuscore provider proxy-credential import <provider-id> --env HTTPS_PROXY",
+  },
+  {
+    path: ["provider", "proxy-credential", "clear"], method: "DELETE", route: "/api/v1/providers/{provider-id}/proxy-credential", args: [PROVIDER],
+    summary: { zh: "清掉供应商代理认证凭据", en: "Remove the provider's proxy auth credential" },
+    confirm: { zh: "清了就得重新录，服务端没留副本。", en: "You will have to enter it again; the server keeps no copy." },
+    example: "nexuscore provider proxy-credential clear <provider-id> --yes",
+  },
+  {
     path: ["provider", "models", "fetch"], method: "POST", route: "/api/v1/providers/{provider-id}/models/fetch", args: [PROVIDER],
     summary: { zh: "去上游拉模型目录（你点了才发请求，手填条目不被覆盖）", en: "Fetch the model catalog upstream (only when you ask; hand-written entries survive)" },
     example: "nexuscore provider models fetch <provider-id>",
@@ -536,6 +559,29 @@ export const CORE_COMMANDS: CommandDef[] = [
     summary: { zh: "清掉实例自己的密钥，回到供应商那把", en: "Remove the instance's own key and fall back to the provider's" },
     confirm: { zh: "服务端没留副本。", en: "The server keeps no copy." },
     example: "nexuscore instance credential clear <instance-id> --yes",
+  },
+  {
+    path: ["instance", "proxy-credential", "set"], method: "PUT", route: "/api/v1/instances/{instance-id}/proxy-credential", args: [INSTANCE],
+    summary: { zh: "给实例设置代理认证凭据（只进不出，运行子进程时注入 env）", en: "Store proxy auth credentials for an instance (write-only, injected into child env on run)" },
+    secretField: "secret", secretRequired: true,
+    example: "nexuscore instance proxy-credential set <instance-id> --secret-env HTTPS_PROXY",
+  },
+  {
+    path: ["instance", "proxy-credential", "import"], handler: "proxy-credential-import-instance", args: [INSTANCE],
+    summary: { zh: "从环境变量或文件导入实例代理认证凭据（完整 URL 自动剥离）", en: "Import instance proxy auth credentials from env or file (full URL stripped automatically)" },
+    options: [
+      opt("env", "服务端进程环境里的变量名", "Variable name in the server's environment"),
+      opt("env-file", "env 文件路径（要配 --variable）", "Path to an env file (needs --variable)"),
+      opt("variable", "env 文件里的变量名", "Variable name inside the env file"),
+      opt("raw-file", "装代理凭据或代理 URL 的文件路径", "Path to a file holding the proxy credential or URL"),
+    ],
+    example: "nexuscore instance proxy-credential import <instance-id> --env HTTPS_PROXY",
+  },
+  {
+    path: ["instance", "proxy-credential", "clear"], method: "DELETE", route: "/api/v1/instances/{instance-id}/proxy-credential", args: [INSTANCE],
+    summary: { zh: "清掉实例代理认证凭据", en: "Remove the instance's proxy auth credential" },
+    confirm: { zh: "服务端没留副本。", en: "The server keeps no copy." },
+    example: "nexuscore instance proxy-credential clear <instance-id> --yes",
   },
   {
     path: ["instance", "managed-config"], method: "GET", route: "/api/v1/instances/{instance-id}/managed-config", args: [INSTANCE],

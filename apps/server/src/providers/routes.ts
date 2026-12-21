@@ -123,6 +123,21 @@ export function registerProviderRoutes(
   app.delete<{ Params: { id: string } }>("/api/v1/providers/:id/credential", async (request) =>
     providers.clearProviderCredential(request.params.id),
   );
+  app.put<{ Params: { id: string } }>("/api/v1/providers/:id/proxy-credential", async (request) =>
+    providers.putProviderProxyCredential(
+      request.params.id,
+      parseBody(putCredentialBodySchema, request.body).secret,
+    ),
+  );
+  app.post<{ Params: { id: string } }>("/api/v1/providers/:id/proxy-credential/import", async (request) =>
+    providers.importProviderProxyCredential(
+      request.params.id,
+      parseBody(credentialImportBodySchema, request.body).source,
+    ),
+  );
+  app.delete<{ Params: { id: string } }>("/api/v1/providers/:id/proxy-credential", async (request) =>
+    providers.clearProviderProxyCredential(request.params.id),
+  );
 
   /* 实例 */
   app.get("/api/v1/instances", async () => ({ instances: providers.listInstances() }));
@@ -154,6 +169,21 @@ export function registerProviderRoutes(
   );
   app.delete<{ Params: { id: string } }>("/api/v1/instances/:id/credential", async (request) =>
     providers.clearInstanceCredential(request.params.id),
+  );
+  app.put<{ Params: { id: string } }>("/api/v1/instances/:id/proxy-credential", async (request) =>
+    providers.putInstanceProxyCredential(
+      request.params.id,
+      parseBody(putCredentialBodySchema, request.body).secret,
+    ),
+  );
+  app.post<{ Params: { id: string } }>("/api/v1/instances/:id/proxy-credential/import", async (request) =>
+    providers.importInstanceProxyCredential(
+      request.params.id,
+      parseBody(credentialImportBodySchema, request.body).source,
+    ),
+  );
+  app.delete<{ Params: { id: string } }>("/api/v1/instances/:id/proxy-credential", async (request) =>
+    providers.clearInstanceProxyCredential(request.params.id),
   );
   app.get<{ Params: { id: string } }>("/api/v1/instances/:id/impact", async (request) => ({
     impact: providers.impactOfInstances([request.params.id]),

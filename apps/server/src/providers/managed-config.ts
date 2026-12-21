@@ -34,6 +34,7 @@ export function redactConfigText(text: string): { text: string; redacted: boolea
     (whole, prefix: string, value: string) =>
       value === '""' || value === "''" || value === "null" ? whole : mark(`${prefix}"***"`),
   );
+  out = out.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, (_whole, scheme: string) => mark(`${scheme}***@`));
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, () => mark("sk-***"));
   out = out.replace(/\bBearer\s+[A-Za-z0-9._-]{8,}/gi, () => mark("Bearer ***"));
   out = out.replace(/\b[A-Fa-f0-9]{40,}\b/g, () => mark("***"));

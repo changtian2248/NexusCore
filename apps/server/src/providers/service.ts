@@ -125,7 +125,7 @@ interface InstanceRow {
   updated_at: string;
 }
 
-const EMPTY_OVERRIDES = { timeout_ms: null, retries: null, proxy: null };
+const EMPTY_OVERRIDES = { timeout_ms: null, retries: null, proxy: null, proxy_credential_ref: null as string | null };
 
 function definedOnly<T extends Record<string, unknown>>(value: T | undefined): { [K in keyof T]?: NonNullable<T[K]> | null } {
   return Object.fromEntries(Object.entries(value ?? {}).filter(([, v]) => v !== undefined)) as never;
@@ -139,7 +139,7 @@ function parseJson<T>(text: string, fallback: T): T {
   }
 }
 
-/** URL 校验。带用户名密码的一律拒绝——那等于把秘密写进数据库和日志。 */
+/** URL 校验。Base URL 里带用户名密码一律拒绝——那等于把秘密写进数据库和日志。 */
 function checkUrl(raw: string | null | undefined, label: string): string | null {
   if (raw === null || raw === undefined || raw.trim() === "") return null;
   let url: URL;
@@ -155,10 +155,86 @@ function checkUrl(raw: string | null | undefined, label: string): string | null 
     throw new HttpError(
       ERROR_CODES.PROVIDER_INVALID,
       loc(`${label} 里不能带用户名密码`, `${label} must not carry a username and password`),
-      loc("URL 会进数据库、日志和 diff。凭据请走凭据录入，代理需要认证的话现在还不支持，明说在这", "URLs end up in the database, logs, and diffs. Credentials go through credential entry; a proxy that needs authentication isn't supported yet, and that's stated right here"),
+      loc("Base URL 会进数据库、日志和 diff，凭据请走凭据录入；代理认证请走 proxy-credential 通道（或在 proxy URL 里由服务端自动剥离入库）。", "Base URLs end up in the database, logs, and diffs, so put credentials in the vault; authenticated proxies go through the proxy-credential channel (or are stripped into the vault automatically when supplied on request_overrides.proxy)."),
     );
   }
   return raw.trim().replace(/\/+$/, "");
+}
+
+/**
+ * 代理 URL 解析与剥离（认证代理正式通道）：
+ * 允许传入 http(s)://user:pass@host:port，但绝不把 user/pass 落入数据库、日志或 diff。
+ * 返回的 `url` 不含凭据，`authSecret`（`username:password`）由调用方立刻送进凭据库，
+ * 仅在启动子进程那一刻通过 `injectProxyAuth` 在内存中拼回并注入 env。
+ */
+export function splitProxyUrl(
+  raw: string | null | undefined,
+  label: string,
+): { url: string | null; authSecret: string | null } {
+  if (raw === null || raw === undefined || raw.trim() === "") {
+    return { url: null, authSecret: null };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    throw new HttpError(
+      ERROR_CODES.PROVIDER_INVALID,
+      loc(`${label} 不是合法 URL`, `${label} isn't a valid URL`),
+      loc("形如 http://proxy.example.com:3128", "Something like http://proxy.example.com:3128"),
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new HttpError(
+      ERROR_CODES.PROVIDER_INVALID,
+      loc(`${label} 只认 http/https`, `${label} only accepts http/https`),
+      null,
+    );
+  }
+  const hasAuth = parsed.username !== "" || parsed.password !== "";
+  let authSecret: string | null = null;
+  if (hasAuth) {
+    let user = parsed.username;
+    let pass = parsed.password;
+    try {
+      user = decodeURIComponent(parsed.username);
+    } catch { /* 保留原始编码 */ }
+    try {
+      pass = decodeURIComponent(parsed.password);
+    } catch { /* 保留原始编码 */ }
+    authSecret = `${user}:${pass}`;
+    parsed.username = "";
+    parsed.password = "";
+  }
+  return { url: parsed.toString().replace(/\/+$/, ""), authSecret };
+}
+
+/** 仅在内存里把凭据库里的 username:password 拼回无认证代理 URL，供子进程 env 使用。 */
+export function injectProxyAuth(proxy: string | null, secret: string | null): string | null {
+  if (proxy === null || proxy === "") return null;
+  if (secret === null || secret === "") return proxy;
+  let parsed: URL;
+  try {
+    parsed = new URL(proxy);
+  } catch {
+    return proxy;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return proxy;
+  const colon = secret.indexOf(":");
+  const user = colon >= 0 ? secret.slice(0, colon) : secret;
+  const pass = colon >= 0 ? secret.slice(colon + 1) : "";
+  parsed.username = user;
+  parsed.password = pass;
+  return parsed.toString().replace(/\/+$/, "");
+}
+
+function sameOrigin(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return false;
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
 }
 
 function checkDeclaredEnv(env: Record<string, string> | undefined): Record<string, string> {
@@ -309,7 +385,24 @@ export class ProviderService {
       throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("无认证的供应商不收 API Key", "A provider without authentication doesn't take an API key"), loc("要么改认证类型，要么别填 Key", "Change the authentication type, or don't fill in a key"));
     }
     // Key 先进凭据库：库锁着就当场失败，不留一个「建好了但没钥匙」的半成品。
+    const proxySplit = splitProxyUrl(body.request_overrides?.proxy, localized(loc("代理", "The proxy")));
+    if (body.request_overrides?.proxy_credential_ref != null) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        loc("不能直接指定 proxy_credential_ref", "Cannot assign proxy_credential_ref directly"),
+        loc("请通过 proxy-credential 接口录入，或在 request_overrides.proxy 中由服务端自动剥离入库。", "Use the proxy-credential endpoint, or let the server strip userinfo from request_overrides.proxy into the vault."),
+      );
+    }
     const credential = body.api_key !== undefined ? this.credentials.create(body.api_key) : null;
+    let proxyCredential: NonNullable<ProviderView["proxy_credential"]> | null = null;
+    try {
+      if (proxySplit.authSecret !== null) {
+        proxyCredential = this.credentials.create(proxySplit.authSecret);
+      }
+    } catch (error) {
+      if (credential !== null) this.credentials.destroy(credential.ref);
+      throw error;
+    }
     const id = `prov_${randomUUID()}`;
     const now = this.now();
     try {
@@ -334,13 +427,15 @@ export class ProviderService {
           JSON.stringify({
             ...EMPTY_OVERRIDES,
             ...definedOnly(body.request_overrides),
-            proxy: checkUrl(body.request_overrides?.proxy, localized(loc("代理", "The proxy"))),
+            proxy: proxySplit.url,
+            proxy_credential_ref: proxyCredential?.ref ?? null,
           }),
           now,
           now,
         );
     } catch (error) {
       if (credential !== null) this.credentials.destroy(credential.ref);
+      if (proxyCredential !== null) this.credentials.destroy(proxyCredential.ref);
       throw error;
     }
     return this.getProvider(id);
@@ -368,6 +463,7 @@ export class ProviderService {
     }
     this.checkHarnessScope(body.harness_scope);
     this.checkModels(body.models);
+    const proxyUpdate = this.prepareProxyOverrideUpdate(before.request_overrides, body.request_overrides);
     const after: ProviderView = {
       ...before,
       ...(body.name !== undefined ? { name: body.name } : {}),
@@ -378,13 +474,7 @@ export class ProviderService {
       ...(body.models_fetched_at !== undefined ? { models_fetched_at: body.models_fetched_at } : {}),
       ...(body.default_model !== undefined ? { default_model: body.default_model } : {}),
       ...(body.harness_scope !== undefined ? { harness_scope: body.harness_scope } : {}),
-      request_overrides: {
-        ...before.request_overrides,
-        ...definedOnly(body.request_overrides),
-        ...(body.request_overrides?.proxy !== undefined
-          ? { proxy: checkUrl(body.request_overrides.proxy, localized(loc("代理", "The proxy"))) }
-          : {}),
-      },
+      request_overrides: proxyUpdate.overrides,
       updated_at: this.now(),
     };
     const instances = this.instancesOfProvider(id);
@@ -437,6 +527,7 @@ export class ProviderService {
         for (const plan of plans) this.recordApplied(plan.instance.id, plan.files, localized(loc(`供应商「${after.name}」变更`, `Provider “${after.name}” changed`)));
       });
     } catch (error) {
+      proxyUpdate.rollback();
       for (const snapshot of snapshots) {
         try {
           if (snapshot.content === null) rmSync(snapshot.path, { force: true });
@@ -449,6 +540,7 @@ export class ProviderService {
         ? error
         : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, loc("供应商变更没写成，已经回滚", "The provider change didn't write and has been rolled back"), loc("配置和引用都保持变更前的样子", "Configuration and references stay exactly as they were before the change"));
     }
+    proxyUpdate.commit();
     return {
       provider: this.getProvider(id),
       impact: this.impactOfInstances(instances.map((instance) => instance.id), [
@@ -475,6 +567,7 @@ export class ProviderService {
     }
     this.store.db.prepare("DELETE FROM providers WHERE id = ?").run(id);
     if (provider.credential_ref !== null) this.credentials.destroy(provider.credential_ref);
+    if (provider.request_overrides.proxy_credential_ref) this.credentials.destroy(provider.request_overrides.proxy_credential_ref);
     return { deleted: id };
   }
 
@@ -522,6 +615,167 @@ export class ProviderService {
   importInstanceCredential(id: string, source: CredentialImportBody["source"]) {
     const { secret, warnings } = this.credentials.readExternalSecret(source);
     return { ...this.putInstanceCredential(id, secret), warnings };
+  }
+
+  /**
+   * 代理认证凭据（providers）：明文只进凭据库，绝不写进数据库/日志/diff。
+   * 如果传入的是带认证的完整代理 URL，自动剥离出无认证 URL 更新 request_overrides.proxy。
+   */
+  putProviderProxyCredential(id: string, secret: string) {
+    const provider = this.getProvider(id);
+    if (provider.official) {
+      throw new HttpError(ERROR_CODES.PROVIDER_OFFICIAL_IMMUTABLE, loc("官方订阅的代理凭据请挂在具体实例上", "Attach proxy credentials for an official subscription to its instance"), null);
+    }
+    const parsed = this.extractProxySecretInput(secret);
+    const existingRef = provider.request_overrides.proxy_credential_ref ?? null;
+    const credential = existingRef === null
+      ? this.credentials.create(parsed.authSecret)
+      : this.credentials.replace(existingRef, parsed.authSecret);
+    const nextOverrides = {
+      ...provider.request_overrides,
+      ...(parsed.cleanUrl !== null ? { proxy: parsed.cleanUrl } : {}),
+      proxy_credential_ref: credential.ref,
+    };
+    this.store.db.prepare("UPDATE providers SET request_overrides_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextOverrides), this.now(), id);
+    const impact = this.providerImpact(id);
+    return { proxy_credential: credential, proxy: nextOverrides.proxy, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  clearProviderProxyCredential(id: string) {
+    const provider = this.getProvider(id);
+    const existingRef = provider.request_overrides.proxy_credential_ref ?? null;
+    if (existingRef === null) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("这个供应商没有设置代理认证凭据", "This provider has no proxy auth credential set"), null);
+    }
+    const credential = this.credentials.clear(existingRef);
+    const impact = this.providerImpact(id);
+    return { proxy_credential: credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  importProviderProxyCredential(id: string, source: CredentialImportBody["source"]) {
+    const { secret, warnings } = this.credentials.readExternalSecret(source);
+    return { ...this.putProviderProxyCredential(id, secret), warnings };
+  }
+
+  /**
+   * 代理认证凭据（instances）：适用于官方订阅（如 agy）或实例级覆盖。
+   * 传入完整代理 URL（如从环境变量 HTTPS_PROXY 导入）时自动剥离明文凭据入库。
+   */
+  putInstanceProxyCredential(id: string, secret: string) {
+    const instance = this.getInstance(id);
+    const parsed = this.extractProxySecretInput(secret);
+    const existingRef = instance.request_overrides.proxy_credential_ref ?? null;
+    const credential = existingRef === null
+      ? this.credentials.create(parsed.authSecret)
+      : this.credentials.replace(existingRef, parsed.authSecret);
+    const nextOverrides = {
+      ...instance.request_overrides,
+      ...(parsed.cleanUrl !== null ? { proxy: parsed.cleanUrl } : {}),
+      proxy_credential_ref: credential.ref,
+    };
+    this.store.db.prepare("UPDATE executor_instances SET request_overrides_json = ?, updated_at = ? WHERE id = ?")
+      .run(JSON.stringify(nextOverrides), this.now(), id);
+    const impact = this.impactOfInstances([id], [localized(loc("新代理凭据下一轮生效，仅注入此实例的子进程 env。", "The new proxy credential takes effect next turn, injected only into this instance's child env."))]);
+    return { proxy_credential: credential, proxy: nextOverrides.proxy, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  clearInstanceProxyCredential(id: string) {
+    const instance = this.getInstance(id);
+    const existingRef = instance.request_overrides.proxy_credential_ref ?? null;
+    if (existingRef === null) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc("这个实例没有设置代理认证凭据", "This instance has no proxy auth credential set"), null);
+    }
+    const credential = this.credentials.clear(existingRef);
+    const impact = this.impactOfInstances([id], [localized(loc("代理认证凭据已清除，下一轮不注入认证信息。", "The proxy auth credential is cleared; next turn won't inject proxy auth."))]);
+    return { proxy_credential: credential, impact, running_turns_keep_old_secret: impact.running_turns };
+  }
+
+  importInstanceProxyCredential(id: string, source: CredentialImportBody["source"]) {
+    const { secret, warnings } = this.credentials.readExternalSecret(source);
+    return { ...this.putInstanceProxyCredential(id, secret), warnings };
+  }
+
+  private extractProxySecretInput(secret: string): { cleanUrl: string | null; authSecret: string } {
+    const trimmed = secret.trim();
+    if (/^https?:\/\//i.test(trimmed)) {
+      const split = splitProxyUrl(trimmed, localized(loc("代理", "The proxy")));
+      if (split.authSecret === null) {
+        throw new HttpError(
+          ERROR_CODES.PROVIDER_INVALID,
+          loc("这个代理 URL 不含用户名或密码", "This proxy URL carries no username or password"),
+          loc("免认证代理直接填 request_overrides.proxy 即可，不用进凭据库。", "An unauthenticated proxy goes straight into request_overrides.proxy without the vault."),
+        );
+      }
+      return { cleanUrl: split.url, authSecret: split.authSecret };
+    }
+    return { cleanUrl: null, authSecret: trimmed };
+  }
+
+  private prepareProxyOverrideUpdate(
+    before: ProviderView["request_overrides"],
+    patch: PatchProviderBody["request_overrides"],
+  ): { overrides: ProviderView["request_overrides"]; commit: () => void; rollback: () => void } {
+    const existingRef = before.proxy_credential_ref ?? null;
+    if (patch?.proxy_credential_ref != null && patch.proxy_credential_ref !== existingRef) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        loc("不能直接指定 proxy_credential_ref", "Cannot assign proxy_credential_ref directly"),
+        loc("请通过 proxy-credential 接口录入，或在 request_overrides.proxy 中由服务端自动剥离入库。", "Use the proxy-credential endpoint, or let the server strip userinfo from request_overrides.proxy into the vault."),
+      );
+    }
+    const merged: ProviderView["request_overrides"] = {
+      ...before,
+      ...definedOnly(patch),
+      proxy_credential_ref: existingRef,
+    };
+    if (patch?.proxy_credential_ref === null) {
+      merged.proxy_credential_ref = null;
+    }
+    let createdRef: string | null = null;
+    let oldSecretToRestore: { ref: string; secret: string | null } | null = null;
+    let refsToDestroyOnCommit: string[] = [];
+
+    if (patch?.proxy !== undefined) {
+      const split = splitProxyUrl(patch.proxy, localized(loc("代理", "The proxy")));
+      merged.proxy = split.url;
+      if (split.url === null) {
+        if (existingRef !== null) refsToDestroyOnCommit.push(existingRef);
+        merged.proxy_credential_ref = null;
+      } else if (split.authSecret !== null) {
+        if (existingRef === null || patch?.proxy_credential_ref === null) {
+          const cred = this.credentials.create(split.authSecret);
+          createdRef = cred.ref;
+          merged.proxy_credential_ref = cred.ref;
+          if (existingRef !== null) refsToDestroyOnCommit.push(existingRef);
+        } else {
+          oldSecretToRestore = { ref: existingRef, secret: this.credentials.resolve(existingRef) };
+          this.credentials.replace(existingRef, split.authSecret);
+          merged.proxy_credential_ref = existingRef;
+        }
+      } else if (existingRef !== null && !sameOrigin(before.proxy, split.url)) {
+        // 换了代理主机却没带新凭据：绝不把旧代理密码发给新代理主机。
+        refsToDestroyOnCommit.push(existingRef);
+        merged.proxy_credential_ref = null;
+      }
+    } else if (patch?.proxy_credential_ref === null && existingRef !== null) {
+      refsToDestroyOnCommit.push(existingRef);
+      merged.proxy_credential_ref = null;
+    }
+
+    return {
+      overrides: merged,
+      commit: () => {
+        for (const ref of refsToDestroyOnCommit) this.credentials.destroy(ref);
+      },
+      rollback: () => {
+        if (createdRef !== null) this.credentials.destroy(createdRef);
+        if (oldSecretToRestore !== null) {
+          if (oldSecretToRestore.secret === null) this.credentials.clear(oldSecretToRestore.ref);
+          else this.credentials.replace(oldSecretToRestore.ref, oldSecretToRestore.secret);
+        }
+      },
+    };
   }
 
   private providerRow(id: string): ProviderRow | undefined {
@@ -624,6 +878,7 @@ export class ProviderService {
     const officialSeed = row.official === 1
       ? OFFICIAL_SUBSCRIPTIONS.find((seed) => seed.harness === row.official_harness && seed.name["zh-CN"] === row.name)
       : undefined;
+    const parsedOverrides = { ...EMPTY_OVERRIDES, ...parseJson(row.request_overrides_json, {}) };
     return {
       id: row.id,
       name: officialSeed ? localized(officialSeed.name) : row.name,
@@ -632,6 +887,7 @@ export class ProviderService {
       auth_type: row.auth_type as ProviderView["auth_type"],
       credential_ref: row.credential_ref,
       credential: this.credentials.status(row.credential_ref),
+      proxy_credential: this.credentials.status(parsedOverrides.proxy_credential_ref ?? null),
       // 存量行里可能有 A5 之前写的 source:"fetched"（非法枚举），读的时候归一。
       models: (parseJson(row.models_json, []) as { source?: string }[]).map((m) =>
         m.source === "fetched" ? { ...m, source: "provider_models" } : m,
@@ -639,7 +895,7 @@ export class ProviderService {
       models_fetched_at: row.models_fetched_at,
       default_model: row.default_model,
       harness_scope: parseJson(row.harness_scope_json, []),
-      request_overrides: { ...EMPTY_OVERRIDES, ...parseJson(row.request_overrides_json, {}) },
+      request_overrides: parsedOverrides,
       official: row.official === 1,
       official_harness: row.official_harness,
       instance_count: count.n,
@@ -727,7 +983,22 @@ export class ProviderService {
     this.checkInstanceRefs(body.harness, body.quota_pool_id, body.subscription_account_id);
     this.checkHome(body.home, body.harness);
     const declared = checkDeclaredEnv(body.declared_env);
+    const proxySplit = splitProxyUrl(body.request_overrides?.proxy, localized(loc("代理", "The proxy")));
+    if (body.request_overrides?.proxy_credential_ref != null) {
+      throw new HttpError(
+        ERROR_CODES.PROVIDER_INVALID,
+        loc("不能直接指定 proxy_credential_ref", "Cannot assign proxy_credential_ref directly"),
+        loc("请通过 proxy-credential 接口录入，或在 request_overrides.proxy 中由服务端自动剥离入库。", "Use the proxy-credential endpoint, or let the server strip userinfo from request_overrides.proxy into the vault."),
+      );
+    }
     const credential = body.api_key !== undefined ? this.credentials.create(body.api_key) : null;
+    let proxyCredential: NonNullable<ExecutorInstanceView["proxy_credential"]> | null = null;
+    try {
+      if (proxySplit.authSecret !== null) proxyCredential = this.credentials.create(proxySplit.authSecret);
+    } catch (error) {
+      if (credential !== null) this.credentials.destroy(credential.ref);
+      throw error;
+    }
     const id = `inst_${randomUUID()}`;
     const now = this.now();
     try {
@@ -760,13 +1031,15 @@ export class ProviderService {
           JSON.stringify({
             ...EMPTY_OVERRIDES,
             ...definedOnly(body.request_overrides),
-            proxy: checkUrl(body.request_overrides?.proxy, localized(loc("代理", "The proxy"))),
+            proxy: proxySplit.url,
+            proxy_credential_ref: proxyCredential?.ref ?? null,
           }),
           now,
           now,
         );
     } catch (error) {
       if (credential !== null) this.credentials.destroy(credential.ref);
+      if (proxyCredential !== null) this.credentials.destroy(proxyCredential.ref);
       throw error;
     }
     const instance = this.getInstance(id);
@@ -793,6 +1066,7 @@ export class ProviderService {
     );
     if (body.home !== undefined) this.checkHome(body.home, before.harness, id);
     const declared = body.declared_env !== undefined ? checkDeclaredEnv(body.declared_env) : before.declared_env;
+    const proxyUpdate = this.prepareProxyOverrideUpdate(before.request_overrides, body.request_overrides);
     const after: ExecutorInstanceView = {
       ...before,
       ...(body.name !== undefined ? { name: body.name } : {}),
@@ -807,13 +1081,7 @@ export class ProviderService {
       ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
       ...(body.home !== undefined ? { home: body.home } : {}),
       declared_env: declared,
-      request_overrides: {
-        ...before.request_overrides,
-        ...definedOnly(body.request_overrides),
-        ...(body.request_overrides?.proxy !== undefined
-          ? { proxy: checkUrl(body.request_overrides.proxy, localized(loc("代理", "The proxy"))) }
-          : {}),
-      },
+      request_overrides: proxyUpdate.overrides,
       updated_at: this.now(),
     };
     after.home_path = this.resolveHomePath(after.id, after.harness, after.home);
@@ -852,6 +1120,7 @@ export class ProviderService {
         if (writes.length > 0) this.recordApplied(id, generated.files, localized(loc("实例变更", "Instance changed")));
       });
     } catch (error) {
+      proxyUpdate.rollback();
       for (const snapshot of snapshots) {
         try {
           if (snapshot.content === null) rmSync(snapshot.path, { force: true });
@@ -864,6 +1133,7 @@ export class ProviderService {
         ? error
         : new HttpError(ERROR_CODES.CONFIG_WRITE_FAILED, loc("实例变更没写成，已经回滚", "The instance change didn't write and has been rolled back"), null);
     }
+    proxyUpdate.commit();
     return {
       instance: this.getInstance(id),
       impact: this.impactOfInstances([id], [
@@ -890,7 +1160,11 @@ export class ProviderService {
       enabled: source.enabled,
       home: { mode: "managed" },
       declared_env: source.declared_env,
-      request_overrides: source.request_overrides,
+      request_overrides: {
+        timeout_ms: source.request_overrides.timeout_ms,
+        retries: source.request_overrides.retries,
+        proxy: source.request_overrides.proxy,
+      },
     });
   }
 
@@ -931,6 +1205,7 @@ export class ProviderService {
       if (has("member_instance_bindings")) this.store.db.prepare("DELETE FROM member_instance_bindings WHERE instance_id = ?").run(id);
     });
     if (instance.credential_ref !== null) this.credentials.destroy(instance.credential_ref);
+    if (instance.request_overrides.proxy_credential_ref) this.credentials.destroy(instance.request_overrides.proxy_credential_ref);
     // home 不删：里面有原生会话和登录态，删实例不等于删数据。
     return { deleted: id, home_retained: instance.home_path };
   }
@@ -992,6 +1267,7 @@ export class ProviderService {
 
   private instanceView(row: InstanceRow): ExecutorInstanceView {
     const home = parseJson<InstanceHome>(row.home_json, { mode: "managed" });
+    const parsedOverrides = { ...EMPTY_OVERRIDES, ...parseJson(row.request_overrides_json, {}) };
     return {
       id: row.id,
       name: row.name,
@@ -1000,6 +1276,7 @@ export class ProviderService {
       provider_id: row.provider_id,
       credential_ref: row.credential_ref,
       credential: this.credentials.status(row.credential_ref),
+      proxy_credential: this.credentials.status(parsedOverrides.proxy_credential_ref ?? null),
       profile: row.profile,
       defaults: { model: null, effort: null, permission_preset: null, ...parseJson(row.defaults_json, {}) },
       quota_pool_id: row.quota_pool_id,
@@ -1008,7 +1285,7 @@ export class ProviderService {
       home,
       home_path: this.resolveHomePath(row.id, row.harness, home),
       declared_env: parseJson(row.declared_env_json, {}),
-      request_overrides: { ...EMPTY_OVERRIDES, ...parseJson(row.request_overrides_json, {}) },
+      request_overrides: parsedOverrides,
       origin: row.origin as ExecutorInstanceView["origin"],
       created_at: row.created_at,
       updated_at: row.updated_at,
@@ -1748,11 +2025,22 @@ export class ProviderService {
     }
 
     const notes: string[] = [];
+    const useInstanceProxy = instance.request_overrides.proxy !== null;
+    const effectiveProxy = useInstanceProxy ? instance.request_overrides.proxy : provider.request_overrides.proxy;
+    const effectiveProxyCredRef = useInstanceProxy
+      ? (instance.request_overrides.proxy_credential_ref ?? null)
+      : (instance.request_overrides.proxy_credential_ref ?? provider.request_overrides.proxy_credential_ref ?? null);
+    const proxySecret = effectiveProxy !== null && effectiveProxyCredRef !== null
+      ? this.credentials.resolve(effectiveProxyCredRef)
+      : null;
     const overrides = {
       timeout_ms: instance.request_overrides.timeout_ms ?? provider.request_overrides.timeout_ms,
       retries: instance.request_overrides.retries ?? provider.request_overrides.retries,
-      proxy: instance.request_overrides.proxy ?? provider.request_overrides.proxy,
+      proxy: injectProxyAuth(effectiveProxy, proxySecret),
     };
+    if (effectiveProxy !== null && effectiveProxyCredRef !== null && proxySecret !== null) {
+      notes.push(localized(loc("代理认证凭据已按需注入本轮子进程 env（未落盘、未进日志或 argv）。", "Proxy auth credential was injected on demand into this turn's child env (never written to disk, logs, or argv).")));
+    }
     // 重试次数现在真消费（2026-12-20 cc-haha 真测后）：runtime 拿它定
     // 原生续接连败几次才带交接新建，团队 worker 拿它封顶唤醒重试。
     // 哪类错误可重试是断路器那套分类说了算，这里只把上限带出去。

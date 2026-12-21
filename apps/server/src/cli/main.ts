@@ -868,7 +868,7 @@ async function waitBackupJob(connection: Connection, context: Context, jobId: st
   throw new CliError(EXIT.unreachable, pick(context.locale, STRINGS.waitTimeout));
 }
 
-function credentialImport(kind: "providers" | "instances", argName: string) {
+function credentialImport(kind: "providers" | "instances", argName: string, pathSuffix: "credential" | "proxy-credential" = "credential") {
   return async (parsed: Parsed, context: Context): Promise<Outcome> => {
     const connection = await context.connection();
     const env = parsed.values.get("env") as string | undefined;
@@ -884,7 +884,7 @@ function credentialImport(kind: "providers" | "instances", argName: string) {
           : { kind: "env_file", path: envFile, variable: parsed.values.get("variable") ?? (() => { throw usageError(context.locale, STRINGS.missingRequired, "--variable"); })() };
     const { json } = await request(
       connection, context.options, "POST",
-      `/api/v1/${kind}/${encodeURIComponent(parsed.args[argName] as string)}/credential/import`,
+      `/api/v1/${kind}/${encodeURIComponent(parsed.args[argName] as string)}/${pathSuffix}/import`,
       { source },
     );
     return { json };
@@ -892,6 +892,8 @@ function credentialImport(kind: "providers" | "instances", argName: string) {
 }
 HANDLERS["credential-import-provider"] = credentialImport("providers", "provider-id");
 HANDLERS["credential-import-instance"] = credentialImport("instances", "instance-id");
+HANDLERS["proxy-credential-import-provider"] = credentialImport("providers", "provider-id", "proxy-credential");
+HANDLERS["proxy-credential-import-instance"] = credentialImport("instances", "instance-id", "proxy-credential");
 
 /* ── 入口 ─────────────────────────────────────────────────────────── */
 
