@@ -36,7 +36,7 @@ export function redactConfigText(text: string): { text: string; redacted: boolea
   );
   out = out.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, (_whole, scheme: string) => mark(`${scheme}***@`));
   out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}/g, () => mark("sk-***"));
-  out = out.replace(/\bBearer\s+[A-Za-z0-9._-]{8,}/gi, () => mark("Bearer ***"));
+  out = out.replace(/\bBearer\s+[A-Za-z0-9._+/=-]{8,}/gi, () => mark("Bearer ***"));
   out = out.replace(/\b[A-Fa-f0-9]{40,}\b/g, () => mark("***"));
   return { text: out, redacted };
 }
@@ -46,11 +46,19 @@ export function redactConfigText(text: string): { text: string; redacted: boolea
  * 两边都先遮盖——diff 是要摆给人看的，Key 不该因为「预览」就露出来。
  */
 export function unifiedDiff(before: string | null, after: string, label: string): string {
+  const rawA = before === null ? [] : before.split(/\r?\n/);
+  const rawB = after.split(/\r?\n/);
+  while (rawA.length > 0 && rawA[rawA.length - 1] === "") rawA.pop();
+  while (rawB.length > 0 && rawB[rawB.length - 1] === "") rawB.pop();
+  if (rawA.join("\n") === rawB.join("\n")) return "";
+
   const a = before === null ? [] : redactConfigText(before).text.split(/\r?\n/);
   const b = redactConfigText(after).text.split(/\r?\n/);
   while (a.length > 0 && a[a.length - 1] === "") a.pop();
   while (b.length > 0 && b[b.length - 1] === "") b.pop();
-  if (a.join("\n") === b.join("\n")) return "";
+  if (a.join("\n") === b.join("\n")) {
+    return [`--- ${label}（现在）`, `+++ ${label}（应用后）`, "（仅敏感值变更，已遮盖）"].join("\n");
+  }
 
   const table: number[][] = Array.from({ length: a.length + 1 }, () =>
     new Array<number>(b.length + 1).fill(0),
@@ -127,13 +135,13 @@ export function writeFilesWithRollback(writes: FileWrite[], fault?: FaultInjecto
     for (const write of writes) {
       mkdirSync(dirname(write.path), { recursive: true, mode: 0o700 });
       const tmp = join(dirname(write.path), `.nxc-${process.pid}-${randomBytes(6).toString("hex")}`);
+      temps.push(tmp);
       writeFileSync(tmp, write.content, { encoding: "utf8", mode: 0o600 });
       try {
         chmodSync(tmp, 0o600);
       } catch {
         // Windows
       }
-      temps.push(tmp);
       fault?.(`write-temp:${write.path}`);
     }
     writes.forEach((write, index) => {

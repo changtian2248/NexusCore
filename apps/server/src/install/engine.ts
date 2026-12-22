@@ -67,7 +67,7 @@ export interface InstallDeps {
   spawnImpl?: (
     command: string,
     args: string[],
-    options: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["ignore", "pipe", "pipe"]; windowsHide: boolean },
+    options: { cwd: string; env: NodeJS.ProcessEnv; stdio: ["ignore", "pipe", "pipe"]; windowsHide: boolean; detached?: boolean },
   ) => SpawnedProcess;
   statfsImpl?: (path: string) => { bavail: number; bsize: number };
   killTreeImpl?: (pid: number) => void | Promise<void>;
@@ -121,10 +121,12 @@ function redact(text: string): string {
     .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
 }
 
-/** 分段比较：数字段按数值，其余按字符串。降序（新版本在前）。 */
+/** 分段比较：数字段按数值，其余按字符串；正式版排在预发布版前（降序，新版本在前）。 */
 export function compareVersions(a: string, b: string): number {
-  const as = a.split(/[.+_-]/);
-  const bs = b.split(/[.+_-]/);
+  const [aCore = a, aPre] = a.split("-", 2);
+  const [bCore = b, bPre] = b.split("-", 2);
+  const as = aCore.split(/[.+_]/);
+  const bs = bCore.split(/[.+_]/);
   const len = Math.max(as.length, bs.length);
   for (let i = 0; i < len; i += 1) {
     const av = as[i];
@@ -139,7 +141,10 @@ export function compareVersions(a: string, b: string): number {
       return av < bv ? 1 : -1;
     }
   }
-  return 0;
+  if (aPre === bPre) return 0;
+  if (aPre === undefined) return -1;
+  if (bPre === undefined) return 1;
+  return aPre < bPre ? 1 : -1;
 }
 
 function isJobStatus(value: string): value is InstallJobStatus {
@@ -439,10 +444,17 @@ export class InstallCenter {
       );
     }
     const arch = this.deps.arch ?? process.arch;
-    if (info?.os && info.os.length > 0 && !info.os.includes(this.platform) && !info.os.some((item) => item.startsWith("!"))) {
+    const matchesNpmConstraint = (list: readonly string[], current: string): boolean => {
+      const positives = list.filter((item) => !item.startsWith("!"));
+      const negatives = list.filter((item) => item.startsWith("!")).map((item) => item.slice(1));
+      if (negatives.includes(current)) return false;
+      if (positives.length > 0 && !positives.includes(current)) return false;
+      return true;
+    };
+    if (info?.os && info.os.length > 0 && !matchesNpmConstraint(info.os, this.platform)) {
       throw new HttpError(ERROR_CODES.INSTALL_NOT_ALLOWED, localized(loc(`这个版本只支持 ${info.os.join("/")}，当前是 ${this.platform}`, `This version only supports ${info.os.join("/")}, and this machine is ${this.platform}`)), localized(loc("选支持当前系统的版本", "Pick a version that supports this system")));
     }
-    if (info?.cpu && info.cpu.length > 0 && !info.cpu.includes(arch) && !info.cpu.some((item) => item.startsWith("!"))) {
+    if (info?.cpu && info.cpu.length > 0 && !matchesNpmConstraint(info.cpu, arch)) {
       throw new HttpError(ERROR_CODES.INSTALL_NOT_ALLOWED, localized(loc(`这个版本只支持 ${info.cpu.join("/")} 架构，当前是 ${arch}`, `This version only supports ${info.cpu.join("/")} architectures, and this machine is ${arch}`)), localized(loc("选支持当前架构的版本", "Pick a version that supports this architecture")));
     }
     // 磁盘按包估算，不再一刀切 1.5GB：dsh 单槽约 1.2G 加 npm 缓存，
@@ -543,7 +555,11 @@ export class InstallCenter {
       return { command: this.nodePath, args: [npmCli, ...installArgs] };
     }
     if (this.platform === "win32") {
-      return { command: process.env["ComSpec"] || "cmd.exe", args: ["/d", "/s", "/c", "npm.cmd", ...installArgs] };
+      // Windows cmd /c 需对含空格或元字符的参数加引号，防路径被拆碎或触发命令注入。
+      const quoted = ["npm.cmd", ...installArgs].map((arg) =>
+        /[\s"&|<>^()]/.test(arg) ? `"${arg.replace(/"/g, '""')}"` : arg,
+      );
+      return { command: process.env["ComSpec"] || "cmd.exe", args: ["/d", "/s", "/c", quoted.join(" ")] };
     }
     return { command: "npm", args: installArgs };
   }
@@ -554,7 +570,11 @@ export class InstallCenter {
     for (const part of parts) buffer.push(redact(part).slice(0, LOG_LINE_LIMIT));
     if (buffer.length > LOG_TAIL_LIMIT) buffer.splice(0, buffer.length - LOG_TAIL_LIMIT);
     const stored = pending.text === "" ? buffer : [...buffer, redact(pending.text).slice(0, LOG_LINE_LIMIT)];
-    this.store.updateInstallJob(id, { log_tail_json: JSON.stringify(stored.slice(-LOG_TAIL_LIMIT)) });
+    try {
+      this.store.updateInstallJob(id, { log_tail_json: JSON.stringify(stored.slice(-LOG_TAIL_LIMIT)) });
+    } catch {
+      // 日志写库失败不该在 stream data 回调里抛出未捕获异常拖垮进程。
+    }
   }
 
   private cleanup(harness: string, slotId: string): void {
@@ -656,6 +676,7 @@ export class InstallCenter {
           }),
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
+          detached: this.platform !== "win32",
         });
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
@@ -753,12 +774,28 @@ export class InstallCenter {
         return;
       }
 
+      if (handle.cancelRequested) {
+        this.finishCancelled(harness, jobId, slotId);
+        return;
+      }
       this.patch(jobId, {
         status: "succeeded",
         phase: "done",
         ended_at: this.now(),
         progress_message: localized(loc("安装完成", "Install complete")),
       });
+    } catch (error) {
+      try {
+        this.fail(
+          harness,
+          jobId,
+          slotId,
+          error instanceof Error ? error.message : localized(loc("安装过程中发生未预期错误", "Unexpected error during install")),
+          localized(loc("查看安装日志后重试", "Check the install log, then retry")),
+        );
+      } catch {
+        // DB 自身异常时尽力收尾，绝不把未处理拒绝丢回 queueMicrotask。
+      }
     } finally {
       this.active.delete(key);
     }
@@ -1031,9 +1068,13 @@ function defaultKillTree(pid: number): Promise<void> {
       return;
     }
     try {
-      process.kill(pid, "SIGKILL");
+      process.kill(-pid, "SIGKILL");
     } catch {
-      // 进程可能已经不在。
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // 进程可能已经不在。
+      }
     }
     resolve();
   });

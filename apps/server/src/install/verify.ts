@@ -175,18 +175,18 @@ export const defaultProbe: ProbeImpl = (command, args, options) =>
       child.stderr?.destroy();
       done(null);
     }, options.timeoutMs);
-    child.stdout?.on("data", (chunk: unknown) => {
-      output += String(chunk);
-    });
-    child.stderr?.on("data", (chunk: unknown) => {
-      output += String(chunk);
-    });
+    const append = (chunk: unknown): void => {
+      if (output.length >= 2000) return;
+      output += String(chunk).slice(0, 2000 - output.length);
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
     child.once("error", (error) => {
       clearTimeout(timer);
-      output += error.message;
+      append(error.message);
       done(null);
     });
-    child.once("exit", (code) => {
+    child.once("close", (code) => {
       clearTimeout(timer);
       done(code);
     });

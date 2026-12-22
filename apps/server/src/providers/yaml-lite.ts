@@ -37,8 +37,11 @@ function inlineHasValue(raw: string | undefined): boolean {
   if (raw === undefined) return false;
   let value = raw.trim();
   if (value.startsWith("#")) return false;
-  // 未加引号的标量后面可以跟注释；加了引号的整串都是值。
-  if (!value.startsWith('"') && !value.startsWith("'")) {
+  // 带引号标量后面同样可能跟尾随注释（如 apiKey: "" # comment）。
+  if (value.startsWith('"') || value.startsWith("'")) {
+    const quoted = /^("(?:\\.|[^"\\])*"|'[^']*')\s*(?:#.*)?$/.exec(value);
+    if (quoted) value = quoted[1]!;
+  } else {
     const hash = value.indexOf(" #");
     if (hash >= 0) value = value.slice(0, hash).trim();
   }
@@ -54,9 +57,16 @@ export function scanYamlKeys(text: string): YamlKeyEntry[] {
   const entries: YamlKeyEntry[] = [];
   const stack: { key: string; indent: number }[] = [];
   let listIndent: number | null = null;
+  let blockScalarIndent: number | null = null;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    if (line.trim() === "" || line.trim().startsWith("#")) continue;
+    if (line.trim() === "") continue;
+    if (blockScalarIndent !== null) {
+      const scalarIndent = line.length - line.trimStart().length;
+      if (scalarIndent > blockScalarIndent) continue;
+      blockScalarIndent = null;
+    }
+    if (line.trim().startsWith("#")) continue;
     if (line.includes("\t")) continue; // tab 缩进的 YAML 本身不合法，不猜
     const indent = line.length - line.trimStart().length;
     if (listIndent !== null) {
@@ -73,13 +83,18 @@ export function scanYamlKeys(text: string): YamlKeyEntry[] {
     while (stack.length > 0 && stack[stack.length - 1]!.indent >= keyIndent) stack.pop();
     const key = unquoteKey(match[2]!);
     const path = [...stack.map((item) => item.key), key];
+    const inlineRaw = match[3]?.trim();
     entries.push({
       path,
       line: i,
       indent: keyIndent,
       has_value: inlineHasValue(match[3]),
-      inline: match[3] !== undefined && match[3].trim() !== "" && !match[3].trim().startsWith("#"),
+      inline: inlineRaw !== undefined && inlineRaw !== "" && !inlineRaw.startsWith("#"),
     });
+    if (inlineRaw !== undefined && /^[|>][-+]?\d*(?:\s+#.*)?$/.test(inlineRaw)) {
+      blockScalarIndent = keyIndent;
+      continue;
+    }
     stack.push({ key, indent: keyIndent });
   }
   return entries;
@@ -139,6 +154,7 @@ function findEntry(entries: YamlKeyEntry[], path: string[]): YamlKeyEntry | unde
  * `blockLines` 是已经按目标缩进排好的行（第一行是键行）。
  */
 export function spliceYamlBlock(text: string, path: string[], blockLines: string[]): string {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const lines = text === "" ? [] : text.split(/\r?\n/);
   // 末尾空行先摘掉，最后统一补一个换行，免得拼接时空行越长越多。
   while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
@@ -169,7 +185,7 @@ export function spliceYamlBlock(text: string, path: string[], blockLines: string
   if (existing !== undefined) {
     const range = blockRange(lines, existing);
     lines.splice(range.start, range.end - range.start, ...blockLines);
-    return `${lines.join("\n")}\n`;
+    return `${lines.join(eol)}${eol}`;
   }
 
   // 找最深的已存在祖先，挂到它块的末尾；缺的中间层一起补。
@@ -179,23 +195,23 @@ export function spliceYamlBlock(text: string, path: string[], blockLines: string
     const missing = path.slice(depth, -1);
     const insert: string[] = [];
     missing.forEach((key, i) => {
-      insert.push(`${" ".repeat((depth + i) * 2)}${key}:`);
+      insert.push(`${" ".repeat((depth + i) * 2)}${yamlKey(key)}:`);
     });
     insert.push(...blockLines);
     const range = blockRange(lines, parent);
     lines.splice(range.end, 0, ...insert);
-    return `${lines.join("\n")}\n`;
+    return `${lines.join(eol)}${eol}`;
   }
 
   const insert: string[] = [];
-  path.slice(0, -1).forEach((key, i) => insert.push(`${" ".repeat(i * 2)}${key}:`));
+  path.slice(0, -1).forEach((key, i) => insert.push(`${" ".repeat(i * 2)}${yamlKey(key)}:`));
   insert.push(...blockLines);
-  return `${[...lines, ...insert].join("\n")}\n`;
+  return `${[...lines, ...insert].join(eol)}${eol}`;
 }
 
 /** 顶层标量键：有就换那一行（注释不保——那一行归 NexusCore 管），没有就追加。 */
 export function setYamlTopScalar(text: string, key: string, value: string): string {
-  return spliceYamlBlock(text, [key], [`${key}: ${yamlScalar(value)}`]);
+  return spliceYamlBlock(text, [key], [`${yamlKey(key)}: ${yamlScalar(value)}`]);
 }
 
 /** 安全的 YAML 标量：能裸写就裸写，其余走 JSON 双引号（合法的 YAML 子集）。 */

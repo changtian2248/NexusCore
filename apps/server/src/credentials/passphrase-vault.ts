@@ -134,12 +134,21 @@ export class PassphraseVault implements SecretBackend {
 
   unlock(passphrase: string): void {
     const file = this.read();
-    const key = scryptSync(passphrase, Buffer.from(file.kdf.salt, "base64"), file.kdf.keylen, {
-      N: file.kdf.N,
-      r: file.kdf.r,
-      p: file.kdf.p,
-      maxmem: SCRYPT.maxmem,
-    });
+    let key: Buffer;
+    try {
+      key = scryptSync(passphrase, Buffer.from(file.kdf.salt, "base64"), file.kdf.keylen, {
+        N: file.kdf.N,
+        r: file.kdf.r,
+        p: file.kdf.p,
+        maxmem: SCRYPT.maxmem,
+      });
+    } catch {
+      throw new HttpError(
+        ERROR_CODES.CREDENTIAL_CORRUPT,
+        loc("凭据库 KDF 参数损坏", "The credential vault KDF parameters are corrupt"),
+        loc("文件可能损坏了或被改过", "The file may be damaged or modified"),
+      );
+    }
     let check: string;
     try {
       check = unseal(key, "vault-check", file.check);
@@ -229,14 +238,31 @@ export class PassphraseVault implements SecretBackend {
     } catch {
       throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, loc("凭据库文件不是合法 JSON", "The credential vault file isn't valid JSON"), loc("文件可能损坏了", "The file may be damaged"));
     }
-    const file = parsed as VaultFile;
-    if (file.version !== VAULT_VERSION || file.kdf?.algo !== "scrypt" || typeof file.entries !== "object") {
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new HttpError(ERROR_CODES.CREDENTIAL_CORRUPT, loc("凭据库文件结构无效", "The credential vault file structure is invalid"), loc("文件可能损坏了", "The file may be damaged"));
+    }
+    const file = parsed as Partial<VaultFile>;
+    const kdf = file.kdf as Partial<VaultFile["kdf"]> | undefined;
+    const check = file.check as Partial<Sealed> | undefined;
+    if (
+      file.version !== VAULT_VERSION ||
+      kdf === null || typeof kdf !== "object" ||
+      kdf.algo !== "scrypt" ||
+      typeof kdf.salt !== "string" || kdf.salt === "" ||
+      kdf.keylen !== 32 ||
+      typeof kdf.N !== "number" || !Number.isInteger(kdf.N) || kdf.N < 2 ||
+      typeof kdf.r !== "number" || !Number.isInteger(kdf.r) || kdf.r < 1 ||
+      typeof kdf.p !== "number" || !Number.isInteger(kdf.p) || kdf.p < 1 ||
+      check === null || typeof check !== "object" ||
+      typeof check.iv !== "string" || typeof check.tag !== "string" || typeof check.data !== "string" ||
+      file.entries === null || typeof file.entries !== "object" || Array.isArray(file.entries)
+    ) {
       throw new HttpError(
         ERROR_CODES.CREDENTIAL_CORRUPT,
-        loc(`凭据库版本不认识（${String(file.version)}）`, `Unrecognized credential vault version (${String(file.version)})`),
-        loc("别用旧版本硬开新库", "Don't force a new vault open with an old version"),
+        loc(`凭据库版本或结构不认识（${String(file.version)}）`, `Unrecognized credential vault version or structure (${String(file.version)})`),
+        loc("别用旧版本硬开新库，或检查文件是否损坏", "Don't force a new vault open with an old version, and check whether the file is damaged"),
       );
     }
-    return file;
+    return file as VaultFile;
   }
 }

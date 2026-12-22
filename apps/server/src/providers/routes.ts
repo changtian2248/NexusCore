@@ -25,6 +25,7 @@ import {
   rollbackManagedConfigBodySchema,
 } from "@nexuscore/contracts";
 import type { FastifyInstance } from "fastify";
+import type { Store } from "../db.js";
 import type { CredentialService } from "../credentials/service.js";
 import { HttpError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
@@ -63,6 +64,7 @@ export function registerProviderRoutes(
   providers: ProviderService,
   credentials: CredentialService,
   runtime: SessionRuntime,
+  store?: Store,
 ): void {
   /* 凭据库 */
   app.get("/api/v1/credentials/vault", async () => credentials.state());
@@ -231,7 +233,19 @@ export function registerProviderRoutes(
       },
       { allowNotConfigured: true },
     );
-    providers.bindSession(session.id, instance.id);
+    try {
+      providers.bindSession(session.id, instance.id);
+    } catch (error) {
+      if (store) {
+        try {
+          store.deleteSessionData(session.id);
+          store.deleteSession(session.id);
+        } catch {
+          // 清理失败不盖住原始绑定错误。
+        }
+      }
+      throw error;
+    }
     return reply.status(201).send({ session, instance_id: instance.id });
   });
   app.put<{ Params: { id: string } }>("/api/v1/sessions/:id/instance", async (request) => {

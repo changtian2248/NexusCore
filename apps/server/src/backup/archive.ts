@@ -172,7 +172,7 @@ function parseOctal(buf: Buffer): number {
   const text = buf.toString("ascii").replace(/\0.*/, "").trim();
   if (text.length === 0) return 0;
   const value = Number.parseInt(text, 8);
-  if (!Number.isFinite(value)) throw corrupt(localized(loc("归档 tar 头损坏", "The archive tar header is damaged")));
+  if (!Number.isFinite(value) || value < 0) throw corrupt(localized(loc("归档 tar 头损坏", "The archive tar header is damaged")));
   return value;
 }
 
@@ -353,7 +353,10 @@ export async function writeArchive(filePath: string, opts: WriteArchiveOptions):
   validateManifestEntries(manifest.entries);
   if (inputs.length !== manifest.entries.length) throw corrupt(localized(loc("条目与清单数量不一致", "Entry count doesn't match the manifest")));
   const byPath = new Map(manifest.entries.map((entry) => [entry.path, entry]));
+  const seenInputs = new Set<string>();
   for (const input of inputs) {
+    if (seenInputs.has(input.path)) throw corrupt(localized(loc("条目路径重复", "Duplicate archive entry path")));
+    seenInputs.add(input.path);
     const declared = byPath.get(input.path);
     if (!declared || declared.size !== input.size || declared.sha256 !== input.sha256) {
       throw corrupt(localized(loc("条目与清单不一致", "Entries don't match the manifest")));
@@ -398,20 +401,27 @@ export async function writeArchive(filePath: string, opts: WriteArchiveOptions):
 
   const gzip = createGzip();
   const output = createWriteStream(filePath);
+  let outputError: Error | null = null;
+  const onOutputError = (err: Error): void => { outputError = err; };
+  output.on("error", onOutputError);
   let cipher: CipherGCM | null = null;
   let key: Buffer | null = null;
   try {
     output.write(Buffer.concat([prefix, headerBytes]));
     if (password !== undefined && salt && nonce) {
       key = await deriveKey(password, salt);
+      if (outputError !== null) throw outputError;
+      output.off("error", onOutputError);
       cipher = createCipheriv("aes-256-gcm", key, nonce) as CipherGCM;
       cipher.setAAD(headerBytes);
       await pipeline(tarStream(items), gzip, cipher, output);
       await fs.appendFile(filePath, cipher.getAuthTag());
     } else {
+      output.off("error", onOutputError);
       await pipeline(tarStream(items), gzip, output);
     }
   } catch (error) {
+    output.off("error", onOutputError);
     output.destroy();
     await fs.rm(filePath, { force: true }).catch(() => undefined);
     throw error;
@@ -438,7 +448,13 @@ async function inflateBody(body: Buffer, header: ArchiveHeader, headerBytes: Buf
     if (body.length < TAG_LEN) throw corrupt(localized(loc("加密归档被截断", "The encrypted archive is truncated")));
     const tag = body.subarray(body.length - TAG_LEN);
     const ciphertext = body.subarray(0, body.length - TAG_LEN);
-    const key = await deriveKey(password, Buffer.from(header.salt, "base64"), validatedScryptParams(header.kdf));
+    let key: Buffer;
+    try {
+      key = await deriveKey(password, Buffer.from(header.salt, "base64"), validatedScryptParams(header.kdf));
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw corrupt(localized(loc("加密归档 KDF 参数非法或超出内存上限", "Encrypted archive KDF parameters are invalid or exceed memory limits")));
+    }
     try {
       const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(header.nonce, "base64")) as DecipherGCM;
       decipher.setAAD(headerBytes);
@@ -761,7 +777,13 @@ export async function writeArchiveV2(
         for (const entry of entries) yield { path: entry.path, data: entry.data, size: entry.data.length };
       })(),
     ) as AsyncIterable<Buffer>) tarChunks.push(chunk);
-    const key = await deriveKey(password, salt, params);
+    let key: Buffer;
+    try {
+      key = await deriveKey(password, salt, params);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw corrupt(localized(loc("加密归档 KDF 参数非法或超出内存上限", "Encrypted archive KDF parameters are invalid or exceed memory limits")));
+    }
     try {
       const cipher = createCipheriv("aes-256-gcm", key, nonce) as CipherGCM;
       // AAD 绑创建时间+盐：把别的包的载荷换进来解不开。
@@ -881,7 +903,13 @@ export async function readArchiveAny(
     }
     const params = validatedScryptParams(enc["kdf"]);
     const salt = Buffer.from(enc["salt"], "base64");
-    const key = await deriveKey(password, salt, params);
+    let key: Buffer;
+    try {
+      key = await deriveKey(password, salt, params);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw corrupt(localized(loc("加密归档 KDF 参数非法或超出内存上限", "Encrypted archive KDF parameters are invalid or exceed memory limits")));
+    }
     let plain: Buffer;
     try {
       const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(enc["nonce"], "base64")) as DecipherGCM;

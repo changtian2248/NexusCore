@@ -80,7 +80,7 @@ const ASSIGNMENT =
 
 const PLACEHOLDERS = new Set([
   "", "null", "none", "true", "false", "changeme", "your-api-key", "your_api_key",
-  "xxx", "***", REDACTED, "undefined", "0", "1",
+  "xxx", "***", REDACTED, "undefined", "0", "1", "bearer", "basic", "digest",
 ]);
 
 function looksLikeSecretValue(value: string): boolean {
@@ -109,9 +109,13 @@ export class SecretScanner {
     return marker;
   }
 
-  /** 扫一份文本（结构赋值 + 形态）。 */
+  /** 扫一份文本（形态道先于结构赋值，避免把 `Authorization: Bearer <tok>` 拆开漏掉令牌）。 */
   scanText(path: string, text: string): string {
-    let out = text.replace(ASSIGNMENT, (whole, _q: string, key: string, dq?: string, sq?: string, bare?: string) => {
+    let out = text;
+    for (const { name, re } of PATTERNS) {
+      out = out.replace(re, (match) => this.replacement(path, name, "pattern", match));
+    }
+    out = out.replace(ASSIGNMENT, (whole, _q: string, key: string, dq?: string, sq?: string, bare?: string) => {
       if (!isSecretKeyName(key) && !SECRET_KEY_LOOSE.test(key)) return whole;
       if (!isSecretKeyName(key)) return whole; // 宽松匹配只作提示，判定用严的
       const value = dq ?? sq ?? bare ?? "";
@@ -121,9 +125,6 @@ export class SecretScanner {
       const at = whole.lastIndexOf(value);
       return whole.slice(0, at) + marker + whole.slice(at + value.length);
     });
-    for (const { name, re } of PATTERNS) {
-      out = out.replace(re, (match) => this.replacement(path, name, "pattern", match));
-    }
     return out;
   }
 
@@ -169,7 +170,10 @@ export class SecretScanner {
         this.substitutions[marker] = text;
         return Buffer.from(marker, "utf8");
       }
-      return Buffer.from(`${JSON.stringify(this.scanJsonValue(path, parsed), null, 2)}\n`, "utf8");
+      const before = this.findings.length;
+      const scanned = this.scanJsonValue(path, parsed);
+      if (this.findings.length === before) return data;
+      return Buffer.from(`${JSON.stringify(scanned, null, 2)}\n`, "utf8");
     }
     const isBinary = data.includes(0);
     if (isBinary && kind === "auto") {
@@ -186,7 +190,9 @@ export class SecretScanner {
       }
       return data;
     }
-    return Buffer.from(this.scanText(path, data.toString("utf8")), "utf8");
+    const text = data.toString("utf8");
+    const out = this.scanText(path, text);
+    return out === text ? data : Buffer.from(out, "utf8");
   }
 }
 

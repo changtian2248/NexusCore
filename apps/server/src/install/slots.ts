@@ -61,11 +61,17 @@ export function slotsFile(dataDir: string, harness: string): string {
 
 export function slotRoot(dataDir: string, harness: string, id: string): string {
   assertHarnessId(harness);
+  if (!SLOT_ID_RE.test(id)) {
+    throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`槽位 id 不合法: ${id}`, `Invalid slot id: ${id}`), loc("只能用小写字母、数字、.、_、-，且以字母或数字开头", "Only lowercase letters, digits, ., _, and -, starting with a letter or digit"));
+  }
   return join(dataDir, "harness", harness, "slots", id);
 }
 
 export function slotHome(dataDir: string, harness: string, id: string): string {
   assertHarnessId(harness);
+  if (!SLOT_ID_RE.test(id)) {
+    throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`槽位 id 不合法: ${id}`, `Invalid slot id: ${id}`), loc("只能用小写字母、数字、.、_、-，且以字母或数字开头", "Only lowercase letters, digits, ., _, and -, starting with a letter or digit"));
+  }
   return join(dataDir, "harness", harness, "homes", id);
 }
 
@@ -124,7 +130,7 @@ export function readSlots(dataDir: string, harness: string): SlotRecord[] {
     if (!isRecord(item)) continue;
     const id = item["id"];
     const root = item["root"];
-    if (typeof id !== "string" || id === "" || typeof root !== "string" || root === "") continue;
+    if (typeof id !== "string" || !SLOT_ID_RE.test(id) || typeof root !== "string" || root === "") continue;
     const record: SlotRecord = {
       id,
       root,
@@ -162,6 +168,15 @@ function atomicWrite(file: string, content: string): void {
   try {
     renameSync(tmp, file);
   } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "EEXIST" && code !== "EPERM") {
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // 临时文件清不掉不影响原始错误。
+      }
+      throw error;
+    }
     try {
       unlinkSync(file);
     } catch {
@@ -177,7 +192,6 @@ function atomicWrite(file: string, content: string): void {
       }
       throw retry;
     }
-    if ((error as NodeJS.ErrnoException).code === undefined) throw error;
   }
 }
 

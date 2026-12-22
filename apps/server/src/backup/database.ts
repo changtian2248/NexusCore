@@ -111,7 +111,7 @@ export function snapshotDatabase(
     if (droppedSessions.size > 0) notes.push(localized(loc(`${droppedSessions.size} 个私有或关了记忆的会话没进包（连带回合、事件和绑定）`, `${droppedSessions.size} private or memory-off sessions stayed out (with their turns, events and bindings)`)));
     for (const { name, sql } of tableNames(db)) {
       if (!IDENT.test(name) || name.startsWith("search_fts_")) continue;
-      if (EXCLUDED_TABLES[name] !== undefined) {
+      if (Object.hasOwn(EXCLUDED_TABLES, name)) {
         excluded.push({ table: name, reason: localized(EXCLUDED_TABLES[name]!) });
         continue;
       }
@@ -203,8 +203,9 @@ export function restoreDatabase(
   db.exec("BEGIN");
   try {
     const existing = new Set(tableNames(db).map((t) => t.name));
+    const affectedByTable = new Map<string, Set<string>>();
     for (const [name, table] of Object.entries(dump.tables)) {
-      if (!IDENT.test(name) || EXCLUDED_TABLES[name] !== undefined) {
+      if (!IDENT.test(name) || Object.hasOwn(EXCLUDED_TABLES, name)) {
         report.skipped.push({ table: name, reason: localized(loc("不恢复的表（凭据/身份/本机状态）", "Tables that aren't restored (credentials / identity / local state)")) });
         continue;
       }
@@ -233,61 +234,85 @@ export function restoreDatabase(
       // seq 是本机自增，不能跟着包走。
       const columns = name === "events" && strategy === "merge" ? usable.filter((c) => c !== "seq") : usable;
       if (name === "events" && strategy === "merge") {
-        const seen = new Set(
-          (db.prepare("SELECT session_id, turn_id, ts, type, data_json FROM events").all() as unknown as Record<string, unknown>[])
-            .map((r) => JSON.stringify([r["session_id"], r["turn_id"], r["ts"], r["type"], r["data_json"]])),
-        );
-        rows = rows.filter((r) => !seen.has(JSON.stringify([r["session_id"], r["turn_id"], r["ts"], r["type"], r["data_json"]])));
+        const dedupeCols = ["session_id", "turn_id", "ts", "type", "data_json"].filter((c) => targetColumns.includes(c));
+        if (dedupeCols.length > 0) {
+          const seen = new Set(
+            (db.prepare(`SELECT ${dedupeCols.map((c) => `"${c}"`).join(", ")} FROM events`).all() as unknown as Record<string, unknown>[])
+              .map((r) => JSON.stringify(dedupeCols.map((c) => r[c] ?? null))),
+          );
+          rows = rows.filter((r) => !seen.has(JSON.stringify(dedupeCols.map((c) => r[c] ?? null))));
+        }
       }
       const verb = strategy === "merge" ? "INSERT OR REPLACE" : "INSERT";
       const stmt = db.prepare(
         `${verb} INTO "${name}" (${columns.map((c) => `"${c}"`).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
       );
       for (const row of rows) stmt.run(...columns.map((c) => valueOf(row[c])));
+      if (strategy === "merge" && usable.includes("id")) {
+        const ids = new Set(rows.map((r) => r["id"]).filter((v): v is string => typeof v === "string" && v !== ""));
+        affectedByTable.set(name, ids);
+      }
       report.tables.push({ table: name, rows: rows.length, dropped_columns: dropped, created });
     }
     if (dump.kind === "nexuscore-database") {
       const names = new Set(tableNames(db).map((t) => t.name));
+      const runScopedUpdate = (table: string, baseSql: string, params: (string | number | null)[] = []): number => {
+        if (!names.has(table)) return 0;
+        if (strategy === "merge") {
+          const ids = [...(affectedByTable.get(table) ?? [])];
+          if (ids.length === 0) return 0;
+          let changed = 0;
+          for (let i = 0; i < ids.length; i += 400) {
+            const chunk = ids.slice(i, i + 400);
+            const ph = chunk.map(() => "?").join(", ");
+            const res = db.prepare(`${baseSql} AND id IN (${ph})`).run(...params, ...chunk);
+            changed += Number(res.changes);
+          }
+          return changed;
+        }
+        return Number(db.prepare(baseSql).run(...params).changes);
+      };
       if (names.has("missions")) {
-        const result = db.prepare(
+        report.paused_missions = runScopedUpdate(
+          "missions",
           "UPDATE missions SET status='paused', next_wake_at=NULL WHERE status IN ('running','sleeping','waiting_approval','budget_blocked','recovering','ready')",
-        ).run();
-        report.paused_missions = Number(result.changes);
+        );
       }
       if (names.has("schedules")) {
-        const result = db.prepare("UPDATE schedules SET status='paused', next_wake_at=NULL WHERE status='active'").run();
-        report.paused_schedules = Number(result.changes);
+        report.paused_schedules = runScopedUpdate(
+          "schedules",
+          "UPDATE schedules SET status='paused', next_wake_at=NULL WHERE status='active'",
+        );
       }
       if (names.has("wake_schedules")) {
-        // B13 的多态唤醒和旧 schedules 同一条规矩：恢复后一律暂停。
-        // 不然一恢复，错过的一次性唤醒就在没装齐的环境里自己开跑。
-        const result = db.prepare("UPDATE wake_schedules SET status='paused' WHERE status='active'").run();
-        report.paused_schedules += Number(result.changes);
+        report.paused_schedules += runScopedUpdate(
+          "wake_schedules",
+          "UPDATE wake_schedules SET status='paused' WHERE status='active'",
+        );
       }
       if (names.has("managed_extensions")) {
-        // 受管 MCP 是任意命令执行面。源机器上批过，不等于这台机器
-        // 批过——命令路径、环境全变了。恢复后停用，用户逐个重新批；
-        // 规则/技能是文本，保持原样。
-        db.exec("UPDATE managed_extensions SET enabled=0 WHERE kind='mcp'");
+        runScopedUpdate("managed_extensions", "UPDATE managed_extensions SET enabled=0 WHERE kind='mcp'");
       }
       if (names.has("trigger_events")) {
-        db.exec("UPDATE trigger_events SET status='skipped' WHERE status IN ('pending','claimed')");
+        runScopedUpdate("trigger_events", "UPDATE trigger_events SET status='skipped' WHERE status IN ('pending','claimed')");
       }
       if (names.has("team_deliveries")) {
-        // 没投递完的消息不许在新机器上自己醒过来。标失败，lead 看得见，
-        // 人工 repair 是现成的出口。
-        db.prepare("UPDATE team_deliveries SET status='failed', validation_error=? WHERE status='pending'").run(localized(loc("备份恢复后暂停：环境确认后再人工重试", "Paused after a backup restore: retry by hand once you've confirmed the environment")));
+        runScopedUpdate(
+          "team_deliveries",
+          "UPDATE team_deliveries SET status='failed', validation_error=? WHERE status='pending'",
+          [localized(loc("备份恢复后暂停：环境确认后再人工重试", "Paused after a backup restore: retry by hand once you've confirmed the environment"))],
+        );
       }
       if (names.has("session_queue")) {
-        // 排队消息和唤醒同一条规矩：源机器上排的队，不许在新机器
-        // 自己发出去——环境、凭据、工作区都还没确认，轮次一结束
-        // 自动 drain 就会真花钱。标 held 保留顺序和附件引用，用户
-        // 点「继续发送」才放开。草稿和附件本体是静的，原样留。
-        const result = db.prepare("UPDATE session_queue SET status='held', last_error=? WHERE status='queued'")
-          .run(localized(loc("备份恢复后暂停：确认环境后点继续发送", "Held after a backup restore: press continue once you've confirmed the environment")));
-        report.held_queue_items = Number(result.changes);
+        report.held_queue_items = runScopedUpdate(
+          "session_queue",
+          "UPDATE session_queue SET status='held', last_error=? WHERE status='queued'",
+          [localized(loc("备份恢复后暂停：确认环境后点继续发送", "Held after a backup restore: press continue once you've confirmed the environment"))],
+        );
       }
-      if (names.has("sessions")) db.exec("UPDATE sessions SET status='idle' WHERE status='running'");
+      if (names.has("sessions")) {
+        runScopedUpdate("sessions", "UPDATE sessions SET status='idle' WHERE status='running'");
+      }
       if (strategy === "replace" && names.has("search_fts")) {
         // 整库替换后清空派生全文索引，免得已不在包里的旧会话/旧轮次继续出现在搜索里；
         // 下次搜索时 backfillSearch 会按恢复后的轮次重建。
