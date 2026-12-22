@@ -170,3 +170,174 @@ jobs:
             dist-package/update-manifest.json
             dist-package/SHA256SUMS
             dist-package/build-info.txt
+
+  # Windows ARM64 独立构建 job（不改 build-windows-x64，避免影响现有 x64 门禁）。
+  # 说明：windows-11-arm 为 GitHub 托管原生 ARM64 runner（公开仓库免费；私有仓库需开启 ARM64 larger runner）。
+  # 使用 NSIS（32 位 makensis 可通过 Win11 ARM64 仿真运行）打包原生 aarch64-pc-windows-msvc 壳与 ARM64 node.exe，
+  # build-windows.ps1 会校验两个 exe 的 PE Machine 头为 0xAA64。
+  build-windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (12.26.0, matches packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust stable (aarch64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+
+      - name: Verify host Node architecture is arm64
+        shell: pwsh
+        run: |
+          $arch = node -p "process.arch"
+          Write-Output "node process.arch = $arch"
+          if ($arch -ne 'arm64') { throw "Expected arm64 Node.js on windows-11-arm runner, got $arch" }
+
+      - name: Locate or install NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @(
+            (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            'C:\Program Files (x86)\NSIS\makensis.exe',
+            'C:\Program Files\NSIS\makensis.exe'
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+          $makensis = $candidates | Select-Object -First 1
+          if (-not $makensis) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install nsis exited $LASTEXITCODE" }
+            $candidates = @(
+              (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+              'C:\Program Files (x86)\NSIS\makensis.exe',
+              'C:\Program Files\NSIS\makensis.exe'
+            ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+            $makensis = $candidates | Select-Object -First 1
+          }
+          if (-not $makensis) { throw "NSIS makensis.exe still not found" }
+          & $makensis /VERSION
+          "MAKENSIS_EXE=$makensis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: CI 门禁（typecheck + 全部测试 + 构建）
+        run: pnpm check
+
+      - name: Build workspace packages and Tauri shell (aarch64-pc-windows-msvc)
+        shell: pwsh
+        run: |
+          pnpm --filter @nexuscore/contracts build
+          pnpm --filter @nexuscore/server build
+          pnpm --filter @nexuscore/renderer build
+          cargo build --release --locked --target aarch64-pc-windows-msvc --manifest-path apps\desktop\src-tauri\Cargo.toml --target-dir .dispatch\cargo-target
+          node scripts/package/build-info.mjs stamp .dispatch/cargo-target/aarch64-pc-windows-msvc/release
+
+      - name: Resolve Node 24 path for packaging
+        shell: pwsh
+        run: |
+          $node = (Get-Command node).Source
+          Write-Output "Node for packaging: $node"
+          "NODE_EXE=$node" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Package Windows ARM64 installer and portable zip (-SkipBuild reuses CI build output)
+        shell: pwsh
+        run: ./scripts/package/build-windows.ps1 -SkipBuild -Arch arm64 -CargoTarget aarch64-pc-windows-msvc -NodeExe "$env:NODE_EXE" -Makensis "$env:MAKENSIS_EXE"
+
+      - name: Install silently and verify the CLI on the user PATH (arm64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Get-ChildItem dist-package -Filter 'NexusCore-Setup-*-win-arm64.exe' | Select-Object -First 1).FullName
+          if (-not $installer) { throw 'win-arm64 installer not found' }
+          $dest = Join-Path $env:RUNNER_TEMP 'NexusCoreInstallArm64'
+          $before = (Get-ItemProperty HKCU:\Environment -Name Path -ErrorAction SilentlyContinue).Path
+          $p = Start-Process $installer -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dest 'bin\nexuscore.cmd'))) { throw 'bin\nexuscore.cmd missing after install' }
+          $after = (Get-ItemProperty HKCU:\Environment -Name Path).Path
+          $segments = $after -split ';' | Where-Object { $_ }
+          if ($segments -notcontains (Join-Path $dest 'bin')) { throw "user PATH has no $dest\bin : $after" }
+          if ($segments -contains $dest) { throw 'install root must not be on PATH (NexusCore.exe would shadow the CLI)' }
+          $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $env:Path = "$machine;$after"
+          $found = (Get-Command nexuscore).Source
+          Write-Output "nexuscore resolves to $found"
+          if ($found -ne (Join-Path $dest 'bin\nexuscore.cmd')) { throw "nexuscore resolves to $found" }
+          node scripts/package/verify-cli-install.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'clean-home CLI verification failed' }
+          $u = Start-Process (Join-Path $dest 'Uninstall.exe') -ArgumentList '/S', "_?=$dest" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller exited $($u.ExitCode)" }
+          Start-Sleep -Seconds 3
+          $final = (Get-ItemProperty HKCU:\Environment -Name Path -ErrorAction SilentlyContinue).Path
+          if (($final -split ';') -contains (Join-Path $dest 'bin')) { throw "PATH still carries $dest\bin after uninstall" }
+          Write-Output "PATH before=[$before] after uninstall=[$final]"
+
+      - name: Optional Windows Authenticode signing (requires commercial certificate secret)
+        shell: pwsh
+        env:
+          NEXUSCORE_WIN_CERT_PFX_BASE64: ${{ secrets.NEXUSCORE_WIN_CERT_PFX_BASE64 }}
+          NEXUSCORE_WIN_CERT_PASSWORD: ${{ secrets.NEXUSCORE_WIN_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:NEXUSCORE_WIN_CERT_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:NEXUSCORE_WIN_CERT_PASSWORD)) {
+            Write-Output "::notice::Windows Authenticode certificate not configured (BLOCKED: EV/OV certificate or Azure Trusted Signing required). ARM64 artifacts remain Authenticode-unsigned."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'nxc-codesign.pfx'
+          try {
+            [System.IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:NEXUSCORE_WIN_CERT_PFX_BASE64))
+            $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter 'signtool.exe' -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*\arm64\signtool.exe' -or $_.FullName -like '*\x64\signtool.exe' } |
+              Sort-Object @{ Expression = { if ($_.FullName -like '*\arm64\*') { 0 } else { 1 } } }, @{ Expression = { $_.FullName }; Descending = $true } |
+              Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) { throw 'signtool.exe not found on runner' }
+            $installer = (Get-ChildItem dist-package -Filter 'NexusCore-Setup-*-win-arm64.exe' | Select-Object -First 1).FullName
+            & $signtool sign /f $pfxPath /p $env:NEXUSCORE_WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $installer
+            if ($LASTEXITCODE -ne 0) { throw "signtool exited $LASTEXITCODE" }
+            & $signtool verify /pa /all $installer
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify exited $LASTEXITCODE" }
+          } finally {
+            if (Test-Path -LiteralPath $pfxPath) { Remove-Item -LiteralPath $pfxPath -Force }
+          }
+
+      - name: Sign and verify Windows ARM64 release artifacts (Ed25519)
+        shell: pwsh
+        env:
+          NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY)) {
+            Write-Output "::notice::NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY not configured; Ed25519 release signatures skipped."
+            exit 0
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $commit = (git rev-parse --short HEAD).Trim()
+          node scripts/package/sign-release.mjs sign-release --dir dist-package --version $version --platform win-arm64 --commit $commit --private-key-env NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY
+          if ($LASTEXITCODE -ne 0) { throw 'Ed25519 sign-release failed' }
+          node scripts/package/sign-release.mjs verify-release --dir dist-package --public-key packaging/signing/release-ed25519.pub
+          if ($LASTEXITCODE -ne 0) { throw 'Ed25519 verify-release failed' }
+
+      - name: Upload Windows ARM64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuscore-windows-arm64
+          if-no-files-found: error
+          path: |
+            dist-package/*.exe
+            dist-package/*.zip
+            dist-package/*.sig.json
+            dist-package/update-manifest.json
+            dist-package/SHA256SUMS
+            dist-package/build-info.txt
