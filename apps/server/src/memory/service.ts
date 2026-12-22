@@ -815,7 +815,12 @@ export class MemoryService {
       } catch {
         // 目标仍被占用时让第二次 rename 抛错。
       }
-      renameSync(tmp, file);
+      try {
+        renameSync(tmp, file);
+      } catch (err) {
+        try { rmSync(tmp, { force: true }); } catch { /* 尽力清理临时文件 */ }
+        throw err;
+      }
     }
   }
 
@@ -993,7 +998,8 @@ export class MemoryService {
     const ts = this.now();
 
     for (const row of active) {
-      const file = join(topicsDir, `${row.id}.md`);
+      const file = this.viewPath(scopeId, row.id);
+      if (file === null) continue;
       const generated = this.topicContent(row);
       const known = ledger.get(row.id);
       if (known !== undefined && existsSync(file)) {
@@ -1261,7 +1267,11 @@ export class MemoryService {
             },
             options,
           );
-          return { ...updated, deduplicated: true };
+          return {
+            ...updated,
+            deduplicated: true,
+            ...(previouslyForgotten ? { previously_forgotten: true } : {}),
+          };
         }
         conflictWith = [sameFact.id];
       }
@@ -1422,8 +1432,8 @@ export class MemoryService {
     const ts = this.now();
     const newRevision = Number(entry.revision) + 1;
     const newHash = contentHashOf(newType, newTitle, newSummary, newBody);
-    // C13：把一条活条目改成删过的事实，同样是复活。后台写入直接挡。
-    if (options.auto === true && newHash !== entry.content_hash) {
+    // C13：把一条活条目改成删过的事实，同样是复活。后台写入和非本人写入（会话/智能体）直接挡。
+    if ((options.auto === true || actor.kind !== "owner") && newHash !== entry.content_hash) {
       const tomb = this.store.findContentTombstone(scopeId, {
         contentHash: newHash,
         factKey: factKeyOf(newType, newTitle),

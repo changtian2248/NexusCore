@@ -176,10 +176,11 @@ export function buildInjection(
       .sort()
       .join(", ");
     const tools = injectionTools(sessionMemoryAccess(mode), options?.channelTools);
-    const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replaceAll(
-      "{{SCOPES}}",
-      scopeIds === "" ? "（无授权记忆作用域）" : scopeIds,
-    ).replaceAll("{{TOOLS}}", toolsLabel(tools, options)) + teamToolsNote(options);
+    const toolsText = toolsLabel(tools, options);
+    const scopesText = scopeIds === "" ? "（无授权记忆作用域）" : scopeIds;
+    const instruction = NEXUS_MEMORY_NO_READ_TEMPLATE.replace(/\{\{(SCOPES|TOOLS)\}\}/g, (_m, key: string) =>
+      key === "SCOPES" ? scopesText : toolsText,
+    ) + teamToolsNote(options);
     return memoryInjectionSchema.parse({
       session_id: sessionId,
       scopes: [],
@@ -250,9 +251,9 @@ export function buildInjection(
         ? { read: true, write: false, forget: false }
         : { read: true, write: true, forget: true };
   const tools = injectionTools(access, options?.channelTools);
-  let instruction = NEXUS_MEMORY_INSTRUCTION_TEMPLATE.replaceAll("{{SCOPES}}", scopesLabel).replaceAll(
-    "{{TOOLS}}",
-    toolsLabel(tools, options),
+  const toolsText = toolsLabel(tools, options);
+  let instruction = NEXUS_MEMORY_INSTRUCTION_TEMPLATE.replace(/\{\{(SCOPES|TOOLS)\}\}/g, (_m, key: string) =>
+    key === "SCOPES" ? scopesLabel : toolsText,
   );
   instruction += teamToolsNote(options);
   if (readOnly) {
