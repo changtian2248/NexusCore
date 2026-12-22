@@ -55,6 +55,10 @@ export function Composer({
   const [inputError, setInputError] = useState<string | null>(null);
   const draftVersion = useRef(0);
   const draftLoaded = useRef<string | null>(null);
+  const draftReadyFor = useRef<string | null>(null);
+  const draftRequestSeq = useRef(0);
+  const activeSessionRef = useRef<string | undefined>(sessionId);
+  activeSessionRef.current = sessionId;
   const fileRef = useRef<HTMLInputElement>(null);
 
   const refreshQueue = useCallback((): void => {
@@ -69,30 +73,54 @@ export function Composer({
   }, [harnessId, sessionId]);
 
   // 草稿在服务端：切会话、重启、崩溃后都回来。每个会话只载一次，
-  // 免得轮询把正在打的字盖掉。
+  // 免得轮询把正在打的字盖掉；未载完前禁止写回，避免旧会话文本串到新会话。
   useEffect(() => {
-    if (!sessionId || draftLoaded.current === sessionId) return;
+    if (!sessionId) {
+      draftLoaded.current = null;
+      draftReadyFor.current = null;
+      draftVersion.current = 0;
+      setValue("");
+      setAttachments([]);
+      return;
+    }
+    if (draftLoaded.current === sessionId) return;
     draftLoaded.current = sessionId;
+    draftReadyFor.current = null;
+    draftVersion.current = 0;
+    const reqSeq = ++draftRequestSeq.current;
+    const targetSessionId = sessionId;
+    setValue("");
     setAttachments([]);
     void (async () => {
       try {
-        const { draft } = await workApi.draft(sessionId);
+        const { draft } = await workApi.draft(targetSessionId);
+        if (draftRequestSeq.current !== reqSeq || activeSessionRef.current !== targetSessionId) return;
         draftVersion.current = draft.version;
-        if (draft.text) setValue(draft.text);
+        setValue(draft.text);
         if (draft.attachment_ids.length) {
-          const { attachments: all } = await workApi.attachments(sessionId);
+          const { attachments: all } = await workApi.attachments(targetSessionId);
+          if (draftRequestSeq.current !== reqSeq || activeSessionRef.current !== targetSessionId) return;
           setAttachments(all.filter((a) => draft.attachment_ids.includes(a.id)));
         }
       } catch { /* 草稿读不到就从空开始，输入本身不该被拖死 */ }
+      finally {
+        if (draftRequestSeq.current === reqSeq && activeSessionRef.current === targetSessionId) {
+          draftReadyFor.current = targetSessionId;
+        }
+      }
     })();
     refreshQueue();
   }, [sessionId, refreshQueue]);
 
   useEffect(() => {
-    if (!sessionId || draftLoaded.current !== sessionId) return;
+    if (!sessionId || draftReadyFor.current !== sessionId) return;
+    const targetSessionId = sessionId;
     const t = setTimeout(() => {
-      void workApi.putDraft(sessionId, value, attachments.map((a) => a.id), draftVersion.current)
-        .then((r) => { draftVersion.current = r.draft.version; }).catch(() => undefined);
+      if (draftReadyFor.current !== targetSessionId || activeSessionRef.current !== targetSessionId) return;
+      void workApi.putDraft(targetSessionId, value, attachments.map((a) => a.id), draftVersion.current)
+        .then((r) => {
+          if (activeSessionRef.current === targetSessionId) draftVersion.current = r.draft.version;
+        }).catch(() => undefined);
     }, 600);
     return () => clearTimeout(t);
   }, [value, attachments, sessionId]);
@@ -142,18 +170,21 @@ export function Composer({
     if (!canSend) return;
     const text = value.trim();
     if (text.length === 0) return;
-    // 记录发送时的原始输入：发送期间用户可能继续输入新草稿，成功后只清空未被改动的输入
+    // 记录发送时的原始输入与附件：发送期间用户可能继续输入新草稿或追加附件，成功后只清空未变部分
     const original = value;
+    const sentAttachmentIds = new Set(attachments.map((a) => a.id));
     setSending(true);
     try {
       const ok = await onSend(text, attachments.map((a) => a.id));
       if (ok) {
         setValue((current) => (current === original ? "" : current));
-        setAttachments([]);
+        setAttachments((current) => current.filter((item) => !sentAttachmentIds.has(item.id)));
         if (sessionId) void workApi.clearDraft(sessionId).catch(() => undefined);
         refreshQueue();
         textareaRef.current?.focus();
       }
+    } catch (error) {
+      setInputError(error instanceof Error ? error.message : String(error));
     } finally {
       setSending(false);
     }
@@ -196,6 +227,8 @@ export function Composer({
     setCancelling(true);
     try {
       await onCancel();
+    } catch (error) {
+      setInputError(error instanceof Error ? error.message : String(error));
     } finally {
       setCancelling(false);
     }

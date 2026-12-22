@@ -1,5 +1,5 @@
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign as cryptoSign, verify as cryptoVerify } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CODES, loc } from "@nexuscore/contracts";
 import { localized } from "../locale.js";
@@ -55,18 +55,53 @@ export class BackupSigning {
 
   private load(): TrustRecord {
     if (!existsSync(this.file)) return { own: null, trusted: [] };
+    let parsed: unknown;
     try {
-      const raw = JSON.parse(readFileSync(this.file, "utf8")) as TrustRecord;
-      return { own: raw.own ?? null, trusted: Array.isArray(raw.trusted) ? raw.trusted : [] };
-    } catch {
-      return { own: null, trusted: [] };
+      parsed = JSON.parse(readFileSync(this.file, "utf8"));
+    } catch (error) {
+      throw new HttpError(
+        ERROR_CODES.CREDENTIAL_CORRUPT,
+        localized(loc("备份信任记录文件损坏，拒绝继续", "The backup trust file is corrupt; refusing to continue")),
+        localized(loc(`请检查或恢复 ${this.file}。NexusCore 不会悄悄重置本机签名身份。原错误：${error instanceof Error ? error.message : "未知"}`, `Inspect or restore ${this.file}. NexusCore won't silently reset this machine's signing identity. Original error: ${error instanceof Error ? error.message : "unknown"}`)),
+      );
     }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new HttpError(
+        ERROR_CODES.CREDENTIAL_CORRUPT,
+        localized(loc("备份信任记录格式无效，拒绝继续", "The backup trust file has an invalid shape; refusing to continue")),
+        localized(loc(`请检查或恢复 ${this.file}。`, `Inspect or restore ${this.file}.`)),
+      );
+    }
+    const raw = parsed as Partial<TrustRecord>;
+    if (raw.own !== null && raw.own !== undefined) {
+      if (
+        typeof raw.own !== "object" ||
+        typeof raw.own.fingerprint !== "string" ||
+        typeof raw.own.public_key_pem !== "string" ||
+        typeof raw.own.credential_ref !== "string"
+      ) {
+        throw new HttpError(
+          ERROR_CODES.CREDENTIAL_CORRUPT,
+          localized(loc("备份信任记录中的本机身份字段损坏", "The local signing identity entry in the backup trust file is corrupt")),
+          localized(loc(`请检查或恢复 ${this.file}。`, `Inspect or restore ${this.file}.`)),
+        );
+      }
+    }
+    return { own: raw.own ?? null, trusted: Array.isArray(raw.trusted) ? raw.trusted : [] };
   }
 
   private save(record: TrustRecord): void {
     mkdirSync(this.dataDir, { recursive: true });
-    writeFileSync(this.file, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
-    try { chmodSync(this.file, 0o600); } catch { /* Windows ACL 是打包阶段的事 */ }
+    const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
+      try { chmodSync(tmp, 0o600); } catch { /* Windows ACL 是打包阶段的事 */ }
+      renameSync(tmp, this.file);
+      try { chmodSync(this.file, 0o600); } catch { /* Windows ACL 是打包阶段的事 */ }
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
   }
 
   /** 本机签名身份。没有就现生成，私钥立刻进凭据库；库锁着就明说，不产无签名包。 */

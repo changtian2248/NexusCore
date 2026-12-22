@@ -185,7 +185,7 @@ export function AccountsPanel({ refreshNonce = 0 }: { readonly refreshNonce?: nu
               account_hint: draft.hint.trim() === "" ? null : draft.hint.trim(),
               quota_pool_id: draft.pool === "" ? null : draft.pool,
             });
-            setDraft({ ...draft, name: "", plan: "", hint: "" });
+            setDraft((prev) => ({ ...prev, name: "", plan: "", hint: "" }));
           }, accountsText.accountRecordedHeadToThe)}>{accountsText.recordAnAccount}</button>
       </article>
     </section>

@@ -767,9 +767,19 @@ describe("格式化工具边界", () => {
     expect(formatTime(undefined)).toBe("—");
     expect(formatTime("")).toBe("—");
     expect(formatTime("not-a-date")).toBe("—");
-    const formatted = formatTime("2026-12-20T02:03:04.000Z");
-    expect(formatted).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
-    expect(formatted.startsWith("2026-12-2")).toBe(true);
+    const iso = "2026-12-20T02:03:04.000Z";
+    const formatted = formatTime(iso);
+    const match = formatted.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/);
+    expect(match).not.toBeNull();
+    // 验本地时间语义而非写死特定时区日期前缀（如 UTC-8 下 2026-12-20T02:03Z 为 2026-12-19 18:03）。
+    const parsedLocal = new Date(
+      Number(match![1]),
+      Number(match![2]) - 1,
+      Number(match![3]),
+      Number(match![4]),
+      Number(match![5]),
+    );
+    expect(parsedLocal.getTime()).toBe(Math.floor(Date.parse(iso) / 60_000) * 60_000);
   });
 
   it("summarizeJson / truncateWithEllipsis 截断语义", () => {

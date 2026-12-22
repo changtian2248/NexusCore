@@ -200,7 +200,7 @@ export function retryActionOf(error: {
     return { action: "stop", error_class: null, disposition: null };
   }
   const cls =
-    error.error_class && error.error_class in DISPOSITION
+    error.error_class && Object.hasOwn(DISPOSITION, error.error_class)
       ? (error.error_class as HarnessErrorClass)
       : classOfCode(error.code);
   const disposition =
@@ -339,7 +339,12 @@ export function classifyFailure(raw: FailureEvidence): ClassifiedFailure {
 
 export function clip(text: string, limit: number): string {
   const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
+  if (trimmed.length <= limit) return trimmed;
+  let end = limit;
+  const code = trimmed.charCodeAt(end - 1);
+  // 避免在 UTF-16 代理对中间截断产生孤立代理字符。
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return trimmed.slice(0, end);
 }
 
 /** 统一脱敏（A8 的模式表，比各适配器以前自带的三条正则全得多）。 */

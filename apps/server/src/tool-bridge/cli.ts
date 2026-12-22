@@ -49,8 +49,21 @@ async function request(method: string, path: string, body?: unknown): Promise<{ 
   } catch {
     fail(5, "NexusCore 工具桥不可达：轮次可能已经结束，或服务端不在了");
   }
-  const text = await response.text();
-  return { status: response.status, json: text === "" ? {} : (JSON.parse(text) as unknown) };
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    fail(5, "NexusCore 工具桥响应中断");
+  }
+  let json: unknown = {};
+  if (text !== "") {
+    try {
+      json = JSON.parse(text) as unknown;
+    } catch {
+      fail(4, `NexusCore 工具桥返回了非 JSON 响应（HTTP ${response.status}）`);
+    }
+  }
+  return { status: response.status, json };
 }
 
 const [command, name, argsRaw] = process.argv.slice(2);
@@ -74,6 +87,9 @@ if (command === "list") {
   }
   const { status, json } = await request("POST", "/tools/call", { name, arguments: args });
   if (status === 200) {
+    if (json === null || typeof json !== "object" || !Object.hasOwn(json, "result")) {
+      fail(4, "NexusCore 工具桥响应缺少 result 字段");
+    }
     process.stdout.write(`${JSON.stringify((json as { result: unknown }).result, null, 2)}\n`);
   } else {
     fail(status === 401 || status === 403 || status === 409 ? 3 : 4, JSON.stringify(json, null, 2));

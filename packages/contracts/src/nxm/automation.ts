@@ -66,7 +66,7 @@ export const MEMORY_AUTOMATION_DEFAULTS: MemoryAutomationSettings = Object.freez
   dream_enabled: true,
   dream_min_interval_hours: 24,
   dream_min_sessions: 5,
-  dream_paused_scopes: [],
+  dream_paused_scopes: Object.freeze([]) as unknown as string[],
   extract_harness: null,
   extract_model: null,
   dream_harness: null,

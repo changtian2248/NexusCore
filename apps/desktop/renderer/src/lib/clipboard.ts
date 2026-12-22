@@ -10,6 +10,7 @@ export async function copyText(text: string): Promise<boolean> {
   }
   try {
     if (typeof document === "undefined") return false;
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const area = document.createElement("textarea");
     area.value = text;
     area.setAttribute("readonly", "");
@@ -18,11 +19,14 @@ export async function copyText(text: string): Promise<boolean> {
     area.style.left = "0";
     area.style.opacity = "0";
     document.body.appendChild(area);
-    area.focus();
-    area.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(area);
-    return ok;
+    try {
+      area.focus();
+      area.select();
+      return document.execCommand("copy");
+    } finally {
+      area.remove();
+      prevFocus?.focus();
+    }
   } catch {
     return false;
   }

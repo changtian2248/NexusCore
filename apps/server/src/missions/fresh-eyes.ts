@@ -6,7 +6,7 @@
  * - `recordReport`：报告先落盘 DB（findings + review_run completed），再由主 Agent 审核；CT3 不自动写入记忆。
  */
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -287,67 +287,84 @@ export class FreshEyesService {
     // 目录路径递给了审查员，「不给路径」自相矛盾。临时目录里的
     // 随机名不泄漏任何使命信息。
     const reviewRunId = this.newId();
+    const createdTempWorkspace = parsed.workspace_path === undefined || parsed.workspace_path === null;
     let workspace = parsed.workspace_path ?? null;
-    if (workspace === null) {
-      workspace = mkdtempSync(join(tmpdir(), "nexuscore-review-"));
-    }
-    const { session } = await createSessionFromSpec(
-      this.runtime,
-      this.instances,
-      {
-        ...(parsed.instance_id !== undefined ? { instance_id: parsed.instance_id } : {}),
-        harness_id: harness,
-        model: parsed.model,
-        effort: parsed.effort,
-        // 审查只读。这家表达不了只读时核验会拦，不靠提示词劝自觉。
-        permission_mode: harness === "mock" ? "plan" : permissionDeclaration(harness) === null ? null : "read_only",
-        workspace_path: workspace,
-      },
-      `Fresh-Eyes 审查 · ${mission.title}`,
-      // C7：审查员是 internal，零记忆作用域是字段保证的，不是标题猜的。
-      { missionId, kind: "internal" },
-    );
-
-    const injection = buildInjection(this.memory, { kind: "reviewer", id: agentId }, { sessionId: session.id });
-    const row: ReviewRunRow = {
-      id: reviewRunId,
-      mission_id: missionId,
-      cycle_id: null,
-      reviewer_agent_id: agentId,
-      reviewer_session_id: session.id,
-      harness_id: harness,
-      model: session.model,
-      status: "running",
-      isolation_json: "{}",
-      report_artifact_id: null,
-      report_summary: null,
-      started_at: ts,
-      ended_at: null,
-      created_at: ts,
-    };
-    // 先落 run 行，工具桥归属才认得出 reviewer，核验的工具清单才是真的。
-    this.store.insertReviewRun(row);
-    const isolation = this.verifyIsolation({
-      harness,
-      sessionId: session.id,
-      harnessSessionId: this.store.getSession(session.id)?.harness_session_id ?? null,
-      injectionScopes: injection.scopes.length,
-      explicitWorkspace: parsed.workspace_path !== undefined && parsed.workspace_path !== null,
-    });
-    this.store.updateReviewRun(reviewRunId, { isolation_json: JSON.stringify(isolation) });
-    if (!isolation.independent && harness !== "mock" && parsed.allow_downgrade !== true) {
-      const bad = isolation.checks.filter((c) => c.id !== "file_view" && c.id !== "clean_profile" && c.status !== "passed");
-      this.store.updateReviewRun(reviewRunId, {
-        status: "failed",
-        ended_at: this.now(),
-        report_summary: `隔离核验没过，阻止启动：${bad.map((c) => `${c.id}=${c.status}`).join("、")}`,
-      });
-      throw new HttpError(
-        ERROR_CODES.REVIEW_INVALID_STATE,
-        loc(`这家保证不了盲审隔离，审查没启动（${bad.map((c) => c.id).join("、")}）`, `This executor can't guarantee blind-review isolation, so the review didn't start (${bad.map((c) => c.id).join(", ")})`),
-        loc("换一家隔离核验能过的执行器；明知不是独立审查也要看一遍，就明写 allow_downgrade=true，它会标普通复核", "Pick an executor whose isolation checks pass; if you want a look anyway knowing it isn't independent, set allow_downgrade=true and it stays labeled an ordinary review"),
-        { review_run_id: reviewRunId, checks: isolation.checks },
+    let runInserted = false;
+    let row: ReviewRunRow;
+    let session: Awaited<ReturnType<typeof createSessionFromSpec>>["session"];
+    let injection: ReturnType<typeof buildInjection>;
+    try {
+      if (workspace === null) {
+        workspace = mkdtempSync(join(tmpdir(), "nexuscore-review-"));
+      }
+      const created = await createSessionFromSpec(
+        this.runtime,
+        this.instances,
+        {
+          ...(parsed.instance_id !== undefined ? { instance_id: parsed.instance_id } : {}),
+          harness_id: harness,
+          model: parsed.model,
+          effort: parsed.effort,
+          // 审查只读。这家表达不了只读时核验会拦，不靠提示词劝自觉。
+          permission_mode: harness === "mock" ? "plan" : permissionDeclaration(harness) === null ? null : "read_only",
+          workspace_path: workspace,
+        },
+        `Fresh-Eyes 审查 · ${mission.title}`,
+        // C7：审查员是 internal，零记忆作用域是字段保证的，不是标题猜的。
+        { missionId, kind: "internal" },
       );
+      session = created.session;
+
+      injection = buildInjection(this.memory, { kind: "reviewer", id: agentId }, { sessionId: session.id });
+      row = {
+        id: reviewRunId,
+        mission_id: missionId,
+        cycle_id: null,
+        reviewer_agent_id: agentId,
+        reviewer_session_id: session.id,
+        harness_id: harness,
+        model: session.model,
+        status: "running",
+        isolation_json: "{}",
+        report_artifact_id: null,
+        report_summary: null,
+        started_at: ts,
+        ended_at: null,
+        created_at: ts,
+      };
+      // 先落 run 行，工具桥归属才认得出 reviewer，核验的工具清单才是真的。
+      this.store.insertReviewRun(row);
+      runInserted = true;
+      const isolation = this.verifyIsolation({
+        harness,
+        sessionId: session.id,
+        harnessSessionId: this.store.getSession(session.id)?.harness_session_id ?? null,
+        injectionScopes: injection.scopes.length,
+        explicitWorkspace: parsed.workspace_path !== undefined && parsed.workspace_path !== null,
+      });
+      this.store.updateReviewRun(reviewRunId, { isolation_json: JSON.stringify(isolation) });
+      if (!isolation.independent && harness !== "mock" && parsed.allow_downgrade !== true) {
+        const bad = isolation.checks.filter((c) => c.id !== "file_view" && c.id !== "clean_profile" && c.status !== "passed");
+        this.store.updateReviewRun(reviewRunId, {
+          status: "failed",
+          ended_at: this.now(),
+          report_summary: `隔离核验没过，阻止启动：${bad.map((c) => `${c.id}=${c.status}`).join("、")}`,
+        });
+        throw new HttpError(
+          ERROR_CODES.REVIEW_INVALID_STATE,
+          loc(`这家保证不了盲审隔离，审查没启动（${bad.map((c) => c.id).join("、")}）`, `This executor can't guarantee blind-review isolation, so the review didn't start (${bad.map((c) => c.id).join(", ")})`),
+          loc("换一家隔离核验能过的执行器；明知不是独立审查也要看一遍，就明写 allow_downgrade=true，它会标普通复核", "Pick an executor whose isolation checks pass; if you want a look anyway knowing it isn't independent, set allow_downgrade=true and it stays labeled an ordinary review"),
+          { review_run_id: reviewRunId, checks: isolation.checks },
+        );
+      }
+    } catch (error) {
+      if (createdTempWorkspace && workspace !== null) {
+        try { rmSync(workspace, { recursive: true, force: true }); } catch { /* 清理失败不掩盖原错 */ }
+      }
+      if (!runInserted) {
+        try { this.store.updateAgent(agentId, { status: "retired", updated_at: this.now() }); } catch { /* 同上 */ }
+      }
+      throw error;
     }
 
     const latest = this.latest(reviewRunId, row);
@@ -451,33 +468,35 @@ export class FreshEyesService {
     this.missions.requireMissionRow(missionId);
 
     const ts = this.now();
-    parsed.findings.forEach((finding, index) => {
-      const findingRow: ReviewFindingRow = {
-        id: this.newId(),
-        review_run_id: reviewRunId,
-        mission_id: missionId,
-        finding_no: index + 1,
-        title: finding.title,
-        category: finding.category,
-        severity: finding.severity,
-        observation: finding.observation,
-        evidence: finding.evidence ?? null,
-        impact: finding.impact ?? null,
-        suggestion: finding.suggestion ?? null,
-        estimated_cost: null,
-        confidence: finding.confidence ?? null,
-        disposition: "unreviewed",
-        disposition_reason: null,
-        created_at: ts,
-        updated_at: ts,
-      };
-      this.store.insertReviewFinding(findingRow);
-    });
+    this.store.transaction(() => {
+      parsed.findings.forEach((finding, index) => {
+        const findingRow: ReviewFindingRow = {
+          id: this.newId(),
+          review_run_id: reviewRunId,
+          mission_id: missionId,
+          finding_no: index + 1,
+          title: finding.title,
+          category: finding.category,
+          severity: finding.severity,
+          observation: finding.observation,
+          evidence: finding.evidence ?? null,
+          impact: finding.impact ?? null,
+          suggestion: finding.suggestion ?? null,
+          estimated_cost: null,
+          confidence: finding.confidence ?? null,
+          disposition: "unreviewed",
+          disposition_reason: null,
+          created_at: ts,
+          updated_at: ts,
+        };
+        this.store.insertReviewFinding(findingRow);
+      });
 
-    this.store.updateReviewRun(reviewRunId, {
-      status: "completed",
-      report_summary: parsed.summary,
-      ended_at: ts,
+      this.store.updateReviewRun(reviewRunId, {
+        status: "completed",
+        report_summary: parsed.summary,
+        ended_at: ts,
+      });
     });
 
     const latest = this.latest(reviewRunId, row);

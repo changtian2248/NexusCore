@@ -79,7 +79,7 @@ export class OpsService {
     ).all() as unknown as Array<Record<string, unknown>>) {
       const rec = receipts.get(String(a["id"]));
       items.push({ kind: "team_task", id: String(a["id"]), label: `${a["team_name"]} · ${a["title"]}`,
-        session_id: String(a["session_id"]), harness: null, instance_id: rec?.inst ?? null,
+        session_id: a["session_id"] == null ? null : String(a["session_id"]), harness: null, instance_id: rec?.inst ?? null,
         tokens_reserved: rec?.r ?? null, tokens_settled: rec?.s ?? null,
         started_at: (a["started_at"] as string) ?? null, elapsed_ms: elapsed((a["started_at"] as string) ?? null),
         team_id: String(a["team_id"]), status: String(a["status"]) });
@@ -147,22 +147,42 @@ export class OpsService {
   }
 
   prefs(): NotifyPrefs {
-    try { return { ...DEFAULT_PREFS, ...JSON.parse(this.store.getKv(NOTIFY_PREFS_KEY) ?? "{}") }; }
-    catch { return DEFAULT_PREFS; }
+    try {
+      const raw = JSON.parse(this.store.getKv(NOTIFY_PREFS_KEY) ?? "{}") as Partial<NotifyPrefs>;
+      const levels = raw.levels && typeof raw.levels === "object" && !Array.isArray(raw.levels)
+        ? { ...DEFAULT_PREFS.levels, ...raw.levels }
+        : { ...DEFAULT_PREFS.levels };
+      return {
+        default_level: raw.default_level ?? DEFAULT_PREFS.default_level,
+        levels,
+        quiet_hours: raw.quiet_hours ?? DEFAULT_PREFS.quiet_hours,
+        system_notifications: raw.system_notifications ?? DEFAULT_PREFS.system_notifications,
+      };
+    } catch {
+      return { ...DEFAULT_PREFS, levels: { ...DEFAULT_PREFS.levels } };
+    }
   }
 
   setPrefs(patch: Partial<NotifyPrefs>): NotifyPrefs {
-    const next = { ...this.prefs(), ...patch };
+    const current = this.prefs();
+    const levels = patch.levels && typeof patch.levels === "object" && !Array.isArray(patch.levels)
+      ? { ...current.levels, ...patch.levels }
+      : current.levels;
+    const next = { ...current, ...patch, levels };
     this.store.setKv(NOTIFY_PREFS_KEY, JSON.stringify(next), this.now());
     return next;
   }
 
   inQuietHours(at = this.now()): boolean {
     const q = this.prefs().quiet_hours;
-    if (!q) return false;
-    const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: q.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
-    const cur = fmt.format(new Date(at));
-    return q.start <= q.end ? cur >= q.start && cur < q.end : cur >= q.start || cur < q.end;
+    if (!q || typeof q.timezone !== "string" || typeof q.start !== "string" || typeof q.end !== "string") return false;
+    try {
+      const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: q.timezone, hour: "2-digit", minute: "2-digit", hour12: false });
+      const cur = fmt.format(new Date(at));
+      return q.start <= q.end ? cur >= q.start && cur < q.end : cur >= q.start || cur < q.end;
+    } catch {
+      return false;
+    }
   }
 
   /** 一条通知现在该怎么投：免打扰时段只攒不弹（紧急审批也不弹，摘要里全有）。 */

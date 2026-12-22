@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, copyFileSync, chmodSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, copyFileSync, chmodSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   ERROR_CODES,
@@ -216,9 +216,8 @@ export class SettingsService {
       seen.add(model.id);
       entries.push(model);
     }
-    // 包内清单只在没有供应商目录时补：挂了中转还把 grok-4.7 混进目录，
-    // 用户选了只会打到一个不存在的模型上。
-    const bundledUseful = provider === null || provider.official || provider.models.length === 0;
+    // 包内清单只在没有挂非官方供应商时补：挂了中转即使目录为空也不把官方包内模型混进来。
+    const bundledUseful = provider === null || provider.official;
     let officialReason: string | null = null;
     const adapter = this.adapter(harness) as { official_model_catalog?: () => Promise<{ entries: ModelCatalogEntry[]; unavailable_reason: string | null }> } | undefined;
     if (bundledUseful && adapter?.official_model_catalog && (provider === null || provider.official)) {
@@ -645,22 +644,26 @@ export class SettingsService {
       const deadline = Date.now() + 180_000;
       let completed: { status?: string; error?: { message?: string; hint?: string | null } | null } | null = null;
       let reply = "";
+      let afterSeq = 0;
       let usage: { input_tokens: number | null; output_tokens: number | null; total_tokens: number | null } | null = null;
       while (Date.now() < deadline) {
-        const page = this.deps.runtime.eventsPage(0, 1000, session.id);
-        reply = "";
-        for (const event of page.events) {
-          const data = event.data as Record<string, unknown>;
-          if (event.type === "item.text.delta" && typeof data["delta"] === "string") reply += data["delta"];
-          if (event.type === "usage") {
-            const u = (data["usage"] ?? data) as Record<string, unknown>;
-            usage = {
-              input_tokens: typeof u["input_tokens"] === "number" ? u["input_tokens"] : null,
-              output_tokens: typeof u["output_tokens"] === "number" ? u["output_tokens"] : null,
-              total_tokens: typeof u["total_tokens"] === "number" ? u["total_tokens"] : null,
-            };
+        for (;;) {
+          const page = this.deps.runtime.eventsPage(afterSeq, 1000, session.id);
+          for (const event of page.events) {
+            afterSeq = Math.max(afterSeq, event.seq);
+            const data = event.data as Record<string, unknown>;
+            if (event.type === "item.text.delta" && typeof data["delta"] === "string") reply += data["delta"];
+            if (event.type === "usage") {
+              const u = (data["usage"] ?? data) as Record<string, unknown>;
+              usage = {
+                input_tokens: typeof u["input_tokens"] === "number" ? u["input_tokens"] : null,
+                output_tokens: typeof u["output_tokens"] === "number" ? u["output_tokens"] : null,
+                total_tokens: typeof u["total_tokens"] === "number" ? u["total_tokens"] : null,
+              };
+            }
+            if (event.type === "turn.completed") completed = data as { status?: string; error?: { message?: string; hint?: string | null } | null };
           }
-          if (event.type === "turn.completed") completed = data as { status?: string; error?: { message?: string; hint?: string | null } | null };
+          if (!page.has_more || page.events.length === 0 || completed !== null) break;
         }
         if (completed !== null) break;
         await new Promise((r) => setTimeout(r, 200));
@@ -689,11 +692,20 @@ export class SettingsService {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const hint = error instanceof HttpError ? error.hint : null;
+      const sent = sessionId !== null && error instanceof Error && this.deps.runtime.eventsPage(0, 5, sessionId).events.some((e) => e.type === "turn.started");
       return this.result(instance, "real_call", [{
         id: "real_call", label: localized(loc("真实调用", "Real call")), state: "fail",
-        detail: sessionId === null ? localized(loc(`会话都没建起来：${message}`, `The session never even got created: ${message}`)) : localized(loc(`发送前就被拦了（预算闸/漂移闸/登录闸都在这一层）：${message}`, `Stopped before sending (the budget gate, drift gate, and sign-in gate all live at this layer): ${message}`)),
+        detail: sessionId === null
+          ? localized(loc(`会话都没建起来：${message}`, `The session never even got created: ${message}`))
+          : sent
+            ? localized(loc(`消息已发出，但轮询/收尾阶段出错（可能已产生调用和额度消耗）：${message}`, `The message was sent, but polling or finalization failed (a call and quota spend may have occurred): ${message}`))
+            : localized(loc(`发送前就被拦了（预算闸/漂移闸/登录闸都在这一层）：${message}`, `Stopped before sending (the budget gate, drift gate, and sign-in gate all live at this layer): ${message}`)),
         next_step: hint,
-      }], localized(loc("真调用没发出去，额度没花。拦它的原因在下面。", "The real call never went out and no quota got spent. What stopped it is below.")), { verdict: "blocked", cost_note: costNote });
+      }], sent
+        ? localized(loc("消息可能已经发出，请打开连接测试会话确认结果和账本。", "The message may already have been sent; open the connection test session to check the result and ledger."))
+        : localized(loc("真调用没发出去，额度没花。拦它的原因在下面。", "The real call never went out and no quota got spent. What stopped it is below.")), {
+        verdict: sent ? "warn" : "blocked", cost_note: costNote,
+      });
     }
   }
 
@@ -719,7 +731,13 @@ export class SettingsService {
         const stat = safeLstat(full);
         if (stat === null) continue;
         if (spec.form === "directory" && stat.isDirectory()) {
-          for (const name of readdirSync(full).sort()) {
+          let names: string[] = [];
+          try {
+            names = readdirSync(full).sort();
+          } catch {
+            continue;
+          }
+          for (const name of names) {
             if (name.startsWith(".")) continue;
             const child = safeLstat(join(full, name));
             if (child === null || child.isSymbolicLink()) continue;
@@ -794,9 +812,20 @@ export class SettingsService {
           continue;
         }
         if (spec.form === "directory" && found.isDirectory()) {
-          for (const name of readdirSync(full).sort()) {
+          let names: string[];
+          try {
+            names = readdirSync(full).sort();
+          } catch {
+            skipped.push({ relative_path: rel, reason: localized(loc("目录读取失败（无权限或已变化），不搬", "Failed to read directory (permission denied or changed); skipped")) });
+            continue;
+          }
+          for (const name of names) {
             if (name.startsWith(".")) continue;
             const itemRel = `${rel}/${name}`;
+            if (SECRET_FILE_NAMES.has(name)) {
+              skipped.push({ relative_path: itemRel, reason: localized(loc("凭据或配置文件，不走导入", "Credential or configuration file; skipped")) });
+              continue;
+            }
             const measured = measureTree(join(full, name));
             if (measured === null) {
               skipped.push({ relative_path: itemRel, reason: localized(loc("符号链接或读不了，不搬（链接可能指向目录外）", "A symlink, or unreadable — not moved (links can point outside the directory)")) });
@@ -814,6 +843,27 @@ export class SettingsService {
               contains_executables: measured.executables,
             });
           }
+        } else if (spec.form === "file" && found.isFile()) {
+          const baseName = rel.split("/").pop() ?? rel;
+          if (SECRET_FILE_NAMES.has(baseName)) {
+            skipped.push({ relative_path: rel, reason: localized(loc("凭据或配置文件，不走导入", "Credential or configuration file; skipped")) });
+            continue;
+          }
+          const measured = measureTree(full);
+          if (measured === null) {
+            skipped.push({ relative_path: rel, reason: localized(loc("符号链接或读不了，不搬（链接可能指向目录外）", "A symlink, or unreadable — not moved (links can point outside the directory)")) });
+            continue;
+          }
+          if (measured.oversized > 0) {
+            skipped.push({ relative_path: rel, reason: localized(loc("文件超过 5MB，不搬", "File exceeds 5MB; skipped")) });
+            continue;
+          }
+          items.push({
+            relative_path: rel, kind: spec.kind, label: localized(spec.label),
+            form: "file", files: 1, bytes: measured.bytes,
+            conflicts_with_existing: existsSync(join(instance.home_path, rel)),
+            contains_executables: measured.executables,
+          });
         }
       }
     }
@@ -839,6 +889,10 @@ export class SettingsService {
       created_at: this.now(),
       expires_at: new Date(Date.parse(this.now()) + 30 * 60_000).toISOString(),
     };
+    const nowMs = Date.parse(this.now());
+    for (const [id, entry] of this.importPlans) {
+      if (Date.parse(entry.plan.expires_at) < nowMs) this.importPlans.delete(id);
+    }
     this.importPlans.set(plan.id, { plan, home: instance.home_path });
     return plan;
   }
@@ -1028,8 +1082,24 @@ function safeLstat(path: string) {
 }
 
 function inside(root: string, path: string): boolean {
-  const rel = relative(resolve(root), resolve(path));
-  return rel !== "" && !rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel);
+  const rootAbs = resolve(root);
+  const pathAbs = resolve(path);
+  const rel = relative(rootAbs, pathAbs);
+  if (rel === "" || rel.startsWith(`..${sep}`) || rel === ".." || isAbsolute(rel)) return false;
+  // 若目标或其已有祖先是符号链接，解析真实路径后再判一次，防写入/读取逃出目录。
+  try {
+    const rootReal = existsSync(rootAbs) ? realpathSync(rootAbs) : rootAbs;
+    let probe = pathAbs;
+    while (!existsSync(probe) && probe !== dirname(probe)) probe = dirname(probe);
+    if (existsSync(probe)) {
+      const probeReal = realpathSync(probe);
+      const realRel = relative(rootReal, probeReal);
+      if (realRel.startsWith(`..${sep}`) || realRel === ".." || isAbsolute(realRel)) return false;
+    }
+  } catch {
+    return false;
+  }
+  return true;
 }
 
 /** MCP 只数个数：JSON 数 mcpServers 的键，TOML 数 [mcp_servers.x] 段。值不读进结果。 */

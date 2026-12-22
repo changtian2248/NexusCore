@@ -103,6 +103,10 @@ export function MessageList({ session, sessionState, history }: MessageListProps
 
   // 窗口：新轮次进来时窗口跟着尾巴走；用户展开过更早的就不缩回去。
   const [windowSize, setWindowSize] = useState(TIMELINE_WINDOW);
+  useEffect(() => {
+    setDismissedWarnings(new Set());
+    setWindowSize(TIMELINE_WINDOW);
+  }, [session.id]);
   const hidden = Math.max(0, turns.length - windowSize);
   const visibleTurns = hidden > 0 ? turns.slice(hidden) : turns;
   // 记忆事件先分组。以前每轮都 filter 全表，长会话是 O(轮次 × 记忆事件)。

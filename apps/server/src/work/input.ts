@@ -157,11 +157,25 @@ export function storeAttachment(
       loc("这个二进制格式 NexusCore 还不会投递", "NexusCore can't deliver that binary format yet"),
       loc("支持 PNG/JPEG/WebP/GIF 和文本文件；zip、exe 这类放进工作区让模型用工具处理，收下来再悄悄丢掉是最糟的", "PNG/JPEG/WebP/GIF and text files work. Put zips and executables in the workspace for the model's tools; accepting them here and quietly dropping them would be worse"));
   }
+  const safeSessionId = sessionId.replace(/[^A-Za-z0-9._-]/g, "");
+  if (!safeSessionId || safeSessionId !== sessionId || sessionId === "." || sessionId === "..") {
+    throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("会话 ID 不合法", "Invalid session ID"), null);
+  }
   const id = randomUUID();
-  const ext = extname(name) || (kind === "image" ? ".png" : ".txt");
-  const rel = join("attachments", sessionId, `${id}${ext}`);
+  const IMAGE_EXT_FOR_MIME: Record<string, string> = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+  };
+  const ext = kind === "image" ? (IMAGE_EXT_FOR_MIME[mediaType] ?? ".png") : (extname(name) || ".txt");
+  const sessionDir = resolve(join(store.dataDir, "attachments", safeSessionId));
+  if (!sessionDir.startsWith(resolve(store.dataDir) + sep)) {
+    throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("附件存储路径越界", "Attachment path escapes dataDir"), null);
+  }
+  const rel = join("attachments", safeSessionId, `${id}${ext}`);
   const full = join(store.dataDir, rel);
-  mkdirSync(join(store.dataDir, "attachments", sessionId), { recursive: true });
+  mkdirSync(sessionDir, { recursive: true });
   writeFileSync(full, data);
   const row: AttachmentRow = {
     id, session_id: sessionId, name, media_type: mediaType, kind,
@@ -179,9 +193,10 @@ export function getAttachments(store: Store, sessionId: string, ids: readonly st
     throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
       loc(`一条消息最多 ${ATTACHMENT_LIMITS.max_files_per_message} 个附件`, `A message takes at most ${ATTACHMENT_LIMITS.max_files_per_message} attachments`), null);
   }
+  const uniqueIds = [...new Set(ids)];
   const rows: AttachmentRow[] = [];
   let total = 0;
-  for (const id of ids) {
+  for (const id of uniqueIds) {
     const row = store.db.prepare("SELECT * FROM attachments WHERE id = ? AND session_id = ?").get(id, sessionId) as AttachmentRow | undefined;
     if (!row) {
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
@@ -266,12 +281,22 @@ export function prepareAttachments(store: Store, session: SessionRow, rows: Atta
       deliveries.push({ attachment_id: row.id, delivery: cap.images });
       continue;
     }
+    if (cap.images === "unsupported") {
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_SUPPORTED,
+        loc(`${session.harness} 不支持图片附件`, `${session.harness} does not support image attachments`),
+        cap.note, { harness: session.harness });
+    }
+    if (!session.workspace_path) {
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_SUPPORTED,
+        loc("这个会话没有工作区，图没地方放", "This session has no workspace, so there's nowhere to put the image"),
+        cap.note, { harness: session.harness });
+    }
     // workspace_tool_read：副本进工作区，prompt 里写清用读图工具打开。
-    const ws = session.workspace_path as string;
+    const ws = session.workspace_path;
     const dir = join(ws, ".nexuscore", "attachments");
     mkdirSync(dir, { recursive: true });
     const staged = join(dir, `${row.id.slice(0, 8)}-${row.name}`);
-    if (!existsSync(staged)) copyFileSync(full, staged);
+    copyFileSync(full, staged);
     parts.push(
       `--- 附件（图片）：${row.name} 已经放在工作区的 .nexuscore/attachments/${basename(staged)}。` +
       `请用你的读图/视觉工具打开它再回答（不要用 shell 的 OCR 或图片处理命令猜内容）。这张图是用户这条消息的一部分。---`,
@@ -325,15 +350,15 @@ export function enqueue(store: Store, sessionId: string, text: string, attachmen
 
 /** 调序：客户端给全序，服务端按它重排。少了或多了都拒，别猜。 */
 export function reorderQueue(store: Store, sessionId: string, ids: string[]): QueueRow[] {
-  const current = listQueue(store, sessionId);
-  if (ids.length !== current.length || new Set(ids).size !== ids.length || ids.some((id) => !current.some((r) => r.id === id))) {
-    throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      loc("调序要给队列的全部条目，正好一遍", "Reordering needs every queue item, exactly once"),
-      loc("先刷新队列再调；中间可能已经发出去一条了", "Refresh the queue first; an item may have just gone out"));
-  }
   const now = new Date().toISOString();
-  store.transaction(() => {
-    ids.forEach((id, i) => store.db.prepare("UPDATE session_queue SET position = ?, updated_at = ? WHERE id = ?").run(i + 1, now, id));
+  return store.transaction(() => {
+    const current = listQueue(store, sessionId);
+    if (ids.length !== current.length || new Set(ids).size !== ids.length || ids.some((id) => !current.some((r) => r.id === id))) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        loc("调序要给队列的全部条目，正好一遍", "Reordering needs every queue item, exactly once"),
+        loc("先刷新队列再调；中间可能已经发出去一条了", "Refresh the queue first; an item may have just gone out"));
+    }
+    ids.forEach((id, i) => store.db.prepare("UPDATE session_queue SET position = ?, updated_at = ? WHERE id = ? AND session_id = ?").run(i + 1, now, id, sessionId));
+    return listQueue(store, sessionId);
   });
-  return listQueue(store, sessionId);
 }

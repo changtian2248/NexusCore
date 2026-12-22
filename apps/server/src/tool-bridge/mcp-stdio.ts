@@ -71,6 +71,8 @@ lines.on("line", (line) => {
           (res) => {
             const chunks: Buffer[] = [];
             res.on("data", (chunk: Buffer) => chunks.push(chunk));
+            res.on("error", reject);
+            res.on("aborted", () => reject(new Error("工具桥响应中断")));
             res.on("end", () =>
               resolve({ status: res.statusCode ?? 500, body: Buffer.concat(chunks).toString("utf8") }),
             );

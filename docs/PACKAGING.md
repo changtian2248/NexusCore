@@ -53,14 +53,18 @@ version 并断言构建 commit 在包里 → 中英 help → 服务端没起时 
 
 | 平台 | 记录 |
 |---|---|
-| Linux .deb | 2026-12-21 首次全绿（run 50689918447；983eca8 复跑 run 50699032412，验收 13/13、SHA256 校验过、dirty=false）：干净 runner 构建、真装、卸载后 `/usr/bin` 干净。此前这份脚本只做过 `bash -n`。 |
-| Windows NSIS | 2026-12-21 首次全绿（run 50697384199，983eca8）：门禁 → Tauri 壳 cargo 真编译 → NSIS 真编译（安装器 29.21 MB、便携 zip 47.22 MB）→ 静默真装 → 注册表用户 PATH 有 `bin\`、没根目录 → 只用注册表组 PATH，`nexuscore` 解析到 `bin\nexuscore.cmd` → 干净 HOME 验收 13/13 → 静默卸载后 PATH 干净。此前 workflow 从没跑过一次，首跑连拆四颗雷：CLI 判死忙服务端、runner 没预装 NSIS、随包检查吃不了 Windows 绝对路径、验收脚本没给带空格参数加引号。 |
+| Linux .deb (x64) | 2026-12-21 首次全绿（run 50689918447；983eca8 复跑 run 50699032412，验收 13/13、SHA256 校验过、dirty=false）：干净 runner 构建、真装、卸载后 `/usr/bin` 干净。此前这份脚本只做过 `bash -n`。 |
+| Linux .deb (arm64) | 已接入 `build-linux.yml` 的独立 job `build-linux-arm64`（`ubuntu-24.04-arm`）；`build-linux.sh` 自动识别 `aarch64/arm64` 并产出 `NexusCore-<ver>-linux-arm64.deb`，CI 内校验 `Architecture: arm64` 与 ELF 架构并做干净 HOME 验收。**待推送触发 CI 真跑验证**（当前 Linux x64 容器无 arm64 交叉工具链与 WebKitGTK 开发包）。 |
+| Windows NSIS (x64) | 2026-12-21 首次全绿（run 50697384199，983eca8）：门禁 → Tauri 壳 cargo 真编译 → NSIS 真编译（安装器 29.21 MB、便携 zip 47.22 MB）→ 静默真装 → 注册表用户 PATH 有 `bin\`、没根目录 → 只用注册表组 PATH，`nexuscore` 解析到 `bin\nexuscore.cmd` → 干净 HOME 验收 13/13 → 静默卸载后 PATH 干净。 |
+| Windows NSIS (arm64) | 已接入 `build-windows.yml` 的独立 job `build-windows-arm64`（`windows-11-arm`，不改 `build-windows-x64`）；`build-windows.ps1 -Arch arm64 -CargoTarget aarch64-pc-windows-msvc` 与 `nexuscore.nsi`（`PRODUCT_ARCH`）支持原生 ARM64 打包并校验 `NexusCore.exe` 与随包 `node.exe` 的 PE Machine 头为 `0xAA64`。**待推送触发 CI 真跑验证**（私有仓库需开启 ARM64 larger runner）。 |
+| macOS .dmg / -app.zip (arm64 + x64) | 已新增 `build-macos.yml`（`macos-15` Apple Silicon + `macos-15-intel` Intel x86_64；`macos-13` 已于 2025-12-04 退休）与 `scripts/package/build-macos.sh`、`packaging/macos/{nexuscore,install-cli.sh}`。未配置 Apple 证书时执行 **ad-hoc 签名**（满足 Apple Silicon AMFI 启动要求），但会触发 Gatekeeper 提示（需右键打开或 `xattr -dr com.apple.quarantine`）。解锁正式分发需 Apple Developer Program（$99/年）+ Developer ID Application 证书 + `notarytool` 公证 + `stapler` 装订。**待推送触发 CI 真跑验证**。 |
 
 ## 签名方案（8.4 / 阶段 9）
 
 - **全流程文档与公钥保管**：见 [RELEASE_SIGNING.md](./RELEASE_SIGNING.md)；公开验签公钥已入库 [release-ed25519.pub](../packaging/signing/release-ed25519.pub)（指纹 `c3a37179642a7e88`），私钥绝不进仓库不进日志。
 - **统一发布签名工具**：[sign-release.mjs](../scripts/package/sign-release.mjs)（Node 内置 Ed25519，零外部依赖）支持 `keygen`（拒绝写入 Git 工作树）、`fingerprint`、`sign`、`verify`、`sign-release`（自动生成确定性 `SHA256SUMS`、逐包 `.sig.json` 与签名版 `update-manifest.json` 并自验）和 `verify-release`。支持 `--private-key-env` 供 CI 从 Secret 内存读取私钥。
 - **CI 接线**：`build-linux.yml` 与 `build-windows.yml` 均已接 Ed25519 签名与库内公钥复验；`build-windows.yml` 同时预留可选 `signtool` Authenticode 签名步。
+- **macOS 代码签名与公证（Gatekeeper）**：**阻塞**（无 Apple Developer Program 成员资格与 Developer ID Application 证书）。当前 `build-macos.yml` / `build-macos.sh` 无证书时默认执行 ad-hoc 签名并校验通过，但会触发 Gatekeeper 提示；配置 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID` 后自动走正式签名与 `notarytool` 公证 + `stapler` 装订。
 - **Windows 代码签名证书（Authenticode）**：**阻塞**（无商业 OV/EV 证书或 Azure Trusted Signing 账号），解锁条件见 [RELEASE_SIGNING.md](./RELEASE_SIGNING.md)。
 - **当前历史 CI 包状态**：历史 run 产物尚未补签（仍标 `signed: false`），配置 `NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY` Secret 后新构建自动签名。
 

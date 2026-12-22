@@ -118,8 +118,9 @@ class Collector {
     this.push(path, Buffer.from(`${JSON.stringify(scanned, null, 2)}\n`, "utf8"), harnessId, category, "auto", true);
   }
 
-  tree(root: string, archiveBase: string, harnessId: string, category: string, opts: { skipDirs?: boolean; skipTop?: ReadonlySet<string> } = {}): number {
+  tree(root: string, archiveBase: string, harnessId: string, category: string, opts: { skipDirs?: boolean; skipTop?: ReadonlySet<string>; filterOauth?: boolean } = {}): number {
     let count = 0;
+    const filterOauth = opts.filterOauth !== false;
     const walk = (dir: string): void => {
       let entries: Dirent[];
       try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -136,13 +137,20 @@ class Collector {
         }
         if (!stat.isFile()) continue;
         const rel = relative(root, full).split(sep).join("/");
-        if (OAUTH_FILES.has(entry.name)) {
+        if (filterOauth && OAUTH_FILES.has(entry.name)) {
           this.relogin.push({ harness_id: harnessId, path: rel, reason: localized(loc("OAuth 登录态不进包，恢复后走官方登录", "OAuth sign-ins don't go into the package; sign in again through the official flow after restoring")) });
           continue;
         }
         if (stat.size > MAX_FILE_BYTES) { this.skip(harnessId, category, localized(loc(`单文件超过 5MB: ${rel}`, `A single file exceeds 5MB: ${rel}`))); continue; }
+        let data: Buffer;
+        try {
+          data = readFileSync(full);
+        } catch (error) {
+          this.skip(harnessId, category, localized(loc(`读取失败已跳过 ${rel}：${error instanceof Error ? error.message : String(error)}`, `Skipped unreadable file ${rel}: ${error instanceof Error ? error.message : String(error)}`)));
+          continue;
+        }
         const kind = entry.name.endsWith(".json") ? "json" : "auto";
-        this.push(`${archiveBase}/${rel}`, readFileSync(full), harnessId, category, kind);
+        this.push(`${archiveBase}/${rel}`, data, harnessId, category, kind);
         count += 1;
       }
     };
@@ -176,16 +184,16 @@ export async function collectBackup(input: CollectInput): Promise<CollectResult>
       c.skip("app", "database", localized(loc("NexusMemory 库还不存在", "The NexusMemory database doesn't exist yet")));
     }
     // 团队信箱文件（投递行指着它们）；隔离 worktree 是仓库副本，不进。
-    c.tree(join(input.dataDir, "teams"), "payload/managed/teams", "app", "database", { skipDirs: true });
+    c.tree(join(input.dataDir, "teams"), "payload/managed/teams", "app", "database", { skipDirs: true, filterOauth: false });
     // C15 记忆视图：库里只有账本和哈希，用户手改了还没导入的那份
     // 只在这些 Markdown 里。不带的话换机就把手改无声弄丢，还留一本
     // 指向源机器路径的账。视图路径由作用域/条目现算，换机对得上。
-    c.tree(join(input.dataDir, "memory", "views"), "payload/memory-views", "app", "database");
+    c.tree(join(input.dataDir, "memory", "views"), "payload/memory-views", "app", "database", { filterOauth: false });
     // 第七阶段线一：附件和产物 diff 的本体。行在库里、文件不带的话，
     // 换机后每张截图都是断链。私有/关记忆会话的目录整棵不进包；
     // 单文件超 5MB 的按收集器的老规矩跳过并写进清单，不悄悄丢。
-    c.tree(join(input.dataDir, "attachments"), "payload/managed/attachments", "app", "database", { skipTop: excludedSessions });
-    c.tree(join(input.dataDir, "artifacts"), "payload/managed/artifacts", "app", "database", { skipTop: excludedSessions });
+    c.tree(join(input.dataDir, "attachments"), "payload/managed/attachments", "app", "database", { skipTop: excludedSessions, filterOauth: false });
+    c.tree(join(input.dataDir, "artifacts"), "payload/managed/artifacts", "app", "database", { skipTop: excludedSessions, filterOauth: false });
   } else if (categories.has("database")) {
     c.skip("app", "database", localized(loc("数据库只在「全部」范围里备份——半个库恢复出来是坏数据", "The database only backs up in the full scope — half a database restores as broken data")));
   } else if (input.scope.mode === "all") {
@@ -299,6 +307,7 @@ function collectInstanceHomes(c: Collector, harnesses: string[]): void {
   for (const id of ids) {
     const harnessId = harnessOf.get(id) ?? "app";
     if (c.input.scope.mode !== "all" && !harnesses.includes(harnessId)) continue;
+    if (harnessId !== "app" && !effectiveCategories(c.input.preset, harnessId, { includeAppSettings: false }).includes("settings")) continue;
     const homeDir = join(root, id, "home");
     if (!safeStat(homeDir)?.isDirectory()) continue;
     c.tree(homeDir, `payload/managed/instances/${id}/home`, harnessId, "settings", { skipDirs: true });
@@ -387,12 +396,19 @@ function takeSource(c: Collector, root: string, harnessId: string, category: Bac
   const archivePath = `payload/external/${harnessId}/${rel}`;
   if (kind === "tree") {
     if (!stat.isDirectory()) { c.skip(harnessId, category, localized(loc(`${rel} 不是目录`, `${rel} isn't a directory`))); return; }
-    c.tree(full, archivePath, harnessId, category);
+    c.tree(full, archivePath, harnessId, category, { filterOauth: false });
     return;
   }
   if (!stat.isFile()) { c.skip(harnessId, category, localized(loc(`${rel} 不是文件`, `${rel} isn't a file`))); return; }
   if (stat.size > MAX_FILE_BYTES) { c.skip(harnessId, category, localized(loc(`${rel} 超过 5MB`, `${rel} exceeds 5MB`))); return; }
-  c.push(archivePath, readFileSync(full), harnessId, category, kind === "json" ? "json" : "text");
+  let data: Buffer;
+  try {
+    data = readFileSync(full);
+  } catch (error) {
+    c.skip(harnessId, category, localized(loc(`读取失败已跳过 ${rel}：${error instanceof Error ? error.message : String(error)}`, `Skipped unreadable file ${rel}: ${error instanceof Error ? error.message : String(error)}`)));
+    return;
+  }
+  c.push(archivePath, data, harnessId, category, kind === "json" ? "json" : "text");
 }
 
 function collectDshPlugins(c: Collector): DshPluginManifest[] {
@@ -483,5 +499,10 @@ function listDirNames(dir: string): string[] { try { return readdirSync(dir); } 
 function safeStat(path: string): ReturnType<typeof lstatSync> | undefined { try { return lstatSync(path); } catch { return undefined; } }
 function readRegular(path: string): Buffer | undefined {
   const stat = safeStat(path);
-  return stat === undefined || !stat.isFile() || stat.isSymbolicLink() ? undefined : readFileSync(path);
+  if (stat === undefined || !stat.isFile() || stat.isSymbolicLink()) return undefined;
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
 }

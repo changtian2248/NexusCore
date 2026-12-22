@@ -168,6 +168,8 @@ function isUserPreset(value: unknown): value is UserBackupPreset {
     typeof record["id"] === "string" &&
     typeof record["name"] === "string" &&
     typeof record["created_at"] === "string" &&
-    Array.isArray(record["categories"])
+    Array.isArray(record["categories"]) &&
+    record["categories"].length > 0 &&
+    record["categories"].every((c) => typeof c === "string" && CATEGORY_SET.has(c))
   );
 }

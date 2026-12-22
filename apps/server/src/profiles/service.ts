@@ -182,9 +182,12 @@ export class ProfileService {
     const includeObserved = opts.includeObserved !== false;
     const aggregated = includeObserved ? this.aggregateObserved() : undefined;
     const now = this.now();
-    const views = rows.map((row) =>
-      this.rowToView(row, aggregated ? (aggregated.get(row.combo_key) ?? emptyObserved(now)) : undefined),
-    );
+    const views = rows.map((row) => {
+      const agg = aggregated?.get(row.combo_key);
+      if (!includeObserved) return this.rowToView(row);
+      const fallback = this.parseObserved(row.observed_json);
+      return this.rowToView(row, agg ?? (fallback.sample_count > 0 ? fallback : emptyObserved(now)));
+    });
     const order = new Map<string, number>(SEED_HARNESSES.map((id, index) => [id, index]));
     return views.sort((a, b) => {
       const ai = order.get(a.harness_id) ?? Number.MAX_SAFE_INTEGER;
@@ -330,14 +333,22 @@ export class ProfileService {
         instance = (rec["instance_id"] as string) ?? null;
         provider = (rec["provider_id"] as string) ?? null;
         toolCalls = rec["tool_calls"] === null ? null : Number(rec["tool_calls"]);
-        try { version = (JSON.parse(String(rec["config_snapshot_json"] ?? "{}")) as { harness_version?: string; version?: string }).harness_version ?? null; } catch { /* 没版本就空 */ }
+        try {
+          const snap = JSON.parse(String(rec["config_snapshot_json"] ?? "{}")) as { harness_version?: string; version?: string };
+          version = snap.harness_version ?? snap.version ?? null;
+        } catch { /* 没版本就空 */ }
       }
       if (!instance && a["member_session"]) {
         try { instance = (this.store.db.prepare("SELECT instance_id FROM session_instance_bindings WHERE session_id=?").get(String(a["member_session"])) as {instance_id:string}|undefined)?.instance_id ?? null; } catch { /* 表可能不在 */ }
       }
-      const parts = { harness_id: String(a["harness_id"]), harness_slot: (a["harness_slot"] as string) ?? null,
-        harness_profile: (a["harness_profile"] as string) ?? null, provider,
-        model: (a["model"] as string) ?? null, effort: (a["effort"] as string) ?? null };
+      const parts = {
+        harness_id: String(a["harness_id"]),
+        harness_slot: nullable(a["harness_slot"] as string | null | undefined),
+        harness_profile: nullable(a["harness_profile"] as string | null | undefined),
+        provider: nullable(provider),
+        model: nullable(a["model"] as string | null | undefined),
+        effort: nullable(a["effort"] as string | null | undefined),
+      };
       let verdict: string | null = null;
       try { verdict = a["acceptance_json"] ? (JSON.parse(String(a["acceptance_json"])) as {verdict?:string}).verdict ?? null : null; } catch { /* 坏 JSON */ }
       this.ensureProfile(parts);

@@ -17,7 +17,7 @@ export const OPEN_MANAGER = "nexuscore:open-manager";
 /** 只有可信工作台通知宿主重新 GET。事件不附带任何可用于构造入口 URL 的数据。 */
 export function refreshHost(): void {
   if (window.parent !== window) {
-    window.parent.postMessage({ source: "nexus-workbench", type: PACK_CHANGE }, window.location.origin);
+    window.parent.postMessage({ source: "nexus-workbench", type: PACK_CHANGE }, "*");
   } else if (document.getElementById("host-root")) {
     window.dispatchEvent(new Event(PACK_CHANGE));
   } else {

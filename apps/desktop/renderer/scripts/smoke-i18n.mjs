@@ -42,6 +42,7 @@ class Cdp {
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nxc-i18n-"));
 const children = [];
+async function run() {
 try {
   const backendPort = await freePort(); const vitePort = await freePort(); const cdpPort = await freePort();
   const backend = spawn(process.execPath, [path.join(ROOT, "apps/server/dist/main.js")],
@@ -66,7 +67,7 @@ try {
   for (let i = 0; i < 240; i++) { try { if ((await fetch(viteUrl + "/")).ok) break; } catch {} await sleep(250); }
 
   const browser = findBrowser();
-  if (!browser) { console.log("SKIP：找不到 Chrome，设 NEXUSCORE_BROWSER"); process.exit(0); }
+  if (!browser) { console.log("SKIP：找不到 Chrome，设 NEXUSCORE_BROWSER"); return; }
   const base = process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [];
   const chrome = spawn(browser, ["--headless=new", ...base, "--lang=en-US", "--accept-lang=en-US,en", "--disable-gpu", "--no-first-run",
     "--window-size=1440,1000", `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${path.join(dataDir, "chrome")}`, "--remote-allow-origins=*", "about:blank"],
@@ -166,3 +167,5 @@ try {
   await sleep(300);
   try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
 }
+}
+await run();

@@ -388,7 +388,9 @@ fn run() -> Result<(), String> {
             }
             // WebView2 用户数据放到 <dataDir>/webview（默认 ~/.nexuscore/webview），
             // 不污染 %LOCALAPPDATA%\com.NexusCore.desktop，卸载时随数据目录一并清理。
+            #[cfg(not(target_os = "macos"))]
             let webview_data_dir = layout.data_dir.join("webview");
+            #[cfg(not(target_os = "macos"))]
             if let Err(err) = fs::create_dir_all(&webview_data_dir) {
                 fail(format!(
                     "无法创建 WebView 数据目录 {}：{err}",
@@ -408,8 +410,12 @@ fn run() -> Result<(), String> {
                     })
                     .title("NexusCore · 枢核工作台")
                     .inner_size(1280.0, 820.0)
-                    .min_inner_size(960.0, 640.0)
-                    .data_directory(webview_data_dir);
+                    .min_inner_size(960.0, 640.0);
+            // macOS WKWebView 不支持自定义 data_directory 目录路径（仅 Windows/Linux 生效）。
+            #[cfg(not(target_os = "macos"))]
+            {
+                window = window.data_directory(webview_data_dir);
+            }
             if fresh {
                 window = window.initialization_script(include_str!("first-window.js"));
             }

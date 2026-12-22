@@ -53,6 +53,8 @@ export function useTeams(nexus: NexusHook): TeamsListState {
 
   const refresh = useCallback(async (): Promise<void> => {
     const seq = ++requestSeqRef.current;
+    // 只保留本次请求在飞期间到达的实时事件，避免更早的历史事件回盖更新的 HTTP 响应。
+    pendingEventsRef.current.clear();
     setLoading(true);
     try {
       const list = await api.listTeams();

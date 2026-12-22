@@ -39,8 +39,12 @@ const DEFAULT_MAX_FILES = 200;
 const DEFAULT_MAX_FILE_BYTES = 1_000_000;
 const DEFAULT_MAX_BLOCKS_PER_FILE = 10;
 
-/** 允许扫描的扩展名。 */
-const SUPPORTED_EXTENSIONS = new Set([".md", ".txt"]);
+/** 允许扫描的扩展名（外加精确规则文件名 .cursorrules）。 */
+const SUPPORTED_EXTENSIONS = new Set([".md", ".txt", ".mdc"]);
+const isSupportedFile = (name: string): boolean => {
+  const lower = name.toLowerCase();
+  return lower === ".cursorrules" || SUPPORTED_EXTENSIONS.has(extname(lower));
+};
 
 /** 递归时跳过的目录名。 */
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
@@ -175,8 +179,7 @@ export function scanLegacy(paths: string[], options?: LegacyScanOptions): Legacy
 
   const collectFile = (file: string): void => {
     const absolute = resolve(file);
-    const ext = extname(absolute).toLowerCase();
-    if (!SUPPORTED_EXTENSIONS.has(ext)) {
+    if (!isSupportedFile(basename(absolute))) {
       skipped.push(`${file}: unsupported`);
       return;
     }
@@ -244,7 +247,7 @@ export function scanLegacy(paths: string[], options?: LegacyScanOptions): Legacy
     }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
+      if (entry.name.startsWith(".") && entry.name.toLowerCase() !== ".cursorrules" && entry.name !== ".cursor") continue;
       const full = `${dir}/${entry.name}`;
       if (entry.isDirectory()) {
         if (SKIPPED_DIRS.has(entry.name)) continue;
@@ -252,7 +255,7 @@ export function scanLegacy(paths: string[], options?: LegacyScanOptions): Legacy
         continue;
       }
       if (!entry.isFile()) continue;
-      if (!SUPPORTED_EXTENSIONS.has(extname(entry.name).toLowerCase())) continue;
+      if (!isSupportedFile(entry.name)) continue;
       if (readFileCount >= maxFiles) {
         skipped.push(`${rootPath}: truncated_at_${maxFiles}`);
         return false;
@@ -279,6 +282,11 @@ export function scanLegacy(paths: string[], options?: LegacyScanOptions): Legacy
     if (isDirectory) {
       walk(absolute, input);
     } else {
+      if (readFileCount >= maxFiles) {
+        skipped.push(`${input}: truncated_at_${maxFiles}`);
+        continue;
+      }
+      readFileCount += 1;
       collectFile(absolute);
     }
   }
@@ -343,23 +351,34 @@ export function importLegacy(
   let updated = 0;
   const entries: NxmEntry[] = [];
   const ruleProposalIds: string[] = [];
-  for (const [index, upsert] of upsertBodies.entries()) {
-    if (parsed.items[index]?.kind === "rule") {
-      const proposal = memory.proposeRule({ kind: "owner" }, {
-        scope_id: scopeId,
-        title: upsert.title,
-        rationale: `从旧规则文件 ${upsert.source_refs[0] ?? ""} 导入的强制约束。批准之前它既不是规则也不是记忆。`,
-        proposed_rule: upsert.body_md.slice(0, 2000),
-        source_entry_ids: [],
-      });
-      ruleProposalIds.push(proposal.id);
-      continue;
+  const existingProposals = memory.store.listMemoryRuleProposals(scopeId);
+  memory.store.transaction(() => {
+    for (const [index, upsert] of upsertBodies.entries()) {
+      if (parsed.items[index]?.kind === "rule") {
+        const proposedRule = upsert.body_md.slice(0, 2000);
+        const dup = existingProposals.find(
+          (p) => p.title === upsert.title && p.proposed_rule === proposedRule && p.status === "pending_approval",
+        );
+        if (dup !== undefined) {
+          ruleProposalIds.push(dup.id);
+          continue;
+        }
+        const proposal = memory.proposeRule({ kind: "owner" }, {
+          scope_id: scopeId,
+          title: upsert.title,
+          rationale: `从旧规则文件 ${upsert.source_refs[0] ?? ""} 导入的强制约束。批准之前它既不是规则也不是记忆。`,
+          proposed_rule: proposedRule,
+          source_entry_ids: [],
+        });
+        ruleProposalIds.push(proposal.id);
+        continue;
+      }
+      const result = memory.upsertEntry({ kind: "owner" }, upsert, { trust: "import" });
+      if (result.created) created += 1;
+      else updated += 1;
+      entries.push(result.entry);
     }
-    const result = memory.upsertEntry({ kind: "owner" }, upsert, { trust: "import" });
-    if (result.created) created += 1;
-    else updated += 1;
-    entries.push(result.entry);
-  }
+  });
 
   return legacyImportResultSchema.parse({ created, updated, entries, rule_proposal_ids: ruleProposalIds });
 }
@@ -398,6 +417,7 @@ export function migrateLegacyMainMemory(
   }
   let migrated = 0;
   let skipped = 0;
+  let unexpectedFailures = 0;
   for (const row of entries) {
     const id = String(row["id"] ?? "");
     const missionId = typeof row["mission_id"] === "string" ? row["mission_id"] : null;
@@ -435,9 +455,20 @@ export function migrateLegacyMainMemory(
         });
       }
       migrated += 1;
-    } catch {
-      skipped += 1; // 敏感/墓碑：快照里留着，不硬塞进记忆库。
+    } catch (error) {
+      if (
+        error instanceof HttpError &&
+        (error.code === ERROR_CODES.MEMORY_SENSITIVE_CONTENT || error.code === ERROR_CODES.MEMORY_CONFLICT)
+      ) {
+        skipped += 1; // 敏感/墓碑：快照里留着，不硬塞进记忆库。
+      } else {
+        skipped += 1;
+        unexpectedFailures += 1;
+      }
     }
+  }
+  if (unexpectedFailures > 0) {
+    return { migrated, skipped, dropped: false };
   }
   store.db.exec("DROP TABLE IF EXISTS memory_sources; DROP TABLE IF EXISTS memory_entries;");
   return { migrated, skipped, dropped: true };

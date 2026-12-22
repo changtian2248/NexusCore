@@ -155,6 +155,26 @@ export function receiptPoolIds(store: Store, receiptId: string): string[] {
   return rows.map((r) => r.pool_id);
 }
 
+/** 批量读取一批收据对应的去重 pool_id，消除列表接口 N+1 查询。 */
+export function receiptPoolIdsBatch(store: Store, receiptIds: string[]): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  if (receiptIds.length === 0) return map;
+  const CHUNK = 500;
+  for (let i = 0; i < receiptIds.length; i += CHUNK) {
+    const slice = receiptIds.slice(i, i + CHUNK);
+    const placeholders = slice.map(() => "?").join(", ");
+    const rows = store.db
+      .prepare(`SELECT DISTINCT receipt_id, pool_id FROM usage_receipt_pools WHERE receipt_id IN (${placeholders})`)
+      .all(...slice) as { receipt_id: string; pool_id: string }[];
+    for (const r of rows) {
+      const list = map.get(r.receipt_id);
+      if (list) list.push(r.pool_id);
+      else map.set(r.receipt_id, [r.pool_id]);
+    }
+  }
+  return map;
+}
+
 export function tagReceiptPool(
   store: Store,
   receiptId: string,
@@ -285,11 +305,11 @@ export function usageInScope(store: Store, scope: UsageScope): ScopeUsage {
     }
     const from = scope.pool?.windowStart ?? scope.from;
     const to = scope.pool?.windowEnd ?? scope.to;
-    if (scope.legacy === "global" && from !== undefined) {
+    if (from !== undefined) {
       legacyWhere.push("created_at >= ?");
       legacyParams.push(from);
     }
-    if (scope.legacy === "global" && to !== undefined) {
+    if (to !== undefined) {
       legacyWhere.push("created_at < ?");
       legacyParams.push(to);
     }
@@ -506,7 +526,7 @@ export function attributionOfSession(store: Store, sessionId: string): SessionAt
   let missionId = session?.mission_id ?? null;
   if (missionId === null && member !== undefined) {
     const mission = store.db
-      .prepare("SELECT id FROM missions WHERE team_id = ?")
+      .prepare("SELECT id FROM missions WHERE team_id = ? ORDER BY created_at ASC LIMIT 1")
       .get(member.team_id) as { id: string } | undefined;
     missionId = mission?.id ?? null;
   }
@@ -523,7 +543,7 @@ export function attributionOfSession(store: Store, sessionId: string): SessionAt
 
 export function missionIdOfTeam(store: Store, teamId: string): string | null {
   const mission = store.db
-    .prepare("SELECT id FROM missions WHERE team_id = ?")
+    .prepare("SELECT id FROM missions WHERE team_id = ? ORDER BY created_at ASC LIMIT 1")
     .get(teamId) as { id: string } | undefined;
   return mission?.id ?? null;
 }

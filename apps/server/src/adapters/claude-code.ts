@@ -215,7 +215,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // 信号），只判存在、不读值。只认 .credentials.json 会把 MiniMax 这类
     // Anthropic 兼容供应商全判成未配置。实例级供应商配置归 A4。
     const envCredential = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"].some(
-      (k) => (process.env[k] ?? "") !== "",
+      (k) => (this.isolatedConfigDir === undefined ? ((this.env ?? process.env)[k] ?? "") !== "" : false),
     );
     const configured =
       (credentialStat?.isFile() === true && credentialStat.size > 0) || envCredential;
@@ -271,27 +271,36 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     };
 
     const cancel = async (): Promise<void> => {
+      if (state.settled) return;
       if (state.aborted) {
         state.finishAbort?.();
         return;
       }
       state.aborted = true;
       if (state.child) {
-        if (isRealChild(state.child)) {
-          await killTreeAndWait(state.child, this.platform);
-        } else {
-          killTree(state.child, this.platform);
+        try {
+          if (isRealChild(state.child)) {
+            await killTreeAndWait(state.child, this.platform);
+          } else {
+            killTree(state.child, this.platform);
+          }
+        } catch {
+          // 已退出或 ESRCH 不应变成 unhandledRejection。
         }
       }
       state.finishAbort?.();
     };
 
+    const onAbort = (): void => { void cancel(); };
     if (!input.signal.aborted) {
-      input.signal.addEventListener("abort", () => void cancel(), { once: true });
+      input.signal.addEventListener("abort", onAbort, { once: true });
     }
+    const cleanupAbort = (): void => {
+      input.signal.removeEventListener("abort", onAbort);
+    };
 
     return {
-      events: this.produce(input, state),
+      events: this.produce(input, state, cleanupAbort),
       cancel,
     };
   }
@@ -415,8 +424,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return typeof exe === "string" && exe.trim() !== "" ? exe : null;
   }
 
-  private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
-    if (state.aborted) throw abortError();
+  private async *produce(input: AdapterRunInput, state: RunState, cleanupAbort: () => void): AsyncGenerator<AdapterEvent> {
+    let enteredLineLoop = false;
+    try {
+      if (state.aborted) throw abortError();
 
     const resolved = this.resolveInstall(input.harness_slot);
     if (!resolved) {
@@ -524,7 +535,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     });
     void abortWait.catch(() => undefined);
 
-    try {
+      enteredLineLoop = true;
       const outcome = yield* runLineChild(
         child,
         {
@@ -589,8 +600,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       });
       if (failure) throw failure;
     } finally {
+      if (!enteredLineLoop && state.child !== null) {
+        killTree(state.child, this.platform);
+      }
       state.settled = true;
       state.finishAbort = null;
+      cleanupAbort();
       this.cleanup(state);
     }
   }
@@ -662,7 +677,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
             "--mcp-config",
             channel.mcp_config_file,
             "--strict-mcp-config",
-            ...(channel.tools.length > 0
+            ...((channel.tools.length > 0 || (channel.extra_allowed_tools?.length ?? 0) > 0)
               ? [
                   "--allowedTools",
                   [...channel.tools.map((t) => `mcp__${channel.server_name}__${t.replaceAll(".", "_")}`),
@@ -970,7 +985,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
   private resolveCwd(input: AdapterRunInput): string {
     return resolveWorkspace(input.workspace_path, () => {
-      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      const safeSessionId = input.session_id.replace(/[^A-Za-z0-9_.-]/g, "_");
+      const dir = join(this.dataDirOf(), "workspaces", safeSessionId);
       mkdirSync(dir, { recursive: true });
       return dir;
     }, fileStat);

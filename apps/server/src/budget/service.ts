@@ -197,9 +197,9 @@ export class BudgetService {
       soft_cap_tokens:
         body.soft_cap_tokens !== undefined ? body.soft_cap_tokens : (existing?.soft_cap_tokens ?? null),
       unknown_reserve_tokens:
-        body.unknown_reserve_tokens ??
-        existing?.unknown_reserve_tokens ??
-        DEFAULT_UNKNOWN_RESERVE_TOKENS,
+        body.unknown_reserve_tokens !== undefined
+          ? (body.unknown_reserve_tokens ?? DEFAULT_UNKNOWN_RESERVE_TOKENS)
+          : (existing?.unknown_reserve_tokens ?? DEFAULT_UNKNOWN_RESERVE_TOKENS),
       created_at: existing?.created_at ?? now,
       updated_at: now,
       period: body.period ?? existing?.period ?? "none",
@@ -212,6 +212,12 @@ export class BudgetService {
         hard_cap_tokens: cap,
         updated_at: now,
       });
+    }
+    // 预算调整后立即解除因 BUDGET_EXCEEDED 进入退避冷却的 pending 投递，让下一次 tick 马上重判。
+    for (const d of this.store.listTeamDeliveries(teamId)) {
+      if (d.status === "pending" && d.next_attempt_at !== null && d.last_error_json?.includes("NXC-BUDGET-EXCEEDED")) {
+        this.store.updateTeamDelivery(d.id, { next_attempt_at: null, last_error_json: null });
+      }
     }
     this.service?.emitEvent(teamId, "team.budget", {
       reason: "updated",

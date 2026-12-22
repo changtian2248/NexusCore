@@ -112,7 +112,8 @@ export function DispatchPanel({ ctx }: { ctx: DeskContext }) {
 export function AuditPanel() {
   const [result, setResult] = useState("");
   const [actor, setActor] = useState("");
-  const load = useLoad(() => deskApi.audit({ limit: 150, ...(result ? { result } : {}), ...(actor ? { actor } : {}) }), [result, actor]);
+  const actorQuery = actor.trim();
+  const load = useLoad(() => deskApi.audit({ limit: 150, ...(result ? { result } : {}), ...(actorQuery ? { actor: actorQuery } : {}) }), [result, actorQuery]);
   return (
     <>
       <div className="desk-toolbar">
@@ -123,7 +124,7 @@ export function AuditPanel() {
           </select></label>
         <label className="desk-inline"><span className="desk-meta">{t.audit.filterActor}</span>
           <input className="desk-input is-inline" value={actor} placeholder="owner"
-            onChange={(e) => setActor(e.target.value.trim())} /></label>
+            onChange={(e) => setActor(e.target.value)} /></label>
         <span className="desk-push" />
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load.reload()}>{t.common.refresh}</button>
       </div>

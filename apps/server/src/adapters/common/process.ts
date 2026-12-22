@@ -249,12 +249,24 @@ export async function killTreeAndWait(
     return false;
   };
 
-  if (!real || platform === "win32" || pid === undefined || pid <= 0) {
+  if (!real || pid === undefined || pid <= 0) {
     const fakeDeadline = startedAt + Math.min(maxWaitMs, 100);
     while (options.isExited && !options.isExited() && Date.now() < fakeDeadline) {
       await (options.waitGate ? Promise.race([options.waitGate(), sleep(10)]) : sleep(10));
     }
     return { waitedMs: Date.now() - startedAt, reapedAgain: false, aliveAfter: anyAlive() };
+  }
+  if (platform === "win32") {
+    const winDeadline = startedAt + maxWaitMs;
+    let winReaped = false;
+    while (options.isExited && !options.isExited() && Date.now() < winDeadline) {
+      if (!winReaped && Date.now() - startedAt >= reapDelayMs) {
+        winReaped = true;
+        killTree(child, platform, options.killHooks);
+      }
+      await (options.waitGate ? Promise.race([options.waitGate(), sleep(pollMs)]) : sleep(pollMs));
+    }
+    return { waitedMs: Date.now() - startedAt, reapedAgain: winReaped, aliveAfter: anyAlive() };
   }
 
   const deadline = startedAt + maxWaitMs;
@@ -361,10 +373,11 @@ export function isCmdShim(exePath: string): boolean {
  * 避免 /c 字符串被二次解释。
  */
 export function quoteCmdArg(value: string): string {
-  const escaped = value.replace(/[\r\n]/g, " ").replace(/([()%!^"<>&|])/g, "^$1");
-  if (escaped === "") return '""';
-  if (/[\s^&|<>()%!"]/.test(escaped)) return `"${escaped}"`;
-  return escaped;
+  const clean = value.replace(/[\r\n]/g, " ");
+  if (clean === "") return '""';
+  // 双引号内 ^ 不再是转义符；含空白或 cmd 元字符时只包双引号（内部双引号转 ""），避免 literal ^ 污染参数。
+  if (/[\s^&|<>()%!"]/.test(clean)) return `"${clean.replace(/"/g, '""')}"`;
+  return clean;
 }
 
 export function quoteCmdLine(args: readonly string[]): string {
@@ -392,9 +405,10 @@ export function launchSpecFor(input: {
 }): LaunchSpec {
   const options = childSpawnOptions(input.platform, input.options);
   if (isCmdShim(input.exe)) {
+    // cmd /d /s /c 会剥掉最外层成对引号，整条命令再套一层引号确保含空格的 exe 路径不被切碎。
     return {
       command: process.env["ComSpec"] ?? "cmd.exe",
-      args: ["/d", "/s", "/c", quoteCmdLine([input.exe, ...input.args])],
+      args: ["/d", "/s", "/c", `"${quoteCmdLine([input.exe, ...input.args])}"`],
       options: { ...options, windowsVerbatimArguments: true },
     };
   }
@@ -746,6 +760,12 @@ export async function* runLineChild(
             await Promise.race([gate.wait(), sleep(100)]);
           }
           if (pending.length === 0) {
+            if (opts.isAborted()) {
+              if (!exited) {
+                await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
+              }
+              throw abortError();
+            }
             if (!exited) {
               await killTreeAndWait(child, opts.platform, { isExited: () => exited, waitGate: () => gate.wait(), killHooks: opts.killHooks });
             }

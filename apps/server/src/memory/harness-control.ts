@@ -244,6 +244,13 @@ export function backupBeforeWrite(
   const generatedHash = sha256Hex(nextContent);
   const originalHash = fileSha256(path);
   if (originalHash === null) {
+    if (existsSync(path)) {
+      return {
+        action: { kind: "manual", note: `${path} 已存在但当前不可读，无法自动生成回滚备份，请人工检查权限后再恢复` },
+        originalHash: null,
+        generatedHash,
+      };
+    }
     return { action: { kind: "delete_file", path, generated_hash: generatedHash }, originalHash, generatedHash };
   }
   const dir = join(dataDir, "memory", "config-backups", adapter);
@@ -251,8 +258,13 @@ export function backupBeforeWrite(
   const backupPath = join(dir, `${originalHash}.bak`);
   if (!existsSync(backupPath)) {
     const tmp = `${backupPath}.${randomUUID()}.tmp`;
-    writeFileSync(tmp, readFileSync(path), { mode: 0o600 });
-    renameSync(tmp, backupPath);
+    try {
+      writeFileSync(tmp, readFileSync(path), { mode: 0o600 });
+      renameSync(tmp, backupPath);
+    } catch (error) {
+      try { rmSync(tmp, { force: true }); } catch { /* 忽略清理失败 */ }
+      throw error;
+    }
   }
   return {
     action: {
@@ -277,8 +289,13 @@ export function atomicWriteText(path: string, content: string): void {
   } catch {
     // 新文件用 0600，受管配置没理由更宽。
   }
-  writeFileSync(tmp, content, { encoding: "utf8", mode });
-  renameSync(tmp, path);
+  try {
+    writeFileSync(tmp, content, { encoding: "utf8", mode });
+    renameSync(tmp, path);
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* 忽略清理失败 */ }
+    throw error;
+  }
 }
 
 export interface RollbackResult {
@@ -324,6 +341,13 @@ export function rollbackInjection(
   const current = fileSha256(action.path);
   if (action.kind === "delete_file") {
     if (current === null) {
+      if (existsSync(action.path)) {
+        return {
+          id: entryId,
+          status: "conflict",
+          detail: `${action.path} 仍存在但当前不可读，无法核对哈希，已跳过自动删除`,
+        };
+      }
       mark();
       return { id: entryId, status: "already", detail: "文件已经不在了" };
     }

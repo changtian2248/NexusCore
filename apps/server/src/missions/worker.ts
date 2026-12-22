@@ -108,13 +108,13 @@ export class MissionWorker {
           }
           continue;
         }
-        if (mission.status === "paused") {
-          // 暂停中：周期中断，使命保持 paused。
+        if (mission.status === "paused" || mission.status === "waiting_approval" || mission.status === "budget_blocked" || mission.status === "draft") {
+          // 暂停/等待审批/预算阻塞/草稿中：只中断残留周期，不绕过闸门置回 ready。
           for (const cycle of running) {
             this.interruptCycleRow(
               mission.id,
               cycle,
-              "进程重启中断（使命暂停中）",
+              `进程重启中断（使命保持 ${mission.status}）`,
               "process_restart",
             );
           }
@@ -136,8 +136,8 @@ export class MissionWorker {
         continue;
       }
 
-      if (mission.status === "recovering") {
-        // 异常残留：没有 running cycle 也把使命拉回 ready。
+      if (mission.status === "recovering" || mission.status === "running") {
+        // 异常残留：没有 running cycle 也把使命拉回 ready，避免后续触发永久被吞。
         const ts = this.now();
         this.service.appendEvent(mission.id, "recovery.started", {
           mission_id: mission.id,
@@ -214,8 +214,14 @@ export class MissionWorker {
         // 还剩一点零头不算刷新：使命是因一次预留放不下才被堵的，
         // 只有真发生了变化（进了新周期，或增额获批）才拉回来，
         // 不然每 tick 都把刚堵上的使命放出来空转。
-        const changed = period.created_at > mission.updated_at
-          || approvedIncreaseTokens(this.store, period.id) > 0;
+        // 只有真发生了变化（进了新周期，或本次阻塞之后有新批准的增额）才拉回来，
+        // 避免周期内曾批过一次增额后每次被堵都每 tick 反复翻转。
+        const newGrantRow = this.store.db
+          .prepare(
+            "SELECT 1 AS ok FROM mission_usage_ledger WHERE mission_id = ? AND period_id = ? AND kind = 'grant' AND created_at > ? LIMIT 1",
+          )
+          .get(mission.id, period.id, mission.updated_at) as { ok: number } | undefined;
+        const changed = period.created_at > mission.updated_at || newGrantRow !== undefined;
         // 无硬上限被堵的只有上游额度耗尽：本地账本看不出它恢复没，
         // 不许自己放出来重试（断路器的 half_open 试探管普通轮次）。
         if (!changed) continue;
@@ -369,28 +375,36 @@ export class MissionWorker {
       const runningCycles = this.store
         .listMissionCycles(missionId)
         .filter((cycle) => cycle.status === "running");
-      const expired = runningCycles.filter(
-        (cycle) =>
-          cycle.lease_expires_at === null || Date.parse(cycle.lease_expires_at) <= nowMs,
-      );
-      if (expired.length === 0) {
-        // 租约有效：T02 单主控周期，后续 pending 一律 skipped。
-        for (const trigger of pending) {
-          this.store.updateTriggerEvent(trigger.id, { status: "skipped", processed_at: ts });
-          this.service.appendEvent(missionId, "wake.skipped", {
-            trigger_id: trigger.id,
-            reason: "cycle_in_progress",
-          });
+      if (runningCycles.length === 0) {
+        // 残留的 running 状态（无活动周期）：拉回 ready 而不是永久吞触发。
+        this.store.updateMission(missionId, { status: "ready", updated_at: ts });
+        const refreshed = this.store.getMission(missionId);
+        if (refreshed === undefined) return;
+        mission = refreshed;
+      } else {
+        const expired = runningCycles.filter(
+          (cycle) =>
+            cycle.lease_expires_at === null || Date.parse(cycle.lease_expires_at) <= nowMs,
+        );
+        if (expired.length === 0) {
+          // 租约有效：T02 单主控周期，后续 pending 一律 skipped。
+          for (const trigger of pending) {
+            this.store.updateTriggerEvent(trigger.id, { status: "skipped", processed_at: ts });
+            this.service.appendEvent(missionId, "wake.skipped", {
+              trigger_id: trigger.id,
+              reason: "cycle_in_progress",
+            });
+          }
+          return;
         }
-        return;
+        for (const cycle of expired) {
+          this.interruptCycleRow(missionId, cycle, "租约过期中断", "lease_expired");
+        }
+        this.store.updateMission(missionId, { status: "ready", updated_at: ts });
+        const refreshed = this.store.getMission(missionId);
+        if (refreshed === undefined) return;
+        mission = refreshed;
       }
-      for (const cycle of expired) {
-        this.interruptCycleRow(missionId, cycle, "租约过期中断", "lease_expired");
-      }
-      this.store.updateMission(missionId, { status: "ready", updated_at: ts });
-      const refreshed = this.store.getMission(missionId);
-      if (refreshed === undefined) return;
-      mission = refreshed;
     }
 
     if (mission.status !== "ready" && mission.status !== "sleeping") return;
@@ -437,19 +451,19 @@ export class MissionWorker {
       const message = errorMessage(error).slice(0, 200);
       if (cycle !== null) {
         const ts2 = this.now();
-        this.store.updateMissionCycle(cycle.id, {
-          status: "failed",
-          summary: message,
-          ended_at: ts2,
-          lease_owner: null,
-          lease_expires_at: null,
-        });
-        const latest = this.store.getMissionCycle(cycle.id);
-        if (latest !== undefined) {
-          this.service.appendEvent(missionId, "cycle.failed", {
-            cycle: cycleView(latest),
-            reason: "cycle_error",
-          });
+        const failedRes = this.store.db
+          .prepare(
+            "UPDATE mission_cycles SET status = 'failed', summary = ?, ended_at = ?, lease_owner = NULL, lease_expires_at = NULL WHERE id = ? AND status = 'running'",
+          )
+          .run(message, ts2, cycle.id);
+        if (Number(failedRes.changes) > 0) {
+          const latest = this.store.getMissionCycle(cycle.id);
+          if (latest !== undefined) {
+            this.service.appendEvent(missionId, "cycle.failed", {
+              cycle: cycleView(latest),
+              reason: "cycle_error",
+            });
+          }
         }
       }
       const current = this.store.getMission(missionId);

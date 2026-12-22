@@ -240,7 +240,7 @@ export function describeInstallJob(
   if (job.status === "queued") {
     percent = 0;
   } else if (job.phase !== null) {
-    percent = INSTALL_PHASE_PERCENT[job.phase];
+    percent = INSTALL_PHASE_PERCENT[job.phase] ?? 0;
   } else {
     percent = job.status === "succeeded" ? 100 : 0;
   }

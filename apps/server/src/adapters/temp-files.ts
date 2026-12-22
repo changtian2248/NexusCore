@@ -39,7 +39,25 @@ function queuePath(dataDir: string): string {
 export function readCleanupQueue(dataDir: string): CleanupQueueEntry[] {
   try {
     const parsed = JSON.parse(readFileSync(queuePath(dataDir), "utf8")) as unknown;
-    return Array.isArray(parsed) ? (parsed as CleanupQueueEntry[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    const out: CleanupQueueEntry[] = [];
+    for (const item of parsed) {
+      if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec["path"] !== "string" || rec["path"] === "") continue;
+      out.push({
+        path: rec["path"],
+        kind: typeof rec["kind"] === "string" ? rec["kind"] : "unknown",
+        attempts:
+          typeof rec["attempts"] === "number" && Number.isFinite(rec["attempts"]) && rec["attempts"] >= 0
+            ? Math.trunc(rec["attempts"])
+            : 0,
+        last_error: typeof rec["last_error"] === "string" ? rec["last_error"] : null,
+        queued_at: typeof rec["queued_at"] === "string" ? rec["queued_at"] : "",
+        last_attempt_at: typeof rec["last_attempt_at"] === "string" ? rec["last_attempt_at"] : null,
+      });
+    }
+    return out;
   } catch {
     return [];
   }

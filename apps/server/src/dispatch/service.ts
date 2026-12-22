@@ -55,7 +55,12 @@ export interface TaskDispatchContract {
 }
 export function dispatchContractOf(task: { dispatch_contract_json?: string | null } | undefined): TaskDispatchContract {
   if (!task?.dispatch_contract_json) return {};
-  try { return JSON.parse(task.dispatch_contract_json) as TaskDispatchContract; } catch { return {}; }
+  try {
+    const parsed = JSON.parse(task.dispatch_contract_json) as unknown;
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as TaskDispatchContract)
+      : {};
+  } catch { return {}; }
 }
 
 /** 派单只需要「列出 harness 描述符」；SessionRuntime 满足。 */
@@ -221,7 +226,10 @@ export class DispatchService {
   }
 
   /** 纯计算：约束筛选 → 策略加权排序 → 推荐/排除理由；不落库、不分配。 */
-  async recommend(body: DispatchRecommendBody): Promise<DispatchDecision> {
+  async recommend(
+    body: DispatchRecommendBody,
+    opts?: { ignoreTaskLock?: boolean },
+  ): Promise<DispatchDecision> {
     const teamId = body.team_id;
     this.requireTeam(teamId);
 
@@ -247,7 +255,10 @@ export class DispatchService {
     const members = this.store.listTeamMembers(teamId);
     // B8：锁定和指派分家。只有用户锁定的才锁推荐；自动/lead 指派的
     // 在推荐里就是普通成员，故障了能改派。
-    const rawLockedId = task?.assignment_locked === 1 ? (task?.assignee_member_id ?? null) : null;
+    const rawLockedId =
+      opts?.ignoreTaskLock !== true && task?.assignment_locked === 1
+        ? (task?.assignee_member_id ?? null)
+        : null;
     const lockedId =
       rawLockedId !== null && members.some((member) => member.id === rawLockedId) ? rawLockedId : null;
 
@@ -436,7 +447,7 @@ export class DispatchService {
         const wantPermission = contract.permission ?? member.permission_mode;
         if (wantPermission && descriptor.capabilities.permission_modes.length > 0
           && !descriptor.capabilities.permission_modes.includes(wantPermission)
-          && !["read_only", "ask", "workspace", "full", "default", "auto"].includes(wantPermission)) {
+          && !["read_only", "ask", "workspace", "default", "auto"].includes(wantPermission)) {
           blockers.push({ code: "permission_unsupported", message: localized(loc(`权限模式 ${wantPermission} 这家不支持`, `Permission mode ${wantPermission} isn't supported here`)) });
         }
         if (contract.complexity !== undefined && contract.complexity >= 4 && subjective.ratings.quality <= 2) {
@@ -619,7 +630,6 @@ export class DispatchService {
       team_id: teamId,
       task_id: taskId,
       strategy: opts?.strategy,
-      task_kind: task.title,
     });
     const record = this.recordForDecision(decision);
     const now = this.now();
@@ -650,7 +660,13 @@ export class DispatchService {
     if (this.sameRecord(task.dispatch_json, record)) {
       return { assigned: false, task: taskView(task), decision, record };
     }
-    this.store.updateTeamTask(taskId, { dispatch_json: JSON.stringify(record), updated_at: now });
+    const blockedUpdated = this.store.db.prepare(
+      "UPDATE team_tasks SET dispatch_json=?, updated_at=? WHERE id=? AND assignee_member_id IS NULL AND status='ready'",
+    ).run(JSON.stringify(record), now, taskId);
+    if (Number(blockedUpdated.changes) === 0) {
+      const cur = this.store.getTeamTask(taskId) ?? task;
+      return { assigned: false, task: taskView(cur), decision, record };
+    }
     const latest = this.store.getTeamTask(taskId) ?? task;
     this.service?.emitEvent(teamId, "dispatch.blocked", {
       task_id: taskId,
@@ -712,12 +728,15 @@ export class DispatchService {
       locked = 1; // B8：用户亲手重派就是锁定，故障了停下来等人
 
     } else {
-      // 重派不能被「当前指派成员」锁定：不传 task_id，只用标题做 task_kind。
-      decision = await this.recommend({
-        team_id: teamId,
-        strategy: body.strategy,
-        task_kind: task.title,
-      });
+      // 重派保留任务上下文（契约/可写范围/负载排除），但显式重派应解除旧锁定并重新择优。
+      decision = await this.recommend(
+        {
+          team_id: teamId,
+          task_id: taskId,
+          strategy: body.strategy,
+        },
+        { ignoreTaskLock: true },
+      );
       record = this.recordForDecision(decision);
       assignee = decision.recommended_member_id;
       autoDispatch = 1;
@@ -786,7 +805,15 @@ export class DispatchService {
     for (const task of this.store.listTeamTasks(teamId)) {
       if (!["ready", "waiting"].includes(task.status) || !task.assignee_member_id) continue;
       const member = byId.get(task.assignee_member_id);
-      if (!member) continue;
+      if (!member) {
+        // 成员已被删除：直接退回派单池，避免任务永久卡死。
+        this.store.updateTeamTask(task.id, {
+          assignee_member_id: null, auto_dispatch: 1, status: "ready",
+          status_reason: "原成员已不存在，已回派单池改派", updated_at: this.now(),
+        });
+        requeued += 1;
+        continue;
+      }
       const instanceId = this.instanceOf(member.session_id);
       const open = member.harness_id === "mock" ? null : breakers.check({ harness: member.harness_id, instance_id: instanceId, provider_id: null });
       const memberBad = ["failed", "unavailable", "stopped"].includes(member.status);
@@ -815,7 +842,17 @@ export class DispatchService {
           }
           waiting += 1; continue;
         }
-        const target = candidates.find((c) => c.instance_id === verdict.target.instance_id)!.member;
+        const matched = verdict.target.instance_id !== null
+          ? candidates.find((c) => c.instance_id === verdict.target.instance_id)
+          : undefined;
+        if (!matched) {
+          const reason = `${why}；故障转移目标未匹配到可用候选成员`;
+          if (task.status_reason !== reason) {
+            this.store.updateTeamTask(task.id, { status_reason: reason, updated_at: this.now() });
+          }
+          waiting += 1; continue;
+        }
+        const target = matched.member;
         this.store.updateTeamTask(task.id, {
           assignee_member_id: target.id, status: "ready",
           status_reason: `已按你预先批准的转移链改派给 ${target.name}（原成员 ${why}）`,

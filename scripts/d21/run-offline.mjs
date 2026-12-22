@@ -190,7 +190,7 @@ function usageReconciliation() {
 const target = process.argv[2] ?? "all";
 const keys = target === "all" ? Object.keys(SCENARIOS) : [target];
 mkdirSync(OUT_DIR, { recursive: true });
-const gitHead = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
+const gitHead = (spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout ?? "").trim() || "unknown";
 
 let hadFailure = false;
 for (const id of keys) {

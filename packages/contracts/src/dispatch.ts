@@ -51,7 +51,7 @@ export const dispatchEstimateSchema = z
   .object({
     unknown_usage: z.boolean(),
     avg_tokens: z.number().nonnegative().nullable(),
-    reserved_tokens: z.number().int().positive(),
+    reserved_tokens: z.number().int().min(0),
   })
   .strict();
 

@@ -23,6 +23,9 @@ export function resolveConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): ServerConfig {
   const portRaw = env["NEXUSCORE_PORT"];
+  if (portRaw !== undefined && portRaw !== "" && portRaw.trim() === "") {
+    throw new Error(`NEXUSCORE_PORT 非法：${JSON.stringify(portRaw)}`);
+  }
   const port = portRaw === undefined || portRaw === "" ? DEFAULT_PORT : Number(portRaw);
   // 0 表示让系统分配端口，测试用。
   if (!Number.isInteger(port) || port < 0 || port > 65535) {

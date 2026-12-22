@@ -153,9 +153,9 @@ export class AgentDerivationService {
       );
     }
 
-    // 允许的作用域：源 Agent 自身作用域；源 Agent 有使命时还包括其所在使命作用域。
+    // 允许的作用域：源 Agent 自身作用域；源 Agent 与目标处于同一使命时还包括该使命作用域（防跨使命泄露）。
     const allowedScopes = new Set<string>([`scope_agent_${sourceAgentId}`]);
-    if (source.mission_id !== null && source.mission_id !== "") {
+    if (source.mission_id !== null && source.mission_id !== "" && source.mission_id === body.mission_id) {
       allowedScopes.add(`scope_mission_${source.mission_id}`);
     }
     const sourceRows: MemoryEntryRow[] = [];

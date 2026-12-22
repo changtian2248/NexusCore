@@ -396,7 +396,7 @@ const MIGRATIONS: { version: number; sql: string; apply?: (db: DatabaseSync) => 
       const tables = new Set(
         (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as unknown as { name: string }[]).map((r) => r.name),
       );
-      const statements: string[] = ["ALTER TABLE memory_entries ADD COLUMN content_hash TEXT", "ALTER TABLE memory_entries ADD COLUMN fact_key TEXT", "ALTER TABLE memory_entries ADD COLUMN body_key TEXT", "ALTER TABLE memory_entries ADD COLUMN source_trust TEXT NOT NULL DEFAULT 'model'", "ALTER TABLE memory_entries ADD COLUMN flags_json TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE memory_entries ADD COLUMN conflict_with_json TEXT NOT NULL DEFAULT '[]'", "CREATE INDEX memory_entries_content_hash_idx ON memory_entries(scope_id, content_hash)", "CREATE INDEX memory_entries_fact_key_idx ON memory_entries(scope_id, fact_key)", "ALTER TABLE memory_revisions ADD COLUMN snapshot_json TEXT", "ALTER TABLE memory_tombstones ADD COLUMN content_hash TEXT", "ALTER TABLE memory_tombstones ADD COLUMN fact_key TEXT", "ALTER TABLE memory_tombstones ADD COLUMN body_key TEXT", "ALTER TABLE memory_tombstones ADD COLUMN policy TEXT NOT NULL DEFAULT 'block_auto'", "CREATE INDEX memory_tombstones_fact_idx ON memory_tombstones(scope_id, fact_key)", "ALTER TABLE memory_jobs ADD COLUMN model_result_json TEXT", "ALTER TABLE memory_jobs ADD COLUMN input_watermark TEXT", "ALTER TABLE memory_jobs ADD COLUMN available_at TEXT", "ALTER TABLE memory_access_events ADD COLUMN duration_ms REAL", "CREATE TABLE memory_view_files (\n        scope_id TEXT NOT NULL,\n        entry_id TEXT NOT NULL,\n        path TEXT NOT NULL,\n        written_hash TEXT NOT NULL,\n        updated_at TEXT NOT NULL,\n        PRIMARY KEY (scope_id, entry_id)\n      )"];
+      const statements: string[] = ["ALTER TABLE memory_entries ADD COLUMN content_hash TEXT", "ALTER TABLE memory_entries ADD COLUMN fact_key TEXT", "ALTER TABLE memory_entries ADD COLUMN body_key TEXT", "ALTER TABLE memory_entries ADD COLUMN source_trust TEXT NOT NULL DEFAULT 'model'", "ALTER TABLE memory_entries ADD COLUMN flags_json TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE memory_entries ADD COLUMN conflict_with_json TEXT NOT NULL DEFAULT '[]'", "CREATE INDEX memory_entries_content_hash_idx ON memory_entries(scope_id, content_hash)", "CREATE INDEX memory_entries_fact_key_idx ON memory_entries(scope_id, fact_key)", "ALTER TABLE memory_revisions ADD COLUMN snapshot_json TEXT", "ALTER TABLE memory_tombstones ADD COLUMN content_hash TEXT", "ALTER TABLE memory_tombstones ADD COLUMN fact_key TEXT", "ALTER TABLE memory_tombstones ADD COLUMN body_key TEXT", "ALTER TABLE memory_tombstones ADD COLUMN policy TEXT NOT NULL DEFAULT 'block_auto'", "CREATE INDEX memory_tombstones_fact_idx ON memory_tombstones(scope_id, fact_key)", "ALTER TABLE memory_jobs ADD COLUMN model_result_json TEXT", "ALTER TABLE memory_jobs ADD COLUMN input_watermark TEXT", "ALTER TABLE memory_jobs ADD COLUMN available_at TEXT", "ALTER TABLE memory_access_events ADD COLUMN duration_ms REAL", "CREATE TABLE IF NOT EXISTS memory_view_files (\n        scope_id TEXT NOT NULL,\n        entry_id TEXT NOT NULL,\n        path TEXT NOT NULL,\n        written_hash TEXT NOT NULL,\n        updated_at TEXT NOT NULL,\n        PRIMARY KEY (scope_id, entry_id)\n      )"];
       for (const statement of statements) {
         const alter = /^ALTER TABLE (\w+)/.exec(statement)?.[1];
         const index = /ON (\w+)\(/.exec(statement)?.[1];
@@ -696,7 +696,7 @@ export class MemoryStore {
 
   /** 插入或按 (scope_id, principal_kind, principal_id) 更新权限位；不改 id/created_at。 */
   upsertScopeGrant(row: MemoryScopeGrantRow): void {
-    const full = { origin: "explicit", ...row };
+    const full = { ...row, origin: row.origin ?? "explicit" };
     this.db
       .prepare(
         `INSERT INTO memory_scope_grants (${GRANT_COLUMNS.join(", ")})
@@ -837,7 +837,9 @@ export class MemoryStore {
     }
     if (filter.tag !== undefined) {
       where.push("tags_json LIKE ? ESCAPE '\\'");
-      params.push(`%"${escapeLike(filter.tag)}"%`);
+      // JSON.stringify 会把双引号/反斜杠转义为 \" 与 \\，按 JSON 片段匹配才能搜到含引号或反斜杠的 tag。
+      const jsonFragment = JSON.stringify(filter.tag);
+      params.push(`%${escapeLike(jsonFragment)}%`);
     }
     const query = filter.query?.trim();
     if (query) {
@@ -1079,8 +1081,7 @@ export class MemoryStore {
     /** 本 tick 已处理过的 job。预算排队/失败回 pending 的队头不能饿死后面的任务。 */
     excludeIds: readonly string[] = [],
   ): MemoryJobRow | null {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const candidate = this.db
         .prepare(
           `SELECT * FROM memory_jobs
@@ -1090,10 +1091,7 @@ export class MemoryStore {
            ORDER BY created_at ASC, id ASC LIMIT 1`,
         )
         .get(nowIso, nowIso, ...excludeIds) as unknown as MemoryJobRow | undefined;
-      if (candidate === undefined) {
-        this.db.exec("COMMIT");
-        return null;
-      }
+      if (candidate === undefined) return null;
       const leaseExpiresAt = new Date(Date.parse(nowIso) + leaseMs).toISOString();
       this.db
         .prepare(
@@ -1103,13 +1101,8 @@ export class MemoryStore {
            WHERE id = ?`,
         )
         .run(leaseOwner, leaseExpiresAt, nowIso, nowIso, candidate.id);
-      const updated = this.getMemoryJob(candidate.id) ?? null;
-      this.db.exec("COMMIT");
-      return updated;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+      return this.getMemoryJob(candidate.id) ?? null;
+    });
   }
 
   /**
@@ -1117,8 +1110,7 @@ export class MemoryStore {
    * 否则清租约回 pending；均写入 error_json="lease_expired"。返回更新后的行。
    */
   recoverStaleMemoryJobs(nowIso: string): MemoryJobRow[] {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       const stale = this.db
         .prepare(
           `SELECT * FROM memory_jobs
@@ -1147,12 +1139,8 @@ export class MemoryStore {
         const latest = this.getMemoryJob(row.id);
         if (latest !== undefined) recovered.push(latest);
       }
-      this.db.exec("COMMIT");
       return recovered;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    });
   }
 
   // ---------- dream runs（memory_dream_runs；CT4） ----------
@@ -1334,17 +1322,19 @@ export class MemoryStore {
       fingerprint?: TombstoneFingerprint | null;
     },
   ): MemoryTombstoneRow | undefined {
-    const clauses: string[] = [];
-    const params: SqlValue[] = [scopeId];
-    if (keys.contentHash) { clauses.push("content_hash = ?"); params.push(keys.contentHash); }
-    if (keys.factKey) { clauses.push("fact_key = ?"); params.push(keys.factKey); }
-    if (keys.bodyKey) { clauses.push("body_key = ?"); params.push(keys.bodyKey); }
-    if (clauses.length > 0) {
+    // 按 content_hash → fact_key → body_key 优先级精确匹配，避免 OR 混排时较新的弱匹配盖过较旧的强匹配。
+    const ordered: Array<[string, string | null | undefined]> = [
+      ["content_hash", keys.contentHash],
+      ["fact_key", keys.factKey],
+      ["body_key", keys.bodyKey],
+    ];
+    for (const [col, val] of ordered) {
+      if (!val) continue;
       const exact = this.db
         .prepare(
-          `SELECT * FROM memory_tombstones WHERE scope_id = ? AND (${clauses.join(" OR ")}) ORDER BY created_at DESC LIMIT 1`,
+          `SELECT * FROM memory_tombstones WHERE scope_id = ? AND ${col} = ? ORDER BY created_at DESC LIMIT 1`,
         )
-        .get(...params) as unknown as MemoryTombstoneRow | undefined;
+        .get(scopeId, val) as unknown as MemoryTombstoneRow | undefined;
       if (exact !== undefined) return exact;
     }
     if (keys.fingerprint) {

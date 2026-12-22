@@ -138,7 +138,12 @@ export function ensureTeamIdentityRecord(
     .filter((r) => r.revoked_at === null && (r.expires_at === null || Date.parse(r.expires_at) > Date.parse(ts)));
   const current = active[active.length - 1];
   if (current !== undefined) {
-    return teamIdentityView(current, teamId, memberId, role);
+    const roleScopes = teamIdentityScopesForRole(role);
+    const storedScopes = parseCredentialScopes(current.scopes_json);
+    const sameScopes =
+      storedScopes.length === roleScopes.length &&
+      roleScopes.every((s) => storedScopes.includes(s));
+    if (sameScopes) return teamIdentityView(current, teamId, memberId, role);
   }
   return issueTeamIdentityRecord(store, teamId, memberId, role, ts).identity;
 }
@@ -295,15 +300,17 @@ export class IdentityService {
       if (team === undefined || team.status === "archived" || team.status === "completed") return null;
       if (member === undefined || member.team_id !== teamId || member.removed_at !== null) return null;
       this.store.touchIdentityCredential(row.id, this.now());
+      const role = (member.role === "lead" ? "lead" : "member") as TeamMemberRole;
+      const roleScopeSet = new Set(teamIdentityScopesForRole(role));
       return {
         kind: "team-identity",
         id: memberId,
         teamId,
         memberId,
-        role: (member.role === "lead" ? "lead" : "member") as TeamMemberRole,
+        role,
         credentialId: row.id,
         fingerprint: row.token_hash.slice(0, 16),
-        scopes: parseCredentialScopes(row.scopes_json),
+        scopes: parseCredentialScopes(row.scopes_json).filter((scope) => roleScopeSet.has(scope)),
       };
     }
     if (!token.startsWith(SESSION_CREDENTIAL_PREFIX)) return null;

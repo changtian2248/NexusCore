@@ -913,7 +913,12 @@ async function createAppInner(
     quotaCenter.onBreakerOpened(state);
   });
   if (options?.missions?.startWorker !== false) quotaCenter.start(15_000);
-  const server = await startServer(config, runtime, {
+  let server: Awaited<ReturnType<typeof startServer>>;
+  const safeStop = (fn?: () => unknown): void => {
+    try { fn?.(); } catch { /* 单项关闭失败不挡其余资源与锁释放 */ }
+  };
+  try {
+    server = await startServer(config, runtime, {
     log: env["NEXUSCORE_LOG"] === "1",
     install,
     backup,
@@ -941,16 +946,27 @@ async function createAppInner(
     work,
     desktop,
   });
+  } catch (error) {
+    safeStop(() => quotaCenter.stop());
+    safeStop(() => { if (wakeTimer) clearInterval(wakeTimer); });
+    safeStop(stopMissionWorker);
+    safeStop(stopWorker);
+    safeStop(stopAutomationWorker);
+    safeStop(() => memoryAutomationWorker.stop());
+    safeStop(() => store.close());
+    safeStop(() => memory.close());
+    throw error;
+  }
   let closePromise: Promise<void> | null = null;
   const closeApp = (): Promise<void> => {
     if (closePromise !== null) return closePromise;
     closePromise = (async () => {
-      quotaCenter.stop();
-      if (wakeTimer) clearInterval(wakeTimer);
-      stopMissionWorker?.();
-      stopWorker?.();
-      stopAutomationWorker?.();
-      memoryAutomationWorker.stop();
+      safeStop(() => quotaCenter.stop());
+      safeStop(() => { if (wakeTimer) clearInterval(wakeTimer); });
+      safeStop(stopMissionWorker);
+      safeStop(stopWorker);
+      safeStop(stopAutomationWorker);
+      safeStop(() => memoryAutomationWorker.stop());
       // B13-4 / B14：退出前取消全部活跃轮次并短等进程树清理，防止子进程变孤儿继续烧额度。
       try {
         await runtime.cancelAll();
@@ -961,13 +977,13 @@ async function createAppInner(
       } catch {
         // 清理失败不阻断后续关库与释放单实例锁。
       }
-      // 即使 server.close 抛异常也要关闭 SQLite（主库与记忆库），避免句柄泄漏。
+      // 即使 server.close / store.close 抛异常也要尽力关完所有资源并释放单实例锁。
       try {
         await server.close();
       } finally {
-        store.close();
-        memory.close();
-        instanceLock?.release();
+        safeStop(() => store.close());
+        safeStop(() => memory.close());
+        safeStop(() => instanceLock?.release());
       }
     })();
     return closePromise;

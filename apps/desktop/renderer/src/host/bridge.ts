@@ -182,7 +182,9 @@ export function validateRpcPath(path: unknown): string | null {
   if (path.includes("\\")) return bridgeText.pathMustNotContainBackslashes;
   if (path.includes("#")) return bridgeText.pathMustNotContain2;
   if (CONTROL_CHAR_PATTERN.test(path)) return bridgeText.pathMustNotContainControl;
-  if (path.startsWith("/api/v1/ui-packs")) return bridgeText.packsMustNotAccessThe;
+  const pathOnly = path.split("?")[0] ?? path;
+  if (pathOnly.split("/").some((seg) => seg === "." || seg === "..")) return bridgeText.pathMustNotContain;
+  if (pathOnly.startsWith("/api/v1/ui-packs")) return bridgeText.packsMustNotAccessThe;
   return null;
 }
 

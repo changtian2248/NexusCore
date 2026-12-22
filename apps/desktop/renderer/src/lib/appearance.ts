@@ -122,9 +122,13 @@ export function useAppearance(canFetch = true) {
     if (canFetch && !requested) {
       requested = true;
       const start = snapshot;
-      void fetchUiPreference("appearance").then((value) => {
-        if (snapshot === start) publish(value === undefined ? start.value : parseAppearance(value));
-      });
+      void fetchUiPreference("appearance")
+        .then((value) => {
+          if (snapshot === start) publish(value === undefined ? start.value : parseAppearance(value));
+        })
+        .catch(() => {
+          requested = false;
+        });
     }
   }, [canFetch]);
   const { value, ready } = useSyncExternalStore(subscribe, get, get);

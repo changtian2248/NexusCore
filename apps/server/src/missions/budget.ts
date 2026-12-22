@@ -295,8 +295,10 @@ export class MissionBudgetService {
     const view = this.getView(missionId);
     const periodEnd = period.period_end.startsWith("9999") ? null : period.period_end;
     const requestedExpiry = body.expires_at ?? null;
+    const periodEndMs = periodEnd !== null ? Date.parse(periodEnd) : Number.NaN;
+    const requestedExpiryMs = requestedExpiry !== null ? Date.parse(requestedExpiry) : Number.NaN;
     const expiresAt =
-      periodEnd !== null && (requestedExpiry === null || requestedExpiry > periodEnd)
+      periodEnd !== null && (requestedExpiry === null || (Number.isFinite(requestedExpiryMs) && Number.isFinite(periodEndMs) && requestedExpiryMs > periodEndMs))
         ? periodEnd
         : (requestedExpiry ?? new Date(Date.parse(this.now()) + 7 * 86400000).toISOString());
     const lines = [
@@ -376,18 +378,40 @@ export class MissionBudgetService {
   ): void {
     if (decision.kind !== "budget_increase" || decision.status !== "approved") return;
     if (response.response !== "approve") return;
-    // B10-1：批准必须看 option_id。用户点了「批准」按钮却选了拒绝
-    // 选项（或界面把两者拼错），不许放款——钱的事认选项，不认按钮。
-    if (response.option_id !== null && response.option_id !== "approve") return;
-    const requested = decision.cost_impact_tokens ?? 0;
-    if (requested <= 0) return;
-    const amount = Math.min(requested, body?.approved_amount_tokens ?? requested);
     const ts = this.now();
     const request = this.store.db
       .prepare("SELECT * FROM budget_increase_requests WHERE decision_id = ?")
       .get(decision.id) as
       | { id: string; period_id: string; status: string }
       | undefined;
+    // B10-1：批准必须看 option_id。用户点了「批准」按钮却选了拒绝
+    // 选项（或界面把两者拼错），不许放款——钱的事认选项，不认按钮。
+    if (response.option_id !== null && response.option_id !== "approve") {
+      if (request?.status === "pending") {
+        this.store.db
+          .prepare("UPDATE budget_increase_requests SET status = 'rejected', resolved_at = ? WHERE id = ?")
+          .run(ts, request.id);
+      }
+      return;
+    }
+    const requested = decision.cost_impact_tokens ?? 0;
+    if (requested <= 0) {
+      if (request?.status === "pending") {
+        this.store.db
+          .prepare("UPDATE budget_increase_requests SET status = 'rejected', resolved_at = ? WHERE id = ?")
+          .run(ts, request.id);
+      }
+      return;
+    }
+    const rawApproved = body?.approved_amount_tokens;
+    if (rawApproved !== undefined && (!Number.isFinite(rawApproved) || rawApproved < 0)) {
+      throw new HttpError(
+        ERROR_CODES.BUDGET_INVALID,
+        loc("批准增额金额不能为负数", "Approved budget increase cannot be negative"),
+        loc("传非负整数 approved_amount_tokens", "Pass a non-negative integer approved_amount_tokens"),
+      );
+    }
+    const amount = Math.min(requested, rawApproved ?? requested);
     const { period } = this.currentPeriod(decision.mission_id);
 
     if (request !== undefined) {
@@ -531,7 +555,8 @@ export class MissionBudgetService {
     entryId: string,
   ): { entry: MissionUsageLedgerEntry; view: MissionBudgetView } {
     const row = this.requireReservable(missionId, entryId, true);
-    if (row.status === "reserved") {
+    const didRelease = row.status === "reserved";
+    if (didRelease) {
       if (getReceipt(this.store, entryId) !== undefined) {
         this.gate.release(entryId);
       } else {
@@ -544,11 +569,13 @@ export class MissionBudgetService {
     }
     const entry = this.requireLedgerEntry(row.id);
     const view = this.getView(missionId);
-    this.service.appendEvent(missionId, "budget.settled", {
-      entry: ledgerView(entry),
-      budget: view,
-      released: true,
-    });
+    if (didRelease) {
+      this.service.appendEvent(missionId, "budget.settled", {
+        entry: ledgerView(entry),
+        budget: view,
+        released: true,
+      });
+    }
     return { entry: ledgerView(entry), view };
   }
 

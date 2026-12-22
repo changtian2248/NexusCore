@@ -197,7 +197,8 @@ export class SessionScopeBinder {
     const isLeadChat =
       missionId !== null &&
       (leadMode === "parent_session" || leadMode === "lead_chat") &&
-      binding?.agent_role === "lead";
+      (binding?.agent_role === "lead" ||
+        (binding === undefined && member?.role === "lead" && member.team_id === missionRow?.team_id));
     if (isReviewer) kind = "internal";
     else if (kind === "internal") {
       // 服务端内部会话（提取/整理）保持零记忆，别被成员关系之类抬回去。

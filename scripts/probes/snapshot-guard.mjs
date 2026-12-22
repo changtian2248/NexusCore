@@ -94,7 +94,7 @@ export function diffSnapshots(before, after) {
   return { clean: changes.length === 0, changes };
 }
 
-/** 包住一段探针：前后快照，脏了就抛错（调用方应把这次验证作废）。 */
+/** 包住一段探针：前后快照，返回 `{ result, guard }`（调用方需检查 `guard.clean`，脏了应作废验证）。 */
 export async function guarded(paths, fn) {
   const before = takeSnapshot(paths);
   const result = await fn();

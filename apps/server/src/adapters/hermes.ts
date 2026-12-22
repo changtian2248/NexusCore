@@ -318,8 +318,12 @@ export function linkHermesInstallDeps(home: string, installHome: string | null, 
     const link = join(home, name);
     if (!fileStat(target)?.isDirectory()) continue;
     try { lstatSync(link); continue; } catch { /* 还没有，建 */ }
-    symlinkSync(target, link, platform === "win32" ? "junction" : "dir");
-    linked.push(name);
+    try {
+      symlinkSync(target, link, platform === "win32" ? "junction" : "dir");
+      linked.push(name);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") throw err;
+    }
   }
   return linked;
 }
@@ -390,6 +394,7 @@ export class HermesAdapter implements HarnessAdapter {
     };
 
     const cancel = async (): Promise<void> => {
+      if (state.settled) return;
       if (state.aborted) {
         state.finishAbort?.();
         return;
@@ -402,11 +407,15 @@ export class HermesAdapter implements HarnessAdapter {
       state.finishAbort?.();
     };
 
+    const onAbort = (): void => { void cancel(); };
     if (!input.signal.aborted) {
-      input.signal.addEventListener("abort", () => void cancel(), { once: true });
+      input.signal.addEventListener("abort", onAbort, { once: true });
     }
+    const cleanupAbort = (): void => {
+      input.signal.removeEventListener("abort", onAbort);
+    };
 
-    return { events: this.produce(input, state), cancel };
+    return { events: this.produce(input, state, cleanupAbort), cancel };
   }
 
   private descriptionOf(probe: Probe): string {
@@ -432,17 +441,18 @@ export class HermesAdapter implements HarnessAdapter {
           const text = readFileSync(exe, "utf8");
           const execRaw = /exec\s+"?([^\s"]+)"?/.exec(text)?.[1];
           const exec = execRaw ? expandHomeToken(execRaw, this.homeDir, this.platform) : undefined;
-          if (exec && exec.startsWith("/")) target = exec;
+          if (exec && (exec.startsWith("/") || (this.platform === "win32" && /^[A-Za-z]:[\\/]/.test(exec)))) target = exec;
         }
       }
     } catch {
       // 二进制入口读不出 shim，按原路径找。
     }
-    let dir = dirname(target);
+    const dirnameForPlatform = this.platform === "win32" ? win32.dirname : posix.dirname;
+    let dir = dirnameForPlatform(target);
     for (let depth = 0; depth < 6; depth += 1) {
       const found = pyprojectVersion(dir, "hermes-agent");
       if (found) return found;
-      const parent = dirname(dir);
+      const parent = dirnameForPlatform(dir);
       if (parent === dir) break;
       dir = parent;
     }
@@ -661,7 +671,8 @@ export class HermesAdapter implements HarnessAdapter {
     });
   }
 
-  private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
+  private async *produce(input: AdapterRunInput, state: RunState, cleanupAbort: () => void): AsyncGenerator<AdapterEvent> {
+    try {
     if (state.aborted) throw abortError();
     const probe = this.probe(input.instance_run?.home_path ?? null);
     if (probe.exe && probe.home) linkHermesInstallDeps(probe.home, findHermesInstallHome(probe.exe, this.homeDir, this.platform), this.platform);
@@ -740,6 +751,10 @@ export class HermesAdapter implements HarnessAdapter {
       return;
     }
     yield* this.produceGateway(effective, state, probe, cwd);
+    } finally {
+      state.settled = true;
+      cleanupAbort();
+    }
   }
 
   private launch(
@@ -786,12 +801,6 @@ export class HermesAdapter implements HarnessAdapter {
     let sawText = false;
     let lastNoticeAt = Date.now();
 
-    const abortWait = new Promise<never>((_, reject) => {
-      state.finishAbort = () => reject(abortError());
-      if (state.aborted) reject(abortError());
-    });
-    void abortWait.catch(() => undefined);
-
     const deadline = Date.now() + (input.instance_run?.run_timeout_ms ?? this.runTimeoutMs);
     let nextId = 1;
     let completed = false;
@@ -808,16 +817,25 @@ export class HermesAdapter implements HarnessAdapter {
       }
     };
 
+    const abortWaiters = new Set<(error: Error) => void>();
+    state.finishAbort = () => {
+      const err = abortError();
+      for (const rejectWaiter of abortWaiters) rejectWaiter(err);
+      abortWaiters.clear();
+    };
     const take = async (timeoutMs: number): Promise<RpcMessage | null> => {
       if (state.aborted) throw abortError();
       const left = Math.min(timeoutMs, deadline - Date.now());
       if (left <= 0) return null;
-      // abort 必须赢过「超时返回 null」，否则取消会变成未处理的拒绝。
-      const timed = new Promise<RpcMessage | null>((resolve, reject) => {
-        channel.next(left, () => state.aborted).then(resolve, reject);
-        abortWait.catch((error: unknown) => reject(error));
+      // abort 必须赢过「超时返回 null」，且每次等待结束即移除监听防内存累积。
+      return await new Promise<RpcMessage | null>((resolve, reject) => {
+        const onAbortWait = (error: Error): void => reject(error);
+        abortWaiters.add(onAbortWait);
+        channel.next(left, () => state.aborted).then(
+          (msg) => { abortWaiters.delete(onAbortWait); resolve(msg); },
+          (err: unknown) => { abortWaiters.delete(onAbortWait); reject(err); },
+        );
       });
-      return await timed;
     };
 
     const request = async (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => {
@@ -886,9 +904,17 @@ export class HermesAdapter implements HarnessAdapter {
             tracked.exited() ? `hermes 在 gateway.ready 前退出（退出码 ${tracked.exitCode() ?? "null"}）：${redact(clip(tracked.stderr(), MESSAGE_LIMIT))}` : "hermes gateway.ready 超时",
           );
         }
-        if (this.eventType(message) === "gateway.ready") {
+        const msgType = this.eventType(message);
+        if (msgType === "gateway.ready") {
           state.handshakeDone = true;
           break;
+        }
+        if (msgType === "error") {
+          const errText = redact(clip(String((message.params as Record<string, unknown> | undefined)?.["message"] ?? (message.error as { message?: string } | undefined)?.message ?? "gateway error"), MESSAGE_LIMIT));
+          throw classifiedError(
+            { harness: "hermes", exit_code: tracked.exitCode(), signal: tracked.signal(), stdout: diagnostics.rawTail.join("\n"), stderr: tracked.stderr() },
+            `hermes gateway 握手失败：${errText}`,
+          );
         }
       }
 
@@ -923,14 +949,20 @@ export class HermesAdapter implements HarnessAdapter {
         state.sessionId = sid;
       }
       yield { type: "harness.session", data: { harness_session_id: state.sessionId } };
-      for (const event of queued.splice(0)) yield event;
+      for (const event of queued.splice(0)) {
+        if (event.type === "item.text.delta") sawText = true;
+        yield event;
+      }
 
       await request("prompt.submit", {
         session_id: state.sessionId,
         text: input.text,
         client_message_id: input.turn_id,
       });
-      for (const event of queued.splice(0)) yield event;
+      for (const event of queued.splice(0)) {
+        if (event.type === "item.text.delta") sawText = true;
+        yield event;
+      }
 
       while (!completed && !failure) {
         if (state.aborted) throw abortError();

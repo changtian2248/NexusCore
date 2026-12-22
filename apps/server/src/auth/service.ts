@@ -128,9 +128,11 @@ export class AuthService {
         return null;
       });
     // 服务端重启时还在跑的登录尝试，进程已经没了，别让它永远 awaiting_user。
+    // 同时清空短命敏感物（OAuth 链接与设备码），与 finish() 终态口径一致。
     this.store.db
       .prepare(
         `UPDATE auth_login_attempts SET state = 'failed', hint = '服务端重启，登录流程中断了，重新点一次',
+           urls_json = '[]', device_codes_json = '[]',
            finished_at = ?, updated_at = ? WHERE state IN ('created','launching','awaiting_user','verifying')`,
       )
       .run(this.now(), this.now());
@@ -180,7 +182,8 @@ export class AuthService {
     if (instance.home_path !== null && files.length > 0) {
       const found = files.find((file) => {
         const path = join(instance.home_path!, file);
-        return existsSync(path) && statSync(path).size > 0;
+        const st = statSync(path, { throwIfNoEntry: false });
+        return st !== undefined && st.size > 0;
       });
       if (found !== undefined) {
         return { ...base, state: "logged_in", basis: "auth_file", detail: localized(loc(`受管目录里有 ${found}（只判存在，没读内容）。过期与否要真调用或官方探测才知道。`, `The managed directory holds ${found} (existence only; contents weren't read). Whether it's expired takes a real call or an official probe.`)), next_step: null };
@@ -494,9 +497,8 @@ export class AuthService {
     }
     const files = known.flatMap((item) => {
       const path = join(sourcePath, item.relative_path);
-      if (!existsSync(path)) return [];
-      const stat = statSync(path);
-      if (!stat.isFile()) return [];
+      const stat = statSync(path, { throwIfNoEntry: false });
+      if (stat === undefined || !stat.isFile()) return [];
       return [
         {
           relative_path: item.relative_path,
@@ -554,7 +556,8 @@ export class AuthService {
         throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc(`${relative} 不在这份预览里`, `${relative} isn't in this preview`), loc("只能搬预览列出来的文件", "Only files the preview listed can move"));
       }
       const source = join(row.source_path, relative);
-      if (!existsSync(source) || statSync(source).size !== file.bytes) {
+      const sourceStat = statSync(source, { throwIfNoEntry: false });
+      if (sourceStat === undefined || sourceStat.size !== file.bytes) {
         throw new HttpError(ERROR_CODES.AUTH_IMPORT_INVALID, loc(`${relative} 在预览之后变了`, `${relative} changed after the preview`), loc("重新预览再确认", "Preview again before confirming"));
       }
       if (file.conflicts_with_existing && !overwrite) skipped.push(relative);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BUILTIN_UI_PACK_ID,
   UI_PACK_CAPABILITY_INFO,
@@ -68,6 +68,7 @@ export function UiPackCenter() {
   const [listError, setListError] = useState("");
   const [directory, setDirectory] = useState("");
   const [zip, setZip] = useState<File | null>(null);
+  const zipInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     const [list, current] = await Promise.all([
@@ -127,6 +128,7 @@ export function UiPackCenter() {
     const data = await zip.arrayBuffer();
     const result = await request("/api/v1/ui-packs/import", uiPackImportResponseSchema, { method: "POST", headers: { "content-type": "application/zip" }, body: data });
     setZip(null);
+    if (zipInputRef.current) zipInputRef.current.value = "";
     return activateImported(result.pack, result.dropped_capabilities);
   });
   const importDirectory = () => run(async () => {
@@ -162,7 +164,7 @@ export function UiPackCenter() {
     {notice && <div className={`upc-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</div>}
     {notice?.activationError && <div className="upc-notice error" role="alert">{notice.activationError}</div>}
     {listError && <div className="upc-notice error" role="alert">{listError}</div>}
-    <section className="upc-import"><div><span className="upc-label">{uiPackText.quickImport}</span><h2>{uiPackText.bringInANewInterface}</h2><p>{uiPackText.zipSuitsDistributionDirectoryImports}</p></div><div className="upc-import-grid"><label className="upc-drop"><strong>{uiPackText.importAZipPack}</strong><span>{uiPackText.pickAZipFileThat}</span><input type="file" accept=".zip,application/zip" disabled={busy} onChange={(event) => setZip(event.target.files?.[0] ?? null)} /></label><button className="upc-primary" type="button" disabled={busy || zip === null} onClick={() => void importZip()}>{zip ? uiPackText.import(zip.name) : uiPackText.pickAZipToImport}</button><label className="upc-path"><span>{uiPackText.importFromALocalDirectory}</span><input value={directory} disabled={busy} placeholder={uiPackText.enterTheAbsolutePathOf} onChange={(event) => setDirectory(event.target.value)} /></label><button className="upc-primary" type="button" disabled={busy || directory.trim() === ""} onClick={() => void importDirectory()}>{uiPackText.importDirectory}</button></div></section>
+    <section className="upc-import"><div><span className="upc-label">{uiPackText.quickImport}</span><h2>{uiPackText.bringInANewInterface}</h2><p>{uiPackText.zipSuitsDistributionDirectoryImports}</p></div><div className="upc-import-grid"><label className="upc-drop"><strong>{uiPackText.importAZipPack}</strong><span>{uiPackText.pickAZipFileThat}</span><input ref={zipInputRef} type="file" accept=".zip,application/zip" disabled={busy} onChange={(event) => setZip(event.target.files?.[0] ?? null)} /></label><button className="upc-primary" type="button" disabled={busy || zip === null} onClick={() => void importZip()}>{zip ? uiPackText.import(zip.name) : uiPackText.pickAZipToImport}</button><label className="upc-path"><span>{uiPackText.importFromALocalDirectory}</span><input value={directory} disabled={busy} placeholder={uiPackText.enterTheAbsolutePathOf} onChange={(event) => setDirectory(event.target.value)} /></label><button className="upc-primary" type="button" disabled={busy || directory.trim() === ""} onClick={() => void importDirectory()}>{uiPackText.importDirectory}</button></div></section>
     <section className="upc-list"><div className="upc-section-head"><div><span className="upc-label">{uiPackText.installed}</span><h2>{uiPackText.interfacePacks}</h2></div><span>{packs.length}{uiPackText.packs}</span></div>{packs.length === 0 && !listError && <p className="upc-empty">{uiPackText.noUiPacksYet}</p>}<div className="upc-cards">{packs.map((pack) => { const selected = active?.id === pack.id; return <article className={`upc-card${selected ? " selected" : ""}`} key={pack.id}><div className="upc-card-top"><div className="upc-card-title"><h3>{pack.name}</h3><span className="upc-badge">v{pack.version}</span>{selected && <span className="upc-badge current">{uiPackText.currentInterface}</span>}{pack.builtin && <span className="upc-badge">{uiPackText.builtIn}</span>}</div><code>{pack.id}</code></div><div className="upc-card-meta"><span>{uiPackText.source2}<b>{pack.source}</b></span><span>{uiPackText.size2}<b>{bytes(pack.size_bytes)}</b></span><span>Generation <b>{pack.generation}</b></span><span>{uiPackText.status}<b>{selected ? uiPackText.active : uiPackText.installed}</b></span><span>{uiPackText.updated2}<b>{new Date(pack.updated_at).toLocaleString()}</b></span></div>{pack.description && <p className="upc-description">{pack.description}</p>}{capabilityBlock(pack)}<div className="upc-card-bottom"><div className="upc-actions"><button type="button" className="upc-primary" disabled={busy || selected || !pack.capabilities_confirmed} onClick={() => void action(pack.id, "activate")}>{uiPackText.activate}</button><button type="button" disabled={busy || pack.id === BUILTIN_UI_PACK_ID} onClick={() => void action(pack.id, "reload")}>{uiPackText.reload}</button>{!pack.builtin && <button type="button" className="upc-danger" disabled={busy} onClick={() => remove(pack)}>{uiPackText.delete2}</button>}</div><details><summary>{uiPackText.viewManifest}</summary><pre>{JSON.stringify(manifestFor(pack), null, 2)}</pre></details></div></article>; })}</div></section>
     <footer className="upc-help"><strong>{uiPackText.theShortVersionOfThe}</strong><span>{uiPackText.aPackSRootNeeds}</span><button type="button" onClick={openHostManager}>{uiPackText.openTheHostManager}</button></footer>
     {busy && <div className="upc-busy" role="status">{uiPackText.workingOneMoment}</div>}

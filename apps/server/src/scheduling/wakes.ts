@@ -151,13 +151,19 @@ export class WakeService {
       next = new Date(Date.parse(body.at)).toISOString();
     } else if (body.kind === "interval") {
       if (!body.interval_seconds || body.interval_seconds < 10) throw this.bad("定频唤醒的 interval_seconds 至少 10", "interval_seconds must be at least 10");
+      if (body.at !== undefined && Number.isNaN(Date.parse(body.at))) throw this.bad("定频唤醒的 at 不是合法时间", "Invalid at timestamp for interval wake");
       next = new Date(body.at ? Date.parse(body.at) : nowMs + body.interval_seconds * 1000).toISOString();
     } else if (body.kind === "daily" || body.kind === "weekly") {
-      if (!body.time_of_day || !/^\d{1,2}:\d{2}$/.test(body.time_of_day)) throw this.bad("每天/每周唤醒需要 time_of_day（HH:MM）", "Daily/weekly wakes need time_of_day (HH:MM)");
+      const tod = body.time_of_day ? /^(\d{1,2}):(\d{2})$/.exec(body.time_of_day) : null;
+      const hour = tod ? Number(tod[1]) : -1;
+      const minute = tod ? Number(tod[2]) : -1;
+      if (!tod || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        throw this.bad("每天/每周唤醒需要合法的 time_of_day（HH:MM，00:00–23:59）", "Daily/weekly wakes need a valid time_of_day (HH:MM, 00:00–23:59)");
+      }
       if (body.kind === "weekly" && (body.weekday === undefined || body.weekday < 0 || body.weekday > 6)) {
         throw this.bad("每周唤醒需要 weekday（0=周日..6=周六）", "Weekly wakes need weekday (0=Sunday..6=Saturday)");
       }
-      next = new Date(nextCalendarWake(tz, body.time_of_day, body.kind === "weekly" ? body.weekday! : null, nowMs)).toISOString();
+      next = new Date(nextCalendarWake(tz, body.time_of_day!, body.kind === "weekly" ? body.weekday! : null, nowMs)).toISOString();
     } else {
       if (!body.monitor?.check) throw this.bad("监控唤醒需要 monitor.check", "Monitor wakes need monitor.check");
       const every = body.monitor.check_interval_seconds ?? 300;
@@ -199,6 +205,7 @@ export class WakeService {
   patch(id: string, body: { status?: string; prompt?: string; reason?: string; catchup?: string; at?: string }): WakeRow {
     const row = this.get(id);
     if (body.status && !["active", "paused", "cancelled"].includes(body.status)) throw this.bad("status 只能是 active/paused/cancelled", "status must be active/paused/cancelled");
+    if (body.at !== undefined && Number.isNaN(Date.parse(body.at))) throw this.bad("at 不是合法时间", "Invalid at timestamp");
     this.store.db.prepare("UPDATE wake_schedules SET status=?, prompt=?, reason=?, catchup=?, next_wake_at=?, updated_at=? WHERE id=?")
       .run(body.status ?? row.status, body.prompt ? redactText(body.prompt) : row.prompt, body.reason ? redactText(body.reason) : row.reason,
         body.catchup ?? row.catchup, body.at ? new Date(Date.parse(body.at)).toISOString() : row.next_wake_at, this.now(), id);
@@ -206,18 +213,33 @@ export class WakeService {
   }
 
   /** 监控的低成本检查。true 才值得调模型。 */
-  private monitorHit(row: WakeRow): boolean {
-    const m = JSON.parse(row.monitor_json ?? "{}") as { check?: string; path?: string; task_id?: string; baseline_mtime?: number | null };
-    if (m.check === "file_exists") return !!m.path && existsSync(m.path);
+  private monitorHit(row: WakeRow): { hit: boolean; nextMonitorJson?: string; done?: boolean } {
+    let m: { check?: string; path?: string; task_id?: string; baseline_mtime?: number | null; check_interval_seconds?: number };
+    try {
+      m = JSON.parse(row.monitor_json ?? "{}");
+    } catch {
+      return { hit: false };
+    }
+    if (m.check === "file_exists") return { hit: !!m.path && existsSync(m.path) };
     if (m.check === "file_changed") {
-      if (!m.path || !existsSync(m.path)) return false;
-      return m.baseline_mtime == null || statSync(m.path).mtimeMs !== m.baseline_mtime;
+      if (!m.path) return { hit: false };
+      let mtime: number;
+      try {
+        mtime = statSync(m.path).mtimeMs;
+      } catch {
+        return { hit: false };
+      }
+      const changed = m.baseline_mtime == null || mtime !== m.baseline_mtime;
+      return changed
+        ? { hit: true, nextMonitorJson: JSON.stringify({ ...m, baseline_mtime: mtime }) }
+        : { hit: false };
     }
     if (m.check === "task_terminal" && m.task_id) {
       const t = this.store.getTeamTask(m.task_id);
-      return !!t && ["succeeded", "failed", "cancelled", "review"].includes(t.status);
+      const hit = !!t && ["succeeded", "failed", "cancelled", "review"].includes(t.status);
+      return hit ? { hit: true, done: true } : { hit: false };
     }
-    return false;
+    return { hit: false };
   }
 
   private advance(row: WakeRow, nowMs: number): { next: string | null; status: string; missed: number } {
@@ -269,53 +291,65 @@ export class WakeService {
     ).all(ts) as unknown as WakeRow[];
     let fired = 0;
     for (const row of due) {
-      if (row.owner_kind === "mission") {
-        const mission = this.store.getMission(row.owner_id);
-        if (!mission || ["archived", "completed"].includes(mission.status)) {
-          this.store.db.prepare("UPDATE wake_schedules SET status='cancelled', last_result='mission_ended', updated_at=? WHERE id=?").run(ts, row.id);
+      try {
+        if (row.owner_kind === "mission") {
+          const mission = this.store.getMission(row.owner_id);
+          if (!mission || ["archived", "completed"].includes(mission.status)) {
+            this.store.db.prepare("UPDATE wake_schedules SET status='cancelled', last_result='mission_ended', updated_at=? WHERE id=?").run(ts, row.id);
+            continue;
+          }
+          // 暂停的使命唤醒冻结不消费：触发塞进队列等恢复后立刻开跑，
+          // 和「暂停真停」的承诺对不上；恢复后下一 tick 自然触发。
+          if (mission.status === "paused") continue;
+        }
+        let nextMonitorJson = row.monitor_json;
+        let monitorDone = false;
+        if (row.kind === "monitor") {
+          const check = this.monitorHit(row);
+          if (!check.hit) {
+            const a = this.advance(row, nowMs);
+            this.store.db.prepare("UPDATE wake_schedules SET next_wake_at=?, last_result='monitor_no_hit', updated_at=? WHERE id=?")
+              .run(a.next, ts, row.id);
+            continue;
+          }
+          if (check.nextMonitorJson !== undefined) nextMonitorJson = check.nextMonitorJson;
+          if (check.done === true) monitorDone = true;
+        }
+        const rawAdvance = this.advance(row, nowMs);
+        const a = monitorDone ? { next: null, status: "fired", missed: 0 } : rawAdvance;
+        // 迟到超过一个周期/名义时刻才算「错过」；skip 策略不补跑。
+        const late = a.missed > 0;
+        if (late && row.catchup === "skip") {
+          const skippedTotal = a.missed + 1;
+          this.store.db.prepare(
+            "UPDATE wake_schedules SET next_wake_at=?, status=?, missed_count=missed_count+?, last_result=?, updated_at=? WHERE id=? AND status='active' AND next_wake_at=?",
+          ).run(a.next, a.status, skippedTotal, `skipped_missed_${skippedTotal}`, ts, row.id, row.next_wake_at);
           continue;
         }
-        // 暂停的使命唤醒冻结不消费：触发塞进队列等恢复后立刻开跑，
-        // 和「暂停真停」的承诺对不上；恢复后下一 tick 自然触发。
-        if (mission.status === "paused") continue;
-      }
-      if (row.kind === "monitor" && !this.monitorHit(row)) {
-        const a = this.advance(row, nowMs);
-        this.store.db.prepare("UPDATE wake_schedules SET next_wake_at=?, last_result='monitor_no_hit', updated_at=? WHERE id=?")
-          .run(a.next, ts, row.id);
-        continue;
-      }
-      const a = this.advance(row, nowMs);
-      // 迟到超过一个周期/名义时刻才算「错过」；skip 策略不补跑。
-      const late = a.missed > 0;
-      if (late && row.catchup === "skip") {
+        // D10：先认领再触发。
+        const claim = this.store.db.prepare(
+          "UPDATE wake_schedules SET next_wake_at=?, status=?, monitor_json=?, missed_count=missed_count+?, last_result=?, updated_at=? WHERE id=? AND status='active' AND next_wake_at=?",
+        ).run(a.next, a.status, nextMonitorJson, a.missed, `firing:${row.next_wake_at}`, ts, row.id, row.next_wake_at);
+        if (Number(claim.changes) === 0) continue;
+        let result = "fired";
+        try {
+          await this.fire(row, ts, a.missed);
+          fired += 1;
+          if (a.missed > 0) result = `fired_catchup_missed_${a.missed}`;
+        } catch (error) {
+          result = `failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
+        }
         this.store.db.prepare(
-          "UPDATE wake_schedules SET next_wake_at=?, status=?, missed_count=missed_count+?, last_result=?, updated_at=? WHERE id=? AND status='active' AND next_wake_at=?",
-        ).run(a.next, a.status, a.missed, `skipped_missed_${a.missed + 1}`, ts, row.id, row.next_wake_at);
-        continue;
-      }
-      // D10：先认领再触发。以前先 fire 后落账，杀在中间（轮次建好了、
-      // 计划还没推进）重启会把同一次唤醒再发一轮——会话唤醒没有使命
-      // 那条 dedupe 兜底，模型就被叫醒两遍还付两遍钱。现在条件更新
-      // 先把计划推进并记 firing，认领不到（别人改过/暂停了）就跳过；
-      // 触发完再记结果。崩在 firing 里，启动恢复把它标 unknown 明说，
-      // 不自动补发——不知道发没发出去时，重复花钱比少叫一次更糟，
-      // 何况用户在列表里看得见、能手动再排。
-      const claim = this.store.db.prepare(
-        "UPDATE wake_schedules SET next_wake_at=?, status=?, missed_count=missed_count+?, last_result=?, updated_at=? WHERE id=? AND status='active' AND next_wake_at=?",
-      ).run(a.next, a.status, a.missed, `firing:${row.next_wake_at}`, ts, row.id, row.next_wake_at);
-      if (Number(claim.changes) === 0) continue;
-      let result = "fired";
-      try {
-        await this.fire(row, ts, a.missed);
-        fired += 1;
-        if (a.missed > 0) result = `fired_catchup_missed_${a.missed}`;
+          "UPDATE wake_schedules SET last_fired_at=?, last_result=?, updated_at=? WHERE id=?",
+        ).run(result.startsWith("fired") ? ts : row.last_fired_at, result, ts, row.id);
       } catch (error) {
-        result = `failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
+        const msg = `failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
+        try {
+          this.store.db.prepare("UPDATE wake_schedules SET last_result=?, updated_at=? WHERE id=?").run(msg, ts, row.id);
+        } catch {
+          // 单行异常不中断本轮其余到期唤醒。
+        }
       }
-      this.store.db.prepare(
-        "UPDATE wake_schedules SET last_fired_at=?, last_result=?, updated_at=? WHERE id=?",
-      ).run(result.startsWith("fired") ? ts : row.last_fired_at, result, ts, row.id);
     }
     return { fired, checked: due.length };
   }

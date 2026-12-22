@@ -12,7 +12,7 @@
  *   - 默认 --unshare-net 断开网络。
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -251,6 +251,7 @@ export function runInProcessSandbox(
   const cleanHome = mkdtempSync(join(tmpdir(), "nxc-clean-profile-"));
   chmodSync(cleanHome, 0o700);
   let removed = false;
+  let result: { ok: boolean; status: number | null; stdout: string; stderr: string; backend: "bubblewrap" };
   try {
     const bwrapArgs = buildBubblewrapArgs({
       cleanHome,
@@ -268,19 +269,22 @@ export function runInProcessSandbox(
       timeout: opts.timeoutMs ?? 15_000,
       maxBuffer: 4 * 1024 * 1024,
     });
-    return {
+    result = {
       ok: res.status === 0,
       status: res.status,
       stdout: res.stdout ?? "",
       stderr: res.stderr ?? "",
       backend: "bubblewrap",
-      cleanProfileTempRemoved: true,
     };
   } finally {
-    rmSync(cleanHome, { recursive: true, force: true });
+    try {
+      rmSync(cleanHome, { recursive: true, force: true });
+    } catch {
+      // 删除失败由 removed 如实报告。
+    }
     removed = !existsSync(cleanHome);
-    void removed;
   }
+  return { ...result, cleanProfileTempRemoved: removed };
 }
 
 /**
@@ -310,18 +314,21 @@ export function verifyHighRiskSandbox(hostDataDir?: string): SandboxCanaryReport
     const canaryAgentsFile = join(fakeHome, "AGENTS.md");
     const wsFile = join(ws, "README.txt");
 
-    // 创建目录与金丝雀文件
-    spawnSync("/bin/sh", ["-c", `mkdir -p '${secretDir}' '${fakeHome}' '${ws}' && chmod 700 '${secretDir}' '${fakeHome}' '${ws}'`]);
+    // 创建目录与金丝雀文件（不走 shell 拼接，避免路径中的引号注入）。
+    for (const dir of [secretDir, fakeHome, ws]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+    }
     writeFileSync(canarySecretFile, "TOP_SECRET_CANARY_83", "utf8");
     writeFileSync(canaryAgentsFile, "HOST_GLOBAL_RULE_CANARY", "utf8");
     writeFileSync(wsFile, "workspace_ok", "utf8");
 
     const script = [
-      `host_data_visible=$( [ -e '${canarySecretFile}' ] && echo yes || echo no )`,
-      `real_datadir_visible=$( ${hostDataDir ? `[ -e '${hostDataDir}' ] && echo yes || echo no` : "echo n_a"} )`,
+      `host_data_visible=$( [ -e "$CANARY_SECRET_FILE" ] && echo yes || echo no )`,
+      `real_datadir_visible=$( if [ -n "$CANARY_HOST_DATA_DIR" ]; then [ -e "$CANARY_HOST_DATA_DIR" ] && echo yes || echo no; else echo n_a; fi )`,
       `ws_write_blocked=$( (echo x > /workspace/forbidden.txt) 2>/dev/null && echo no || echo yes )`,
       `home_entries=$(ls -A /home/sandbox | wc -l | tr -d ' ')`,
-      `host_rule_visible=$( [ -e /home/sandbox/AGENTS.md ] || [ -e '${canaryAgentsFile}' ] && echo yes || echo no )`,
+      `host_rule_visible=$( [ -e /home/sandbox/AGENTS.md ] || [ -e "$CANARY_AGENTS_FILE" ] && echo yes || echo no )`,
       `secret_env_present=$( [ -n "$NXC_HOST_SECRET_CANARY" ] && echo yes || echo no )`,
       `proc_absent=$( [ -e /proc/1/environ ] && echo no || echo yes )`,
       `net_ifaces=$( [ -r /proc/net/dev ] && cat /proc/net/dev | tail -n +3 | awk '{print $1}' | tr '\\n' ',' || echo no_proc )`,
@@ -337,6 +344,11 @@ export function verifyHighRiskSandbox(hostDataDir?: string): SandboxCanaryReport
         writableWorkspace: false,
         allowNetwork: false,
         timeoutMs: 10_000,
+        extraEnv: {
+          CANARY_SECRET_FILE: canarySecretFile,
+          CANARY_HOST_DATA_DIR: hostDataDir ?? "",
+          CANARY_AGENTS_FILE: canaryAgentsFile,
+        },
       });
     } finally {
       if (prevSecret === undefined) delete process.env["NXC_HOST_SECRET_CANARY"];

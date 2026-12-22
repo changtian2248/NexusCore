@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { UI_PACK_THEME_IDS, type UiPackActive } from "@nexuscore/contracts";
+import { type UiPackActive } from "@nexuscore/contracts";
 import type { useAppearance } from "../lib/appearance.js";
 import { skinOf } from "../lib/themePack.js";
 import { AbyssBoot } from "../themes/abyss/AbyssBoot.js";
@@ -25,16 +25,24 @@ function freshWindow(): boolean {
 
 /** 每个宿主文档只做一次启动决定。CLI 激活、热重载和设置更新都不能重播。 */
 export function useThemeBoot(active: UiPackActive | null, settings: Settings, blocked: boolean) {
-  const decided = useRef(freshWindow());
-  const [startup, setStartup] = useState<Startup | null>(() =>
-    decided.current && !blocked && introVariant("ember", settings)
-      ? { id: UI_PACK_THEME_IDS.ember, skin: "ember", short: false } : null);
+  const decided = useRef(false);
+  const [startup, setStartup] = useState<Startup | null>(() => {
+    if (!freshWindow() || blocked) return null;
+    if (!active || !settings.ready) return null;
+    const initialSkin = skinOf(active);
+    if (initialSkin !== "abyss" && initialSkin !== "ember") return null;
+    const variant = introVariant(initialSkin, settings);
+    if (!variant) return null;
+    decided.current = true;
+    return { id: active.id, skin: initialSkin, short: variant === "short" };
+  });
   const [seen, setSeen] = useState<AnimatedSkin | null>(null);
   const skin = skinOf(active);
   useLayoutEffect(() => {
     if (!active || !settings.ready || decided.current) return;
+    if (blocked) return;
     decided.current = true;
-    if (blocked || (skin !== "abyss" && skin !== "ember")) return;
+    if (skin !== "abyss" && skin !== "ember") return;
     const variant = introVariant(skin, settings);
     if (variant) setStartup({ skin, id: active.id, short: variant === "short" });
   }, [active, settings, skin, blocked]);

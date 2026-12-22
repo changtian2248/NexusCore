@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
+  copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -96,7 +96,7 @@ export function stripExecutablePointers(value: unknown): unknown {
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (EXECUTABLE_KEY.test(key) && typeof child === "string") continue;
+      if (EXECUTABLE_KEY.test(key)) continue;
       out[key] = stripExecutablePointers(child);
     }
     return out;
@@ -189,13 +189,22 @@ export class BackupCenter {
     return { filePath: file, filename: basename(file) };
   }
 
+  private busyJob: "backup" | "restore" | null = null;
+
   async importBackup(sourcePath: string): Promise<BackupSummary> {
     const header = await readAnyHeader(sourcePath);
     const id = randomUUID();
     mkdirSync(this.backupsDir(), { recursive: true });
     const filename = `${id}.${header.format_version === 2 ? "zip" : "nxcbackup"}`;
     const dest = join(this.backupsDir(), filename);
-    writeFileSync(dest, readFileSync(sourcePath));
+    const partial = `${dest}.partial`;
+    try {
+      copyFileSync(sourcePath, partial);
+      renameSync(partial, dest);
+    } catch (error) {
+      rmSync(partial, { force: true });
+      throw error;
+    }
     const manifest = header.manifest;
     const meta: BackupMeta = {
       id, filename, created_at: header.created_at, size_bytes: statSync(dest).size,
@@ -211,6 +220,9 @@ export class BackupCenter {
   }
 
   async createBackupJob(body: CreateBackupBody): Promise<BackupJob> {
+    if (this.busyJob !== null) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, localized(loc(`当前已有${this.busyJob === "restore" ? "恢复" : "备份"}任务正在运行`, `A ${this.busyJob} job is already running`)), localized(loc("等当前任务结束后再发起", "Wait for the current job to finish first")));
+    }
     const resolved = resolvePreset({
       preset: body.preset,
       ...(body.custom_categories !== undefined ? { custom_categories: body.custom_categories } : {}),
@@ -219,12 +231,14 @@ export class BackupCenter {
     const scope = this.normalizeScope(body.scope);
     const password = this.passwordFor(resolved, body.password);
     const backupId = randomUUID();
+    this.busyJob = "backup";
     const job = this.enqueue({
       id: randomUUID(), kind: "backup", status: "queued", phase: null, progress_message: null,
       backup_id: backupId, created_at: this.now(), started_at: null, ended_at: null, error: null,
     });
     queueMicrotask(() => {
-      void this.runBackupJob(job.id, backupId, scope, resolved, body.include_sessions === true, password, body.include_private_sessions === true);
+      void this.runBackupJob(job.id, backupId, scope, resolved, body.include_sessions === true, password, body.include_private_sessions === true)
+        .finally(() => { if (this.busyJob === "backup") this.busyJob = null; });
     });
     return { ...job };
   }
@@ -261,16 +275,28 @@ export class BackupCenter {
 
   async createRestoreJob(id: string, opts: { password?: string | undefined; confirm: boolean; strategy?: "replace" | "merge" | undefined; trust_signer_fingerprint?: string | undefined; acknowledge_unverified?: boolean | undefined }): Promise<BackupJob> {
     if (opts.confirm !== true) throw invalid(localized(loc("恢复必须显式确认", "Restoring needs explicit confirmation")));
+    if (this.busyJob !== null) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, localized(loc(`当前已有${this.busyJob === "restore" ? "恢复" : "备份"}任务正在运行`, `A ${this.busyJob} job is already running`)), localized(loc("等当前任务结束后再发起", "Wait for the current job to finish first")));
+    }
     // C2：签名判定管包可不可信，执行策略管这台机器现在许不许恢复。
     gateExecution(this.store, { action: "backup_restore", actor: "owner", objectKind: "backup", objectId: id, confirmed: opts.confirm, detail: { strategy: opts.strategy ?? "replace" } });
-    const opened = await readArchiveAny(this.archivePath(id), opts.password === undefined ? {} : { password: opts.password });
-    const verdict = this.judge(opened, opts, "restore");
-    const job = this.enqueue({
-      id: randomUUID(), kind: "restore", status: "queued", phase: null, progress_message: null,
-      backup_id: id, created_at: this.now(), started_at: null, ended_at: null, error: null,
-    });
-    queueMicrotask(() => { void this.runRestoreJob(job.id, opened, verdict, opts.strategy); });
-    return { ...job };
+    this.busyJob = "restore";
+    try {
+      const opened = await readArchiveAny(this.archivePath(id), opts.password === undefined ? {} : { password: opts.password });
+      const verdict = this.judge(opened, opts, "restore");
+      const job = this.enqueue({
+        id: randomUUID(), kind: "restore", status: "queued", phase: null, progress_message: null,
+        backup_id: id, created_at: this.now(), started_at: null, ended_at: null, error: null,
+      });
+      queueMicrotask(() => {
+        void this.runRestoreJob(job.id, opened, verdict, opts.strategy)
+          .finally(() => { if (this.busyJob === "restore") this.busyJob = null; });
+      });
+      return { ...job };
+    } catch (error) {
+      this.busyJob = null;
+      throw error;
+    }
   }
 
   /** 信任判定。preview 允许显式确认后看未验签包，restore 不允许（旧包除外且剥指向）。 */
@@ -435,7 +461,8 @@ export class BackupCenter {
         harnesses: scope.harnesses, fingerprint: result.fingerprint,
       };
       writeFileSync(this.metaPath(backupId), JSON.stringify(meta));
-      const redacted = (collected.manifest["redacted_secrets"] as unknown[]).length;
+      const redactedList = collected.manifest["redacted_secrets"];
+      const redacted = Array.isArray(redactedList) ? redactedList.length : 0;
       this.patch(jobId, {
         phase: "done", status: "succeeded", ended_at: this.now(),
         progress_message: redacted > 0 ? localized(loc(`备份完成（${redacted} 处秘密已遮盖，清单里列了位置）`, `Backup complete (${redacted} secrets redacted; the manifest lists where)`)) : localized(loc("备份完成", "Backup complete")),
@@ -476,7 +503,7 @@ export class BackupCenter {
       const rel = parts.slice(2);
       // 受管目录也不是什么都能写：备份自己、凭据库、信任记录、数据库文件全挡。
       if (["backups", "credentials", "runtime", "memory"].includes(rel[0] ?? "") ||
-          rel.some((p) => ["backup-trust.json", "nexuscore.db", "slots.json"].includes(p))) {
+          rel.some((p) => ["backup-trust.json", "nexuscore.db", "nexuscore.db-wal", "nexuscore.db-shm", "nexuscore.db-journal", "slots.json"].includes(p))) {
         return skip(localized(loc("受管目录里的保护区，不从备份写回", "A protected area inside the managed directory; backups don't write it back")));
       }
       const dest = contained(this.deps.dataDir, rel);
@@ -484,6 +511,9 @@ export class BackupCenter {
     }
     if (parts[1] === "external") {
       const harness = parts[2] ?? "";
+      if (!CATALOG_SET.has(harness)) {
+        return skip(localized(loc(`未知的执行器外部目录: ${harness}`, `Unknown harness external directory: ${harness}`)));
+      }
       const base = harness === "hermes" ? hermesHome(this.homeDir, this.deps.dataDir) : this.homeDir;
       const dest = contained(base, parts.slice(3));
       return dest === null ? skip(localized(loc("路径不安全", "Unsafe path"))) : { kind: "file", entry, dest };
@@ -492,7 +522,7 @@ export class BackupCenter {
       if (parts[2] === "manifest.json") return skip(localized(loc("插件清单只作重装提示", "The plugin list is only a reinstall prompt")));
       const [slotId, profile, ...rel] = parts.slice(2);
       const slot = slots.find((s) => s.id === slotId);
-      if (slot === undefined || profile === undefined) return skip(localized(loc(`本机没有 dsh 槽位 ${slotId ?? "?"}`, `This machine has no dsh slot ${slotId ?? "?"}`)));
+      if (slot === undefined || profile === undefined || !safeSegment(profile)) return skip(localized(loc(`本机没有 dsh 槽位 ${slotId ?? "?"} 或 profile 名不合法`, `This machine has no dsh slot ${slotId ?? "?"} or the profile name is invalid`)));
       const dest = contained(join(slot.dshHome, "profiles", profile), rel);
       return dest === null ? skip(localized(loc("路径不安全", "Unsafe path"))) : { kind: "file", entry, dest };
     }
@@ -503,7 +533,7 @@ export class BackupCenter {
         if (parts[4] === "manifest.json") return skip(localized(loc("插件清单只作重装提示", "The plugin list is only a reinstall prompt")));
         const [slotId, profile, ...rel] = parts.slice(4);
         const slot = slots.find((s) => s.id === slotId);
-        if (slot === undefined || profile === undefined) return skip(localized(loc(`本机没有 dsh 槽位 ${slotId ?? "?"}`, `This machine has no dsh slot ${slotId ?? "?"}`)));
+        if (slot === undefined || profile === undefined || !safeSegment(profile)) return skip(localized(loc(`本机没有 dsh 槽位 ${slotId ?? "?"} 或 profile 名不合法`, `This machine has no dsh slot ${slotId ?? "?"} or the profile name is invalid`)));
         const inner = rel[0] === "profiles" && rel[1] === profile ? rel.slice(2) : rel;
         const dest = contained(join(slot.dshHome, "profiles", profile), inner);
         return dest === null ? skip(localized(loc("路径不安全", "Unsafe path"))) : { kind: "file", entry, dest };
@@ -651,7 +681,7 @@ export class BackupCenter {
       this.deps.onRestoreStep?.("files_applied");
       phase = localized(loc("应用设置与会话", "app settings and sessions"));
       for (const item of plan) {
-        if (item.kind === "kv") this.applyKv(prepare(item.entry));
+        if (item.kind === "kv") this.applyKv(prepare(item.entry), legacy);
         if (item.kind === "sessions") {
           try { this.applySessions(item.file, prepare(item.entry), legacy); }
           catch (e) { throw new Error(localized(loc(`${item.file} 恢复失败：${e instanceof Error ? e.message : "未知"}`, `${item.file} failed to restore: ${e instanceof Error ? e.message : "unknown"}`))); }
@@ -704,13 +734,14 @@ export class BackupCenter {
     }
   }
 
-  private applyKv(data: Buffer): void {
+  private applyKv(data: Buffer, legacy: boolean): void {
     const parsed = JSON.parse(data.toString("utf8")) as { entries?: unknown };
     if (!Array.isArray(parsed.entries)) return;
     for (const entry of parsed.entries) {
       if (entry === null || typeof entry !== "object") continue;
       const row = entry as { key?: unknown; value?: unknown; updated_at?: unknown };
       if (typeof row.key !== "string" || typeof row.value !== "string") continue;
+      if (legacy && EXECUTABLE_KEY.test(row.key)) continue;
       this.store.restoreUpsertKv(row.key, row.value, typeof row.updated_at === "string" ? row.updated_at : this.now());
     }
   }

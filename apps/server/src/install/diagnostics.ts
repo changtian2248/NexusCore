@@ -9,6 +9,7 @@
  * 凭据的完整 URL。
  */
 
+import { randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statfsSync, writeFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -125,9 +126,17 @@ export async function environmentDiagnostics(
   add({
     id: "bundled_npm",
     label: localized(loc("随包 npm", "Bundled npm")),
-    status: npm ? "ok" : "error",
-    detail: npm ? localized(loc(`${npm}${npmVersion ? `，版本 ${npmVersion}` : ""}`, `${npm}${npmVersion ? `, version ${npmVersion}` : ""}`)) : localized(loc("随包 Node 旁边没有 npm，一键安装会直接失败", "There's no npm next to the bundled Node, so one-click installs will fail outright")),
-    fix: npm ? null : localized(loc("这是打包漏带了 npm，不是你的机器缺 Node。重装最新版 NexusCore；开发环境请用官方 Node 安装（自带 npm）", "The package forgot to include npm; your machine isn't missing Node. Reinstall the latest NexusCore, or in a development setup use an official Node install (it comes with npm)")),
+    status: !npm ? "error" : npmVersion === null ? "warn" : "ok",
+    detail: !npm
+      ? localized(loc("随包 Node 旁边没有 npm，一键安装会直接失败", "There's no npm next to the bundled Node, so one-click installs will fail outright"))
+      : npmVersion === null
+        ? localized(loc(`${npm}（--version 执行失败）`, `${npm} (--version failed)`))
+        : localized(loc(`${npm}，版本 ${npmVersion}`, `${npm}, version ${npmVersion}`)),
+    fix: !npm
+      ? localized(loc("这是打包漏带了 npm，不是你的机器缺 Node。重装最新版 NexusCore；开发环境请用官方 Node 安装（自带 npm）", "The package forgot to include npm; your machine isn't missing Node. Reinstall the latest NexusCore, or in a development setup use an official Node install (it comes with npm)"))
+      : npmVersion === null
+        ? localized(loc("随包 npm 文件存在但无法运行，重装最新版 NexusCore 检查安装包完整性", "The bundled npm exists but failed to run; reinstall the latest NexusCore to verify package integrity"))
+        : null,
   });
 
   const systemNode = findOnPath(["node"], env["PATH"] ?? "", platform);
@@ -135,7 +144,7 @@ export async function environmentDiagnostics(
   add({
     id: "system_node",
     label: localized(loc("系统 Node", "System Node")),
-    status: systemNode ? "ok" : "unknown",
+    status: !systemNode ? "unknown" : systemNodeVersion === null ? "warn" : "ok",
     detail: systemNode
       ? localized(loc(`${systemNodeVersion ?? "版本读不到"}（${systemNode}）`, `${systemNodeVersion ?? "version unreadable"} (${systemNode})`))
       : localized(loc("PATH 上没有 node。NexusCore 用随包 Node，所以这本身不是问题", "No node on PATH. NexusCore uses its bundled Node, so that alone isn't a problem")),
@@ -147,7 +156,7 @@ export async function environmentDiagnostics(
   add({
     id: "python",
     label: "Python",
-    status: python ? "ok" : "warn",
+    status: !python ? "warn" : pythonVersion === null ? "warn" : "ok",
     detail: python ? localized(loc(`${pythonVersion ?? "版本读不到"}（${python}）`, `${pythonVersion ?? "version unreadable"} (${python})`)) : localized(loc("PATH 上没有 Python 3", "No Python 3 on PATH")),
     fix: python ? null : localized(loc("只有 Hermes 的 runtime 形态需要它。装 Python 3（Ubuntu: sudo apt install python3），或者用 Hermes 官方入口形态", "Only Hermes's runtime form needs it. Install Python 3 (Ubuntu: sudo apt install python3), or use Hermes's official entry point")),
   });
@@ -214,21 +223,36 @@ export async function environmentDiagnostics(
     add({ id: "disk", label: localized(loc("磁盘", "Disk")), status: "unknown", detail: localized(loc("statfs 失败，读不到可用空间", "statfs failed, so free space can't be read")), fix: null });
   }
 
-  const probeFile = join(deps.dataDir, ".nexuscore-write-probe");
+  const probeFile = join(deps.dataDir, `.nexuscore-write-probe-${randomBytes(4).toString("hex")}`);
   let writable = true;
+  let cleanupWarn = false;
   try {
     accessSync(deps.dataDir, constants.R_OK | constants.W_OK);
     writeFileSync(probeFile, "ok", "utf8");
-    rmSync(probeFile, { force: true });
   } catch {
     writable = false;
+  }
+  if (writable) {
+    try {
+      rmSync(probeFile, { force: true });
+    } catch {
+      cleanupWarn = true;
+    }
   }
   add({
     id: "data_dir",
     label: localized(loc("数据目录", "Data directory")),
-    status: writable ? "ok" : "error",
-    detail: localized(loc(`${deps.dataDir}${writable ? "，可写（真写过探针文件）" : "，写不进去"}`, `${deps.dataDir}${writable ? ", writable (a probe file really was written)" : ", not writable"}`)),
-    fix: writable ? null : localized(loc("检查目录权限，或者用 NEXUSCORE_DATA_DIR 指到你自己的目录", "Check the directory permissions, or point NEXUSCORE_DATA_DIR at a directory of your own")),
+    status: !writable ? "error" : cleanupWarn ? "warn" : "ok",
+    detail: !writable
+      ? localized(loc(`${deps.dataDir}，写不进去`, `${deps.dataDir}, not writable`))
+      : cleanupWarn
+        ? localized(loc(`${deps.dataDir}，可写，但探针文件清理失败`, `${deps.dataDir}, writable, though cleaning up the probe file failed`))
+        : localized(loc(`${deps.dataDir}，可写（真写过探针文件）`, `${deps.dataDir}, writable (a probe file really was written)`)),
+    fix: !writable
+      ? localized(loc("检查目录权限，或者用 NEXUSCORE_DATA_DIR 指到你自己的目录", "Check the directory permissions, or point NEXUSCORE_DATA_DIR at a directory of your own"))
+      : cleanupWarn
+        ? localized(loc(`可写但删除探针失败，检查是否有杀软占用或删除权限（${probeFile}）`, `Writable, though deleting the probe failed; check antivirus locking or delete permission (${probeFile})`))
+        : null,
   });
 
   if (deps.port) {

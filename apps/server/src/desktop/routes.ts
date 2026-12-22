@@ -15,15 +15,14 @@ export function registerDesktopLifecycleRoutes(app: FastifyInstance, desktop: De
     const body = (request.body ?? {}) as Record<string, unknown>;
     const patch: { close_behavior?: CloseBehavior; start_minimized?: boolean } = {};
     if (body["close_behavior"] !== undefined) {
-      const val = String(body["close_behavior"]);
-      if (!VALID_CLOSE.has(val)) {
+      if (typeof body["close_behavior"] !== "string" || !VALID_CLOSE.has(body["close_behavior"])) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          loc(`非法的 close_behavior: ${val}`, `Invalid close_behavior: ${val}`),
+          loc(`非法的 close_behavior: ${String(body["close_behavior"])}`, `Invalid close_behavior: ${String(body["close_behavior"])}`),
           loc("仅支持 hide_to_tray 或 quit", "Only hide_to_tray or quit is supported"),
         );
       }
-      patch.close_behavior = val as CloseBehavior;
+      patch.close_behavior = body["close_behavior"] as CloseBehavior;
     }
     if (body["start_minimized"] !== undefined) {
       if (typeof body["start_minimized"] !== "boolean") {
@@ -109,16 +108,16 @@ export function registerDesktopLifecycleRoutes(app: FastifyInstance, desktop: De
 
   app.post("/api/v1/runtime/window-event", async (request) => {
     const body = (request.body ?? {}) as Record<string, unknown>;
-    const event = String(body["event"] ?? "");
-    if (!VALID_EVENTS.has(event)) {
+    const rawEvent = body["event"];
+    if (typeof rawEvent !== "string" || !VALID_EVENTS.has(rawEvent)) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        loc(`非法的窗口事件: ${event}`, `Invalid window event: ${event}`),
+        loc(`非法的窗口事件: ${String(rawEvent ?? "")}`, `Invalid window event: ${String(rawEvent ?? "")}`),
         loc("仅支持 close_requested/hidden_to_tray/restored/quit_requested", "Use close_requested, hidden_to_tray, restored, or quit_requested"),
       );
     }
     return desktop.handleWindowEvent({
-      event: event as DesktopWindowEvent,
+      event: rawEvent as DesktopWindowEvent,
       ...(typeof body["execute"] === "boolean" ? { execute: body["execute"] } : {}),
       ...(typeof body["reason"] === "string" ? { reason: body["reason"] } : {}),
     });

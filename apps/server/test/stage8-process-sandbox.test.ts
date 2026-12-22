@@ -14,17 +14,78 @@ import {
   verifyHighRiskSandbox,
 } from "../src/isolation/process-sandbox.js";
 
+const NAMESPACE_PERMISSION_DENIED_RE =
+  /(?:Failed RTM_NEWADDR|Creating new namespace failed|No permissions to create new namespace|setting up uid map|user namespace|unshare).*?(?:Operation not permitted|Permission denied|EPERM|EACCES|disabled)/i;
+
+/**
+ * 仅识别「宿主未装 bwrap 或内核/容器禁止创建隔离 namespace」的环境限制；
+ * bwrap 参数错误、未知选项或非权限类失败绝不归入此类，仍须红灯。
+ */
+function isHostSandboxEnvUnavailable(probe: {
+  supported: boolean;
+  executable: string | null;
+  reason: string;
+}): boolean {
+  if (probe.supported) return false;
+  if (probe.executable === null) return true;
+  return NAMESPACE_PERMISSION_DENIED_RE.test(probe.reason);
+}
+
 describe("8.3 真实进程级隔离（bubblewrap）", () => {
+  it("环境限制判定仅放行 bwrap 缺失或 namespace 权限被拒，不吞参数/执行回归", () => {
+    assert.equal(
+      isHostSandboxEnvUnavailable({ supported: true, executable: "/usr/bin/bwrap", reason: "ok" }),
+      false,
+    );
+    assert.equal(
+      isHostSandboxEnvUnavailable({ supported: false, executable: null, reason: "未检测到 bwrap" }),
+      true,
+    );
+    assert.equal(
+      isHostSandboxEnvUnavailable({
+        supported: false,
+        executable: "/usr/bin/bwrap",
+        reason: "bwrap 存在但无法创建隔离 namespace：loopback: Failed RTM_NEWADDR: Operation not permitted",
+      }),
+      true,
+    );
+    assert.equal(
+      isHostSandboxEnvUnavailable({
+        supported: false,
+        executable: "/usr/bin/bwrap",
+        reason: "bwrap 存在但无法创建隔离 namespace：bwrap: Unknown option --bad",
+      }),
+      false,
+    );
+    assert.equal(
+      isHostSandboxEnvUnavailable({
+        supported: false,
+        executable: "/usr/bin/bwrap",
+        reason: "bwrap 存在但无法创建隔离 namespace：execvp /bin/sh: No such file or directory",
+      }),
+      false,
+    );
+  });
+
   it("探测能力并跑真实内核金丝雀（file_view / clean_profile / network）", {
     skip: process.platform !== "linux" ? "Linux bubblewrap 专属；Windows/macOS 未实现" : false,
   }, (t) => {
     resetProcessSandboxCache();
     const probe = probeProcessSandbox(true);
-    // 选诚实 skip 而非在 ci.yml 里 apt 装 bubblewrap：避免镜像波动与额外耗时，
-    // 且兼容任意未装 bwrap 的 Linux 环境；仅在 executable 缺失时跳过，
-    // 本机已装 bwrap 时仍真跑内核金丝雀并在异常时红灯。
-    if (!probe.supported && probe.executable === null) {
-      t.skip(`未检测到 bwrap（bubblewrap），跳过真实内核金丝雀：${probe.reason}`);
+    // 选诚实 skip 而非伪装支持或放宽 --unshare-net：仅在 bwrap 缺失或宿主内核/容器
+    // 明确禁止创建隔离 namespace 时跳过；先断言产品侧如实报不可用，再诚实 skip。
+    // 其他任何失败（参数错误、绑定异常等）仍红灯。
+    if (isHostSandboxEnvUnavailable(probe)) {
+      assert.equal(probe.backend, "none");
+      assert.equal(probe.capabilities.file_view_isolation, false);
+      assert.equal(probe.capabilities.clean_profile_isolation, false);
+      assert.equal(probe.capabilities.network_isolation, false);
+      assert.equal(probe.capabilities.pid_isolation, false);
+      t.skip(
+        probe.executable === null
+          ? `未检测到 bwrap（bubblewrap），跳过真实内核金丝雀：${probe.reason}`
+          : `宿主 bwrap 存在但环境禁止创建隔离 namespace，跳过真实内核金丝雀：${probe.reason}`,
+      );
       return;
     }
     assert.equal(probe.supported, true, `预期当前 Linux 支持 bwrap，实测：${probe.reason}`);
@@ -80,10 +141,20 @@ describe("8.3 真实进程级隔离（bubblewrap）", () => {
         backend: string;
         executable: string | null;
         reason: string;
+        capabilities: {
+          file_view_isolation: boolean;
+          clean_profile_isolation: boolean;
+          network_isolation: boolean;
+          pid_isolation: boolean;
+        };
       };
-      if (process.platform === "linux" && probe.executable === null) {
+      if (process.platform === "linux" && isHostSandboxEnvUnavailable(probe)) {
         assert.equal(probe.supported, false);
         assert.equal(probe.backend, "none");
+        assert.equal(probe.capabilities.file_view_isolation, false);
+        assert.equal(probe.capabilities.clean_profile_isolation, false);
+        assert.equal(probe.capabilities.network_isolation, false);
+        assert.equal(probe.capabilities.pid_isolation, false);
       } else {
         assert.equal(probe.backend, process.platform === "linux" ? "bubblewrap" : "none");
       }

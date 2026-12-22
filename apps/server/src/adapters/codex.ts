@@ -319,6 +319,7 @@ export class CodexAdapter implements HarnessAdapter {
     };
 
     const cancel = async (): Promise<void> => {
+      if (state.settled) return;
       if (state.aborted) {
         state.finishAbort?.();
         return;
@@ -328,11 +329,15 @@ export class CodexAdapter implements HarnessAdapter {
       state.finishAbort?.();
     };
 
+    const onAbort = (): void => { void cancel(); };
     if (!input.signal.aborted) {
-      input.signal.addEventListener("abort", () => void cancel(), { once: true });
+      input.signal.addEventListener("abort", onAbort, { once: true });
     }
+    const cleanupAbort = (): void => {
+      input.signal.removeEventListener("abort", onAbort);
+    };
 
-    return { events: this.produce(input, state), cancel };
+    return { events: this.produce(input, state, cleanupAbort), cancel };
   }
 
   private foundExe(exe: string, source: HarnessDetection["source"], reason: string): ResolvedEntry {
@@ -439,9 +444,9 @@ export class CodexAdapter implements HarnessAdapter {
     return this.readConfig().exe;
   }
 
-  /** 生效的 CODEX_HOME：受管隔离目录优先，其次注入/配置，最后用户默认 ~/.codex。 */
+  /** 生效的 CODEX_HOME：与 launchSpec 同源（注入/槽位/受管隔离目录/配置，最后用户默认 ~/.codex）。 */
   private effectiveCodexHome(): string {
-    return this.isolatedHome ?? this.injectedHome ?? this.readConfig().codexHome ?? join(this.homeDir, ".codex");
+    return this.injectedHome ?? this.isolatedHome ?? this.readConfig().codexHome ?? join(this.homeDir, ".codex");
   }
 
   /**
@@ -521,7 +526,7 @@ export class CodexAdapter implements HarnessAdapter {
     };
   }
 
-  private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
+  private async *produce(input: AdapterRunInput, state: RunState, cleanupAbort: () => void): AsyncGenerator<AdapterEvent> {
     if (state.aborted) throw abortError();
 
     const entry = this.resolveForInput(input.harness_slot);
@@ -610,6 +615,7 @@ export class CodexAdapter implements HarnessAdapter {
      * 真等收件箱的决定、再真回给原生进程；没回调一律拒绝。
      * 等待期间只阻塞这个轮次，状态由 runtime 写 waiting_approval。
      */
+    let approvalWaitOffset = 0;
     const handleServerRequest = async (message: RpcMessage): Promise<AdapterEvent[]> => {
       const method = message.method ?? "";
       if (!APPROVAL_METHODS.has(method) || !input.approval) {
@@ -636,38 +642,42 @@ export class CodexAdapter implements HarnessAdapter {
         (typeof params["cwd"] === "string" && method.includes("fileChange") ? params["cwd"] : null);
       const reason = typeof params["reason"] === "string" ? params["reason"] : null;
       const startedWaiting = Date.now();
-      const outcome = await input.approval({
-        channel: "native_rpc",
-        action_kind: method.includes("commandExecution")
-          ? "command"
-          : method.includes("fileChange")
-            ? "file_write"
-            : "other",
-        tool_name: method,
-        summary:
-          command !== null
-            ? `运行命令：${command}`
+      const outcome = await Promise.race([
+        input.approval({
+          channel: "native_rpc",
+          action_kind: method.includes("commandExecution")
+            ? "command"
             : method.includes("fileChange")
-              ? `写文件${target ? `：${target}` : ""}${reason ? `（${reason}）` : ""}`
-              : `申请额外权限${reason ? `：${reason}` : ""}`,
-        params,
-        target,
-        // Codex RPC 只认批/拒，改条件得拒绝后让模型重发，如实标。
-        supports_modify: false,
-      });
-      deadline += Date.now() - startedWaiting;
-      // 应答形状按 v2 协议：{ decision: accept | acceptForSession | decline }。
-      // 本会话批准在 NexusCore 侧也有授权记录，两边对得上；批准一次
-      // 绝不发 acceptForSession，同类动作下次还会再问。
+              ? "file_write"
+              : "other",
+          tool_name: method,
+          summary:
+            command !== null
+              ? `运行命令：${command}`
+              : method.includes("fileChange")
+                ? `写文件${target ? `：${target}` : ""}${reason ? `（${reason}）` : ""}`
+                : `申请额外权限${reason ? `：${reason}` : ""}`,
+          params,
+          target,
+          // Codex RPC 只认批/拒，改条件得拒绝后让模型重发，如实标。
+          supports_modify: false,
+        }),
+        abortWait,
+      ]);
+      const waited = Date.now() - startedWaiting;
+      deadline += waited;
+      approvalWaitOffset += waited;
+      if (state.aborted) throw abortError();
+      // 应答严格白名单：只有 allow_once / allow_session 才放行，未知决定一律 decline（fail-closed）。
       send({
         id: message.id,
         result: {
           decision:
-            outcome.decision === "deny"
-              ? "decline"
+            outcome.decision === "allow_once"
+              ? "accept"
               : outcome.decision === "allow_session"
                 ? "acceptForSession"
-                : "accept",
+                : "decline",
         },
       });
       return [];
@@ -680,12 +690,14 @@ export class CodexAdapter implements HarnessAdapter {
       const id = nextId;
       nextId += 1;
       send({ id, method, params });
-      const waitUntil = Math.min(Date.now() + this.rpcTimeoutMs, deadline);
+      const baseWaitUntil = Date.now() + this.rpcTimeoutMs;
+      const startApprovalOffset = approvalWaitOffset;
       for (;;) {
         if (state.aborted) throw abortError();
         if (Date.now() > deadline) {
           throw classifiedError({ harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, "codex 轮次超时（总时限到点）");
         }
+        const waitUntil = Math.min(baseWaitUntil + (approvalWaitOffset - startApprovalOffset), deadline);
         const left = waitUntil - Date.now();
         if (left <= 0) {
           throw classifiedError(
@@ -834,6 +846,7 @@ export class CodexAdapter implements HarnessAdapter {
     } finally {
       state.settled = true;
       state.finishAbort = null;
+      cleanupAbort();
       try {
         child.stdin?.end();
       } catch {
@@ -1049,6 +1062,9 @@ export class CodexAdapter implements HarnessAdapter {
           const msg = await tracked.channel.next(Math.max(1, deadline - Date.now()), () => false);
           if (!msg) return null;
           if (msg.id === id) return msg;
+          if (msg.id !== undefined && msg.method && msg.result === undefined && !msg.error) {
+            this.declineApproval(msg, send);
+          }
         }
         return null;
       };
@@ -1081,7 +1097,7 @@ export class CodexAdapter implements HarnessAdapter {
     } catch (error) {
       return { entries: [], unavailable_reason: localized(loc(`官方目录这回没拉到（${error instanceof Error ? error.message : "未知"}）；手填模型 ID 仍能用。`, `The official catalog wasn't fetched this time (${error instanceof Error ? error.message : "unknown"}); hand-entered model IDs still work.`)) };
     } finally {
-      try { child.kill("SIGKILL"); } catch { /* 已退 */ }
+      killTree(child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
     }
   }
 
@@ -1100,6 +1116,13 @@ export class CodexAdapter implements HarnessAdapter {
       // 基本字符串和 JSON 字符串同形（路径里的反斜杠/引号都转义）。
       // capability 不进 argv：env 里只有 0600 桥配置文件的路径。
       const name = channel.server_name;
+      if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+        throw new NxcError(
+          ERROR_CODES.HARNESS_NOT_SUPPORTED,
+          localized(loc(`工具桥服务名不合法：${name}`, `Invalid tool bridge server name: ${name}`)),
+          localized(loc("只允许字母、数字、下划线和连字符", "Only letters, digits, underscores, and hyphens are allowed")),
+        );
+      }
       logical.push(
         "-c", `mcp_servers.${name}.command=${JSON.stringify(channel.node_path)}`,
         "-c", `mcp_servers.${name}.args=[${JSON.stringify(channel.shim_path)}]`,
@@ -1118,8 +1141,8 @@ export class CodexAdapter implements HarnessAdapter {
       this.isolatedHome ??
       this.readConfig().codexHome ??
       undefined;
-    if (instanceHome !== null || slotHome !== null || this.isolatedHome !== undefined) {
-      mkdirSync(home!, { recursive: true });
+    if (home) {
+      mkdirSync(home, { recursive: true });
     }
     const env = assembleChildEnv({
       base: this.env,
@@ -1145,7 +1168,11 @@ export class CodexAdapter implements HarnessAdapter {
     memoryText: string,
     memoryControl: boolean,
   ): InjectionManifestEntry {
-    const isolated = input.instance_run?.home_path ?? this.isolatedHome;
+    const isolated =
+      input.instance_run?.home_path ??
+      this.injectedHome ??
+      (input.harness_slot ? entry.home : null) ??
+      this.isolatedHome;
     return {
       ...manifestBase({
         adapter: "codex",
@@ -1206,8 +1233,14 @@ function isToolItem(item: Record<string, unknown>): boolean {
   return typeof item["type"] === "string" && TOOL_TYPES.has(item["type"]);
 }
 
+let fallbackToolCallSeq = 0;
 function toolCallId(item: Record<string, unknown>): string {
-  return typeof item["id"] === "string" && item["id"] !== "" ? item["id"] : "unknown";
+  for (const key of ["id", "itemId", "toolUseId"]) {
+    const val = item[key];
+    if (typeof val === "string" && val !== "") return val;
+  }
+  fallbackToolCallSeq += 1;
+  return `unknown-${fallbackToolCallSeq}`;
 }
 
 function toolName(item: Record<string, unknown>): string {

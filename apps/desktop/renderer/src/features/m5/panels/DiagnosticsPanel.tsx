@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { M5ToastFn } from "../logic.js";
 import { commonText } from "../../../i18n/common.js";
 import { fetchWithLocale } from "../../../i18n/locale.js";
@@ -87,21 +87,33 @@ export function DiagnosticsPanel({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [picks, setPicks] = useState<Record<string, string>>({});
+  const loadSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setBusy(true);
     try {
       const [diagnostics, install] = await Promise.all([
         readJson<Diagnostics>("/api/v1/install/diagnostics"),
         readJson<{ harnesses: OverviewItem[] }>("/api/v1/install/overview"),
       ]);
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setData(diagnostics);
       setOverview(install.harnesses);
       setError(null);
     } catch (cause) {
+      if (!mountedRef.current || seq !== loadSeqRef.current) return;
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setBusy(false);
+      if (mountedRef.current && seq === loadSeqRef.current) setBusy(false);
     }
   }, []);
 

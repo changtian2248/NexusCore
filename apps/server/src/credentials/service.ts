@@ -243,11 +243,12 @@ export class CredentialService {
     const warnings: string[] = [];
     if (source.kind === "environment") {
       const value = this.env[source.variable];
-      if (value === undefined || value === "") {
+      const secret = value === undefined ? "" : value.trim();
+      if (secret === "") {
         throw new HttpError(ERROR_CODES.CREDENTIAL_NOT_SET, loc(`服务端环境里没有 ${source.variable}`, `The service environment has no ${source.variable}`), loc("检查变量名，或者改用文件导入", "Check the variable name, or import from a file instead"));
       }
       warnings.push("钥匙来自服务端进程环境。导入之后它进了凭据库，环境里那份可以撤掉，少一处暴露。");
-      return { secret: value.trim(), warnings };
+      return { secret, warnings };
     }
     if (!isAbsolute(source.path)) {
       throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("凭据文件要给绝对路径", "The credential file needs an absolute path"), null);
@@ -274,8 +275,9 @@ export class CredentialService {
       const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
       if (match === null || match[1] !== source.variable) continue;
       let value = match[2]!.trim();
-      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        value = value.slice(1, -1);
+      const quoted = /^("((?:[^"\\]|\\.)*)"|'([^']*)')(?:\s+#.*)?$/.exec(value);
+      if (quoted !== null) {
+        value = quoted[2] ?? quoted[3] ?? "";
       } else {
         value = value.split(/\s+#/)[0]!.trim();
       }

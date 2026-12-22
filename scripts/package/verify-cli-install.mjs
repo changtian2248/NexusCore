@@ -12,7 +12,7 @@
 //
 // 用法：node scripts/package/verify-cli-install.mjs
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,20 +65,31 @@ if (typeof version.json?.build?.commit !== "string" || version.json.build.commit
 run("中文帮助", ["--lang", "zh-CN", "--help"], { contains: "桌面 UI 只是壳" });
 run("English help", ["--lang", "en", "--help"], { contains: "The desktop UI is only a shell" });
 run("服务端还没起时 status 退出 5", ["server", "status"], { expect: 5 });
+let serverStarted = false;
+try {
 const created = run("建会话（CLI 自己拉起服务端）", ["session", "create", "--harness", "mock", "--title", "clean install", "--json"]);
+serverStarted = true;
 const sessionId = created.json?.session?.id;
 if (!sessionId) {
   console.log("FAIL 没拿到会话 id，后面的真操作验不了");
-  process.exit(1);
+  failed += 1;
+} else {
+  run("发一条并等回复", ["session", "send", sessionId, "--wait", "--json", "hello from a clean install"], { contains: '"status": "succeeded"' });
+  run("会话在列表里", ["session", "list", "--json"], { contains: sessionId });
+  run("账本有这一笔（模拟用量单独算）", ["budget", "ledger", "--json"], { contains: "simulated_tokens" });
+  run("首次使用状态能读（干净数据目录是 first_run）", ["onboarding", "--json"], { contains: '"first_run": true' });
+  const again = run("服务端开着时再 start，不开第二个", ["server", "start", "--json"], { contains: '"started_by_us": false' });
+  if (again.json?.pid !== undefined) console.log(`     同一个 pid ${again.json.pid}，单实例没被绕过去`);
+  run("停服务端", ["server", "stop", "--yes"]);
+  serverStarted = false;
+  run("停完 status 退出 5", ["server", "status"], { expect: 5 });
 }
-run("发一条并等回复", ["session", "send", sessionId, "--wait", "--json", "hello from a clean install"], { contains: '"status": "succeeded"' });
-run("会话在列表里", ["session", "list", "--json"], { contains: sessionId });
-run("账本有这一笔（模拟用量单独算）", ["budget", "ledger", "--json"], { contains: "simulated_tokens" });
-run("首次使用状态能读（干净数据目录是 first_run）", ["onboarding", "--json"], { contains: '"first_run": true' });
-const again = run("服务端开着时再 start，不开第二个", ["server", "start", "--json"], { contains: '"started_by_us": false' });
-if (again.json?.pid !== undefined) console.log(`     同一个 pid ${again.json.pid}，单实例没被绕过去`);
-run("停服务端", ["server", "stop", "--yes"]);
-run("停完 status 退出 5", ["server", "status"], { expect: 5 });
+} finally {
+  if (serverStarted) {
+    try { spawnSync("nexuscore", ["server", "stop", "--yes"], { env, shell: process.platform === "win32", timeout: 15_000, cwd: home }); } catch { /* best-effort */ }
+  }
+  try { rmSync(home, { recursive: true, force: true }); } catch { /* best-effort */ }
+}
 
 if (failed > 0) {
   console.log(`\n${failed} 条红了。安装包里的 CLI 还不能算能用。`);

@@ -21,6 +21,7 @@ export function TaskGateView({ teamId, task }: { teamId: string; task: TeamTask 
 
   useEffect(() => {
     let alive = true;
+    setFailed(false);
     void (async () => {
       try {
         const [r, d, h] = await Promise.all([

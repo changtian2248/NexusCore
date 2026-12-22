@@ -99,13 +99,17 @@ export class MemoryTransparencyService {
       const deliveries = { full: 0, delta: 0, none: 0 };
       let cacheRead: number | null = null;
       let cacheWrite: number | null = null;
+      const seenTurns = new Set<string>();
       for (const event of mine) {
         if (event.delivery === "delta") deliveries.delta += 1;
         else if (event.delivery === "none") deliveries.none += 1;
         else deliveries.full += 1;
-        const receipt = event.turn_id ? receiptByTurn.get(event.turn_id) : undefined;
-        if (receipt?.cache_read_tokens != null) cacheRead = (cacheRead ?? 0) + receipt.cache_read_tokens;
-        if (receipt?.cache_write_tokens != null) cacheWrite = (cacheWrite ?? 0) + receipt.cache_write_tokens;
+        if (event.turn_id && !seenTurns.has(event.turn_id)) {
+          seenTurns.add(event.turn_id);
+          const receipt = receiptByTurn.get(event.turn_id);
+          if (receipt?.cache_read_tokens != null) cacheRead = (cacheRead ?? 0) + receipt.cache_read_tokens;
+          if (receipt?.cache_write_tokens != null) cacheWrite = (cacheWrite ?? 0) + receipt.cache_write_tokens;
+        }
       }
       const latencies = retrievalByHarness.get(harness) ?? [];
       return {

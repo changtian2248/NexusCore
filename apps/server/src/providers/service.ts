@@ -71,7 +71,7 @@ export function configHash(harness: string, content: string): string {
   let skipping = false;
   for (const line of content.split("\n")) {
     if (/^(plugins|_default_plugins_installed):/.test(line)) { skipping = true; continue; }
-    if (skipping && /^(\s|$)/.test(line)) continue;
+    if (skipping && /^(\s|#|$)/.test(line)) continue;
     skipping = false;
     kept.push(line);
   }
@@ -337,7 +337,7 @@ export class ProviderService {
         continue;
       }
       try {
-        imported.push(this.createProvider({
+        const created = this.createProvider({
           name: c.name.slice(0, 120),
           protocol: c.protocol,
           base_url: c.base_url,
@@ -345,7 +345,10 @@ export class ProviderService {
           ...(body.include_keys !== false && c.key ? { api_key: c.key } : {}),
           models: c.models.map((id) => ({ id, label: id, source: "user_entered" as const, context_tokens: null, max_output_tokens: null, multimodal: null, efforts: [] })),
           default_model: c.default_model,
-        }));
+        });
+        imported.push(created);
+        // 同步更新本次快照，防止同一批次内重复条目被重复导入。
+        existing.push(created);
       } catch (error) {
         skipped.push({ source_id: c.source_id, name: c.name, reason: error instanceof Error ? error.message : String(error) });
       }
@@ -464,62 +467,65 @@ export class ProviderService {
     this.checkHarnessScope(body.harness_scope);
     this.checkModels(body.models);
     const proxyUpdate = this.prepareProxyOverrideUpdate(before.request_overrides, body.request_overrides);
-    const after: ProviderView = {
-      ...before,
-      ...(body.name !== undefined ? { name: body.name } : {}),
-      ...(body.protocol !== undefined ? { protocol: body.protocol } : {}),
-      ...(body.base_url !== undefined ? { base_url: checkUrl(body.base_url, "Base URL") } : {}),
-      ...(body.auth_type !== undefined ? { auth_type: body.auth_type } : {}),
-      ...(body.models !== undefined ? { models: body.models } : {}),
-      ...(body.models_fetched_at !== undefined ? { models_fetched_at: body.models_fetched_at } : {}),
-      ...(body.default_model !== undefined ? { default_model: body.default_model } : {}),
-      ...(body.harness_scope !== undefined ? { harness_scope: body.harness_scope } : {}),
-      request_overrides: proxyUpdate.overrides,
-      updated_at: this.now(),
-    };
-    const instances = this.instancesOfProvider(id);
-    // 协议/范围改完还得让已有实例合法，不许改出悬空组合。
-    for (const instance of instances) this.assertProviderFits(instance.harness, after);
-
-    const apply = body.apply_managed_config ?? true;
-    const plans: { instance: ExecutorInstanceView; writes: FileWrite[]; files: { relative_path: string; content: string }[] }[] = [];
+    let snapshots: { path: string; content: string | null }[] = [];
+    let instances: ExecutorInstanceView[] = [];
     const pending: string[] = [];
-    for (const instance of instances) {
-      if (instance.home.mode === "shared_with") continue; // 共享 home 的配置归主人实例
-      const generated = generateNativeConfig(instance, after, this.currentConfigFiles(instance));
-      if (generated.state !== "ready") continue;
-      if (!apply) {
-        pending.push(instance.id);
-        continue;
-      }
-      const drift = this.driftOf(instance, generated.files.map((file) => file.relative_path));
-      const drifted = drift.filter((file) => file.drift === "external_change" || file.drift === "missing");
-      if (drifted.length > 0) {
-        throw new HttpError(
-          ERROR_CODES.CONFIG_DRIFT,
-          loc(`实例「${instance.name}」的受管配置被外部改过，供应商变更停在门口`, `Instance “${instance.name}”'s managed configuration was changed externally, so the provider change stopped at the door`),
-          loc("先去那个实例的受管配置里三选一（以外部为准/恢复受管/手动合并），或者这次变更关掉自动应用", "Settle the three-way choice in that instance's managed configuration first (external wins, restore managed, manual merge), or turn off automatic apply for this change"),
-          { instance_id: instance.id, files: drifted.map((file) => file.relative_path) },
-        );
-      }
-      plans.push({
-        instance,
-        writes: generated.files.map((file) => ({
-          path: join(instance.home_path!, file.relative_path),
-          content: file.content,
-          restricted: true,
-        })),
-        files: generated.files,
-      });
-    }
-
-    const snapshots = plans.flatMap((plan) =>
-      plan.writes.map((write) => ({
-        path: write.path,
-        content: existsSync(write.path) ? readFileSync(write.path, "utf8") : null,
-      })),
-    );
     try {
+      const after: ProviderView = {
+        ...before,
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.protocol !== undefined ? { protocol: body.protocol } : {}),
+        ...(body.base_url !== undefined ? { base_url: checkUrl(body.base_url, "Base URL") } : {}),
+        ...(body.auth_type !== undefined ? { auth_type: body.auth_type } : {}),
+        ...(body.models !== undefined ? { models: body.models } : {}),
+        ...(body.models_fetched_at !== undefined ? { models_fetched_at: body.models_fetched_at } : {}),
+        ...(body.default_model !== undefined ? { default_model: body.default_model } : {}),
+        ...(body.harness_scope !== undefined ? { harness_scope: body.harness_scope } : {}),
+        request_overrides: proxyUpdate.overrides,
+        updated_at: this.now(),
+      };
+      instances = this.instancesOfProvider(id);
+      // 协议/范围改完还得让已有实例合法，不许改出悬空组合。
+      for (const instance of instances) this.assertProviderFits(instance.harness, after);
+
+      const apply = body.apply_managed_config ?? true;
+      const plans: { instance: ExecutorInstanceView; writes: FileWrite[]; files: { relative_path: string; content: string }[] }[] = [];
+      for (const instance of instances) {
+        // 与 createInstance 一致：只有受管 home 才自动写入，external 默认只读，shared_with 归主人实例。
+        if (instance.home.mode !== "managed") continue;
+        const generated = generateNativeConfig(instance, after, this.currentConfigFiles(instance));
+        if (generated.state !== "ready") continue;
+        if (!apply) {
+          pending.push(instance.id);
+          continue;
+        }
+        const drift = this.driftOf(instance, generated.files.map((file) => file.relative_path));
+        const drifted = drift.filter((file) => file.drift === "external_change" || file.drift === "missing");
+        if (drifted.length > 0) {
+          throw new HttpError(
+            ERROR_CODES.CONFIG_DRIFT,
+            loc(`实例「${instance.name}」的受管配置被外部改过，供应商变更停在门口`, `Instance “${instance.name}”'s managed configuration was changed externally, so the provider change stopped at the door`),
+            loc("先去那个实例的受管配置里三选一（以外部为准/恢复受管/手动合并），或者这次变更关掉自动应用", "Settle the three-way choice in that instance's managed configuration first (external wins, restore managed, manual merge), or turn off automatic apply for this change"),
+            { instance_id: instance.id, files: drifted.map((file) => file.relative_path) },
+          );
+        }
+        plans.push({
+          instance,
+          writes: generated.files.map((file) => ({
+            path: join(instance.home_path!, file.relative_path),
+            content: file.content,
+            restricted: true,
+          })),
+          files: generated.files,
+        });
+      }
+
+      snapshots = plans.flatMap((plan) =>
+        plan.writes.map((write) => ({
+          path: write.path,
+          content: existsSync(write.path) ? readFileSync(write.path, "utf8") : null,
+        })),
+      );
       writeFilesWithRollback(plans.flatMap((plan) => plan.writes), this.fault);
       this.fault?.("provider-db");
       this.store.transaction(() => {
@@ -1067,57 +1073,63 @@ export class ProviderService {
     if (body.home !== undefined) this.checkHome(body.home, before.harness, id);
     const declared = body.declared_env !== undefined ? checkDeclaredEnv(body.declared_env) : before.declared_env;
     const proxyUpdate = this.prepareProxyOverrideUpdate(before.request_overrides, body.request_overrides);
-    const after: ExecutorInstanceView = {
-      ...before,
-      ...(body.name !== undefined ? { name: body.name } : {}),
-      ...(body.slot !== undefined ? { slot: body.slot } : {}),
-      provider_id: provider.id,
-      ...(body.profile !== undefined ? { profile: body.profile } : {}),
-      defaults: { ...before.defaults, ...definedOnly(body.defaults) },
-      ...(body.quota_pool_id !== undefined ? { quota_pool_id: body.quota_pool_id } : {}),
-      ...(body.subscription_account_id !== undefined
-        ? { subscription_account_id: body.subscription_account_id }
-        : {}),
-      ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
-      ...(body.home !== undefined ? { home: body.home } : {}),
-      declared_env: declared,
-      request_overrides: proxyUpdate.overrides,
-      updated_at: this.now(),
-    };
-    after.home_path = this.resolveHomePath(after.id, after.harness, after.home);
-
-    // 和供应商变更同一套原子性：漂移停门口、文件失败回滚、最后落库。
-    const apply = body.apply_managed_config ?? true;
-    const generated = generateNativeConfig(after, provider, this.currentConfigFiles(after));
-    let writes: FileWrite[] = [];
-    if (apply && after.home.mode !== "shared_with" && generated.state === "ready" && after.home_path !== null) {
-      const drifted = this.driftOf(after, generated.files.map((f) => f.relative_path)).filter(
-        (file) => file.drift === "external_change" || file.drift === "missing",
-      );
-      if (drifted.length > 0) {
-        throw new HttpError(
-          ERROR_CODES.CONFIG_DRIFT,
-          loc(`实例「${after.name}」的受管配置被外部改过`, `Instance “${after.name}”'s managed configuration was changed externally`),
-          loc("先三选一处理漂移，或者这次变更关掉自动应用", "Settle the drift with the three-way choice first, or turn off automatic apply for this change"),
-          { instance_id: id, files: drifted.map((file) => file.relative_path) },
-        );
-      }
-      writes = generated.files.map((file) => ({
-        path: join(after.home_path!, file.relative_path),
-        content: file.content,
-        restricted: true,
-      }));
-    }
-    const snapshots = writes.map((write) => ({
-      path: write.path,
-      content: existsSync(write.path) ? readFileSync(write.path, "utf8") : null,
-    }));
+    let snapshots: { path: string; content: string | null }[] = [];
     try {
+      const after: ExecutorInstanceView = {
+        ...before,
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.slot !== undefined ? { slot: body.slot } : {}),
+        provider_id: provider.id,
+        ...(body.profile !== undefined ? { profile: body.profile } : {}),
+        defaults: { ...before.defaults, ...definedOnly(body.defaults) },
+        ...(body.quota_pool_id !== undefined ? { quota_pool_id: body.quota_pool_id } : {}),
+        ...(body.subscription_account_id !== undefined
+          ? { subscription_account_id: body.subscription_account_id }
+          : {}),
+        ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
+        ...(body.home !== undefined ? { home: body.home } : {}),
+        declared_env: declared,
+        request_overrides: proxyUpdate.overrides,
+        updated_at: this.now(),
+      };
+      after.home_path = this.resolveHomePath(after.id, after.harness, after.home);
+
+      // 和供应商变更同一套原子性：漂移停门口、文件失败回滚、最后落库。
+      // 与 createInstance 一致：只有受管 home 才自动写入，external 默认只读。
+      const apply = body.apply_managed_config ?? true;
+      const generated = apply && after.home.mode === "managed" && after.home_path !== null
+        ? generateNativeConfig(after, provider, this.currentConfigFiles(after))
+        : null;
+      let writes: FileWrite[] = [];
+      if (generated !== null && generated.state === "ready" && after.home_path !== null) {
+        const drifted = this.driftOf(after, generated.files.map((f) => f.relative_path)).filter(
+          (file) => file.drift === "external_change" || file.drift === "missing",
+        );
+        if (drifted.length > 0) {
+          throw new HttpError(
+            ERROR_CODES.CONFIG_DRIFT,
+            loc(`实例「${after.name}」的受管配置被外部改过`, `Instance “${after.name}”'s managed configuration was changed externally`),
+            loc("先三选一处理漂移，或者这次变更关掉自动应用", "Settle the drift with the three-way choice first, or turn off automatic apply for this change"),
+            { instance_id: id, files: drifted.map((file) => file.relative_path) },
+          );
+        }
+        writes = generated.files.map((file) => ({
+          path: join(after.home_path!, file.relative_path),
+          content: file.content,
+          restricted: true,
+        }));
+      }
+      snapshots = writes.map((write) => ({
+        path: write.path,
+        content: existsSync(write.path) ? readFileSync(write.path, "utf8") : null,
+      }));
       writeFilesWithRollback(writes, this.fault);
       this.fault?.("instance-db");
       this.store.transaction(() => {
         this.writeInstanceRow(after);
-        if (writes.length > 0) this.recordApplied(id, generated.files, localized(loc("实例变更", "Instance changed")));
+        if (writes.length > 0 && generated !== null && generated.state === "ready") {
+          this.recordApplied(id, generated.files, localized(loc("实例变更", "Instance changed")));
+        }
       });
     } catch (error) {
       proxyUpdate.rollback();
@@ -1325,6 +1337,23 @@ export class ProviderService {
       const target = this.getInstance(home.instance_id);
       if (target.harness !== harness) {
         throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("只能共享同一家执行器的 home", "Only instances of the same executor can share a home"), null);
+      }
+      // 沿着 shared_with 链检测环（如 A -> B -> A），避免 home_path 静默退化为 null。
+      const visited = new Set<string>(selfId !== undefined ? [selfId] : []);
+      let cursor: InstanceHome = target.home;
+      let cursorId = target.id;
+      while (cursor.mode === "shared_with") {
+        if (visited.has(cursorId)) {
+          throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("shared_with 不能形成循环引用", "shared_with can't form a cycle"), null);
+        }
+        visited.add(cursorId);
+        const nextRow = this.instanceRow(cursor.instance_id);
+        if (nextRow === undefined) break;
+        if (visited.has(nextRow.id)) {
+          throw new HttpError(ERROR_CODES.PROVIDER_INVALID, loc("shared_with 不能形成循环引用", "shared_with can't form a cycle"), null);
+        }
+        cursorId = nextRow.id;
+        cursor = parseJson<InstanceHome>(nextRow.home_json, { mode: "managed" });
       }
     }
   }

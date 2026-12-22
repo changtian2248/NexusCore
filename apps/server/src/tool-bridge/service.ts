@@ -105,11 +105,19 @@ export class ToolBridgeService {
   readonly registry: ToolRegistry;
   private readonly now: () => string;
   private readonly budgetGate: BudgetGate;
-  /** A7：credential_id → 本轮权限询问处理函数。轮次结束随桥一起删。 */
+  /** A7：credential_id → 本轮权限询问处理函数及归属。轮次结束/重签/吊销时删。 */
   private readonly permissionPrompts = new Map<
     string,
-    (args: Record<string, unknown>) => Promise<unknown>
+    { sessionId: string; turnId: string; handler: (args: Record<string, unknown>) => Promise<unknown> }
   >();
+
+  private clearPermissionPromptsForTurn(sessionId: string, turnId: string): void {
+    for (const [id, entry] of this.permissionPrompts) {
+      if (entry.sessionId === sessionId && entry.turnId === turnId) {
+        this.permissionPrompts.delete(id);
+      }
+    }
+  }
 
   constructor(
     private readonly db: Store,
@@ -199,6 +207,7 @@ export class ToolBridgeService {
     const affiliation = opts.affiliation ?? this.affiliationOf(session);
     const tools = (opts.tools ?? this.grantedTools(session, affiliation)).map((t) => t.name);
     const ts = this.now();
+    this.clearPermissionPromptsForTurn(session.id, turnId);
     this.store.revokeTurn(session.id, turnId, ts);
     const capability = `${TURN_CREDENTIAL_PREFIX}${randomBytes(32).toString("hex")}`;
     const credential: TurnCredential = {
@@ -244,6 +253,7 @@ export class ToolBridgeService {
   }
 
   revokeTurn(sessionId: string, turnId: string): number {
+    this.clearPermissionPromptsForTurn(sessionId, turnId);
     return this.store.revokeTurn(sessionId, turnId, this.now());
   }
 
@@ -253,7 +263,7 @@ export class ToolBridgeService {
     const tools = credential.tools
       .map((name) => this.registry.get(name))
       .filter((t): t is ToolDefinition => t !== undefined);
-    const prompt = this.permissionPrompts.get(credential.credential_id);
+    const prompt = this.permissionPrompts.get(credential.credential_id)?.handler;
     if (prompt !== undefined) {
       tools.push({
         name: PERMISSION_PROMPT_TOOL,
@@ -291,7 +301,7 @@ export class ToolBridgeService {
     // 函数」，没挂就和未知工具一样拒——不许凭空多出一个审批口。
     const permissionPrompt =
       name === PERMISSION_PROMPT_TOOL || name === PERMISSION_PROMPT_MCP_NAME
-        ? this.permissionPrompts.get(credential.credential_id)
+        ? this.permissionPrompts.get(credential.credential_id)?.handler
         : undefined;
     const tool =
       permissionPrompt !== undefined
@@ -357,6 +367,20 @@ export class ToolBridgeService {
       );
     }
 
+    const settleQuietly = async (ok: boolean): Promise<void> => {
+      try {
+        await this.budgetGate.settle?.({
+          credential,
+          tool: tool.name,
+          reservation_id: decision.reservation_id ?? null,
+          ok,
+          duration_ms: Math.max(0, Date.now() - started),
+        });
+      } catch {
+        // 结算失败不应掩盖原始错误或把已成功的副作用调用改记失败。
+      }
+    };
+
     // C6 幂等账：副作用工具 + call_id。响应丢了重调回第一次的结果；
     // 还在跑/崩在中途（结果未知）不自动重做，明确告诉调用方先核对；
     // 同号不同参是调用方编错了号，当场拒。call_id 本身不进 handler。
@@ -374,6 +398,7 @@ export class ToolBridgeService {
       if (existing !== undefined) {
         if (existing["args_hash"] !== argsHash) {
           audit("denied", ERROR_CODES.VALIDATION_INVALID_REQUEST);
+          await settleQuietly(false);
           throw new HttpError(
             ERROR_CODES.VALIDATION_INVALID_REQUEST,
             loc(`call_id「${callId}」已经用在另一组参数上了`, `call_id "${callId}" was already used with different arguments`),
@@ -383,10 +408,12 @@ export class ToolBridgeService {
         }
         if (existing["status"] === "succeeded") {
           audit("ok", null);
+          await settleQuietly(true);
           return JSON.parse(String(existing["result_json"] ?? "null")) as unknown;
         }
         if (existing["status"] === "failed") {
           audit("error", String(existing["error_code"] ?? ERROR_CODES.INTERNAL_ERROR));
+          await settleQuietly(false);
           throw new HttpError(
             (existing["error_code"] as never) ?? ERROR_CODES.INTERNAL_ERROR,
             loc(`这次调用（call_id「${callId}」）上次已经失败了：${String(existing["error_message"] ?? "")}`, `This call (call_id "${callId}") already failed last time: ${String(existing["error_message"] ?? "")}`),
@@ -397,6 +424,7 @@ export class ToolBridgeService {
         // running = 本进程里真在执行；unknown = 上个进程崩在中途
         // （启动恢复标的）。两种都不自动重做，但话要分开说。
         audit("denied", ERROR_CODES.SESSION_BUSY);
+        await settleQuietly(false);
         throw new HttpError(
           ERROR_CODES.SESSION_BUSY,
           loc(`这次调用（call_id「${callId}」）还在执行，或上次中断在中途、结果未知`, `This call (call_id "${callId}") is still running, or it was interrupted partway and the outcome is unknown`),
@@ -415,28 +443,21 @@ export class ToolBridgeService {
         .run(new Date(Date.parse(this.now()) - 7 * 24 * 60 * 60 * 1000).toISOString());
     }
 
+    let handlerValue: unknown;
     try {
-      const value = await tool.handler({ credential, transport }, handlerArgs);
+      handlerValue = await tool.handler({ credential, transport }, handlerArgs);
       if (idempotent) {
         this.db.db
-          .prepare("UPDATE tool_call_log SET status = 'succeeded', result_json = ?, finished_at = ? WHERE session_id = ? AND tool = ? AND call_id = ?")
-          .run(JSON.stringify(redactDeep(value ?? null)), this.now(), credential.session_id, tool.name, callId);
+          .prepare("UPDATE tool_call_log SET status = 'succeeded', result_json = ?, finished_at = ? WHERE session_id = ? AND tool = ? AND call_id = ? AND status = 'running'")
+          .run(JSON.stringify(redactDeep(handlerValue ?? null)), this.now(), credential.session_id, tool.name, callId);
       }
       audit("ok", null);
-      await this.budgetGate.settle?.({
-        credential,
-        tool: tool.name,
-        reservation_id: decision.reservation_id ?? null,
-        ok: true,
-        duration_ms: Math.max(0, Date.now() - started),
-      });
-      return value;
     } catch (error) {
       const code = error instanceof HttpError ? error.code : ERROR_CODES.INTERNAL_ERROR;
       if (idempotent) {
         try {
           this.db.db
-            .prepare("UPDATE tool_call_log SET status = 'failed', error_code = ?, error_message = ?, finished_at = ? WHERE session_id = ? AND tool = ? AND call_id = ?")
+            .prepare("UPDATE tool_call_log SET status = 'failed', error_code = ?, error_message = ?, finished_at = ? WHERE session_id = ? AND tool = ? AND call_id = ? AND status = 'running'")
             .run(code, redactText(error instanceof Error ? error.message : String(error)).slice(0, 500), this.now(), credential.session_id, tool.name, callId);
         } catch { /* 账本写失败不盖住原始错误 */ }
       }
@@ -444,19 +465,22 @@ export class ToolBridgeService {
       const denied =
         code === ERROR_CODES.AUTH_FORBIDDEN || code === ERROR_CODES.MEMORY_ACCESS_DENIED;
       audit(denied ? "denied" : "error", code);
-      await this.budgetGate.settle?.({
-        credential,
-        tool: tool.name,
-        reservation_id: decision.reservation_id ?? null,
-        ok: false,
-        duration_ms: Math.max(0, Date.now() - started),
-      });
+      await settleQuietly(false);
       if (error instanceof HttpError) {
         // 错误文本可能带回参数片段，过一遍脱敏再往外递。
         throw new HttpError(error.code, redactText(error.message), error.hint, error.details);
       }
       throw error;
     }
+    // settle 放在 handler try/catch 之外：副作用已完成，结算抛错不能把幂等账覆盖成 failed。
+    await this.budgetGate.settle?.({
+      credential,
+      tool: tool.name,
+      reservation_id: decision.reservation_id ?? null,
+      ok: true,
+      duration_ms: Math.max(0, Date.now() - started),
+    });
+    return handlerValue;
   }
 
   /** 没凭据/假凭据的尝试也进审计：有人在敲桥的门，用户得查得到。 */
@@ -505,110 +529,134 @@ export class ToolBridgeService {
   ): Promise<PreparedTurnChannel> {
     const { credential, capability } = this.issueCredential(session, turnId, { instanceId });
     if (permissionPrompt !== undefined) {
-      this.permissionPrompts.set(credential.credential_id, permissionPrompt);
+      this.permissionPrompts.set(credential.credential_id, {
+        sessionId: session.id,
+        turnId,
+        handler: permissionPrompt,
+      });
     }
     const server = createServer((request, response) => {
       void this.handleBridgeRequest(credential, request, response);
     });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => resolve());
-    });
-    const address = server.address();
-    if (address === null || typeof address === "string") {
-      server.close();
-      throw new Error("工具桥没绑上 loopback 端口");
-    }
-    const endpoint = `http://127.0.0.1:${address.port}`;
-
     const dir = join(this.options.dataDir, "tool-bridge", `${session.id}-${turnId}`);
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let dirCreated = false;
+    let listening = false;
     try {
-      chmodSync(dir, 0o700);
-    } catch {
-      // Windows 上 chmod 基本是摆设；目录在用户数据目录里，ACL 归 C3/C5 统一处理。
-    }
-    const bridgeConfig = join(dir, "bridge.json");
-    writeRestricted(
-      bridgeConfig,
-      JSON.stringify({ endpoint, capability, session_id: session.id, turn_id: turnId }),
-    );
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => resolve());
+      });
+      listening = true;
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        throw new Error("工具桥没绑上 loopback 端口");
+      }
+      const endpoint = `http://127.0.0.1:${address.port}`;
 
-    const here = dirname(fileURLToPath(import.meta.url));
-    const ext = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
-    const shimPath = join(here, `mcp-stdio${ext}`);
-    const cliPath = join(here, `cli${ext}`);
-    const nodePath = this.options.nodePath ?? process.execPath;
-    const mcpConfig = join(dir, "mcp.json");
-    // B9：用户批过并启用的受管 MCP server 真进这一次运行的配置。
-    // strict-mcp-config 挡的是外部原配置，受管覆盖层是用户在
-    // NexusCore 里亲手批的，该进来。工具名来自真诊断；没诊断过的
-    // 只进配置不放行工具，模型调了会被权限层拒——先诊断再用。
-    // 接缝：盲审和内部会话一律不进受管 MCP——审查员手里多一个任意
-    // 命令的 server，C11 的「独立」就只剩文案；记忆自动化同理。
-    // 只读预设也不进：MCP 工具的副作用没人声明过，放行等于只读
-    // 会话能写。用户批 MCP 时批的是「模型能调」，不是「只读也行」。
-    const affiliationKind = this.affiliationOf(session).kind;
-    const managed = affiliationKind === "reviewer" || affiliationKind === "internal" || permissionPreset === "read_only"
-      ? []
-      : enabledMcpServers(this.db, session.harness, session.workspace_path);
-    const extraAllowed = managed.flatMap((m) => (m.tools ?? []).map((t) => `mcp__${m.name}__${t}`));
-    writeRestricted(
-      mcpConfig,
-      JSON.stringify(
-        {
-          mcpServers: {
-            [MCP_SERVER_NAME]: {
-              type: "stdio",
-              command: nodePath,
-              args: [shimPath],
-              env: { [BRIDGE_CONFIG_ENV]: bridgeConfig },
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      dirCreated = true;
+      try {
+        chmodSync(dir, 0o700);
+      } catch {
+        // Windows 上 chmod 基本是摆设；目录在用户数据目录里，ACL 归 C3/C5 统一处理。
+      }
+      const bridgeConfig = join(dir, "bridge.json");
+      writeRestricted(
+        bridgeConfig,
+        JSON.stringify({ endpoint, capability, session_id: session.id, turn_id: turnId }),
+      );
+
+      const here = dirname(fileURLToPath(import.meta.url));
+      const ext = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
+      const shimPath = join(here, `mcp-stdio${ext}`);
+      const cliPath = join(here, `cli${ext}`);
+      const nodePath = this.options.nodePath ?? process.execPath;
+      const mcpConfig = join(dir, "mcp.json");
+      // B9：用户批过并启用的受管 MCP server 真进这一次运行的配置。
+      // strict-mcp-config 挡的是外部原配置，受管覆盖层是用户在
+      // NexusCore 里亲手批的，该进来。工具名来自真诊断；没诊断过的
+      // 只进配置不放行工具，模型调了会被权限层拒——先诊断再用。
+      // 接缝：盲审和内部会话一律不进受管 MCP——审查员手里多一个任意
+      // 命令的 server，C11 的「独立」就只剩文案；记忆自动化同理。
+      // 只读预设也不进：MCP 工具的副作用没人声明过，放行等于只读
+      // 会话能写。用户批 MCP 时批的是「模型能调」，不是「只读也行」。
+      const affiliationKind = this.affiliationOf(session).kind;
+      const managed = affiliationKind === "reviewer" || affiliationKind === "internal" || permissionPreset === "read_only"
+        ? []
+        : enabledMcpServers(this.db, session.harness, session.workspace_path);
+      const extraAllowed = managed.flatMap((m) => (m.tools ?? []).map((t) => `mcp__${m.name}__${t}`));
+      writeRestricted(
+        mcpConfig,
+        JSON.stringify(
+          {
+            mcpServers: {
+              [MCP_SERVER_NAME]: {
+                type: "stdio",
+                command: nodePath,
+                args: [shimPath],
+                env: { [BRIDGE_CONFIG_ENV]: bridgeConfig },
+              },
+              ...Object.fromEntries(managed.map((m) => [m.name, {
+                type: "stdio", command: m.command, args: m.args,
+                ...(m.env ? { env: m.env } : {}),
+              }])),
             },
-            ...Object.fromEntries(managed.map((m) => [m.name, {
-              type: "stdio", command: m.command, args: m.args,
-              ...(m.env ? { env: m.env } : {}),
-            }])),
           },
-        },
-        null,
-        2,
-      ),
-    );
+          null,
+          2,
+        ),
+      );
 
-    let closed = false;
-    return {
-      credential,
-      handle: {
-        transport,
-        server_name: MCP_SERVER_NAME,
-        mcp_config_file: mcpConfig,
-        bridge_config_file: bridgeConfig,
-        shim_path: shimPath,
-        cli_path: cliPath,
-        node_path: nodePath,
-        tools: [...credential.tools],
-        extra_allowed_tools: extraAllowed,
-        expires: "turn_end",
-      },
-      close: async () => {
-        if (closed) return;
-        closed = true;
-        // 顺序：先吊销（凭据立刻作废），再关桥、删文件。任一步失败，
-        // 前面的已经把门锁上了。
-        this.permissionPrompts.delete(credential.credential_id);
-        try {
-          this.revokeTurn(session.id, turnId);
-        } catch {
-          // 库可能已关（服务端关机途中）；桥和文件照样收掉。
-        }
-        await new Promise<void>((resolve) => {
-          server.close(() => resolve());
-          // 还挂着的 keep-alive 连接别把关机拖住。
-          server.closeAllConnections?.();
-        });
+      let closed = false;
+      return {
+        credential,
+        handle: {
+          transport,
+          server_name: MCP_SERVER_NAME,
+          mcp_config_file: mcpConfig,
+          bridge_config_file: bridgeConfig,
+          shim_path: shimPath,
+          cli_path: cliPath,
+          node_path: nodePath,
+          tools: [...credential.tools],
+          extra_allowed_tools: extraAllowed,
+          expires: "turn_end",
+        },
+        close: async () => {
+          if (closed) return;
+          closed = true;
+          // 顺序：先吊销（凭据立刻作废），再关桥、删文件。任一步失败，
+          // 前面的已经把门锁上了。
+          this.permissionPrompts.delete(credential.credential_id);
+          try {
+            this.revokeTurn(session.id, turnId);
+          } catch {
+            // 库可能已关（服务端关机途中）；桥和文件照样收掉。
+          }
+          await new Promise<void>((resolve) => {
+            server.close(() => resolve());
+            // 还挂着的 keep-alive 连接别把关机拖住。
+            server.closeAllConnections?.();
+          });
+          rmSync(dir, { recursive: true, force: true });
+        },
+      };
+    } catch (error) {
+      this.permissionPrompts.delete(credential.credential_id);
+      try {
+        this.revokeTurn(session.id, turnId);
+      } catch {
+        // 清理失败不掩盖原始错误
+      }
+      if (listening) {
+        server.close();
+        server.closeAllConnections?.();
+      }
+      if (dirCreated) {
         rmSync(dir, { recursive: true, force: true });
-      },
-    };
+      }
+      throw error;
+    }
   }
 
   private async handleBridgeRequest(

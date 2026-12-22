@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import { formatRelativeTime } from "../../lib/format.js";
@@ -46,6 +46,10 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
   const workspace = useTeamWorkspace(teamId, nexus);
   const [tab, setTab] = useState<TabKey>("members");
   const [confirmingArchive, setConfirmingArchive] = useState(false);
+  useEffect(() => {
+    setTab("members");
+    setConfirmingArchive(false);
+  }, [teamId]);
 
   const { detail, loading, error, reload, applyAction } = workspace;
 
@@ -201,8 +205,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
       <section className="team-board" aria-label={deskText.split.board} data-testid="team-board">
         {members.map((member) => {
           const mine = tasks.filter((task) => task.assignee_member_id === member.id);
-          const active = mine.find((task) => ["running", "review", "waiting"].includes(task.status))
-            ?? mine.find((task) => !["succeeded", "cancelled", "failed"].includes(task.status));
+          const active = mine.find((task) => ["running", "review", "waiting"].includes(task.status)) ?? null;
           const blocked = mine.filter((task) => task.status === "blocked");
           return (
             <button key={member.id} type="button" className="team-board-card"

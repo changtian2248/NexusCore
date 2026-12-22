@@ -30,6 +30,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -119,17 +120,35 @@ function scopeOf(raw: string | null | undefined): string[] | null {
     return parsed.filter((v): v is string => typeof v === "string");
   }
 }
-/** git status --porcelain 的一行 → 路径（重命名取新路径，旧路径另算删除）。 */
+/** git status --porcelain -z 的 NUL 分隔输出 → 路径（重命名保留旧路径删除与新路径，且不破坏含空白或 -> 的文件名）。 */
 function porcelainPaths(stdout: string): Array<{ path: string; status: string }> {
   const out: Array<{ path: string; status: string }> = [];
+  if (stdout.includes("\0")) {
+    const parts = stdout.split("\0");
+    for (let i = 0; i < parts.length; i += 1) {
+      const entry = parts[i] ?? "";
+      if (entry.length < 4) continue;
+      const status = entry.slice(0, 2);
+      const path = entry.slice(3).replace(/\/$/, "");
+      if (status[0] === "R" || status[0] === "C") {
+        const orig = (parts[i + 1] ?? "").replace(/\/$/, "");
+        i += 1;
+        if (orig !== "") out.push({ path: orig, status: "D " });
+        if (path !== "") out.push({ path, status });
+      } else if (path !== "") {
+        out.push({ path, status });
+      }
+    }
+    return out;
+  }
   for (const line of stdout.split("\n")) {
     if (line.length < 4) continue;
     const status = line.slice(0, 2);
-    let rest = line.slice(3).trim();
+    let rest = line.slice(3);
     if (rest.startsWith('"') && rest.endsWith('"')) {
       try { rest = JSON.parse(rest) as string; } catch { /* 原样 */ }
     }
-    if (rest.includes(" -> ")) {
+    if ((status[0] === "R" || status[0] === "C") && rest.includes(" -> ")) {
       const [from, to] = rest.split(" -> ") as [string, string];
       out.push({ path: from, status: "D " }, { path: to, status });
     } else if (rest !== "") {
@@ -147,6 +166,7 @@ export class IsolationService {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly runGit: (args: string[], cwd: string) => { code: number; stdout: string; stderr: string };
+  private readonly finalizing = new Set<string>();
 
   constructor(options: IsolationServiceOptions) {
     this.store = options.store;
@@ -272,7 +292,7 @@ export class IsolationService {
     return res.code === 0 ? res.stdout.trim() : null;
   }
   private dirtyFiles(dir: string): Array<{ path: string; status: string }> {
-    const res = this.runGit(["status", "--porcelain", "-uall"], dir);
+    const res = this.runGit(["status", "--porcelain", "-z", "-uall"], dir);
     return res.code === 0 ? porcelainPaths(res.stdout) : [];
   }
   private hashFile(abs: string): string | null {
@@ -369,6 +389,17 @@ export class IsolationService {
     const abs = resolve(main, rel);
     const base = resolve(main);
     if (abs === base || !abs.startsWith(base + sep)) return null;
+    try {
+      const baseReal = existsSync(base) ? realpathSync(base) : base;
+      let probe = abs;
+      while (!existsSync(probe) && probe !== dirname(probe)) probe = dirname(probe);
+      if (existsSync(probe)) {
+        const probeReal = realpathSync(probe);
+        if (probeReal !== baseReal && !probeReal.startsWith(baseReal + sep)) return null;
+      }
+    } catch {
+      return null;
+    }
     return abs;
   }
 
@@ -410,15 +441,25 @@ export class IsolationService {
       }
       const row = this.update(existing.id, {
         status: "active",
-        conflict_files_json: existing.status === "conflict" ? existing.conflict_files_json : "[]",
+        conflict_files_json: "[]",
+        conflict_detail_json: null,
+        merge_error: null,
         member_id: member.id,
         attempt_id: input.attemptId ?? existing.attempt_id,
         updated_at: this.now(),
       });
       let workspacePath = row.main_workspace;
       if (row.isolated_workspace !== null) {
-        await this.runtime.patchSession(member.session_id, { workspace_path: row.isolated_workspace });
-        workspacePath = row.isolated_workspace;
+        try {
+          await this.runtime.patchSession(member.session_id, { workspace_path: row.isolated_workspace });
+          workspacePath = row.isolated_workspace;
+        } catch (error) {
+          return {
+            ok: false,
+            code: "isolation_failed",
+            message: `复用隔离区切换会话工作区失败：${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
       }
       return {
         ok: true, isolation: this.view(row), workspacePath,
@@ -706,7 +747,7 @@ export class IsolationService {
       }
       return [...out].sort();
     }
-    if (Object.keys(manifest).length === 0) return [];
+    if (row.base_manifest_json === null) return [];
     const current = this.manifestOf(main);
     const out = new Set<string>();
     for (const [rel, hash] of Object.entries(current)) if (manifest[rel] !== hash) out.add(rel);
@@ -789,6 +830,12 @@ export class IsolationService {
     /** 用户在审批里批了合并：这一次不用再看 auto_merge 策略。 */
     mergeApproved?: boolean;
   }): Promise<{ isolation: TaskIsolation; restored: boolean; merged: boolean; awaitingMerge: boolean }> {
+    if (this.finalizing.has(input.isolationId)) {
+      const current = this.latestRow(input.isolationId);
+      return { isolation: this.view(current), restored: false, merged: current.status === "merged", awaitingMerge: false };
+    }
+    this.finalizing.add(input.isolationId);
+    try {
     const row = this.latestRow(input.isolationId);
     if (row.status !== "active" && row.status !== "prepared") {
       return { isolation: this.view(row), restored: false, merged: row.status === "merged", awaitingMerge: false };
@@ -813,13 +860,19 @@ export class IsolationService {
     }
     await restore();
 
+    // await 之后重读状态，避免并发/重复 finalize 二次合并或覆盖检查点。
+    const afterRestore = this.latestRow(row.id);
+    if (afterRestore.status !== "active" && afterRestore.status !== "prepared") {
+      return { isolation: this.view(afterRestore), restored: false, merged: afterRestore.status === "merged", awaitingMerge: false };
+    }
+
     if (input.outcome !== "succeeded") {
       const latest = this.update(row.id, { status: "discarded", updated_at: this.now() });
       this.emit(teamId, "isolation.updated", { task_id: row.task_id, isolation: this.view(latest) });
       return { isolation: this.view(latest), restored: true, merged: false, awaitingMerge: false };
     }
 
-    const changed = this.changedFiles(row);
+    const changed = this.changedFiles(afterRestore);
     this.store.updateTaskIsolation(row.id, { changed_files_json: JSON.stringify(changed), updated_at: this.now() });
     const fresh = this.latestRow(row.id);
 
@@ -853,7 +906,11 @@ export class IsolationService {
 
     const wantMerge = input.mergeApproved === true || this.policy(teamId).autoMerge;
     if (fresh.mode === "worktree") {
-      const commitSha = this.commitWorktree(fresh, changed, input.taskTitle ?? null);
+      const committed = this.commitWorktree(fresh, changed, input.taskTitle ?? null);
+      if (!committed.ok) {
+        return { isolation: this.view(this.markConflict(row, changed, committed.error, committed.commitSha)), restored: true, merged: false, awaitingMerge: false };
+      }
+      const commitSha = committed.commitSha;
       if (!wantMerge) {
         const latest = this.update(row.id, { commit_sha: commitSha, updated_at: this.now() });
         this.emit(teamId, "isolation.updated", { task_id: row.task_id, isolation: this.view(latest), awaiting_merge: true });
@@ -880,6 +937,9 @@ export class IsolationService {
     const latest = this.update(row.id, { status: "merged", updated_at: this.now() });
     this.emit(teamId, "isolation.merged", { task_id: row.task_id, isolation: this.view(latest) });
     return { isolation: this.view(latest), restored: true, merged: true, awaitingMerge: false };
+    } finally {
+      this.finalizing.delete(input.isolationId);
+    }
   }
 
   private markConflict(row: TaskIsolationRow, files: string[], message: string, commitSha: string | null): TaskIsolationRow {
@@ -901,24 +961,34 @@ export class IsolationService {
    * 范围外的东西、工具生成的垃圾全进提交。成员自己提交过的
    * HEAD 已经在分支上，这里只补没提交的那部分。
    */
-  private commitWorktree(row: TaskIsolationRow, changed: string[], taskTitle: string | null): string | null {
+  private commitWorktree(
+    row: TaskIsolationRow,
+    changed: string[],
+    taskTitle: string | null,
+  ): { ok: true; commitSha: string | null } | { ok: false; commitSha: string | null; error: string } {
     const dir = row.isolated_workspace;
-    if (dir === null || !existsSync(dir)) return row.commit_sha ?? null;
+    if (dir === null || !existsSync(dir)) return { ok: true, commitSha: row.commit_sha ?? null };
     const dirtyPaths = new Set(this.dirtyFiles(dir).map((d) => d.path));
     const toStage = changed.filter((rel) => dirtyPaths.has(rel));
     if (toStage.length > 0) {
-      this.runGit(["add", "--", ...toStage], dir);
+      const added = this.runGit(["add", "--", ...toStage], dir);
+      if (added.code !== 0) {
+        return { ok: false, commitSha: row.commit_sha ?? null, error: `worktree git add 失败：${clip(added.stderr || added.stdout, 500)}` };
+      }
       const staged = this.runGit(["diff", "--cached", "--name-only"], dir);
       if (staged.stdout.trim() !== "") {
         const title = clip(taskTitle ?? "task", 60);
-        this.runGit(
+        const committed = this.runGit(
           ["-c", "user.name=NexusCore", "-c", "user.email=nexuscore@local", "commit", "-m", `nexuscore: ${title}`],
           dir,
         );
+        if (committed.code !== 0) {
+          return { ok: false, commitSha: row.commit_sha ?? null, error: `worktree git commit 失败：${clip(committed.stderr || committed.stdout, 500)}` };
+        }
       }
     }
     const head = this.gitHead(dir);
-    return head !== null && head !== row.base_ref ? head : (row.commit_sha ?? null);
+    return { ok: true, commitSha: head !== null && head !== row.base_ref ? head : (row.commit_sha ?? null) };
   }
 
   /**
@@ -950,8 +1020,15 @@ export class IsolationService {
       main,
     );
     if (merged.code === 0) {
-      this.sealCheckpoint(row, checkpoint);
       const after = this.gitHead(main);
+      if (changed.length > 0 && after === before) {
+        return {
+          ok: false,
+          conflictFiles: changed,
+          mergeError: `git merge 未产生新提交（主工作区 HEAD 未变化），改动可能仍留在 worktree 分支 ${row.branch} 上`,
+        };
+      }
+      this.sealCheckpoint(row, checkpoint);
       return { ok: true, mergeCommitSha: after !== before ? after : null };
     }
     const conflicts = this.runGit(["diff", "--name-only", "--diff-filter=U"], main);
@@ -981,7 +1058,8 @@ export class IsolationService {
     const deleted: string[] = [];
     const conflicts: string[] = [];
     const mainDiverged = (rel: string): boolean => {
-      const abs = join(main, rel);
+      const abs = this.resolveInside(main, rel);
+      if (abs === null) return true;
       if (!(rel in base)) return existsSync(abs); // 成员新建的，主工作区也冒出来一个
       if (!existsSync(abs)) return true; // 用户删了
       return this.hashFile(abs) !== base[rel];

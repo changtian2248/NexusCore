@@ -90,7 +90,9 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
         ? prev.per_pool_default
         : b.per_pool_default === null
           ? null
-          : Math.max(1, Math.trunc(b.per_pool_default)),
+          : typeof b.per_pool_default === "number" && Number.isFinite(b.per_pool_default)
+            ? Math.max(1, Math.trunc(b.per_pool_default))
+            : prev.per_pool_default,
       per_pool: nextPool,
     };
     s.store.setKv("b8.concurrency", JSON.stringify(next), new Date().toISOString());
@@ -127,7 +129,7 @@ export function registerSchedulingRoutes(app: FastifyInstance, s: SchedulingServ
       instanceId,
       contextLimitTokens,
       limitSource,
-      compactionSupported: session?.harness === "codex" || session?.harness === "claude-code" ? null : null,
+      compactionSupported: null,
     });
   });
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/preflight", async (r) => {

@@ -153,7 +153,7 @@ export function evaluatePolicy(
   if (ctx.bypass_parent_scope === true) {
     return hardDeny("scope_bypass", safeAction(rawAction), preset);
   }
-  if (ctx.target_mission_id !== undefined && ctx.target_mission_id !== missionId) {
+  if (ctx.target_mission_id != null && ctx.target_mission_id !== missionId) {
     return hardDeny("cross_mission_access", safeAction(rawAction), preset);
   }
   if (!isKnownAction(rawAction)) {
@@ -167,18 +167,26 @@ export function evaluatePolicy(
   const action = rawAction;
 
   // ── 非硬规则：覆盖 > 预设矩阵 ──────────────────────────────────────
-  const overrides = (config?.overrides ?? {}) as Record<string, PolicyDecision | undefined>;
-  const override = overrides[action];
+  const overrides = (config?.overrides ?? {}) as Record<string, unknown>;
+  const rawOverride = overrides[action];
+  const validOverride =
+    rawOverride === "allow" || rawOverride === "deny" || rawOverride === "requires_approval"
+      ? rawOverride
+      : undefined;
   const matrixRow = DEFAULT_POLICY_MATRIX[preset];
   let base: PolicyDecision =
-    override !== undefined ? override : (matrixRow?.[action] ?? "deny");
+    rawOverride !== undefined
+      ? (validOverride ?? "deny")
+      : (matrixRow?.[action] ?? "deny");
 
   const reasons: string[] = [];
   if (!isPreset(config?.decision_authority)) {
     reasons.push(`策略配置 decision_authority 非法，按 ${FALLBACK_PRESET} 处理`);
   }
-  if (override !== undefined) {
-    reasons.push(`动作 ${action} 存在显式覆盖 ${override}（预设 ${preset}）`);
+  if (rawOverride !== undefined && validOverride === undefined) {
+    reasons.push(`动作 ${action} 的覆盖值非法（${String(rawOverride)}），按默认拒绝处理`);
+  } else if (validOverride !== undefined) {
+    reasons.push(`动作 ${action} 存在显式覆盖 ${validOverride}（预设 ${preset}）`);
   } else {
     reasons.push(`动作 ${action} 按预设 ${preset} 判定`);
   }

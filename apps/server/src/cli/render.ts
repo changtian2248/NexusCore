@@ -105,7 +105,7 @@ function renderValue(value: unknown, locale: Locale, depth: number, columns?: st
       lines.push(`${indent}${key}:`);
       lines.push(renderValue(item, locale, depth + 1));
     } else {
-      const text = typeof item === "string" && item.includes("\n")
+      const text = typeof item === "string" && item.includes("\n") && !(SECRET_KEY.test(key) && item !== "")
         ? `\n${item.split("\n").map((row) => `${indent}  ${row}`).join("\n")}`
         : scalar(item, key);
       lines.push(`${indent}${pad(key, keyWidth)}  ${text}`);

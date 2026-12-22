@@ -28,19 +28,26 @@ export function useSidebarLists(sessions: SidebarProps["sessions"], teams: reado
   const { locale } = useLocale(); // 搜索文本含状态标签，语言变了要重算
   const [filter, setFilter] = useState("");
   const [pins, setPins] = useState(readPins);
+  const userToggledPinRef = useRef(false);
   const query = filter.trim().toLowerCase();
   useEffect(() => {
-    void fetchUiPreference<unknown>("pinned_sessions").then((value) => {
-      if (Array.isArray(value)) setPins(new Set(value.filter((id): id is string => typeof id === "string")));
-    });
+    let alive = true;
+    void fetchUiPreference<unknown>("pinned_sessions")
+      .then((value) => {
+        if (!alive || userToggledPinRef.current) return;
+        if (Array.isArray(value)) setPins(new Set(value.filter((id): id is string => typeof id === "string")));
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
   }, []);
 
   function togglePin(id: string) {
+    userToggledPinRef.current = true;
     const next = new Set(pins);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setPins(next);
-    saveUiPreference("pinned_sessions", [...next]);
+    void saveUiPreference("pinned_sessions", [...next]).catch(() => undefined);
     try {
       window.localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify([...next]));
     } catch {

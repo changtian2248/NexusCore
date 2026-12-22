@@ -136,7 +136,9 @@ describe("A10 Linux 探测（BUG-A10-1 的回归）", () => {
     void hermesExe;
     file(join(dir.root, "hermes-agent", "pyproject.toml"), '[project]\nname = "hermes-agent"\nversion = "1.0.6"\n');
     const binaries = join(dir.root, "opt", "binaries");
-    exe(join(binaries, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    const archWord = process.arch === "arm64" ? "aarch64" : "x86_64";
+    const linuxSidecar = `claude-sidecar-${archWord}-unknown-linux-gnu`;
+    exe(join(binaries, linuxSidecar));
 
     const agy = await new AntigravityAdapter({ homeDir: dir.home, dataDir: dir.data, envPath: "", platform: "linux" }).describe();
     assert.equal(agy.detection?.source, "default_location");
@@ -155,8 +157,32 @@ describe("A10 Linux 探测（BUG-A10-1 的回归）", () => {
       systemDirs: [binaries],
     }).describe();
     assert.equal(cc.installed, true);
-    assert.match(cc.detection?.path ?? "", /claude-sidecar-x86_64-unknown-linux-gnu$/);
+    assert.match(cc.detection?.path ?? "", new RegExp(`${linuxSidecar}$`));
     assert.equal(cc.version, null);
+
+    // 显式注入 arm64：确认产品探测支持 aarch64 三元组，并拒绝异构 x86_64 二进制。
+    const armBinaries = join(dir.root, "opt", "binaries-arm64");
+    exe(join(armBinaries, "claude-sidecar-x86_64-unknown-linux-gnu"));
+    const ccMismatch = await new CcHahaAdapter({
+      homeDir: dir.home,
+      dataDir: dir.data,
+      envPath: "",
+      platform: "linux",
+      arch: "arm64",
+      systemDirs: [armBinaries],
+    }).describe();
+    assert.equal(ccMismatch.installed, false);
+    exe(join(armBinaries, "claude-sidecar-aarch64-unknown-linux-gnu"));
+    const ccArm = await new CcHahaAdapter({
+      homeDir: dir.home,
+      dataDir: dir.data,
+      envPath: "",
+      platform: "linux",
+      arch: "arm64",
+      systemDirs: [armBinaries],
+    }).describe();
+    assert.equal(ccArm.installed, true);
+    assert.match(ccArm.detection?.path ?? "", /claude-sidecar-aarch64-unknown-linux-gnu$/);
   });
 
   it("Hermes runtime 形态找 python3，不只认 python.exe", { skip: !posix }, async () => {

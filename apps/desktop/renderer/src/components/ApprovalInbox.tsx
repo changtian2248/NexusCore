@@ -1,5 +1,5 @@
 import { inline } from "../i18n/inline.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { dateLocale, lazy } from "../i18n/locale.js";
 import type { ApprovalItem } from "@nexuscore/contracts";
 import { api, toApiError } from "../lib/api.js";
@@ -24,17 +24,23 @@ const RISK_LABEL: Record<string, string> = lazy(() => ({
 export function ApprovalInbox({ sessionId, running }: { sessionId: string; running: boolean }) {
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set());
+  const reqSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     try {
-      setItems(await api.listApprovals({ status: "pending", sessionId }));
+      const next = await api.listApprovals({ status: "pending", sessionId });
+      if (seq !== reqSeqRef.current) return;
+      setItems(next);
     } catch {
       // 收件箱拉不到不该把会话页弄崩；下一轮轮询再试。
     }
   }, [sessionId]);
 
   useEffect(() => {
+    setItems([]);
+    setError(null);
     void refresh();
     if (!running) return;
     const timer = setInterval(() => void refresh(), 1500);
@@ -44,7 +50,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
   if (items.length === 0 && error === null) return null;
 
   const decide = async (item: ApprovalItem, decision: "allow_once" | "allow_session" | "deny") => {
-    setBusy(item.id);
+    setBusyIds((prev) => { const n = new Set(prev); n.add(item.id); return n; });
     setError(null);
     try {
       await api.decideApproval(item.id, {
@@ -57,7 +63,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
       setError(toApiError(caught).message);
       void refresh();
     } finally {
-      setBusy(null);
+      setBusyIds((prev) => { const n = new Set(prev); n.delete(item.id); return n; });
     }
   };
 
@@ -79,7 +85,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
             <button
               type="button"
               className="btn btn-sm"
-              disabled={busy === item.id}
+              disabled={busyIds.has(item.id)}
               onClick={() => void decide(item, "allow_once")}
             >
               {inline.approval.approveOnce}
@@ -88,7 +94,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                disabled={busy === item.id}
+                disabled={busyIds.has(item.id)}
                 title={inline.approval.approveSessionTitle(item.scope_key)}
                 onClick={() => void decide(item, "allow_session")}
               >
@@ -98,7 +104,7 @@ export function ApprovalInbox({ sessionId, running }: { sessionId: string; runni
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              disabled={busy === item.id}
+              disabled={busyIds.has(item.id)}
               onClick={() => void decide(item, "deny")}
             >
               {inline.approval.reject}

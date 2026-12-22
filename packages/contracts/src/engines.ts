@@ -68,10 +68,10 @@ function satisfiesOne(version: Triple, token: string): boolean | null {
     case "<":
       return cmp < 0;
     case "^": {
-      // ^24.22.3 = >=24.22.3 <25；^0.2.3 = >=0.2.3 <0.3；^0.0.3 = 恰好 0.0.3。
+      // ^24.22.3 = >=24.22.3 <25；^0 = >=0 <1；^0.0 = >=0.0 <0.1；^0.2.3 = >=0.2.3 <0.3；^0.0.3 = 恰好 0.0.3。
       if (cmp < 0) return false;
-      if (parts[0] > 0) return version[0] === parts[0];
-      if (parts[1] > 0) return version[0] === 0 && version[1] === parts[1];
+      if (parts[0] > 0 || given === 1) return version[0] === parts[0];
+      if (parts[1] > 0 || given === 2) return version[0] === 0 && version[1] === parts[1];
       return compare(version, parts) === 0;
     }
     case "~": {

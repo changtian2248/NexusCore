@@ -165,8 +165,8 @@ export const TAKEOVER_DECLARATIONS: readonly LocalizedTakeoverDeclaration[] = [
         loc("0.179.0 实测：memories 默认就是 false，但 external_agent_memory_import 默认 true——以前只关前者，外部记忆导入这条路一直开着，C10 一并关。memories.use_memories/generate_memories 的拼写拿真二进制验过（未知键会直接报错，这两个不报）。", "Measured on 0.179.0: memories defaults to false, but external_agent_memory_import defaults to true. Only the former used to get switched off, so the external memory import path stayed open the whole time; C10 closes both. The spelling of memories.use_memories/generate_memories was checked against the real binary (unknown keys error outright, and these two don't).")),
       check("isolation", loc("受管隔离", "Managed isolation"), "passed", loc("CODEX_HOME 受管，开关全在临时启动参数里。", "CODEX_HOME is managed, and every switch lives in temporary launch arguments.")),
       check("injection_channel", loc("统一记忆注入", "Unified memory injection"), "passed", loc("developerInstructions；compaction/子代理后还灵不灵没测，见下。", "developerInstructions; whether it still works after compaction and subagents hasn't been tested, see below.")),
-      check("tool_channel", loc("记忆工具通道", "unverified"), "unverified",
-        loc("工具桥走启动参数 -c mcp_servers，握手真验过；真模型调用等账号。", "The MCP shape is known (mcp_servers in CODEX_HOME/config.toml), but the adapter hasn't wired it up. Without tool calls there's no full takeover to talk about — the model can only read the injected index and rely on automatic extraction to write.")),
+      check("tool_channel", loc("记忆工具通道", "Memory tool channel"), "unverified",
+        loc("工具桥走启动参数 -c mcp_servers，握手真验过；真模型调用等账号。", "The tool bridge runs through the -c mcp_servers launch flag and its handshake was verified; a real model call waits on an account.")),
       check("compaction_subagents", loc("compaction / 原生子代理", "Compaction / native subagents"), "unverified",
         loc("developerInstructions 在 compaction 和子代理派生后是否保留，要真登录长会话才测得了。", "Whether developerInstructions survives compaction and subagent spawning takes a real signed-in long session to test."), false),
     ],
@@ -246,15 +246,15 @@ export const TAKEOVER_DECLARATIONS: readonly LocalizedTakeoverDeclaration[] = [
     isolation: loc("受管 MINIMAX_DATA_DIR", "Managed MINIMAX_DATA_DIR"),
     staticChecks: [
       check("native_switches", loc("原生记忆关闭开关", "Native memory off switches"), "passed",
-        loc("第六阶段推翻旧结论：mcode 自己播种的 config.yaml 就有 memory 四键，受管轮次每轮关上。实际效果仍由 canary 证明。", "S3 says plainly that full takeover here is pending, and the probe confirmed it: none of the three entry points — exec/headless, acp, app-server — has any switch in its flag table for turning native memory off, and --mode lightweight is a light mode that cuts local tools, not something to pass off as memory being off. Whether an explicit --config runtime configuration has a memory key isn't documented, and we didn't guess.")),
-      check("isolation", loc("受管隔离", "Managed isolation"), "passed", loc("MINIMAX_DATA_DIR 受管，登录态和会话不写 ~/.minimax。记忆四键每轮关上。", "MINIMAX_DATA_DIR is managed, so sign-in state and sessions don't write to ~/.minimax. Isolation isn't the same as off: native memory will grow from scratch inside the isolated directory.")),
+        loc("第六阶段推翻旧结论：mcode 自己播种的 config.yaml 就有 memory 四键，受管轮次每轮关上。实际效果仍由 canary 证明。", "Stage 6 overturned the earlier conclusion: mcode's own seeded config.yaml includes the four memory keys, and managed turns switch them off each turn. Real effectiveness still awaits the canary.")),
+      check("isolation", loc("受管隔离", "Managed isolation"), "passed", loc("MINIMAX_DATA_DIR 受管，登录态和会话不写 ~/.minimax。记忆四键每轮关上。", "MINIMAX_DATA_DIR is managed, so sign-in state and sessions don't write to ~/.minimax. All four memory keys are switched off each turn.")),
       check("injection_channel", loc("统一记忆注入", "Unified memory injection"), "passed", loc("append-system-prompt-file 真接了，模板里明说不要写原生记忆——那是君子协定，不是机制保证。", "append-system-prompt-file really is wired up, and the template says plainly not to write native memory — that's a gentleman's agreement, not a mechanism guarantee.")),
       check("tool_channel", loc("记忆工具通道", "Memory tool channel"), "passed", loc("数据目录 mcp.json 已接工具桥，真模型调通（stage6）。", "The data-directory mcp.json carries the tool bridge, and a real model called it (stage6).")),
     ],
     structuralNextSteps: [
       loc("跑模型 canary 证明四键真挡住原生读写", "Run the model canary to prove the four switches really block native reads and writes"),
     ],
-    userAction: loc("mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。", "mcode needs an official MiniMax account sign-in (mcode login) or a provider API key. A MiniMax key could in theory configure a provider, but signing in doesn't change the fact that native memory can't be turned off — it only lets the canary measure how bad the double-writing really is."),
+    userAction: loc("mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。跑模型 canary 才能验证四个记忆开关实际拦住原生读写。", "mcode needs an official MiniMax account sign-in (mcode login) or a provider API key. Running the model canary is needed to verify that the four memory switches really block native reads and writes."),
     ruleFiles: {
       managed: ["AGENTS.md"],
       workspace: ["AGENTS.md"],
@@ -273,9 +273,9 @@ export const TAKEOVER_DECLARATIONS: readonly LocalizedTakeoverDeclaration[] = [
       check("native_switches", loc("原生记忆关闭开关", "Native memory off switches"), "blocked",
         loc("1.6.1 旗表里能用的是 --disable-slash-commands：print 模式下 /learn 这类知识固化命令不展开，这条真带上了。但它只堵显式固化，自动回忆、规则和插件的隔离没有任何已验开关。S3 对这家也是 pending。", "What the 1.6.1 flag table offers is --disable-slash-commands: knowledge-solidifying commands like /learn don't expand in print mode, and that really is carried. But it blocks only explicit solidification; automatic recall, rules, and plugin isolation have no verified switch at all. S3 marks this executor pending too.")),
       check("isolation", loc("受管隔离", "Managed isolation"), "passed",
-        loc("受管 HOME 在 Linux 实测成立，agy 把配置写进实例目录；Windows USERPROFILE 没真机验过。", "There isn't even isolation: agy uses its own global directory, and NexusCore can't govern its rules, plugins, or history. The allowlisted environment stops credential leaks; it doesn't amount to memory isolation.")),
+        loc("受管 HOME 在 Linux 实测成立，agy 把配置写进实例目录；Windows USERPROFILE 没真机验过。", "Managed HOME was verified on Linux (agy writes config inside the instance directory); Windows USERPROFILE has not been tested on real hardware.")),
       check("injection_channel", loc("统一记忆注入", "Unified memory injection"), "passed", loc("前缀注入；提示上限装不下注入+正文时明确报错，不悄悄截掉记忆。", "Prefix injection; when the prompt limit can't hold the injection plus the body, it errors plainly instead of quietly truncating memory.")),
-      check("tool_channel", loc("记忆工具通道", "Memory tool channel"), "unverified", loc("mcp_config.json 落点实测了，没 Google 账号验不了真调用。", "The agy mcp add shape is known, but where the configuration lands and how it relates to isolation haven't been tested — isolation first, injection after.")),
+      check("tool_channel", loc("记忆工具通道", "Memory tool channel"), "unverified", loc("mcp_config.json 落点实测了，没 Google 账号验不了真调用。", "The mcp_config.json path was verified on disk; without a Google account real tool calls remain unverified.")),
     ],
     structuralNextSteps: [loc("自动回忆没开关；真账号登录后跑 canary 量双写", "Until an official isolation method (data directory/profile) lands, this executor gets probing and honest labeling only")],
     userAction: loc("agy 要青柠本人用 Google 账号官方登录一次（agy login），而且地区/年龄不符合服务要求时按 S3 直接停用、不绕限制。登录也改变不了「没隔离」这条结构事实。", "agy needs one official sign-in with a Google account in person (agy login), and where region or age doesn't meet the service requirements, S3 says disable it outright rather than working around the restriction. Signing in doesn't change the structural fact that there's no isolation."),
@@ -372,11 +372,11 @@ export class MemoryTakeoverService {
       if (mode === null) delete perHarness[harness];
       else perHarness[harness] = mode;
     }
-    const next: MemoryTakeoverSettings = {
+    const next: MemoryTakeoverSettings = memoryTakeoverSettingsSchema.parse({
       default_mode: patch.default_mode ?? current.default_mode,
       per_harness: perHarness,
       outage_policy: patch.outage_policy ?? current.outage_policy,
-    };
+    });
     this.store.setKv(SETTINGS_KEY, JSON.stringify(next), new Date().toISOString());
     return next;
   }
@@ -395,34 +395,51 @@ export class MemoryTakeoverService {
   records(): MemoryVerificationRecord[] {
     try {
       const parsed = JSON.parse(readFileSync(this.recordsPath(), "utf8")) as { records?: unknown };
-      return Array.isArray(parsed.records) ? (parsed.records as MemoryVerificationRecord[]) : [];
+      if (!Array.isArray(parsed.records)) return [];
+      return parsed.records.filter(
+        (r): r is MemoryVerificationRecord =>
+          r !== null &&
+          typeof r === "object" &&
+          typeof (r as Record<string, unknown>)["harness"] === "string" &&
+          typeof (r as Record<string, unknown>)["kind"] === "string" &&
+          Array.isArray((r as Record<string, unknown>)["checks"]),
+      );
     } catch {
       return [];
     }
   }
 
   recordVerification(record: MemoryVerificationRecord): void {
-    const all = [...this.records(), record];
+    // 保留最近 200 条并按 harness+kind+version+slot 去重最新记录，避免无限膨胀。
+    const kept = this.records().filter(
+      (r) =>
+        !(
+          r.harness === record.harness &&
+          r.kind === record.kind &&
+          r.harness_version === record.harness_version &&
+          (r.slot ?? null) === (record.slot ?? null)
+        ),
+    );
+    const all = [...kept, record].slice(-200);
     mkdirSync(join(this.dataDir, "memory"), { recursive: true });
     atomicWriteText(this.recordsPath(), `${JSON.stringify({ version: 1, records: all }, null, 2)}\n`);
   }
 
-  /** 与当前版本（和槽位）匹配的最近模型 canary。版本对不上就不算数。 */
+  /** 与当前版本（和槽位）匹配的最近模型 canary。版本或槽位对不上就不算数。 */
   private matchingCanary(
     harness: string,
     version: string | null,
     slot: string | null,
-  ): { record: MemoryVerificationRecord | null; stale: boolean } {
+  ): { record: MemoryVerificationRecord | null; stale: boolean; slotMismatch: boolean } {
     const mine = this.records().filter((r) => r.harness === harness && r.kind === "model_canary");
-    if (mine.length === 0) return { record: null, stale: false };
-    const match = [...mine]
-      .reverse()
-      .find(
-        (r) =>
-          r.harness_version === version &&
-          (slot === null || r.slot === null || r.slot === slot),
-      );
-    return { record: match ?? null, stale: match === undefined };
+    if (mine.length === 0) return { record: null, stale: false, slotMismatch: false };
+    const slotMatch = (r: MemoryVerificationRecord): boolean =>
+      slot === null ? r.slot === null : r.slot === slot;
+    const exact = [...mine].reverse().find((r) => r.harness_version === version && slotMatch(r));
+    if (exact !== undefined) return { record: exact, stale: false, slotMismatch: false };
+    const sameVersionOtherSlot = mine.some((r) => r.harness_version === version && !slotMatch(r));
+    const versionMismatch = mine.some((r) => r.harness_version !== version && slotMatch(r));
+    return { record: null, stale: versionMismatch, slotMismatch: sameVersionOtherSlot && !versionMismatch };
   }
 
   /* -------------------------------------------------------- 五态 */
@@ -437,16 +454,22 @@ export class MemoryTakeoverService {
     if (!decl) return null;
     const { descriptor } = input;
     const slot = input.slot ?? null;
-    const { record, stale } = this.matchingCanary(input.harness, descriptor.version, slot);
+    const { record, stale, slotMismatch } = this.matchingCanary(input.harness, descriptor.version, slot);
     const canaryChecks: MemoryTakeoverCheck[] = CANARY_CHECK_IDS.map((id) => {
-      const found = record?.checks.find((c) => c.id === id);
+      const found = (record?.checks ?? []).find((c) => c.id === id);
       if (found) return found;
+      if (record !== null) {
+        return check(id, canaryLabel(id), "unverified",
+          localized(loc("本次 canary 记录未包含该检查项，需要补跑一次。", "The latest canary record doesn't include this check item; rerun the canary.")));
+      }
       return check(id, canaryLabel(id), decl.userAction ? "blocked" : "unverified",
         stale
           ? localized(loc("有旧版本的 canary 记录，但执行器版本变了，旧证明不算数，要重跑。", "There's a canary record from an older version, but the executor version changed, so the old proof doesn't count and it needs rerunning."))
-          : decl.userAction
-            ? localized(loc(`还没跑过模型 canary，而且现在跑不了：${decl.userAction}`, `No model canary has run yet, and it can't run right now: ${decl.userAction}`))
-            : localized(loc("还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。", "No model canary has run yet. Zero-cost checks can't prove native memory really stayed out of the context.")));
+          : slotMismatch
+            ? localized(loc("其他槽位跑过同版本 canary，但当前槽位还没验过。", "Another slot ran a canary on this version, but this slot hasn't been verified yet."))
+            : decl.userAction
+              ? localized(loc(`还没跑过模型 canary，而且现在跑不了：${decl.userAction}`, `No model canary has run yet, and it can't run right now: ${decl.userAction}`))
+              : localized(loc("还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。", "No model canary has run yet. Zero-cost checks can't prove native memory really stayed out of the context.")));
     });
     const extraCanary = (record?.checks ?? []).filter(
       (c) => !(CANARY_CHECK_IDS as readonly string[]).includes(c.id),

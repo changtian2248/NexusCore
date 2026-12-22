@@ -152,7 +152,7 @@ import type { DispatchService } from "./dispatch/service.js";
 import { setGlobalInteractiveReserve } from "./budget/gate.js";
 import { listReceipts } from "./budget/ledger.js";
 import type { BudgetService } from "./budget/service.js";
-import { ledgerSummary, receiptView } from "./budget/views.js";
+import { ledgerSummary, receiptViews } from "./budget/views.js";
 import type { IsolationService } from "./isolation/service.js";
 import { HttpError } from "./errors.js";
 import type { InstallCenter } from "./install/engine.js";
@@ -237,14 +237,7 @@ export async function registerRoutes(
     security?: import("./security/routes.js").SecurityServices | undefined;
   },
 ): Promise<void> {
-  // D-045：UI 包导入支持原始 ZIP 二进制（application/zip 或 application/octet-stream）。
-  app.addContentTypeParser(
-    ["application/zip", "application/octet-stream"],
-    { parseAs: "buffer", bodyLimit: 100 * 1024 * 1024 },
-    (_request, body, done) => {
-      done(null, body);
-    },
-  );
+  // D-045：100MB ZIP/octet-stream 解析器仅挂在 UI 包导入路由的子插件作用域内，不放大其它路由的请求体上限。
 
   app.addHook("onRequest", async (request) => {
     if (!request.url.startsWith("/api/")) return;
@@ -296,6 +289,19 @@ export async function registerRoutes(
     // 一律 403 并落审计，绝不退回 owner。
     const uiPackCredential = request.headers[UI_PACK_CREDENTIAL_HEADER];
     if (typeof uiPackCredential === "string" && uiPackCredential !== "") {
+      // 仅允许主人凭据在宿主桥代发时降级为 ui-pack；工具/团队令牌携带该头不能绕过自身范围检查。
+      if (actor.kind !== "owner") {
+        c1?.audit?.record({
+          actor: `${actor.kind}:${actor.id}`, action: "ui_pack.api_call", objectKind: "route", objectId: pathname,
+          result: "denied", authorization: "non_owner_with_ui_pack_header",
+          detail: { method: request.method },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("非主人凭据不能附带 UI 包凭据头", "Non-owner credentials can't carry the UI pack credential header"),
+          loc("工具和团队令牌只允许访问各自授权范围内的端点", "Tool and team tokens may only access endpoints within their own scope"),
+        );
+      }
       const record = uiPacks?.authenticateCredential(uiPackCredential) ?? null;
       if (record === null) {
         c1?.audit?.record({
@@ -381,7 +387,8 @@ export async function registerRoutes(
     failover_chains: runtime.breakers.chains(),
   }));
   app.post<{ Params: { key: string } }>("/api/v1/breakers/:key/reset", async (request) => ({
-    reset: runtime.breakers.reset(decodeURIComponent(request.params.key)),
+    // Fastify 已对路径参数解码一次，此处直接透传避免二次解码破坏含 % 的键或抛 URIError。
+    reset: runtime.breakers.reset(request.params.key),
   }));
   app.put<{ Params: { instanceId: string } }>(
     "/api/v1/breakers/failover-chains/:instanceId",
@@ -400,8 +407,17 @@ export async function registerRoutes(
     const query = request.query as Record<string, unknown>;
     const all = query["include_mission"] === "1" || query["include_mission"] === "true";
     // D2：默认列表不带归档；archived=1 只看归档，archived=all 全带。
-    if (all) return { sessions: runtime.listAllSessions() };
     const projectId = typeof query["project_id"] === "string" ? query["project_id"] : undefined;
+    if (all) {
+      const archivedParam = query["archived"];
+      const wantArchived = archivedParam === "1" || archivedParam === "true";
+      const sessions = runtime.listAllSessions().filter((x) => {
+        if (projectId !== undefined && x.project_id !== projectId) return false;
+        if (archivedParam === "all") return true;
+        return wantArchived ? x.archived_at !== null : x.archived_at === null;
+      });
+      return { sessions };
+    }
     if (query["archived"] === "all") {
       return { sessions: runtime.listSessionsIncludingArchived().filter((x) => projectId === undefined || x.project_id === projectId) };
     }
@@ -470,7 +486,14 @@ export async function registerRoutes(
     // 批的必须是看见的那一份。modified_input 可带 option_id 和
     // approved_amount_tokens（部分批准）。
     const peek = runtime.approvals.getItem(id);
-    if ((peek.kind === "mission_decision" || peek.kind === "budget_increase") && ct2?.decisions && peek.mission_id) {
+    if (peek.kind === "mission_decision" || peek.kind === "budget_increase") {
+      if (!ct2?.decisions || !peek.mission_id) {
+        throw new HttpError(
+          ERROR_CODES.INTERNAL_ERROR,
+          loc("使命决策依赖未接线或条目缺 mission_id，拒绝只改镜像状态", "Mission decision service isn't wired up or mission_id is missing; refusing to update only the inbox mirror"),
+          loc("请到使命页面处理或检查服务端装配", "Handle this on the mission page or check server assembly"),
+        );
+      }
       if (body.action_hash !== peek.action_hash || body.version !== peek.version) {
         throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
           loc("动作哈希或版本对不上，拒绝执行", "The action hash or version doesn't match, so it won't run"),
@@ -498,7 +521,18 @@ export async function registerRoutes(
       const ext = typeof action.extension_id === "string"
         ? c1.store.db.prepare("SELECT config_json, harness FROM managed_extensions WHERE id=?").get(action.extension_id) as { config_json: string; harness: string | null } | undefined
         : undefined;
-      const config = ext ? JSON.parse(ext.config_json) as { command?: string; args?: string[] } : {};
+      let config: { command?: string; args?: string[] } = {};
+      if (ext) {
+        try {
+          config = JSON.parse(ext.config_json) as { command?: string; args?: string[] };
+        } catch {
+          throw new HttpError(
+            ERROR_CODES.APPROVAL_MISMATCH,
+            loc("这个 MCP 的配置 JSON 已损坏，无法核对命令", "This MCP extension's config JSON is corrupted, so its command can't be verified"),
+            loc("拒绝这条，修复或重建扩展后再申请启用", "Reject this item and fix or recreate the extension before requesting enablement"),
+          );
+        }
+      }
       if (!ext || config.command !== action.command || JSON.stringify(config.args ?? []) !== JSON.stringify(action.args ?? []) || ext.harness !== (action.harness ?? null)) {
         throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
           loc("这个 MCP 的命令在申请之后改过，旧审批批不了新命令", "This MCP command changed after the request, so the old approval can't enable the new one"),
@@ -564,8 +598,8 @@ export async function registerRoutes(
       presets: PERMISSION_PRESETS.map((preset) => ({
         preset,
         label: localized(PERMISSION_PRESET_LABELS[preset]),
-        degradation: declaration?.presets[preset].degradation ?? null,
-        unsupported: declaration?.presets[preset].unsupported ?? null,
+        degradation: declaration?.presets[preset]?.degradation ?? null,
+        unsupported: declaration?.presets[preset]?.unsupported ?? null,
       })),
     };
   });
@@ -994,7 +1028,7 @@ function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService, store
         ...(query["session_id"] ? { sessionId: query["session_id"] } : {}),
         limit,
       });
-      return { receipts: rows.map((row) => receiptView(store, row)) };
+      return { receipts: receiptViews(store, rows) };
     });
     app.patch("/api/v1/budget/global-pool", async (request) => {
       const body = parseBody(patchGlobalBudgetBodySchema, request.body);
@@ -2035,56 +2069,65 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
 
   app.get("/api/v1/ui-packs/active", async () => uiPacks.getActive());
 
-  app.post(
-    "/api/v1/ui-packs/import",
-    {
-      bodyLimit: 100 * 1024 * 1024,
-      // 解析请求体前拦截不支持的 Content-Type，统一返回 400 NXC-UI_PACK-INVALID。
-      onRequest: async (request) => {
+  app.register(async (importScope) => {
+    importScope.addContentTypeParser(
+      ["application/zip", "application/octet-stream"],
+      { parseAs: "buffer", bodyLimit: 100 * 1024 * 1024 },
+      (_request, body, done) => {
+        done(null, body);
+      },
+    );
+    importScope.post(
+      "/api/v1/ui-packs/import",
+      {
+        bodyLimit: 100 * 1024 * 1024,
+        // 解析请求体前拦截不支持的 Content-Type，统一返回 400 NXC-UI_PACK-INVALID。
+        onRequest: async (request) => {
+          const contentType = String(request.headers["content-type"] ?? "").toLowerCase();
+          if (
+            !contentType.includes("application/json") &&
+            !contentType.includes("application/zip") &&
+            !contentType.includes("application/octet-stream")
+          ) {
+            throw new HttpError(
+              ERROR_CODES.UI_PACK_INVALID,
+              loc("不支持的 Content-Type", "Unsupported Content-Type"),
+              loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
+            );
+          }
+        },
+      },
+      async (request, reply) => {
         const contentType = String(request.headers["content-type"] ?? "").toLowerCase();
-        if (
-          !contentType.includes("application/json") &&
-          !contentType.includes("application/zip") &&
-          !contentType.includes("application/octet-stream")
+        let result;
+        if (contentType.includes("application/json")) {
+          const body = parseBody(uiPackImportBodySchema, request.body);
+          result = uiPacks.importDirectory(body.source_path);
+        } else if (
+          contentType.includes("application/zip") ||
+          contentType.includes("application/octet-stream")
         ) {
+          if (!Buffer.isBuffer(request.body)) {
+            throw new HttpError(
+              ERROR_CODES.UI_PACK_INVALID,
+              loc("请求体必须是 ZIP 二进制", "The request body must be ZIP binary"),
+              loc("Content-Type 设为 application/zip 并上传 ZIP 文件", "Set Content-Type to application/zip and upload the ZIP file"),
+            );
+          }
+          result = uiPacks.importZip(request.body);
+        } else {
           throw new HttpError(
             ERROR_CODES.UI_PACK_INVALID,
             loc("不支持的 Content-Type", "Unsupported Content-Type"),
             loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
           );
         }
+        return reply
+          .status(result.replaced ? 200 : 201)
+          .send(uiPackImportResponseSchema.parse(result));
       },
-    },
-    async (request, reply) => {
-      const contentType = String(request.headers["content-type"] ?? "").toLowerCase();
-      let result;
-      if (contentType.includes("application/json")) {
-        const body = parseBody(uiPackImportBodySchema, request.body);
-        result = uiPacks.importDirectory(body.source_path);
-      } else if (
-        contentType.includes("application/zip") ||
-        contentType.includes("application/octet-stream")
-      ) {
-        if (!Buffer.isBuffer(request.body)) {
-          throw new HttpError(
-            ERROR_CODES.UI_PACK_INVALID,
-            loc("请求体必须是 ZIP 二进制", "The request body must be ZIP binary"),
-            loc("Content-Type 设为 application/zip 并上传 ZIP 文件", "Set Content-Type to application/zip and upload the ZIP file"),
-          );
-        }
-        result = uiPacks.importZip(request.body);
-      } else {
-        throw new HttpError(
-          ERROR_CODES.UI_PACK_INVALID,
-          loc("不支持的 Content-Type", "Unsupported Content-Type"),
-          loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
-        );
-      }
-      return reply
-        .status(result.replaced ? 200 : 201)
-        .send(uiPackImportResponseSchema.parse(result));
-    },
-  );
+    );
+  });
 
   // C4：能力目录（确认界面照着显示，文案和执行用同一张表）。
   app.get("/api/v1/ui-packs/capabilities", async () => ({

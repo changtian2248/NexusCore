@@ -340,7 +340,12 @@ export function SessionHeader({ session, harnesses, onPatch, onCancel }: Session
   const handleCancel = async (): Promise<void> => {
     if (cancelling) return;
     setCancelling(true);
-    const ok = await onCancel();
+    let ok = false;
+    try {
+      ok = await onCancel();
+    } catch {
+      ok = false;
+    }
     if (!ok) {
       setCancelling(false);
       return;

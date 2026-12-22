@@ -15,8 +15,9 @@
  * 是正当的第二个项目）进审批让用户看一眼。凭据目录和 NexusCore
  * 数据目录不进审批、直接拒——那种路径没有正当用途，批了也是事故。
  */
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export type PermissionLevel = 0 | 1 | 2 | 3;
 
@@ -37,8 +38,28 @@ export const PERMISSION_LEVEL_NAMES: Record<PermissionLevel, string> = {
   0: "只读", 1: "每个动作都问", 2: "工作区内自动", 3: "完全放行",
 };
 
+/** 解析真实路径：目标不存在时沿祖先向上找最近存在的目录做 realpath，堵住软链绕过。 */
+function canonicalizePath(target: string): string {
+  let current = resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    if (existsSync(current)) {
+      try {
+        return join(realpathSync(current), ...tail.reverse());
+      } catch {
+        break;
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    tail.push(basename(current));
+    current = parent;
+  }
+  return resolve(target);
+}
+
 export function isWithin(root: string, target: string): boolean {
-  const rel = relative(resolve(root), resolve(target));
+  const rel = relative(canonicalizePath(root), canonicalizePath(target));
   return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
 }
 
@@ -78,18 +99,20 @@ export function evaluateChildPermission(input: {
 
   const workspace = input.childWorkspace;
   if (workspace) {
+    const resolvedWorkspace = canonicalizePath(workspace);
     const forbidden = [
       join(homedir(), ".ssh"), join(homedir(), ".aws"), join(homedir(), ".gnupg"),
       ...(input.forbiddenRoots ?? []).filter((r): r is string => Boolean(r)),
     ];
-    const hit = forbidden.find((root) => isWithin(root, workspace))
+    // 既拦「指向禁区内」，也拦「指向包含禁区的父目录」（如 / 或 $HOME）。
+    const hit = forbidden.find((root) => isWithin(root, resolvedWorkspace) || isWithin(resolvedWorkspace, root))
       // 谁的 home 都一样：路径里有 .ssh/.aws/.gnupg 段就拒，不只认当前用户。
-      ?? (resolve(workspace).split(sep).some((seg) => seg === ".ssh" || seg === ".aws" || seg === ".gnupg") ? workspace : undefined);
+      ?? (resolvedWorkspace.split(sep).some((seg) => seg === ".ssh" || seg === ".aws" || seg === ".gnupg") ? workspace : undefined);
     if (hit !== undefined) {
       return { action: "deny", reasons: [`成员工作区指到了凭据/数据目录（${workspace}），这种路径没有正当用途，直接拒`] };
     }
     const roots = input.allowedRoots.filter((r): r is string => Boolean(r));
-    if (roots.length > 0 && !roots.some((root) => isWithin(root, workspace))) {
+    if (roots.length > 0 && !roots.some((root) => isWithin(root, resolvedWorkspace))) {
       action = "approval";
       reasons.push(`成员工作区（${workspace}）在父会话/团队工作区之外——可能是正当的第二个项目，但得你看一眼`);
     }

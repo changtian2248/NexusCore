@@ -186,9 +186,13 @@ if (cmd === "keygen") {
   const pubPem = publicKey.export({ type: "spki", format: "pem" });
   const privPath = join(resolvedOut, "release-ed25519.key");
   const pubPath = join(resolvedOut, "release-ed25519.pub");
-  writeFileSync(privPath, privPem, { encoding: "utf8", mode: 0o600 });
+  if (existsSync(privPath) || existsSync(pubPath)) {
+    console.error(`Refusing to overwrite existing release keypair in ${resolvedOut}`);
+    process.exit(2);
+  }
+  writeFileSync(privPath, privPem, { encoding: "utf8", mode: 0o600, flag: "wx" });
   try { chmodSync(privPath, 0o600); } catch { /* Windows best-effort */ }
-  writeFileSync(pubPath, pubPem, { encoding: "utf8", mode: 0o644 });
+  writeFileSync(pubPath, pubPem, { encoding: "utf8", mode: 0o644, flag: "wx" });
   console.log(
     JSON.stringify({
       algorithm: "ed25519",

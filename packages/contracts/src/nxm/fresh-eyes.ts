@@ -33,7 +33,16 @@ export const freshEyesRunBodySchema = z
      */
     prepare_only: z.boolean().default(false),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (!data.harness_id && !data.instance_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "harness_id 或 instance_id 至少填一个",
+        path: ["harness_id"],
+      });
+    }
+  });
 
 export type FreshEyesRunBody = z.infer<typeof freshEyesRunBodySchema>;
 

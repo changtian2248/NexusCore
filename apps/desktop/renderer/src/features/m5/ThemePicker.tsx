@@ -37,7 +37,10 @@ export function ThemePicker() {
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = uiPackListResponseSchema.parse(await res.json());
-        if (!controller.signal.aborted) setList(data);
+        if (!controller.signal.aborted) {
+          setList(data);
+          setError("");
+        }
       }).catch(() => { if (!controller.signal.aborted) setError(sc.loadThemesFailed); });
     return () => controller.abort();
   }, [active?.id]);

@@ -66,7 +66,7 @@ export class SecretServiceBackend implements SecretBackend {
   }
 
   private probe(): { ok: boolean; reason: LocalizedText | null } {
-    if (this.probed !== null) return this.probed;
+    if (this.probed !== null && this.probed.ok) return this.probed;
     if (this.platform !== "linux") {
       this.probed = { ok: false, reason: loc("只有 Linux 上有 Secret Service", "Secret Service exists only on Linux") };
       return this.probed;
@@ -144,8 +144,15 @@ export class SecretServiceBackend implements SecretBackend {
     let out: string;
     try {
       out = this.runner(binary, ["lookup", "service", "nexuscore", "ref", ref], null, 10_000);
-    } catch {
-      return null;
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      const stderr = String((error as { stderr?: unknown }).stderr ?? "");
+      if (status === 1 && stderr.trim() === "") return null;
+      throw new HttpError(
+        ERROR_CODES.CREDENTIAL_BACKEND_UNAVAILABLE,
+        loc("系统钥匙串读取失败", "Failed to read from the system keychain"),
+        loc("钥匙串可能已锁定或 D-Bus 会话断开；解锁后重试", "The keyring may be locked or D-Bus disconnected; unlock and retry"),
+      );
     }
     if (out === "") return null;
     this.roundTripOk = true;
@@ -176,6 +183,8 @@ export function dpapiScript(mode: "protect" | "unprotect"): string {
   if (mode === "protect") {
     return [
       "Add-Type -AssemblyName System.Security;",
+      "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false);",
+      "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);",
       "$plain = [Console]::In.ReadToEnd();",
       "$bytes = [Text.Encoding]::UTF8.GetBytes($plain);",
       `$sealed = [Security.Cryptography.ProtectedData]::Protect($bytes, ${entropy}, [Security.Cryptography.DataProtectionScope]::CurrentUser);`,
@@ -184,6 +193,8 @@ export function dpapiScript(mode: "protect" | "unprotect"): string {
   }
   return [
     "Add-Type -AssemblyName System.Security;",
+    "[Console]::InputEncoding = [Text.UTF8Encoding]::new($false);",
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);",
     "$b64 = [Console]::In.ReadToEnd().Trim();",
     "$sealed = [Convert]::FromBase64String($b64);",
     `$bytes = [Security.Cryptography.ProtectedData]::Unprotect($sealed, ${entropy}, [Security.Cryptography.DataProtectionScope]::CurrentUser);`,

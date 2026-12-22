@@ -97,9 +97,18 @@ consumed_at: string | null;
 
 function toItem(row: ItemRow): ApprovalItem {
 const { detail_json, supports_modify,...rest} = row;
+let detail: Record<string, unknown>;
+try {
+const parsed: unknown = JSON.parse(detail_json);
+detail = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+  ? (parsed as Record<string, unknown>)
+  : { _raw_invalid: true };
+} catch {
+detail = { _corrupt_detail: true };
+}
 return {
 ...rest,
-detail: JSON.parse(detail_json) as Record<string, unknown>,
+detail,
 supports_modify: supports_modify === 1,
 } as ApprovalItem;
 }
@@ -117,10 +126,11 @@ return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(
 export function actionHashOf(request: {
 action_kind: string;
 tool_name: string;
+target?: string | null;
 params: Record<string, unknown>;
 }): string {
 return createHash("sha256")
-.update(canonical({ a: request.action_kind, t: request.tool_name, p: request.params}), "utf8")
+.update(canonical({ a: request.action_kind, t: request.tool_name, g: request.target ?? null, p: request.params}), "utf8")
 .digest("hex");
 }
 
@@ -377,18 +387,20 @@ return verdict.decision === "deny"
 ? `使命策略拒绝：${verdict.reasons.join("；")}`
 : null;
 } catch {
-return null;
+return "使命策略评估异常，按拒绝处理（fail-closed）";
 }
 }
 
 /** 轮次被取消/结束时收尾：还挂着的条目作废，promise 以拒绝解开。 */
 cancelTurn(turnId: string, reason = "轮次已结束，审批作废"): number {
 let count = 0;
+const affected = new Set<string>();
 for (const [id, waiter] of [...this.waiters]) {
 if (waiter.turnId!== turnId) continue;
 clearTimeout(waiter.timer);
 this.waiters.delete(id);
 this.liveParams.delete(id);
+affected.add(waiter.sessionId);
 const row = this.get(id);
 if (row!== undefined && row.status === "pending") {
 const decided = this.settle(id, {
@@ -403,6 +415,7 @@ count += 1;
 }
 waiter.resolve({ decision: "deny", item_id: id, reason, cause: "cancelled"});
 }
+for (const sessionId of affected) this.maybeUnwait(sessionId, turnId);
 return count;
 }
 
@@ -612,13 +625,27 @@ return { id: entry.id, ok: false, error: error instanceof Error? error.message: 
 
 /** 会话删除连带清理（C9 的口径：授权和挂着的条目不留孤儿）。 */
 deleteSessionApprovals(sessionId: string): void {
+const affectedTurns = new Set<string>();
 for (const [id, waiter] of [...this.waiters]) {
 if (waiter.sessionId!== sessionId) continue;
 clearTimeout(waiter.timer);
 this.waiters.delete(id);
 this.liveParams.delete(id);
+affectedTurns.add(waiter.turnId);
+const row = this.get(id);
+if (row !== undefined && row.status === "pending") {
+const decided = this.settle(id, {
+status: "cancelled",
+decision: null,
+decided_by: "system",
+reason: "会话已删除",
+consumed: true,
+});
+this.hooks().onDecided?.(decided, "cancelled");
+}
 waiter.resolve({ decision: "deny", item_id: id, reason: "会话已删除", cause: "cancelled"});
 }
+for (const turnId of affectedTurns) this.maybeUnwait(sessionId, turnId);
 this.store.db.prepare("DELETE FROM approval_session_grants WHERE session_id =?").run(sessionId);
 this.store.db.prepare("DELETE FROM approval_items WHERE session_id =?").run(sessionId);
 }
@@ -656,7 +683,7 @@ const rows = this.store.db
 .all(this.now()) as unknown as { id: string}[];
 for (const { id} of rows) {
 if (this.waiters.has(id)) continue; // 定时器会连 promise 一起收
-this.settle(id, {
+const decided = this.settle(id, {
 status: "expired",
 decision: null,
 decided_by: "timeout",
@@ -664,6 +691,7 @@ reason: "审批过期，按拒绝处理（沉默不等于同意）",
 consumed: true,
 });
 this.syncTeamApproval(id, false);
+this.hooks().onDecided?.(decided, "timeout");
 }
 }
 

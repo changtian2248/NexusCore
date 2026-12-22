@@ -112,3 +112,112 @@ jobs:
             dist-package/linux/update-manifest.json
             dist-package/linux/SHA256SUMS
             dist-package/linux/build-info.txt
+
+  # Linux ARM64 独立构建 job（不改 build-linux-x64，避免影响现有 x64 门禁）。
+  # 说明：ubuntu-24.04-arm 为 GitHub 托管原生 ARM64 runner（公开仓库免费；私有仓库需开启 ARM64 larger runner）。
+  build-linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (12.26.0, matches packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify host architecture is arm64/aarch64
+        run: |
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          NODE_ARCH="$(node -p 'process.arch')"
+          echo "uname -m = $ARCH, node process.arch = $NODE_ARCH"
+          test "$ARCH" = "aarch64" -o "$ARCH" = "arm64"
+          test "$NODE_ARCH" = "arm64"
+
+      - name: Install Tauri Linux dependencies (arm64)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: CI 门禁（typecheck + 全部测试 + 构建）
+        run: pnpm check
+
+      - name: Build Linux arm64 package (.deb, optional AppImage)
+        run: bash scripts/package/build-linux.sh
+
+      - name: Install the arm64 .deb and verify architecture and CLI from a clean home
+        run: |
+          set -euo pipefail
+          DEB="$(ls -1 dist-package/linux/NexusCore-*-linux-arm64.deb | head -n 1)"
+          test -f "$DEB"
+          test "$(dpkg-deb -f "$DEB" Architecture)" = "arm64"
+          sudo apt-get install -y "./$DEB"
+          (cd dist-package/linux && sha256sum -c SHA256SUMS)
+          dpkg -s nexuscore | grep -E "^(Package|Version|Architecture|Status):"
+          file /opt/nexuscore/NexusCore | grep -qiE "aarch64|arm64"
+          file /opt/nexuscore/resources/node/node | grep -qiE "aarch64|arm64"
+          command -v nexuscore
+          test "$(command -v nexuscore)" = /usr/bin/nexuscore
+          test -x /usr/bin/nexuscore-desktop
+          node scripts/package/verify-cli-install.mjs
+          sudo apt-get remove -y nexuscore
+          test ! -e /usr/bin/nexuscore
+          test ! -e /usr/bin/nexuscore-desktop
+
+      - name: Sign and verify Linux arm64 release artifacts (Ed25519)
+        env:
+          NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY}" ]; then
+            echo "::notice::NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY not configured; arm64 artifacts remain unsigned (signed: false)."
+            exit 0
+          fi
+          VERSION="$(node -p "require('./package.json').version")"
+          COMMIT="$(git rev-parse --short HEAD)"
+          node scripts/package/sign-release.mjs sign-release \
+            --dir dist-package/linux \
+            --version "$VERSION" \
+            --platform linux-arm64 \
+            --commit "$COMMIT" \
+            --private-key-env NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY
+          node scripts/package/sign-release.mjs verify-release \
+            --dir dist-package/linux \
+            --public-key packaging/signing/release-ed25519.pub
+
+      - name: Upload Linux arm64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuscore-linux-arm64
+          if-no-files-found: error
+          path: |
+            dist-package/linux/*.deb
+            dist-package/linux/*.AppImage
+            dist-package/linux/*.sig.json
+            dist-package/linux/update-manifest.json
+            dist-package/linux/SHA256SUMS
+            dist-package/linux/build-info.txt

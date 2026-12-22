@@ -5,7 +5,7 @@
  * 生效口径照服务端的 runtime_injection 显示：MCP 只接 Claude 家、规则真注入、
  * Skill/插件是清单。开关是真的，但它够得着哪写在卡片上。
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { commonText } from "../../i18n/common.js";
 import { toApiError } from "../../lib/api.js";
 import { deskApi, type ExtensionList, type ExtensionView } from "./api.js";
@@ -23,6 +23,12 @@ export function ExtensionCard({ ctx, ext, onChanged }: {
   const [content, setContent] = useState(String(ext.config["content"] ?? ""));
   const [command, setCommand] = useState(String(ext.config["command"] ?? ""));
   const [args, setArgs] = useState(Array.isArray(ext.config["args"]) ? (ext.config["args"] as string[]).join("\n") : "");
+  useEffect(() => {
+    if (editing) return;
+    setContent(String(ext.config["content"] ?? ""));
+    setCommand(String(ext.config["command"] ?? ""));
+    setArgs(Array.isArray(ext.config["args"]) ? (ext.config["args"] as string[]).join("\n") : "");
+  }, [editing, ext.updated_at, ext.config]);
   const diag = ext.last_diagnostic;
   const envKeys = ext.config["env"] && typeof ext.config["env"] === "object" ? Object.keys(ext.config["env"] as object) : [];
 

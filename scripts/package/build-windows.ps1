@@ -42,6 +42,13 @@
 .PARAMETER Makensis
   makensis.exe path (default C:\Program Files (x86)\NSIS\makensis.exe).
 
+.PARAMETER Arch
+  Target Windows architecture: x64 (default) or arm64.
+
+.PARAMETER CargoTarget
+  Optional Rust target triple (e.g. aarch64-pc-windows-msvc). When set, cargo builds
+  with --target and the Tauri binary is read from .dispatch\cargo-target\<CargoTarget>\release.
+
 .PARAMETER OutputDir
   Output directory; relative paths are resolved against the repo root (default dist-package).
 
@@ -60,6 +67,9 @@ param(
   [switch]$SkipPortable,
   [string]$NodeExe = '',
   [string]$Makensis = 'C:\Program Files (x86)\NSIS\makensis.exe',
+  [ValidateSet('x64', 'arm64')]
+  [string]$Arch = 'x64',
+  [string]$CargoTarget = '',
   [string]$OutputDir = 'dist-package'
 )
 
@@ -125,6 +135,35 @@ function Get-Sha256 {
   return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 
+function Assert-PeArch {
+  param(
+    [string]$Path,
+    [string]$ExpectedArch,
+    [string]$Label
+  )
+  $expectedMachine = if ($ExpectedArch -eq 'arm64') { 0xAA64 } else { 0x8664 }
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $reader = New-Object System.IO.BinaryReader($stream)
+    if ($stream.Length -lt 0x40) { Stop-Build ("PE file too small for {0}: {1}" -f $Label, $Path) }
+    $mz = $reader.ReadUInt16()
+    if ($mz -ne 0x5A4D) { Stop-Build ("invalid PE MZ header for {0}: {1}" -f $Label, $Path) }
+    $stream.Position = 0x3C
+    $peOffset = $reader.ReadInt32()
+    if ($peOffset -lt 0 -or ($peOffset + 6) -gt $stream.Length) { Stop-Build ("invalid PE offset for {0}: {1}" -f $Label, $Path) }
+    $stream.Position = $peOffset
+    $sig = $reader.ReadUInt32()
+    if ($sig -ne 0x00004550) { Stop-Build ("invalid PE signature for {0}: {1}" -f $Label, $Path) }
+    $machine = $reader.ReadUInt16()
+    if ($machine -ne $expectedMachine) {
+      Stop-Build ("PE architecture mismatch for {0} ({1}): expected {2} (0x{3:X4}), got 0x{4:X4}" -f $Label, $Path, $ExpectedArch, $expectedMachine, $machine)
+    }
+    Write-Step ("PE arch verified for {0}: {1} (0x{2:X4})" -f $Label, $ExpectedArch, $machine)
+  } finally {
+    $stream.Dispose()
+  }
+}
+
 try {
   # ---------------------------------------------------------------------------
   # 1. Locate repo root and resolve paths
@@ -136,8 +175,9 @@ try {
   Set-Location -LiteralPath $repoRoot
   $script:Version = (& node (Join-Path $repoRoot 'scripts\package\build-info.mjs') version | Select-Object -First 1).Trim()
   if ([string]::IsNullOrWhiteSpace($script:Version)) { Stop-Build 'could not read the product version from package.json' }
+  $platform = "win-{0}" -f $Arch
   Write-Step ("repo root: {0}" -f $repoRoot)
-  Write-Step ("packaging NexusCore {0} (configuration {1}; unsigned build)" -f $script:Version, $Configuration)
+  Write-Step ("packaging NexusCore {0} ({1}, configuration {2}; unsigned build)" -f $script:Version, $platform, $Configuration)
 
   if ([System.IO.Path]::IsPathRooted($OutputDir)) {
     $outputDirAbs = [System.IO.Path]::GetFullPath($OutputDir)
@@ -159,7 +199,12 @@ try {
   Write-Step ("output dir: {0}" -f $outputDirAbs)
 
   $tauriManifest = Join-Path $repoRoot 'apps\desktop\src-tauri\Cargo.toml'
-  $tauriExeSource = Join-Path $repoRoot '.dispatch\cargo-target\release\nexuscore-desktop.exe'
+  if ([string]::IsNullOrWhiteSpace($CargoTarget)) {
+    $cargoReleaseDir = Join-Path $repoRoot '.dispatch\cargo-target\release'
+  } else {
+    $cargoReleaseDir = Join-Path $repoRoot ('.dispatch\cargo-target\' + $CargoTarget + '\release')
+  }
+  $tauriExeSource = Join-Path $cargoReleaseDir 'nexuscore-desktop.exe'
   $gatewaySource = Join-Path $repoRoot 'apps\desktop\gateway\server.mjs'
   $rendererDist = Join-Path $repoRoot 'apps\desktop\renderer\dist'
   $serverDistMain = Join-Path $repoRoot 'apps\server\dist\main.js'
@@ -171,8 +216,8 @@ try {
   $manualSource = Join-Path $repoRoot ('docs\' + $manualBase + '_zh-CN.md')
   $manualDest = Join-Path $stagingDir ('resources\docs\' + $manualBase + '.md')
 
-  $installerPath = Join-Path $outputDirAbs ("NexusCore-Setup-{0}-win-x64.exe" -f $script:Version)
-  $portablePath = Join-Path $outputDirAbs ("NexusCore-{0}-win-x64-portable.zip" -f $script:Version)
+  $installerPath = Join-Path $outputDirAbs ("NexusCore-Setup-{0}-{1}.exe" -f $script:Version, $platform)
+  $portablePath = Join-Path $outputDirAbs ("NexusCore-{0}-{1}-portable.zip" -f $script:Version, $platform)
 
   # ---------------------------------------------------------------------------
   # 2. Build phases (skipped with -SkipBuild)
@@ -193,12 +238,13 @@ try {
     }
 
     $cargoLog = Join-Path $logsDir 'cargo-build.log'
+    $targetFlag = if ([string]::IsNullOrWhiteSpace($CargoTarget)) { '' } else { ' --target "' + $CargoTarget + '"' }
     if ($Offline) {
       Write-Step 'running cargo build --release --offline (Tauri shell; log: <OutputDir>\logs\cargo-build.log)'
-      $cargoCommand = 'set CARGO_NET_OFFLINE=true&& cargo build --release --offline --locked --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
+      $cargoCommand = 'set CARGO_NET_OFFLINE=true&& cargo build --release --offline --locked' + $targetFlag + ' --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
     } else {
       Write-Step 'running cargo build --release --locked (Tauri shell, online fetch allowed; log: <OutputDir>\logs\cargo-build.log)'
-      $cargoCommand = 'cargo build --release --locked --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
+      $cargoCommand = 'cargo build --release --locked' + $targetFlag + ' --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
     }
     & cmd.exe /d /s /c $cargoCommand
     $cargoExit = $LASTEXITCODE
@@ -209,11 +255,11 @@ try {
       }
       Stop-Build ("cargo build failed with exit code {0}. With -Offline the local crate cache must be complete; without it cargo needs network access to crates.io. Full log: {1}" -f $cargoExit, $cargoLog)
     }
-    & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') stamp (Join-Path $repoRoot '.dispatch\cargo-target\release')
+    & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') stamp $cargoReleaseDir
     if ($LASTEXITCODE -ne 0) { Stop-Build 'could not stamp the build outputs' }
   } else {
     Write-Step 'skipping build phases (-SkipBuild); verifying the outputs match this workspace'
-    & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') 'verify-stamp' (Join-Path $repoRoot '.dispatch\cargo-target\release')
+    & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') 'verify-stamp' $cargoReleaseDir
     if ($LASTEXITCODE -ne 0) { Stop-Build 'refusing to package stale build outputs (see above)' }
   }
 
@@ -255,10 +301,18 @@ try {
       Stop-Build ("runtime deploy leaked sources/tests into the package: {0}" -f (Join-Path $runtimeDir $leaked))
     }
   }
+  # Strip source maps and TypeScript declaration files from packaged runtime (dev dist keeps them).
+  foreach ($stripDir in @((Join-Path $runtimeDir 'dist'), (Join-Path $runtimeDir 'node_modules\@nexuscore\contracts\dist'))) {
+    if (Test-Path -LiteralPath $stripDir) {
+      Get-ChildItem -LiteralPath $stripDir -Recurse -File |
+        Where-Object { $_.Name -like '*.js.map' -or $_.Name -like '*.d.ts' } |
+        Remove-Item -Force
+    }
+  }
 
   # Build info inside the package: server / CLI / About page all read it, so
   # "which code is this user running" has one answer, the commit.
-  & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') write (Join-Path $resourcesDir 'build-info.json') 'win-x64'
+  & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') write (Join-Path $resourcesDir 'build-info.json') $platform
   if ($LASTEXITCODE -ne 0) { Stop-Build 'could not write resources\build-info.json' }
 
   # 3.2 Gateway (single zero-dependency ESM file; gateway tests are not shipped)
@@ -300,6 +354,7 @@ try {
   }
   Write-Step ("bundling node {0} from {1}" -f $nodeVersion, $NodeExe)
   Copy-FileStrict -Source $NodeExe -Destination (Join-Path $resourcesDir 'node\node.exe') -Label 'node.exe'
+  Assert-PeArch -Path (Join-Path $resourcesDir 'node\node.exe') -ExpectedArch $Arch -Label 'node.exe'
 
   # A11: npm must ship with the bundle. The install engine runs npm and the
   # target machine has no Node of its own, so a node-only bundle makes
@@ -323,7 +378,8 @@ try {
   if ($LASTEXITCODE -ne 0) { Stop-Build "bundled runtime check failed (see above)" }
 
   # 3.5 Tauri shell -> NexusCore.exe
-  Copy-FileStrict -Source $tauriExeSource -Destination (Join-Path $stagingDir 'NexusCore.exe') -Label 'Tauri shell (.dispatch\cargo-target\release\nexuscore-desktop.exe)'
+  Copy-FileStrict -Source $tauriExeSource -Destination (Join-Path $stagingDir 'NexusCore.exe') -Label ('Tauri shell (' + $tauriExeSource + ')')
+  Assert-PeArch -Path (Join-Path $stagingDir 'NexusCore.exe') -ExpectedArch $Arch -Label 'NexusCore.exe'
 
   # 3.5b CLI shim -> bin\nexuscore.cmd
   # The installer puts <install>\bin on the user PATH, not the install root:
@@ -362,7 +418,7 @@ try {
     }
     Write-Step ("building NSIS installer: {0}" -f $installerPath)
     # Explicitly quote /D values so paths containing spaces survive the NSIS command-line parser.
-    $nsiArgs = '/INPUTCHARSET UTF8 /DPRODUCT_VERSION={0} /DSTAGE_DIR="{1}" /DOUTPUT_FILE="{2}" "{3}"' -f $script:Version, $stagingDir, $installerPath, $nsiPath
+    $nsiArgs = '/INPUTCHARSET UTF8 /DPRODUCT_VERSION={0} /DPRODUCT_ARCH={1} /DSTAGE_DIR="{2}" /DOUTPUT_FILE="{3}" "{4}"' -f $script:Version, $Arch, $stagingDir, $installerPath, $nsiPath
     $proc = Start-Process -FilePath $Makensis -ArgumentList $nsiArgs -NoNewWindow -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
       Stop-Build ("makensis failed with exit code {0}" -f $proc.ExitCode)
@@ -407,7 +463,7 @@ try {
   $lines.Add(('dirty: {0}' -f $buildInfoJson.dirty))
   $lines.Add(('toolchain: {0}' -f ($buildInfoJson.toolchain | ConvertTo-Json -Compress)))
   $lines.Add(('configuration: {0}' -f $Configuration))
-  $lines.Add('platform: win-x64')
+  $lines.Add(('platform: {0}' -f $platform))
   $lines.Add('signed: false (installer and binaries are NOT code-signed; Windows SmartScreen may warn on first run)')
   $lines.Add(('stage_dir: {0}' -f $stagingDir))
   $lines.Add(('skip_build: {0}' -f [bool]$SkipBuild))

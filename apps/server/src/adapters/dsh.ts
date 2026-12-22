@@ -282,7 +282,7 @@ export function buildDshPatch(input: AdapterRunInput, cwd: string): string | nul
     const api = provider.protocol === "anthropic_compat" ? "anthropic-messages" : "openai-completions";
     const entry = provider.models.find((m) => m.id === model);
     const efforts = entry && entry.efforts.length > 0 ? entry.efforts : ["low", "medium", "high", "max"];
-    lines.push("- id: llm-pi-ai", "  config:", "    providers:", `      ${provider.native_id}:`);
+    lines.push("- id: llm-pi-ai", "  config:", "    providers:", `      ${yamlScalar(provider.native_id)}:`);
     lines.push("        apiKeyEnv: NEXUSCORE_DSH_API_KEY", `        api: ${api}`, `        baseURL: ${yamlScalar(provider.base_url)}`);
     if (api === "openai-completions") {
       // 官方文档：OpenAI 兼容网关常不认 developer role 和新 max 字段。
@@ -294,8 +294,8 @@ export function buildDshPatch(input: AdapterRunInput, cwd: string): string | nul
     lines.push(`            maxTokens: ${entry?.max_output_tokens ?? 16384}`);
     if (entry?.multimodal) lines.push("            input: [text, image]");
     lines.push("            reasoningEfforts:");
-    for (const level of efforts) if (level !== "off") lines.push(`              ${level}: ${yamlScalar(level)}`);
-    lines.push("- id: agent-default-model", "  config:", `    provider: ${provider.native_id}`, `    model: ${yamlScalar(model)}`);
+    for (const level of efforts) if (level !== "off") lines.push(`              ${yamlScalar(level)}: ${yamlScalar(level)}`);
+    lines.push("- id: agent-default-model", "  config:", `    provider: ${yamlScalar(provider.native_id)}`, `    model: ${yamlScalar(model)}`);
   } else if (provider && !provider.official && !provider.base_url && model) {
     // DeepSeek 官方路由只钉模型，密钥走 DEEPSEEK_API_KEY。
     lines.push("- id: agent-default-model", "  config:", "    provider: deepseek-official", `    model: ${yamlScalar(model)}`);
@@ -333,7 +333,7 @@ export class DshAdapter implements HarnessAdapter {
     this.detectEnv = detectionEnv(options.env, options.envPath);
     const injected = options.dataDir;
     this.dataDirOf =
-      injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
+      injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(this.homeDir, ".nexuscore");
   }
 
   async describe(): Promise<HarnessDescriptor> {
@@ -429,6 +429,7 @@ export class DshAdapter implements HarnessAdapter {
     };
 
     const cancel = async (): Promise<void> => {
+      if (state.settled) return;
       if (state.aborted) {
         state.finishAbort?.();
         return;
@@ -438,12 +439,16 @@ export class DshAdapter implements HarnessAdapter {
       state.finishAbort?.();
     };
 
+    const onAbort = (): void => { void cancel(); };
     if (!input.signal.aborted) {
-      input.signal.addEventListener("abort", () => void cancel(), { once: true });
+      input.signal.addEventListener("abort", onAbort, { once: true });
     }
+    const cleanupAbort = (): void => {
+      input.signal.removeEventListener("abort", onAbort);
+    };
 
     return {
-      events: this.produce(input, state),
+      events: this.produce(input, state, cleanupAbort),
       cancel,
     };
   }
@@ -591,7 +596,7 @@ export class DshAdapter implements HarnessAdapter {
     return { id, root, dshHome, defaultProfile, version, bin, capabilities: detectDshCapabilities(root), externalHome: homeVerdict.kind !== "managed" };
   }
 
-  private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
+  private async *produce(input: AdapterRunInput, state: RunState, cleanupAbort: () => void): AsyncGenerator<AdapterEvent> {
     if (state.aborted) throw abortError();
 
     const slots = this.loadSlots();
@@ -625,6 +630,8 @@ export class DshAdapter implements HarnessAdapter {
     const cwd = this.resolveCwd(input);
     const profile = input.harness_profile ?? slot.defaultProfile;
     const patch = buildDshPatch(input, cwd);
+    let enteredLineLoop = false;
+    try {
     if (patch !== null) state.patchFile = writeRestrictedTemp(this.dataDirOf(), "dsh-patch.yml", patch);
     const args = [
       slot.bin,
@@ -858,8 +865,15 @@ export class DshAdapter implements HarnessAdapter {
         // 当字符串读永远是 null；0.1.7 的 final 没 reason，靠 turn_end 那份。
         const reason = asRecord(record["reason"]);
         const err = asRecord(reason?.["error"]);
-        if (err) finalError = { code: typeof err["code"] === "string" ? err["code"] : null, message: String(err["message"] ?? "") };
-        if (finalError && (reason?.["kind"] === "error" || err)) {
+        if (err) {
+          finalError = { code: typeof err["code"] === "string" ? err["code"] : null, message: String(err["message"] ?? "") };
+        } else if (reason?.["kind"] === "error" && finalError === null) {
+          finalError = {
+            code: null,
+            message: typeof reason?.["error"] === "string" ? reason["error"] : typeof reason?.["message"] === "string" ? reason["message"] : "dsh 轮次失败",
+          };
+        }
+        if (finalError !== null) {
           failure = classifiedError(
             { harness: "dsh", exit_code: 1, stdout: trimmed, stderr: "", message: finalError.message, structured_code: finalError.code },
             redact(clip(finalError.message || "dsh 轮次失败", MESSAGE_LIMIT)),
@@ -901,8 +915,8 @@ export class DshAdapter implements HarnessAdapter {
       if (state.aborted) reject(abortError());
     });
     void abortWait.catch(() => undefined);
-    try {
-      const outcome = yield* runLineChild(
+    enteredLineLoop = true;
+    const outcome = yield* runLineChild(
         child,
         {
           harness: "dsh",
@@ -931,8 +945,12 @@ export class DshAdapter implements HarnessAdapter {
       });
       if (failed) throw failed;
     } finally {
+      if (!enteredLineLoop && state.child !== null) {
+        killTree(state.child, this.platform);
+      }
       state.settled = true;
       state.finishAbort = null;
+      cleanupAbort();
       if (state.patchFile) removeTempFile(this.dataDirOf(), state.patchFile, "dsh patch");
       state.patchFile = null;
     }
@@ -951,13 +969,13 @@ export class DshAdapter implements HarnessAdapter {
         localized(loc("换用受支持的槽位版本", "Switch to a supported slot version")),
       );
     }
-    const legacyMode = input.permission ? input.permission.legacy_native_mode : input.permission_mode;
-    if (legacyMode && !PERMISSION_MODES.includes(legacyMode)) {
+    const modeToValidate = input.permission ? (input.permission.native_mode ?? input.permission.legacy_native_mode) : input.permission_mode;
+    if (modeToValidate && !PERMISSION_MODES.includes(modeToValidate)) {
       // A5：plan-mode 是旧广告编出来的（A2 探针：预设只有三个）。存量会话里
       // 还可能带着它，运行前当场说清，别把非法值递给子进程。
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        localized(loc(`dsh 没有权限模式 ${legacyMode}`, `dsh has no permission mode ${legacyMode}`)),
+        localized(loc(`dsh 没有权限模式 ${modeToValidate}`, `dsh has no permission mode ${modeToValidate}`)),
         localized(loc(`合法值：${PERMISSION_MODES.join(" / ")}，或统一预设 read_only / workspace / full_access。在会话设置里改掉再发。`, `Valid values: ${PERMISSION_MODES.join(" / ")}, or the unified presets read_only / workspace / full_access. Change it in the session settings and send again.`)),
       );
     }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fetchUiPreference, saveUiPreference } from "./ui-preferences.js";
 
 /** 主题偏好：默认跟随系统，可手动切换并记住（localStorage）。 */
@@ -53,11 +53,19 @@ export function useTheme(fixed?: ResolvedTheme): ThemeState {
   const [resolved, setResolved] = useState<ResolvedTheme>(() =>
     typeof window === "undefined" ? "dark" : applyTheme(readThemePreference()),
   );
+  const preferenceRef = useRef<ThemePreference>(preference);
+  preferenceRef.current = preference;
+  const userChangedRef = useRef(false);
 
   useEffect(() => {
-    void fetchUiPreference<unknown>("theme").then((value) => {
-      if (isThemePreference(value)) setPreference(value);
-    });
+    let alive = true;
+    void fetchUiPreference<unknown>("theme")
+      .then((value) => {
+        if (!alive || userChangedRef.current) return;
+        if (isThemePreference(value)) setPreference(value);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; };
   }, []);
   useLayoutEffect(() => {
     const update = (): void => {
@@ -74,16 +82,16 @@ export function useTheme(fixed?: ResolvedTheme): ThemeState {
   }, [preference, fixed]);
 
   const cycle = useCallback(() => {
-    setPreference((previous) => {
-      const next = nextThemePreference(previous);
-      saveUiPreference("theme", next);
-      try {
-        window.localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {
-        /* 忽略存储失败（隐私模式等） */
-      }
-      return next;
-    });
+    userChangedRef.current = true;
+    const next = nextThemePreference(preferenceRef.current);
+    preferenceRef.current = next;
+    setPreference(next);
+    void saveUiPreference("theme", next).catch(() => undefined);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, next);
+    } catch {
+      /* 忽略存储失败（隐私模式等） */
+    }
   }, []);
 
   return { preference, resolved: fixed ?? resolved, cycle, fixed: !!fixed };

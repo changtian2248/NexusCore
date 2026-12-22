@@ -8,7 +8,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { testDesktop } from "./_theme-browser.mjs";
 import { observeMedia } from "./_observe-media.mjs";
 
-const out = path.resolve(process.env.NEXUSCORE_THEME_EVIDENCE);
+const evidenceDir = process.env.NEXUSCORE_THEME_EVIDENCE;
+if (!evidenceDir) {
+  console.error("Missing NEXUSCORE_THEME_EVIDENCE");
+  process.exit(2);
+}
+const out = path.resolve(evidenceDir);
+fs.mkdirSync(out, { recursive: true });
 const beforeOpen = async b => {
   await b.send("Page.addScriptToEvaluateOnNewDocument", {
     source: fs.readFileSync(new URL("../../src-tauri/src/first-window.js", import.meta.url),"utf8"),

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { CredentialBackendId, CredentialBackendInfo } from "@nexuscore/contracts";
@@ -33,18 +33,33 @@ export interface SecretBackend {
  * 这里不假装 chmod 在 Windows 上管用。
  */
 export function writeFileAtomicRestricted(path: string, content: string): void {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = join(dirname(path), `.tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
-  writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+  const dir = dirname(path);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    chmodSync(tmp, 0o600);
+    chmodSync(dir, 0o700);
   } catch {
     // Windows 上 chmod 可能失败，不拖垮写入本身。
   }
-  renameSync(tmp, path);
+  const tmp = join(dir, `.tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
   try {
-    chmodSync(path, 0o600);
-  } catch {
-    // 同上。
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+    try {
+      chmodSync(tmp, 0o600);
+    } catch {
+      // Windows 上 chmod 可能失败，不拖垮写入本身。
+    }
+    renameSync(tmp, path);
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // 同上。
+    }
+  } catch (error) {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // 清理失败不盖住原始错误。
+    }
+    throw error;
   }
 }

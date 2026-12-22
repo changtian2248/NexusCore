@@ -11,9 +11,9 @@ import {
   type UsageReceipt,
 } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
-import { listReceipts, receiptPoolIds, type ReceiptRow } from "./ledger.js";
+import { receiptPoolIds, receiptPoolIdsBatch, type ReceiptRow } from "./ledger.js";
 
-export function receiptView(store: Store, row: ReceiptRow): UsageReceipt {
+export function receiptView(store: Store, row: ReceiptRow, preloadedPoolIds?: string[]): UsageReceipt {
   return usageReceiptSchema.parse({
     id: row.id,
     entry: row.entry,
@@ -37,7 +37,7 @@ export function receiptView(store: Store, row: ReceiptRow): UsageReceipt {
     model_actual: row.model_actual,
     instance_id: row.instance_id,
     provider_id: row.provider_id,
-    quota_pool_ids: receiptPoolIds(store, row.id),
+    quota_pool_ids: preloadedPoolIds ?? receiptPoolIds(store, row.id),
     reserved_tokens: row.reserved_tokens,
     settled_tokens: row.settled_tokens,
     input_tokens: row.input_tokens,
@@ -59,67 +59,126 @@ export function receiptView(store: Store, row: ReceiptRow): UsageReceipt {
   });
 }
 
-function groupOf(key: string, rows: ReceiptRow[]): LedgerGroup {
-  const group: LedgerGroup = {
-    key,
-    calls: rows.length,
-    settled_tokens: 0,
-    reserved_tokens: 0,
-    provider_tokens: 0,
-    simulated_tokens: 0,
-    unknown_tokens: 0,
-    cost_micros: null,
-  };
-  for (const row of rows) {
-    if (row.status === "reserved") group.reserved_tokens += row.reserved_tokens;
-    if (row.status !== "settled") continue;
-    const amount = row.settled_tokens ?? 0;
-    group.settled_tokens += amount;
-    if (row.usage_source === "provider") group.provider_tokens += amount;
-    else if (row.usage_source === "simulated") group.simulated_tokens += amount;
-    else if (row.usage_source !== "estimate") group.unknown_tokens += amount;
-    if (row.cost_micros !== null) group.cost_micros = (group.cost_micros ?? 0) + row.cost_micros;
-  }
-  return group;
+export function receiptViews(store: Store, rows: ReceiptRow[]): UsageReceipt[] {
+  if (rows.length === 0) return [];
+  const pools = receiptPoolIdsBatch(store, rows.map((r) => r.id));
+  return rows.map((row) => receiptView(store, row, pools.get(row.id) ?? []));
 }
 
-function grouped(rows: ReceiptRow[], keyOf: (row: ReceiptRow) => string | null): LedgerGroup[] {
-  const buckets = new Map<string, ReceiptRow[]>();
-  for (const row of rows) {
-    const key = keyOf(row);
-    if (key === null) continue;
-    const bucket = buckets.get(key) ?? [];
-    bucket.push(row);
-    buckets.set(key, bucket);
+const AGG_COLS = `
+  COUNT(*) AS calls,
+  COALESCE(SUM(CASE WHEN status = 'settled' THEN COALESCE(settled_tokens, 0) ELSE 0 END), 0) AS settled_tokens,
+  COALESCE(SUM(CASE WHEN status = 'reserved' THEN reserved_tokens ELSE 0 END), 0) AS reserved_tokens,
+  COALESCE(SUM(CASE WHEN status = 'settled' AND usage_source = 'provider' THEN COALESCE(settled_tokens, 0) ELSE 0 END), 0) AS provider_tokens,
+  COALESCE(SUM(CASE WHEN status = 'settled' AND usage_source = 'simulated' THEN COALESCE(settled_tokens, 0) ELSE 0 END), 0) AS simulated_tokens,
+  COALESCE(SUM(CASE WHEN status = 'settled' AND usage_source NOT IN ('provider', 'simulated', 'estimate') THEN COALESCE(settled_tokens, 0) ELSE 0 END), 0) AS unknown_tokens,
+  SUM(CASE WHEN status = 'settled' THEN cost_micros ELSE NULL END) AS cost_micros
+`;
+
+interface AggRow {
+  key?: string;
+  calls: number;
+  settled_tokens: number;
+  reserved_tokens: number;
+  provider_tokens: number;
+  simulated_tokens: number;
+  unknown_tokens: number;
+  cost_micros: number | null;
+}
+
+interface CubeRow extends AggRow {
+  entry: string;
+  actor_kind: string;
+  mission_id: string | null;
+  team_id: string | null;
+}
+
+function emptyAcc(): LedgerGroup {
+  return { key: "", calls: 0, settled_tokens: 0, reserved_tokens: 0, provider_tokens: 0, simulated_tokens: 0, unknown_tokens: 0, cost_micros: null };
+}
+
+function addCubeRow(target: LedgerGroup, row: AggRow): void {
+  target.calls += Number(row.calls);
+  target.settled_tokens += Number(row.settled_tokens);
+  target.reserved_tokens += Number(row.reserved_tokens);
+  target.provider_tokens += Number(row.provider_tokens);
+  target.simulated_tokens += Number(row.simulated_tokens);
+  target.unknown_tokens += Number(row.unknown_tokens);
+  if (row.cost_micros !== null && row.cost_micros !== undefined) {
+    target.cost_micros = (target.cost_micros ?? 0) + Number(row.cost_micros);
   }
-  return [...buckets.entries()]
-    .map(([key, bucket]) => groupOf(key, bucket))
-    .sort((a, b) => b.settled_tokens - a.settled_tokens || (a.key < b.key ? -1 : 1));
+}
+
+function sortGroups(map: Map<string, LedgerGroup>): LedgerGroup[] {
+  return [...map.values()].sort(
+    (a, b) => b.settled_tokens - a.settled_tokens || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  );
 }
 
 export function ledgerSummary(
   store: Store,
   range: { from?: string; to?: string } = {},
 ): LedgerSummary {
-  const rows = listReceipts(store, { ...range, limit: 100_000 });
+  const where: string[] = [];
+  const params: string[] = [];
+  if (range.from !== undefined) {
+    where.push("created_at >= ?");
+    params.push(range.from);
+  }
+  if (range.to !== undefined) {
+    where.push("created_at < ?");
+    params.push(range.to);
+  }
+  const whereSql = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
+  // 单次扫描聚合四维组合（不读 config_snapshot_json 等大列），再在内存里折叠成四个切面与总计。
+  const cube = store.db
+    .prepare(
+      `SELECT entry, actor_kind, mission_id, team_id, ${AGG_COLS}
+       FROM usage_receipts ${whereSql}
+       GROUP BY entry, actor_kind, mission_id, team_id`,
+    )
+    .all(...params) as unknown as CubeRow[];
+
+  const total = { ...emptyAcc(), key: "total" };
+  const byEntry = new Map<string, LedgerGroup>();
+  const byActor = new Map<string, LedgerGroup>();
+  const byMission = new Map<string, LedgerGroup>();
+  const byTeam = new Map<string, LedgerGroup>();
+  const fold = (map: Map<string, LedgerGroup>, key: string | null, row: CubeRow) => {
+    if (key === null) return;
+    let bucket = map.get(key);
+    if (!bucket) {
+      bucket = { ...emptyAcc(), key };
+      map.set(key, bucket);
+    }
+    addCubeRow(bucket, row);
+  };
+  for (const row of cube) {
+    addCubeRow(total, row);
+    fold(byEntry, row.entry, row);
+    fold(byActor, row.actor_kind, row);
+    fold(byMission, row.mission_id, row);
+    fold(byTeam, row.team_id, row);
+  }
+
   const legacySum = (sql: string) =>
-    Number((store.db.prepare(sql).get() as { total: number }).total);
+    Number((store.db.prepare(sql).get(...params) as { total: number }).total);
   return ledgerSummarySchema.parse({
     from: range.from ?? null,
     to: range.to ?? null,
-    total: groupOf("total", rows),
-    by_entry: grouped(rows, (r) => r.entry),
-    by_actor_kind: grouped(rows, (r) => r.actor_kind),
-    by_mission: grouped(rows, (r) => r.mission_id),
-    by_team: grouped(rows, (r) => r.team_id),
+    total,
+    by_entry: sortGroups(byEntry),
+    by_actor_kind: sortGroups(byActor),
+    by_mission: sortGroups(byMission),
+    by_team: sortGroups(byTeam),
     legacy: {
       team_reservations_settled_tokens: legacySum(
         `SELECT COALESCE(SUM(COALESCE(settled_tokens,0)),0) AS total FROM budget_reservations
-         WHERE status='settled' AND id NOT IN (SELECT id FROM usage_receipts)`,
+         WHERE status='settled' AND id NOT IN (SELECT id FROM usage_receipts)${where.length > 0 ? ` AND ${where.join(" AND ")}` : ""}`,
       ),
       mission_ledger_settled_tokens: legacySum(
         `SELECT COALESCE(SUM(COALESCE(settled_amount,0)),0) AS total FROM mission_usage_ledger
-         WHERE status='settled' AND kind != 'grant' AND id NOT IN (SELECT id FROM usage_receipts)`,
+         WHERE status='settled' AND kind != 'grant' AND id NOT IN (SELECT id FROM usage_receipts)${where.length > 0 ? ` AND ${where.join(" AND ")}` : ""}`,
       ),
     },
   });

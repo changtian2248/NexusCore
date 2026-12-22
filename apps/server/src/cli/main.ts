@@ -10,7 +10,7 @@
  * 真需要逻辑的命令（等一轮跑完、审批先取凭据、二进制导出）。业务规则
  * 一条都不在这里重写。
  */
-import { UI_PACK_THEME_IDS, type UiPackListResponse, type UiPackActiveResponse, type UiThemeName } from "@nexuscore/contracts";
+import type { UiPackListResponse, UiPackActiveResponse, UiThemeName } from "@nexuscore/contracts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { SERVER_VERSION } from "../config.js";
@@ -26,7 +26,6 @@ import { WORK_COMMANDS } from "./commands-work.js";
 import { SCHEDULING_COMMANDS } from "./commands-scheduling.js";
 import { STAGE7_COMMANDS } from "./commands-stage7.js";
 import { RELIABILITY_COMMANDS } from "./commands-reliability.js";
-import { inspectDatabase, listDatabaseSnapshots, restoreDatabaseSnapshot } from "../db-guard.js";
 import { basename, join as joinPath } from "node:path";
 import { STRINGS, pick, resolveLocale, type Locale, type Localized } from "./i18n.js";
 import { render } from "./render.js";
@@ -313,7 +312,7 @@ function hasField(target: Record<string, unknown>, field: string): boolean {
 }
 
 async function buildBody(parsed: Parsed, globals: Globals, locale: Locale): Promise<Record<string, unknown>> {
-  const body: Record<string, unknown> = { ...(parsed.command.bodyDefaults ?? {}) };
+  const body: Record<string, unknown> = structuredClone(parsed.command.bodyDefaults ?? {});
   let raw: string | undefined;
   if (globals.bodyFile !== undefined) {
     if (globals.bodyFile === "-") raw = await readStdin();
@@ -546,6 +545,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
 
   // D10 离线库工具。服务端起不来时也要能用，所以不连 REST。
   "db-check": async (_parsed, context) => {
+    const { inspectDatabase } = await import("../db-guard.js");
     const dir = context.options.dataDir;
     const main = inspectDatabase(joinPath(dir, "nexuscore.db"), "schema_migrations");
     const memory = inspectDatabase(joinPath(dir, "memory", "memory.sqlite3"), "memory_migrations");
@@ -553,16 +553,18 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     return { json: { ok, main, memory }, exitCode: ok ? 0 : EXIT.failure };
   },
   "db-snapshots": async (_parsed, context) => {
+    const { listDatabaseSnapshots } = await import("../db-guard.js");
     const dir = context.options.dataDir;
     return { json: { main: listDatabaseSnapshots(joinPath(dir, "nexuscore.db")), memory: listDatabaseSnapshots(joinPath(dir, "memory", "memory.sqlite3")) } };
   },
   "db-restore-snapshot": async (parsed, context) => {
     const state = await serverState(context);
-    if (state["running"]) {
+    if (state["running"] || state["pid_alive"] === true) {
       throw new CliError(EXIT.conflict, context.locale === "zh-CN"
-        ? "服务端还在跑，不能在它脚下换库。先 nexuscore server stop。"
-        : "The server is still running, and swapping its database underneath it isn't safe. Run nexuscore server stop first.");
+        ? "服务端还在跑（或进程仍存活），不能在它脚下换库。先 nexuscore server stop。"
+        : "The server is still running (or its process is still alive), and swapping its database underneath it isn't safe. Run nexuscore server stop first.");
     }
+    const { listDatabaseSnapshots, restoreDatabaseSnapshot } = await import("../db-guard.js");
     const dir = context.options.dataDir;
     const wanted = parsed.args["snapshot"] as string;
     const which = (parsed.values.get("database") as string | undefined) ?? (basename(wanted).startsWith("memory") ? "memory" : "main");
@@ -585,13 +587,40 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
   "server-start": async (_parsed, context) => {
     const state = await serverState(context);
     if (state["running"]) return { json: { ...state, started_by_us: false, note: pick(context.locale, STRINGS.alreadyRunning) } };
+    if (state["pid_alive"] === true) {
+      throw new CliError(
+        EXIT.conflict,
+        context.locale === "zh-CN"
+          ? "server.json 记录的服务端进程仍存活但健康检查超时，拒绝重复拉起第二个实例。"
+          : "The server process recorded in server.json is still alive though the health check timed out; refusing to spawn a second instance.",
+      );
+    }
     const runtime = await startServerDetached(context.options);
     return { json: { ...(await serverState(context)), url: baseUrlOf(runtime), started_by_us: true } };
   },
 
   "server-stop": async (_parsed, context) => {
     const runtime = readRuntimeFile(context.options.dataDir);
-    if (runtime === null || (await probe(baseUrlOf(runtime), runtime.token)) === null) {
+    if (runtime === null) {
+      return { json: { running: false, note: pick(context.locale, STRINGS.notRunning) } };
+    }
+    let probed = await probe(baseUrlOf(runtime), runtime.token);
+    if (probed === null && pidAlive(runtime.pid)) {
+      const deadline = Date.now() + 8_000;
+      while (probed === null && Date.now() < deadline && pidAlive(runtime.pid)) {
+        await sleep(250);
+        probed = await probe(baseUrlOf(runtime), runtime.token);
+      }
+      if (probed === null && pidAlive(runtime.pid)) {
+        throw new CliError(
+          EXIT.conflict,
+          context.locale === "zh-CN"
+            ? `pid ${runtime.pid} 仍存活但健康检查无响应，未能安全核对并停止。`
+            : `pid ${runtime.pid} is still alive but not responding to health checks; refusing to stop without verifying.`,
+        );
+      }
+    }
+    if (probed === null) {
       return { json: { running: false, note: pick(context.locale, STRINGS.notRunning) } };
     }
     // 停之前核对：这个端口上回话的，确实是 server.json 里记的那个 pid。
@@ -640,8 +669,11 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     // 就报，不等发出去。
     const attachmentIds: string[] = [...((parsed.values.get("attachment") as string[] | undefined) ?? [])];
     for (const file of (parsed.values.get("file") as string[] | undefined) ?? []) {
+      let encoded: string;
+      try { encoded = readFileSync(file).toString("base64"); }
+      catch { throw usageError(context.locale, STRINGS.fileNotFound, file); }
       const up = (await request(connection, context.options, "POST", `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments`, {
-        name: basename(file), base64: readFileSync(file).toString("base64"),
+        name: basename(file), base64: encoded,
         ...(parsed.values.get("confirm") ? { confirm: true } : {}),
       })).json as { attachment: { id: string } };
       attachmentIds.push(up.attachment.id);
@@ -697,34 +729,43 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
   "session-attach": async (parsed, context) => {
     const connection = await context.connection();
     const file = parsed.args["file"] as string;
+    let encoded: string;
+    try { encoded = readFileSync(file).toString("base64"); }
+    catch { throw usageError(context.locale, STRINGS.fileNotFound, file); }
     const { json } = await request(connection, context.options, "POST",
       `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/attachments`,
-      { name: basename(file), base64: readFileSync(file).toString("base64"), ...(parsed.values.get("confirm") ? { confirm: true } : {}) });
+      { name: basename(file), base64: encoded, ...(parsed.values.get("confirm") ? { confirm: true } : {}) });
     return { json };
   },
   "attachment-download": async (parsed, context) => {
     const connection = await context.connection();
     const { bytes, filename } = await requestBytes(connection, context.options,
       `/api/v1/attachments/${encodeURIComponent(parsed.args["id"] as string)}/content${parsed.values.get("confirm") ? "?confirm=1" : ""}`);
-    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? "attachment";
-    writeFileSync(out, bytes);
+    const safeName = filename ? basename(filename.replace(/\\/g, "/")) : "";
+    const out = (parsed.values.get("out") as string | undefined) ?? (safeName && safeName !== "." && safeName !== ".." ? safeName : "attachment");
+    try { writeFileSync(out, bytes); }
+    catch (error) { throw new CliError(EXIT.failure, context.locale === "zh-CN" ? `写入文件失败：${out}（${error instanceof Error ? error.message : String(error)}）` : `Failed to write file: ${out} (${error instanceof Error ? error.message : String(error)})`); }
     return { json: { path: out, bytes: bytes.length } };
   },
   "session-export": async (parsed, context) => {
     const connection = await context.connection();
     const format = (parsed.values.get("format") as string | undefined) ?? "md";
     const { bytes, filename } = await requestBytes(connection, context.options,
-      `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/export?format=${format}${parsed.values.get("confirm") ? "&confirm=1" : ""}`);
-    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? `session.${format}`;
-    writeFileSync(out, bytes);
+      `/api/v1/sessions/${encodeURIComponent(parsed.args["session-id"] as string)}/export?format=${encodeURIComponent(format)}${parsed.values.get("confirm") ? "&confirm=1" : ""}`);
+    const safeName = filename ? basename(filename.replace(/\\/g, "/")) : "";
+    const out = (parsed.values.get("out") as string | undefined) ?? (safeName && safeName !== "." && safeName !== ".." ? safeName : `session.${format}`);
+    try { writeFileSync(out, bytes); }
+    catch (error) { throw new CliError(EXIT.failure, context.locale === "zh-CN" ? `写入文件失败：${out}（${error instanceof Error ? error.message : String(error)}）` : `Failed to write file: ${out} (${error instanceof Error ? error.message : String(error)})`); }
     return { json: { path: out, bytes: bytes.length, format } };
   },
   "artifact-export": async (parsed, context) => {
     const connection = await context.connection();
     const { bytes, filename } = await requestBytes(connection, context.options,
       `/api/v1/artifacts/${encodeURIComponent(parsed.args["id"] as string)}/export${parsed.values.get("confirm") ? "?confirm=1" : ""}`);
-    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? "artifact";
-    writeFileSync(out, bytes);
+    const safeName = filename ? basename(filename.replace(/\\/g, "/")) : "";
+    const out = (parsed.values.get("out") as string | undefined) ?? (safeName && safeName !== "." && safeName !== ".." ? safeName : "artifact");
+    try { writeFileSync(out, bytes); }
+    catch (error) { throw new CliError(EXIT.failure, context.locale === "zh-CN" ? `写入文件失败：${out}（${error instanceof Error ? error.message : String(error)}）` : `Failed to write file: ${out} (${error instanceof Error ? error.message : String(error)})`); }
     return { json: { path: out, bytes: bytes.length } };
   },
   search: async (parsed, context) => {
@@ -804,8 +845,10 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
       connection, context.options,
       `/api/v1/backups/${encodeURIComponent(parsed.args["backup-id"] as string)}/export`,
     );
-    const out = (parsed.values.get("out") as string | undefined) ?? filename ?? "nexuscore-backup.zip";
-    writeFileSync(out, bytes);
+    const safeName = filename ? basename(filename.replace(/\\/g, "/")) : "";
+    const out = (parsed.values.get("out") as string | undefined) ?? (safeName && safeName !== "." && safeName !== ".." ? safeName : "nexuscore-backup.zip");
+    try { writeFileSync(out, bytes); }
+    catch (error) { throw new CliError(EXIT.failure, context.locale === "zh-CN" ? `写入文件失败：${out}（${error instanceof Error ? error.message : String(error)}）` : `Failed to write file: ${out} (${error instanceof Error ? error.message : String(error)})`); }
     return {
       json: { path: out, bytes: bytes.length },
       ...(context.globals.json ? {} : { text: `${pick(context.locale, STRINGS.wrote)} ${out} (${bytes.length} bytes)` }),
@@ -813,6 +856,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
   },
 
   theme: async (parsed, context) => {
+    const { UI_PACK_THEME_IDS } = await import("@nexuscore/contracts");
     const key = parsed.args["theme"];
     if (key !== undefined && !Object.hasOwn(UI_PACK_THEME_IDS, key)) {
       throw usageError(context.locale, { zh: "请选择内置主题", en: "Choose a built-in theme" }, "ember | plain | abyss");
@@ -961,11 +1005,24 @@ export async function run(argv: string[]): Promise<number> {
   }
 
   const rest = tokens.slice(consumed);
-  if (globals.help || rest.includes("--help") || rest.includes("-h")) {
-    // --help 在 -- 之后是消息正文，不是求助。
-    const stop = rest.indexOf("--");
-    const before = stop === -1 ? rest : rest.slice(0, stop);
-    if (globals.help || before.includes("--help") || before.includes("-h")) {
+  {
+    // 只把真正出现在选项位置的 --help/-h 当作求助，跳过带值选项的参数值及 -- 之后的内容。
+    let wantsHelp = globals.help;
+    const optMap = new Map((command.options ?? []).map((o) => [`--${o.name}`, o]));
+    for (let i = 0; !wantsHelp && i < rest.length; i += 1) {
+      const tok = rest[i]!;
+      if (tok === "--") break;
+      if (tok === "--help" || tok === "-h") { wantsHelp = true; break; }
+      if (tok.startsWith("-") && tok !== "-") {
+        const { name, inline } = splitOption(tok);
+        if (inline === undefined) {
+          if (GLOBAL_VALUE.has(name) || (optMap.get(name)?.type !== undefined && optMap.get(name)?.type !== "flag")) {
+            i += 1;
+          }
+        }
+      }
+    }
+    if (wantsHelp) {
       process.stdout.write(`${commandHelp(command, locale)}\n`);
       return 0;
     }

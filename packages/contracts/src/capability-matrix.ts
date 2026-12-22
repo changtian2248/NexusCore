@@ -272,5 +272,6 @@ export function capabilityMatrixEntry(
   harnessId: string,
   locale: SupportedLocale = DEFAULT_LOCALE,
 ): CapabilityMatrixEntry {
-  return resolveEntry(MATRIX[harnessId] ?? UNKNOWN_DECLARATION, locale);
+  const declaration = Object.hasOwn(MATRIX, harnessId) ? MATRIX[harnessId]! : UNKNOWN_DECLARATION;
+  return resolveEntry(declaration, locale);
 }

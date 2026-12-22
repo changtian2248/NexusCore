@@ -26,9 +26,14 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const STAMP = ".nexuscore-build-stamp.json";
 
-function run(command, args) {
+function run(command, args, opts = {}) {
   try {
-    return execFileSync(command, args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync(command, args, {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
   } catch {
     return null;
   }
@@ -41,8 +46,11 @@ export function productVersion() {
 function workspaceFingerprint() {
   const commit = run("git", ["rev-parse", "HEAD"]);
   if (commit === null) return { commit: null, dirty: null, fingerprint: null };
-  const diff = run("git", ["diff", "HEAD"]) ?? "";
-  const untracked = run("git", ["ls-files", "--others", "--exclude-standard"]) ?? "";
+  const diff = run("git", ["diff", "HEAD"]);
+  const untracked = run("git", ["ls-files", "--others", "--exclude-standard"]);
+  if (diff === null || untracked === null) {
+    return { commit, dirty: null, fingerprint: null };
+  }
   const dirty = diff !== "" || untracked !== "";
   if (dirty) {
     // 说清脏在哪，不然 CI 里 dirty=true 只能靠猜（第一跑就是这样）。

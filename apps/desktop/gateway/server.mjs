@@ -358,11 +358,17 @@ export function createGateway(options = {}) {
    */
   function checkDesktopRequest(req, { requireCredential = true } = {}) {
     if (actualPort === null) return { status: 503, message: "Gateway Not Ready" };
-    if (req.headers.host !== `${HOST}:${actualPort}`) {
+    const allowedHosts =
+      actualPort === 80 ? new Set([`${HOST}:80`, HOST]) : new Set([`${HOST}:${actualPort}`]);
+    const allowedOrigins =
+      actualPort === 80
+        ? new Set([`http://${HOST}:80`, `http://${HOST}`])
+        : new Set([`http://${HOST}:${actualPort}`]);
+    if (!allowedHosts.has(req.headers.host)) {
       return { status: 403, message: "Forbidden Host" };
     }
     const origin = req.headers.origin;
-    if (origin !== undefined && origin !== `http://${HOST}:${actualPort}`) {
+    if (origin !== undefined && !allowedOrigins.has(origin)) {
       return { status: 403, message: "Forbidden Origin" };
     }
     if (req.headers["sec-fetch-site"] === "cross-site") {
@@ -502,12 +508,14 @@ export function createGateway(options = {}) {
   async function stopRuntime() {
     const target = child;
     if (!target || childExited || target.exitCode !== null || target.signalCode !== null) return;
+    let killTimer = null;
     const exited = new Promise((resolve) => {
       let settled = false;
       const done = () => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        if (killTimer !== null) clearTimeout(killTimer);
         resolve();
       };
       // 兜底超时，避免异常情况下阻塞网关退出。
@@ -523,22 +531,25 @@ export function createGateway(options = {}) {
           windowsHide: true,
         });
       } catch {
-        // 下面 child.kill() 兜底。
+        // 下面兜底。
       }
     } else if (target.pid !== undefined) {
-      // 非 Windows：先发送 SIGTERM。
+      // 非 Windows：先发 SIGTERM，若 2.5s 后仍未退出再升级为 SIGKILL。
       try {
         target.kill("SIGTERM");
       } catch {
         // 忽略。
       }
-    }
-    if (target.exitCode === null && target.signalCode === null) {
-      try {
-        target.kill();
-      } catch {
-        // 忽略。
-      }
+      killTimer = setTimeout(() => {
+        if (target.exitCode === null && target.signalCode === null) {
+          try {
+            target.kill("SIGKILL");
+          } catch {
+            // 忽略。
+          }
+        }
+      }, 2500);
+      killTimer.unref?.();
     }
     await exited;
   }
@@ -882,8 +893,14 @@ export function createGateway(options = {}) {
           sendAuthFailure(res, { status: 401, message: "Unauthorized" }, pathname);
           return;
         }
+        const previousBootstrap = bootstrapToken;
         bootstrapToken = null;
-        writeGatewayFile();
+        try {
+          writeGatewayFile();
+        } catch (err) {
+          bootstrapToken = previousBootstrap;
+          throw err;
+        }
         res.writeHead(302, {
           Location: "/host.html",
           "Set-Cookie": `${DESKTOP_COOKIE}=${desktopCredential}; HttpOnly; SameSite=Strict; Path=/`,
@@ -963,12 +980,30 @@ export function createGateway(options = {}) {
       await stopRuntime();
       throw err;
     }
+    if (closePromise) {
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+      await stopRuntime();
+      throw new Error("gateway 已在监听期间关闭");
+    }
     listening = true;
     const address = server.address();
     actualPort =
       address !== null && typeof address === "object" ? address.port : cfg.gatewayPort;
     url = `http://${HOST}:${actualPort}`;
-    writeGatewayFile();
+    try {
+      writeGatewayFile();
+    } catch (err) {
+      listening = false;
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+      await stopRuntime();
+      throw err;
+    }
     log(`nexuscore gateway listening on ${url}`);
     return { url, port: actualPort };
   }

@@ -90,15 +90,34 @@ export class ExtensionService {
       // 整个顶掉——团队和记忆工具无声消失，模型还以为那就是桥。
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("nexuscore 是内置工具桥的名字，不能用", "nexuscore is the built-in bridge's name and can't be reused"), loc("换个名字", "Pick another name"));
     }
-    if (body.kind === "mcp" && typeof (body.config?.["command"]) !== "string") {
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("MCP server 需要 config.command", "An MCP server needs config.command"), loc("比如 {\"command\":\"node\",\"args\":[\"server.mjs\"]}", "For example {\"command\":\"node\",\"args\":[\"server.mjs\"]}"));
+    if (body.kind === "mcp") {
+      if (typeof (body.config?.["command"]) !== "string" || body.config["command"].trim() === "") {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("MCP server 需要 config.command", "An MCP server needs config.command"), loc("比如 {\"command\":\"node\",\"args\":[\"server.mjs\"]}", "For example {\"command\":\"node\",\"args\":[\"server.mjs\"]}"));
+      }
+      validateMcpConfigFields(body.config);
     }
     const config = { ...(body.config ?? {}), ...(body.content !== undefined ? { content: body.content } : {}), ...(body.priority !== undefined ? { priority: body.priority } : {}) };
     const id = this.newId(); const ts = this.now();
     try {
-      this.store.db.prepare(
-        "INSERT INTO managed_extensions (id,kind,name,harness,workspace_path,enabled,config_json,tools_json,last_diagnostic,created_at,updated_at) VALUES (?,?,?,?,?,0,?,NULL,NULL,?,?)",
-      ).run(id, body.kind, body.name, body.harness ?? null, body.workspace_path ?? null, JSON.stringify(config), ts, ts);
+      this.store.transaction(() => {
+        // SQLite 的 UNIQUE 约束把 NULL 视为互不相等，harness/workspace_path 为空时需用 IS 语义查重。
+        const dup = this.store.db.prepare(
+          "SELECT id FROM managed_extensions WHERE kind=? AND name=? AND harness IS ? AND workspace_path IS ? LIMIT 1",
+        ).get(body.kind, body.name, body.harness ?? null, body.workspace_path ?? null) as { id: string } | undefined;
+        if (dup) throw new Error("UNIQUE constraint failed: managed_extensions");
+        if (body.kind === "mcp") {
+          const sanitized = body.name.replace(/[^A-Za-z0-9_-]/g, "_");
+          const siblings = this.store.db.prepare(
+            "SELECT name FROM managed_extensions WHERE kind='mcp' AND harness IS ? AND workspace_path IS ?",
+          ).all(body.harness ?? null, body.workspace_path ?? null) as unknown as Array<{ name: string }>;
+          if (siblings.some((s) => s.name.replace(/[^A-Za-z0-9_-]/g, "_") === sanitized)) {
+            throw new Error("UNIQUE constraint failed: managed_extensions sanitized");
+          }
+        }
+        this.store.db.prepare(
+          "INSERT INTO managed_extensions (id,kind,name,harness,workspace_path,enabled,config_json,tools_json,last_diagnostic,created_at,updated_at) VALUES (?,?,?,?,?,0,?,NULL,NULL,?,?)",
+        ).run(id, body.kind, body.name, body.harness ?? null, body.workspace_path ?? null, JSON.stringify(config), ts, ts);
+      });
     } catch {
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("同名扩展已经有了（同 kind/执行器/工作目录）", "An extension with that name already exists for this kind/harness/workspace"), loc("换个名字或改已有的", "Pick another name or edit the existing one"));
     }
@@ -114,14 +133,32 @@ export class ExtensionService {
 
   patch(id: string, body: { config?: Record<string, unknown>; content?: string; priority?: number; name?: string }): Record<string, unknown> {
     const r = this.row(id);
+    if (r.kind === "mcp" && body.config !== undefined) validateMcpConfigFields(body.config);
     const config = { ...JSON.parse(r.config_json), ...(body.config ?? {}), ...(body.content !== undefined ? { content: body.content } : {}), ...(body.priority !== undefined ? { priority: body.priority } : {}) };
-    // 改了命令就得重新批：启用状态不许跟着新命令偷渡。
-    const commandChanged = body.config?.["command"] !== undefined || body.config?.["args"] !== undefined || body.config?.["env"] !== undefined;
-    if (r.kind === "mcp" && body.name !== undefined && body.name.replace(/[^A-Za-z0-9_-]/g, "_") === "nexuscore") {
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("nexuscore 是内置工具桥的名字，不能用", "nexuscore is the built-in bridge's name and can't be reused"), loc("换个名字", "Pick another name"));
+    if (r.kind === "mcp" && typeof config["command"] !== "string") {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("MCP server 需要 config.command", "An MCP server needs config.command"), null);
     }
-    this.store.db.prepare("UPDATE managed_extensions SET config_json=?, name=?, enabled=?, updated_at=? WHERE id=?")
-      .run(JSON.stringify(config), body.name ?? r.name, commandChanged && r.kind === "mcp" ? 0 : r.enabled, this.now(), id);
+    // 改了命令就得重新批：启用状态不许跟着新命令偷渡，旧命令的诊断/工具清单也一并清掉。
+    const commandChanged = body.config?.["command"] !== undefined || body.config?.["args"] !== undefined || body.config?.["env"] !== undefined;
+    if (r.kind === "mcp" && body.name !== undefined) {
+      const sanitized = body.name.replace(/[^A-Za-z0-9_-]/g, "_");
+      if (sanitized === "nexuscore") {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("nexuscore 是内置工具桥的名字，不能用", "nexuscore is the built-in bridge's name and can't be reused"), loc("换个名字", "Pick another name"));
+      }
+      const siblings = this.store.db.prepare(
+        "SELECT id, name FROM managed_extensions WHERE kind='mcp' AND id != ? AND harness IS ? AND workspace_path IS ?",
+      ).all(id, r.harness, r.workspace_path) as unknown as Array<{ id: string; name: string }>;
+      if (siblings.some((s) => s.name.replace(/[^A-Za-z0-9_-]/g, "_") === sanitized)) {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("归一化后与已有 MCP server 重名", "Name collides with an existing MCP server after sanitization"), loc("换个名字", "Pick another name"));
+      }
+    }
+    if (commandChanged && r.kind === "mcp") {
+      this.store.db.prepare("UPDATE managed_extensions SET config_json=?, name=?, enabled=0, tools_json=NULL, last_diagnostic=NULL, updated_at=? WHERE id=?")
+        .run(JSON.stringify(config), body.name ?? r.name, this.now(), id);
+    } else {
+      this.store.db.prepare("UPDATE managed_extensions SET config_json=?, name=?, updated_at=? WHERE id=?")
+        .run(JSON.stringify(config), body.name ?? r.name, this.now(), id);
+    }
     return this.get(id);
   }
 
@@ -144,16 +181,17 @@ export class ExtensionService {
       this.store.db.prepare("UPDATE managed_extensions SET enabled=1, updated_at=? WHERE id=?").run(this.now(), id);
       return { extension: this.get(id), approval: null };
     }
-    const config = JSON.parse(r.config_json) as { command: string; args?: string[] };
+    const config = JSON.parse(r.config_json) as { command: string; args?: unknown };
+    const args = Array.isArray(config.args) ? config.args.map((a) => String(a)) : [];
     const approvalId = this.newId(); const ts = this.now();
-    const action = { extension_id: id, command: config.command, args: config.args ?? [], harness: r.harness };
+    const action = { extension_id: id, command: config.command, args, harness: r.harness };
     this.store.db.prepare(
       `INSERT INTO approval_items (id,kind,status,session_id,turn_id,harness,instance_id,mission_id,action_kind,
        tool_name,summary,detail_json,action_hash,scope_key,risk,supports_modify,version,created_at,expires_at,
        decided_at,decision,decided_by,decision_reason,consumed_at)
        VALUES (?,?, 'pending',NULL,NULL,?,NULL,NULL,'command',?,?,?,?,NULL,'high',0,1,?,?,NULL,NULL,NULL,NULL,NULL)`,
     ).run(approvalId, "mcp_enable", r.harness, r.name,
-      `启用 MCP server「${r.name}」：${config.command} ${(config.args ?? []).join(" ")}（它能在你的电脑上跑任意命令，工具由模型调用）`,
+      `启用 MCP server「${r.name}」：${config.command} ${args.join(" ")}（它能在你的电脑上跑任意命令，工具由模型调用）`,
       JSON.stringify(action),
       createHash("sha256").update(JSON.stringify(action)).digest("hex"),
       ts, new Date(Date.parse(ts) + 7 * 86_400_000).toISOString());
@@ -372,11 +410,30 @@ export function probeMcp(command: string, args: string[], env: Record<string, st
       }
     });
     child.on("exit", (code) => { if (!done) setTimeout(() => finish({ ok: false, error: `进程退出了（码 ${code}）${err ? `：${err.slice(0, 300)}` : ""}` }), 100); });
-    const send = (o: unknown) => child.stdin?.write(JSON.stringify(o) + "\n");
+    child.stdin?.on("error", () => undefined);
+    const send = (o: unknown) => {
+      try {
+        child.stdin?.write(JSON.stringify(o) + "\n");
+      } catch {
+        // 管道已关闭时由 exit 回调收口，避免未捕获 EPIPE。
+      }
+    };
     send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "nexuscore", version: "0.1" } } });
     send({ jsonrpc: "2.0", method: "notifications/initialized" });
     send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   });
+}
+
+export function validateMcpConfigFields(config: Record<string, unknown>): void {
+  if (config["args"] !== undefined && (!Array.isArray(config["args"]) || !config["args"].every((a) => typeof a === "string"))) {
+    throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("MCP config.args 必须是字符串数组", "MCP config.args must be an array of strings"), null);
+  }
+  if (config["env"] !== undefined) {
+    const env = config["env"];
+    if (env === null || typeof env !== "object" || Array.isArray(env) || !Object.values(env as Record<string, unknown>).every((v) => typeof v === "string")) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("MCP config.env 必须是字符串键值对象", "MCP config.env must be a string-to-string object"), null);
+    }
+  }
 }
 
 /** 工具桥合并用：这个 harness/工作目录下启用且批过的 MCP server。 */
@@ -384,7 +441,11 @@ export function enabledMcpServers(store: Store, harness: string, workspace: stri
   if (!MCP_WIRED_HARNESSES.includes(harness)) return [];
   const rows = store.db.prepare("SELECT * FROM managed_extensions WHERE kind='mcp' AND enabled=1").all() as unknown as ExtensionRow[];
   return rows.filter((r) => r.name.replace(/[^A-Za-z0-9_-]/g, "_") !== "nexuscore" && (r.harness === null || r.harness === harness) && (r.workspace_path === null || r.workspace_path === workspace))
-    .map((r) => { const c = JSON.parse(r.config_json); return { name: r.name.replace(/[^A-Za-z0-9_-]/g, "_"), command: c.command, args: c.args ?? [], env: c.env, tools: r.tools_json ? JSON.parse(r.tools_json) : null }; });
+    .map((r) => {
+      const c = JSON.parse(r.config_json) as { command: string; args?: unknown; env?: Record<string, string> };
+      const args = Array.isArray(c.args) ? c.args.map((a) => String(a)) : [];
+      return { name: r.name.replace(/[^A-Za-z0-9_-]/g, "_"), command: c.command, args, ...(c.env ? { env: c.env } : {}), tools: r.tools_json ? JSON.parse(r.tools_json) : null };
+    });
 }
 
 /** 启用的受管规则，按优先级（小的先）拼。优先级可见可配就在这。 */

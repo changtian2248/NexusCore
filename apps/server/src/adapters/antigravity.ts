@@ -143,7 +143,7 @@ function numberOrNull(value: unknown): number | null {
 
 
 
-const agyBridgeRefs = new Map<string, { count: number; original: string | null }>();
+const agyBridgeRefs = new Map<string, { count: number; original: string | null; entries: Map<string, { count: number; spec: string; payload: { command: string; args: string[]; disabled: boolean } }> }>();
 
 /**
  * 为本轮工具桥生成 agy `--settings` 会话级白名单（永不落盘修改用户 settings.json）。
@@ -176,10 +176,35 @@ export function syncAgyToolBridge(homeDir: string, channel: ToolChannelHandle | 
   const file = join(configDir, "mcp_config.json");
   if (!channel) return () => undefined;
 
+  const payload = {
+    command: channel.node_path,
+    args: [channel.shim_path],
+    disabled: false,
+  };
+  const spec = JSON.stringify(payload);
   let entry = agyBridgeRefs.get(file);
   if (entry) {
+    const existing = entry.entries.get(channel.server_name);
+    if (existing && existing.spec === spec) {
+      entry.count += 1;
+      existing.count += 1;
+      return () => releaseAgyToolBridge(file, channel.server_name);
+    }
+    const current = existsSync(file) ? readFileSync(file, "utf8") : "{}";
+    let parsed: unknown;
+    try { parsed = JSON.parse(current); } catch {
+      throw new Error("mcp_config.json 不是合法 JSON，NexusCore 不会覆盖它");
+    }
+    const root = asRecord(parsed);
+    if (!root) throw new Error("mcp_config.json 顶层不是对象，NexusCore 不会覆盖它");
+    const servers = asRecord(root["mcpServers"]) ?? {};
+    servers[channel.server_name] = payload;
+    root["mcpServers"] = servers;
+    writeFileSync(file, `${JSON.stringify(root, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(file, 0o600); } catch { /* Windows */ }
     entry.count += 1;
-    return () => releaseAgyToolBridge(file);
+    entry.entries.set(channel.server_name, { count: (existing?.count ?? 0) + 1, spec, payload });
+    return () => releaseAgyToolBridge(file, channel.server_name);
   }
 
   const original = existsSync(file) ? readFileSync(file, "utf8") : null;
@@ -196,23 +221,26 @@ export function syncAgyToolBridge(homeDir: string, channel: ToolChannelHandle | 
     root = rec;
   }
   const servers = asRecord(root["mcpServers"]) ?? {};
-  servers[channel.server_name] = {
-    command: channel.node_path,
-    args: [channel.shim_path],
-    disabled: false,
-  };
+  servers[channel.server_name] = payload;
   root["mcpServers"] = servers;
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   writeFileSync(file, `${JSON.stringify(root, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   try { chmodSync(file, 0o600); } catch { /* Windows */ }
-  agyBridgeRefs.set(file, { count: 1, original });
-  return () => releaseAgyToolBridge(file);
+  const entries = new Map<string, { count: number; spec: string; payload: { command: string; args: string[]; disabled: boolean } }>();
+  entries.set(channel.server_name, { count: 1, spec, payload });
+  agyBridgeRefs.set(file, { count: 1, original, entries });
+  return () => releaseAgyToolBridge(file, channel.server_name);
 }
 
-function releaseAgyToolBridge(file: string): void {
+function releaseAgyToolBridge(file: string, serverName: string): void {
   const entry = agyBridgeRefs.get(file);
   if (!entry) return;
   entry.count -= 1;
+  const serverEntry = entry.entries.get(serverName);
+  if (serverEntry) {
+    serverEntry.count -= 1;
+    if (serverEntry.count <= 0) entry.entries.delete(serverName);
+  }
   if (entry.count > 0) return;
   agyBridgeRefs.delete(file);
   try {
@@ -306,6 +334,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     };
 
     const cancel = async (): Promise<void> => {
+      if (state.settled) return;
       if (state.aborted) {
         state.finishAbort?.();
         return;
@@ -315,12 +344,18 @@ export class AntigravityAdapter implements HarnessAdapter {
       state.finishAbort?.();
     };
 
+    const onAbort = (): void => {
+      void cancel();
+    };
+    const cleanupAbort = (): void => {
+      input.signal.removeEventListener("abort", onAbort);
+    };
     if (!input.signal.aborted) {
-      input.signal.addEventListener("abort", () => void cancel(), { once: true });
+      input.signal.addEventListener("abort", onAbort, { once: true });
     }
 
     return {
-      events: this.produce(input, state),
+      events: this.produce(input, state, cleanupAbort),
       cancel,
     };
   }
@@ -394,7 +429,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     return null;
   }
 
-  private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
+  private async *produce(input: AdapterRunInput, state: RunState, cleanupAbort: () => void): AsyncGenerator<AdapterEvent> {
     if (state.aborted) throw abortError();
 
     const config = this.loadConfig();
@@ -479,58 +514,62 @@ export class AntigravityAdapter implements HarnessAdapter {
       }
     }
 
-    let child: SpawnedProcess;
+    let enteredLineLoop = false;
     try {
-      child = this.spawnImpl(exe, args, childSpawnOptions(this.platform, {
-        cwd,
-        // 第六阶段：HOME 隔离在 Linux 实测成立（agy 真把配置写进
-        // $HOME/.gemini）。代价是子进程看不见原来的 HOME，git 配置
-        // 之类不在里面；Windows 对应 USERPROFILE，没真机验过。
-        env: assembleChildEnv({ injected: {
-          ...(input.instance_run?.env ?? {}),
-          ...(input.tool_channel ? { [BRIDGE_CONFIG_ENV]: input.tool_channel.bridge_config_file } : {}),
-          ...(() => {
-            const home = input.instance_run?.home_path;
-            if (!home) return {};
-            mkdirSync(home, { recursive: true });
-            return this.platform === "win32" ? { USERPROFILE: home, HOME: home } : { HOME: home };
-          })(),
-        } }),
-        stdio: ["pipe", "pipe", "pipe"],
-      }));
-    } catch (error) {
-      releaseBridge();
-      throw this.spawnFailure(error);
-    }
-    state.child = child;
-    writeStdin(child, `${JSON.stringify({ event: "user", message: { content: promptText } })}\n`);
-    if (memoryControl) {
-      const { warning } = recordInjection(this.dataDirOf(), {
-        ...manifestBase({
-          adapter: "antigravity",
-          profile: input.harness_profile ?? null,
-          sessionId: input.session_id,
-          method: "prompt_prefix+disable_slash_commands",
-          injection: input.memory_injection ?? null,
-          injectionText: memoryText,
-          disabledSwitches: ["--disable-slash-commands"],
-          isolation: input.instance_run?.home_path
-            ? { mechanism: "managed_home", path: input.instance_run.home_path, user_global_config_untouched: true }
-            : { mechanism: "none", path: null, user_global_config_untouched: true },
-        }),
-        target_paths: ["argv:agy --disable-slash-commands；注入+正文走 stdin stream-json"],
-        original_hash: null,
-        generated_hash: sha256Hex(memoryText),
-        global_config_touched: false,
-        restore_action: { kind: "ephemeral", note: "仅启动参数；实例在受管 HOME 里跑，你原来的目录没动" },
-      });
-      if (warning !== null) yield manifestWarningEvent(warning);
-    }
+      let child: SpawnedProcess;
+      try {
+        child = this.spawnImpl(exe, args, childSpawnOptions(this.platform, {
+          cwd,
+          // 第六阶段：HOME 隔离在 Linux 实测成立（agy 真把配置写进
+          // $HOME/.gemini）。代价是子进程看不见原来的 HOME，git 配置
+          // 之类不在里面；Windows 对应 USERPROFILE，没真机验过。
+          env: assembleChildEnv({ injected: {
+            ...(input.instance_run?.env ?? {}),
+            ...(input.tool_channel ? { [BRIDGE_CONFIG_ENV]: input.tool_channel.bridge_config_file } : {}),
+            ...(() => {
+              const home = input.instance_run?.home_path;
+              if (!home) return {};
+              mkdirSync(home, { recursive: true });
+              return this.platform === "win32" ? { USERPROFILE: home, HOME: home } : { HOME: home };
+            })(),
+          } }),
+          stdio: ["pipe", "pipe", "pipe"],
+        }));
+      } catch (error) {
+        throw this.spawnFailure(error);
+      }
+      state.child = child;
+      writeStdin(child, `${JSON.stringify({ event: "user", message: { content: promptText } })}\n`);
+      if (memoryControl) {
+        const { warning } = recordInjection(this.dataDirOf(), {
+          ...manifestBase({
+            adapter: "antigravity",
+            profile: input.harness_profile ?? null,
+            sessionId: input.session_id,
+            method: "prompt_prefix+disable_slash_commands",
+            injection: input.memory_injection ?? null,
+            injectionText: memoryText,
+            disabledSwitches: ["--disable-slash-commands"],
+            isolation: input.instance_run?.home_path
+              ? { mechanism: "managed_home", path: input.instance_run.home_path, user_global_config_untouched: true }
+              : { mechanism: "none", path: null, user_global_config_untouched: true },
+          }),
+          target_paths: ["argv:agy --disable-slash-commands；注入+正文走 stdin stream-json"],
+          original_hash: null,
+          generated_hash: sha256Hex(memoryText),
+          global_config_touched: false,
+          restore_action: { kind: "ephemeral", note: "仅启动参数；实例在受管 HOME 里跑，你原来的目录没动" },
+        });
+        if (warning !== null) yield manifestWarningEvent(warning);
+      }
 
-    let sawSession: string | null = input.harness_session_id;
-    let textN = 0;
-    let reasoningN = 0;
-    let toolN = 0;
+      let sawSession: string | null = input.harness_session_id;
+      let textN = 0;
+      let reasoningN = 0;
+      let activeTextId: string | null = null;
+      let activeReasoningId: string | null = null;
+      let toolN = 0;
+      const pendingFallbackToolIds = new Map<string, string[]>();
     const usage: UsageAcc = {
       input_tokens: null,
       output_tokens: null,
@@ -618,12 +657,15 @@ export class AntigravityAdapter implements HarnessAdapter {
       const stepType = step["step_type"] ?? step["type"];
       if (stepType === "agent_response" && typeof step["text_delta"] === "string" && step["text_delta"] !== "") {
         sawTextDelta = true;
+        activeReasoningId = null;
+        if (activeTextId === null) activeTextId = `${input.turn_id}:text:${textN++}`;
         queue.push({
           type: "item.text.delta",
-          data: { item_id: `${input.turn_id}:text:${textN++}`, delta: step["text_delta"] },
+          data: { item_id: activeTextId, delta: step["text_delta"] },
         });
       } else if (stepType === "tool") {
-        const callId = String(step["id"] ?? step["tool_id"] ?? step["call_id"] ?? toolN++);
+        activeTextId = null;
+        activeReasoningId = null;
         const status = String(step["state"] ?? step["status"] ?? "").toUpperCase();
         const info = asRecord(step["tool_info"]) ?? {};
         const toolName =
@@ -634,6 +676,21 @@ export class AntigravityAdapter implements HarnessAdapter {
               : typeof step["tool"] === "string" && step["tool"] !== ""
                 ? step["tool"]
                 : "unknown";
+        const explicitId = step["id"] ?? step["tool_id"] ?? step["call_id"];
+        let callId: string;
+        if (explicitId !== undefined && explicitId !== null && String(explicitId) !== "") {
+          callId = String(explicitId);
+        } else if (status === "ACTIVE") {
+          callId = String(toolN++);
+          const list = pendingFallbackToolIds.get(toolName) ?? [];
+          list.push(callId);
+          pendingFallbackToolIds.set(toolName, list);
+        } else if (status === "DONE" || status === "ERROR") {
+          const list = pendingFallbackToolIds.get(toolName);
+          callId = list && list.length > 0 ? list.shift()! : String(toolN++);
+        } else {
+          callId = String(toolN++);
+        }
         const toolInput = info["parameters"] ?? step["arguments"] ?? step["tool_input"] ?? step["input"] ?? null;
         if (status === "ACTIVE") {
           queue.push({
@@ -667,9 +724,10 @@ export class AntigravityAdapter implements HarnessAdapter {
             ? step["reasoning"]
             : null;
       if (delta !== null && delta !== "") {
+        if (activeReasoningId === null) activeReasoningId = `${input.turn_id}:reasoning:${reasoningN++}`;
         queue.push({
           type: "item.reasoning.delta",
-          data: { item_id: `${input.turn_id}:reasoning:${reasoningN++}`, delta },
+          data: { item_id: activeReasoningId, delta },
         });
       }
       const rawUsage = asRecord(step["usage"]) ?? asRecord(record["usage"]);
@@ -751,7 +809,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       if (state.aborted) reject(abortError());
     });
     void abortWait.catch(() => undefined);
-    try {
+    enteredLineLoop = true;
       const outcome = yield* runLineChild(
         child,
         {
@@ -793,9 +851,14 @@ export class AntigravityAdapter implements HarnessAdapter {
       });
       if (failed) throw failed;
     } finally {
+      if (!enteredLineLoop && state.child !== null) {
+        killTree(state.child, this.platform);
+      }
+      state.child = null;
       releaseBridge();
       state.settled = true;
       state.finishAbort = null;
+      cleanupAbort();
     }
   }
 

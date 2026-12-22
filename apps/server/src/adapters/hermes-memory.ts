@@ -16,6 +16,7 @@
  * （目录 0700、文件 0600），和原文件同机同权限级别，不扩大暴露面；
  * manifest 里只有哈希和路径，没有内容。
  */
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ERROR_CODES, NxcError } from "@nexuscore/contracts";
@@ -60,7 +61,8 @@ export interface HermesMemoryOverlay {
 
 /** 把 memory 段的三个键设成关闭值，返回新文本。看不懂的形态抛错。 */
 export function overlayHermesMemoryConfig(text: string): string {
-  const lines = text.split("\n");
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
   let blockStart = -1;
   let blockEnd = lines.length;
   for (let i = 0; i < lines.length; i += 1) {
@@ -74,39 +76,36 @@ export function overlayHermesMemoryConfig(text: string): string {
           localized(loc("把 memory 段改成普通缩进块，或者自己把 memory_enabled/user_profile_enabled 设成 false", "Turn the memory section into a normal indented block, or set memory_enabled/user_profile_enabled to false yourself")),
         );
       }
-    } else if (/^\S/.test(line) && line.trim() !== "") {
+    } else if (/^\S/.test(line) && !line.startsWith("#")) {
       blockEnd = i;
       break;
     }
   }
   if (blockStart === -1) {
-    const sep = text === "" || text.endsWith("\n") ? "" : "\n";
+    const sep = text === "" || text.endsWith("\n") ? "" : eol;
     const block = [
       "# NexusCore C10：统一记忆接管，原生记忆关闭（回滚见 injection manifest）",
       "memory:",
       ...Object.entries(HERMES_MEMORY_KEYS).map(([k, v]) => `  ${k}: ${v}`),
       "",
-    ].join("\n");
+    ].join(eol);
     return `${text}${sep}${block}`;
   }
   const remaining = new Map<string, string>(Object.entries(HERMES_MEMORY_KEYS));
   for (let i = blockStart + 1; i < blockEnd; i += 1) {
-    const match = /^(\s+)([A-Za-z_]+):(\s*)([^#\n]*?)(\s*#.*)?$/.exec(lines[i]!);
+    const match = /^([ ]{1,4})([A-Za-z_]+):[ ]*([^\r\n]*?)([ ]+#.*)?$/.exec(lines[i]!);
     if (!match) continue;
     const key = match[2]!;
     const wanted = remaining.get(key);
     if (wanted === undefined) continue;
-    // 只认 memory 段的直接子键（缩进最浅的那层由首次命中决定也够了：
-    // 这三个键名在更深层级重复出现的概率低，但缩进超过 4 就跳过）。
-    if (match[1]!.length > 4) continue;
-    lines[i] = `${match[1]}${key}: ${wanted}${match[5] ?? ""}`;
+    lines[i] = `${match[1]}${key}: ${wanted}${match[4] ?? ""}`;
     remaining.delete(key);
   }
   if (remaining.size > 0) {
     const insert = [...remaining.entries()].map(([k, v]) => `  ${k}: ${v}`);
     lines.splice(blockStart + 1, 0, ...insert);
   }
-  return lines.join("\n");
+  return lines.join(eol);
 }
 
 /** 当前 config.yaml 的 memory 开关读数（零成本核验用）。 */
@@ -121,15 +120,18 @@ export function readHermesMemorySwitches(home: string): Record<string, string | 
     return out;
   }
   let inBlock = false;
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (/^memory:\s*(#.*)?$/.test(line)) {
       inBlock = true;
       continue;
     }
-    if (inBlock && /^\S/.test(line) && line.trim() !== "") inBlock = false;
+    if (inBlock && /^\S/.test(line) && !line.startsWith("#")) inBlock = false;
     if (!inBlock) continue;
-    const match = /^\s{1,4}([A-Za-z_]+):\s*([^#\n]*?)\s*(?:#.*)?$/.exec(line);
-    if (match && match[1]! in HERMES_MEMORY_KEYS) out[match[1]!] = match[2]!.trim();
+    const match = /^[ ]{1,4}([A-Za-z_]+):[ ]*(.*?)(?:[ ]+#.*)?$/.exec(line);
+    if (match && match[1]! in HERMES_MEMORY_KEYS) {
+      const value = match[2]!.trim();
+      out[match[1]!] = value === "" ? null : value;
+    }
   }
   for (const key of Object.keys(HERMES_MEMORY_KEYS)) out[key] ??= null;
   return out;
@@ -144,7 +146,7 @@ export function ensureHermesMemoryOff(dataDir: string, home: string): HermesMemo
   const original = existsSync(path) ? readFileSync(path, "utf8") : "";
   const next = overlayHermesMemoryConfig(original);
   if (next === original) {
-    const { generatedHash } = backupBeforeWrite(dataDir, "hermes", path, next);
+    const generatedHash = createHash("sha256").update(next).digest("hex");
     return {
       changed: false,
       path,

@@ -25,9 +25,9 @@ const OUTPUT_BUDGET = 80_000_000;
 function loadSecrets() {
   const path = join(homedir(), ".nexuscore-secrets/minimax.env");
   const out = {};
-  for (const line of readFileSync(path, "utf8").split("\n")) {
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
     const m = line.match(/^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
-    if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, "");
+    if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, "");
   }
   return out;
 }
@@ -157,6 +157,7 @@ const app = await createApp({ NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXU
   nxmAutomation: { startWorker: false },
 });
 
+try {
 const session = await app.runtime.createSession({
   harness: "claude-code",
   title: "A8 真链路验证",
@@ -236,6 +237,8 @@ redactor.assertClean(serialized, "a8 real-call evidence");
 writeFileSync(join(EVIDENCE, "claude-code-real-call.json"), `${serialized}\n`);
 console.log(`轮次 ${turnRow.status}，审计 ${audit.length} 行，记忆条目 ${entries.length}，verdict=${evidence.verdict}`);
 console.log("助手文本：", text.slice(0, 400));
-await app.close();
-rmSync(dir, { recursive: true, force: true });
 if (evidence.verdict !== "real_model_tool_call_verified") process.exitCode = 2;
+} finally {
+  await app.close().catch(() => {});
+  rmSync(dir, { recursive: true, force: true });
+}

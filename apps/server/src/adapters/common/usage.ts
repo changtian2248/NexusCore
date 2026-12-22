@@ -123,7 +123,7 @@ function diff(a: Usage, b: Usage): Usage {
   for (const key of KEYS) {
     const left = a[key];
     const right = b[key];
-    out[key] = left === null ? null : Math.max(0, left - (right ?? 0));
+    out[key] = left === null || right === null ? null : Math.max(0, left - right);
   }
   return out;
 }

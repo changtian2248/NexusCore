@@ -191,11 +191,15 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
     };
     setFormError(null);
     setCreating(true);
-    const created = await applyAction(
-      () => api.createTeamTask(teamId, body),
-      fmt(copy.team.toasts.taskCreated, { title: body.title }),
-    );
-    setCreating(false);
+    let created: unknown = null;
+    try {
+      created = await applyAction(
+        () => api.createTeamTask(teamId, body),
+        fmt(copy.team.toasts.taskCreated, { title: body.title }),
+      );
+    } finally {
+      setCreating(false);
+    }
     if (created === null) return; // 失败：保留输入
     setTitle("");
     setDescription("");
@@ -249,11 +253,15 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
     const target = reassignTarget[task.id] ?? AUTO_TARGET;
     setReassigning((previous) => ({ ...previous, [task.id]: true }));
     if (target === AUTO_TARGET) {
-      const res = await applyAction(
-        () => api.reassignTeamTask(teamId, task.id, { auto: true }),
-        m4.autoReassigned,
-      );
-      setReassigning((previous) => ({ ...previous, [task.id]: false }));
+      let res = null;
+      try {
+        res = await applyAction(
+          () => api.reassignTeamTask(teamId, task.id, { auto: true }),
+          m4.autoReassigned,
+        );
+      } finally {
+        setReassigning((previous) => ({ ...previous, [task.id]: false }));
+      }
       if (res === null) return;
       const blockers = res.task.dispatch?.blockers ?? [];
       if (res.decision === null || blockers.length > 0) {
@@ -262,11 +270,15 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
       setReassignOpen((previous) => ({ ...previous, [task.id]: false }));
       return;
     }
-    const res = await applyAction(
-      () => api.reassignTeamTask(teamId, task.id, { member_id: target }),
-      fmt(m4.reassignedTo, { name: members.find((member) => member.id === target)?.name ?? shortId(target) }),
-    );
-    setReassigning((previous) => ({ ...previous, [task.id]: false }));
+    let res = null;
+    try {
+      res = await applyAction(
+        () => api.reassignTeamTask(teamId, task.id, { member_id: target }),
+        fmt(m4.reassignedTo, { name: members.find((member) => member.id === target)?.name ?? shortId(target) }),
+      );
+    } finally {
+      setReassigning((previous) => ({ ...previous, [task.id]: false }));
+    }
     if (res === null) return;
     setReassignOpen((previous) => ({ ...previous, [task.id]: false }));
   };
@@ -279,17 +291,21 @@ export function TeamTasksPanel({ teamId, detail, applyAction, loadAttempts, noti
   ): Promise<void> => {
     if (readOnly || isolationBusy[isolation.id] === true) return;
     setIsolationBusy((previous) => ({ ...previous, [isolation.id]: true }));
-    const result =
-      kind === "merge"
-        ? await applyAction(
-            () => api.mergeIsolation(teamId, task.id, { isolation_id: isolation.id }),
-            copy.team.toasts.isolationMerged,
-          )
-        : await applyAction(
-            () => api.rollbackIsolation(teamId, task.id, { isolation_id: isolation.id }),
-            copy.team.toasts.isolationRolledBack,
-          );
-    setIsolationBusy((previous) => ({ ...previous, [isolation.id]: false }));
+    let result = null;
+    try {
+      result =
+        kind === "merge"
+          ? await applyAction(
+              () => api.mergeIsolation(teamId, task.id, { isolation_id: isolation.id }),
+              copy.team.toasts.isolationMerged,
+            )
+          : await applyAction(
+              () => api.rollbackIsolation(teamId, task.id, { isolation_id: isolation.id }),
+              copy.team.toasts.isolationRolledBack,
+            );
+    } finally {
+      setIsolationBusy((previous) => ({ ...previous, [isolation.id]: false }));
+    }
     if (result === null) return;
     await loadIsolations(task.id);
   };

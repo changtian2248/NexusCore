@@ -76,7 +76,10 @@ const PERMISSION_NOTES: Record<string, Record<string, string>> = lazy(() => {
 });
 
 export function permissionNote(harness: string, mode: string): string {
-  return PERMISSION_NOTES[harness]?.[mode] ?? a5LogicText.thisModeSRealSemantics;
+  if (!Object.hasOwn(PERMISSION_NOTES, harness)) return a5LogicText.thisModeSRealSemantics;
+  const table = PERMISSION_NOTES[harness];
+  if (!table || !Object.hasOwn(table, mode)) return a5LogicText.thisModeSRealSemantics;
+  return table[mode] ?? a5LogicText.thisModeSRealSemantics;
 }
 
 export function isDangerousPermission(mode: string | null): boolean {
@@ -138,8 +141,17 @@ export function impactSummary(impact: ChangeImpact | null): string | null {
   return parts.length === 0 ? a5LogicText.nothingReferencesItRightNow : a5LogicText.thisTouches(parts.join(commonText.semi));
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value ?? null);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const rec = value as Record<string, unknown>;
+  const keys = Object.keys(rec).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(rec[k])}`).join(",")}}`;
+}
+
 export function dirtyFields<T extends Record<string, unknown>>(initial: T, current: T): string[] {
-  return Object.keys(current).filter((key) => JSON.stringify(initial[key] ?? null) !== JSON.stringify(current[key] ?? null));
+  const keys = new Set([...Object.keys(initial), ...Object.keys(current)]);
+  return [...keys].filter((key) => canonicalJson(initial[key] ?? null) !== canonicalJson(current[key] ?? null));
 }
 
 /* ------------------------------------------------------------ 设置搜索 */
@@ -208,9 +220,9 @@ export function timeAgo(iso: string | null, now = Date.now()): string | null {
   if (iso === null) return null;
   const at = Date.parse(iso);
   if (!Number.isFinite(at)) return iso;
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  const seconds = Math.max(0, Math.floor((now - at) / 1000));
   if (seconds < 60) return a5LogicText.justNow;
-  if (seconds < 3600) return a5LogicText.minutesAgo(Math.round(seconds / 60));
-  if (seconds < 86400) return a5LogicText.hoursAgo(Math.round(seconds / 3600));
-  return a5LogicText.daysAgo(Math.round(seconds / 86400));
+  if (seconds < 3600) return a5LogicText.minutesAgo(Math.floor(seconds / 60));
+  if (seconds < 86400) return a5LogicText.hoursAgo(Math.floor(seconds / 3600));
+  return a5LogicText.daysAgo(Math.floor(seconds / 86400));
 }

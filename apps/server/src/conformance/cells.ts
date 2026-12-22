@@ -120,8 +120,12 @@ export function staleCapabilities(harness: string, installedVersion: string | nu
     list.push(cell);
     byCapability.set(cell.capability, list);
   }
+  const matchesVersion = (installed: string, verified: string): boolean => {
+    const escaped = verified.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[\\s/v])${escaped}(?=$|[\\s+])`).test(installed);
+  };
   for (const [capability, cells] of byCapability) {
-    if (!cells.some((c) => installedVersion.includes(c.executor_version))) {
+    if (!cells.some((c) => matchesVersion(installedVersion, c.executor_version))) {
       stale.set(capability, cells[cells.length - 1]!);
     }
   }

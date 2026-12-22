@@ -66,11 +66,24 @@ function candidateOf(raw: unknown, index: number, activeId: string | null): Pars
   const env = rec(r["env"]) ?? {};
   const sourceId = str(r, "id", "uuid", "slug", "selector") ?? String(index);
   const name = str(r, "name", "label", "title", "displayName") ?? sourceId;
-  const baseUrl =
+  const rawBaseUrl =
     str(r, "baseUrl", "base_url", "url", "endpoint", "apiUrl", "api_url") ??
     str(env, "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL");
   const protocolRaw = str(r, "protocol", "apiFormat", "api_format", "format", "type", "kind");
   const notes: string[] = [];
+  let baseUrl = rawBaseUrl;
+  if (rawBaseUrl !== null) {
+    try {
+      const parsedUrl = new URL(rawBaseUrl);
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        baseUrl = null;
+        notes.push(localized(loc(`Base URL 协议「${parsedUrl.protocol}」不受支持（仅允许 http/https），先不导`, `Base URL scheme "${parsedUrl.protocol}" is not supported (only http/https); skipping import`)));
+      }
+    } catch {
+      baseUrl = null;
+      notes.push(localized(loc(`Base URL「${rawBaseUrl}」不是合法 URL，先不导`, `Base URL "${rawBaseUrl}" is not a valid URL; skipping import`)));
+    }
+  }
   let protocol: CcHahaProviderCandidate["protocol"] = null;
   const p = (protocolRaw ?? "").toLowerCase();
   if (p === "" || p.includes("anthropic") || p.includes("claude")) protocol = "anthropic_compat";

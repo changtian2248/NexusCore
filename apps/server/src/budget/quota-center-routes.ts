@@ -35,7 +35,7 @@ export function registerQuotaCenterRoutes(app: FastifyInstance, quotaCenter: Quo
   });
 
   app.delete<{ Params: { id: string } }>("/api/v1/quota-center/windows/:id", async (request) => {
-    quotaCenter.deleteWindow(decodeURIComponent(request.params.id));
+    quotaCenter.deleteWindow(request.params.id);
     return { deleted: true };
   });
 
@@ -47,7 +47,7 @@ export function registerQuotaCenterRoutes(app: FastifyInstance, quotaCenter: Quo
   });
 
   app.post<{ Params: { id: string } }>("/api/v1/quota-center/cooldowns/:id/clear", async (request) =>
-    quotaCenter.clearCooldown(decodeURIComponent(request.params.id)),
+    quotaCenter.clearCooldown(request.params.id),
   );
 
   app.post("/api/v1/quota-center/tick", async () => quotaCenter.tick());

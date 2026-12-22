@@ -251,7 +251,13 @@ export function renderHandoff(envelope: HandoffEnvelope, opts: { heading?: strin
     lines.push(`  - 产物 ${artifact.kind}: ${artifact.ref}${artifact.label ? `（${artifact.label}）` : ""}`);
   }
   const j = envelope.judgment;
-  if (j.summary !== null || j.open_questions.length > 0 || j.next_steps.length > 0) {
+  if (
+    j.summary !== null ||
+    j.details !== null ||
+    j.open_questions.length > 0 ||
+    j.next_steps.length > 0 ||
+    j.constraints.length > 0
+  ) {
     lines.push(`- ${j.source === "user_edited" ? "用户改过的判断" : "上一手的判断"}（不是程序核实的）：`);
     if (j.summary) lines.push(`  - 结论：${j.summary}`);
     if (j.details) lines.push(`  - 细节：${j.details.slice(0, 1500)}`);

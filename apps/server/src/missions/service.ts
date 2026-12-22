@@ -587,13 +587,24 @@ export class MissionService {
         lastConfig["behavior_tendency"] !== contract.behavior_tendency ||
         lastConfig["resource_strategy"] !== contract.resource_strategy;
       if (changed) {
+        const mergedConfig = {
+          ...this.policyConfigOf(contract),
+          overrides: (lastConfig["overrides"] as Record<string, unknown> | undefined) ?? {},
+        };
+        const parsedPolicy = policyConfigSchema.safeParse(mergedConfig);
+        if (!parsedPolicy.success) {
+          throw new HttpError(
+            ERROR_CODES.POLICY_INVALID,
+            loc("新契约的授权预设与已有逐动作覆盖项冲突，请先调整或清空覆盖项", "The new contract's authorization preset conflicts with existing per-action overrides; adjust or clear overrides first"),
+            loc("到策略设置中清理冲突的 overrides 后重试", "Clear conflicting overrides in policy settings and retry"),
+          );
+        }
         const newPolicy: PolicyRevisionRow = {
           id: this.newId(),
           mission_id: id,
           version: last.version + 1,
-          // B1：换预设不许顺手清掉用户逐动作的覆盖项。以前这里
-          // 重新生成 overrides:{}，调一次预设、细调全没，还没提示。
-          config_json: JSON.stringify({ ...this.policyConfigOf(contract), overrides: (lastConfig["overrides"] as Record<string, unknown> | undefined) ?? {} }),
+          // B1：换预设不许顺手清掉用户逐动作的覆盖项；但合并后必须通过 schema 校验，防写坏策略。
+          config_json: JSON.stringify(parsedPolicy.data),
           created_by: body.approved_by ?? "user",
           effective_at: ts,
           created_at: ts,
@@ -684,15 +695,21 @@ export class MissionService {
     this.requireState(row, PAUSABLE_STATES, "pause");
     const ts = this.now();
     const reason = body?.reason ?? "paused";
-    // 先落暂停状态再取消轮次：取消间隙里 worker 看到的使命已经是
-    // paused，不会再唤醒新周期把刚停下的活又派出去。
-    this.cancelRunningCycles(id, reason, ts);
+    // 先落暂停状态再取消轮次：若选了「跑完这轮」，保留在跑周期行与租约，只改使命状态挡新派单。
+    if (body?.finish_current_turn !== true) {
+      this.cancelRunningCycles(id, reason, ts);
+    }
     this.store.updateMission(id, { status: "paused", updated_at: ts });
     // B15 暂停语义：默认立刻取消（C6 的 awaited 取消，结果进事件对账），
     // 用户显式选了「跑完这轮」才让在跑轮次收尾；worker 查状态挡新派单。
-    const stopped = body?.finish_current_turn === true
-      ? { cancelled: [] as unknown[], failed: [] as unknown[] }
-      : await this.stopLiveTurns(id);
+    let stopped: { cancelled: unknown[]; failed: unknown[] } = { cancelled: [], failed: [] };
+    if (body?.finish_current_turn !== true) {
+      try {
+        stopped = await this.stopLiveTurns(id);
+      } catch (error) {
+        stopped = { cancelled: [], failed: [{ error: error instanceof Error ? error.message : String(error) }] };
+      }
+    }
     this.appendEvent(id, "mission.paused", {
       mission: missionView(this.latestMissionRow(id)),
       reason: body?.reason ?? null,
@@ -818,7 +835,14 @@ export class MissionService {
     leaseOwner: string,
     leaseMs: number,
   ): { cycle: MissionCycleRow; mission: MissionRow } {
-    this.requireMissionRow(missionId);
+    const currentMission = this.requireMissionRow(missionId);
+    if (currentMission.status === "archived" || currentMission.status === "completed" || currentMission.status === "paused") {
+      throw new HttpError(
+        ERROR_CODES.MISSION_INVALID_STATE,
+        loc(`使命当前状态 ${currentMission.status} 不允许启动新周期`, `Mission status ${currentMission.status} cannot start a new cycle`),
+        null,
+      );
+    }
     const ts = this.now();
     const cycles = this.store.listMissionCycles(missionId);
     const cycleNo = cycles.reduce((max, cycle) => Math.max(max, cycle.cycle_no), 0) + 1;
@@ -887,12 +911,15 @@ export class MissionService {
       lease_expires_at: null,
       ended_at: ts,
     });
-    this.store.updateMission(cycle.mission_id, {
-      // B12：等决策时真进 waiting_approval，不再一律 sleeping 装没事。
-      status: input.missionStatus ?? "sleeping",
-      next_wake_at: input.nextWakeAt,
-      updated_at: ts,
-    });
+    const mission = this.store.getMission(cycle.mission_id);
+    if (mission !== undefined && mission.status !== "archived" && mission.status !== "completed" && mission.status !== "paused") {
+      this.store.updateMission(cycle.mission_id, {
+        // B12：等决策时真进 waiting_approval，不再一律 sleeping 装没事。
+        status: input.missionStatus ?? "sleeping",
+        next_wake_at: input.nextWakeAt,
+        updated_at: ts,
+      });
+    }
     const latestCycle = this.store.getMissionCycle(cycleId);
     if (latestCycle === undefined) {
       throw new Error(`周期不存在: ${cycleId}`);
@@ -934,7 +961,10 @@ export class MissionService {
       ended_at: ts,
     });
     if (input.missionStatus !== undefined) {
-      this.store.updateMission(cycle.mission_id, { status: input.missionStatus, updated_at: ts });
+      const mission = this.store.getMission(cycle.mission_id);
+      if (mission !== undefined && mission.status !== "archived" && mission.status !== "completed" && mission.status !== "paused") {
+        this.store.updateMission(cycle.mission_id, { status: input.missionStatus, updated_at: ts });
+      }
     }
     const latestCycle = this.store.getMissionCycle(cycleId);
     if (latestCycle === undefined) {
@@ -1039,19 +1069,18 @@ export class MissionService {
       lease_expires_at: null,
       ended_at: ts,
     });
-    if (input.missionStatus !== undefined) {
-      const mission = this.store.getMission(cycle.mission_id);
-      if (
-        mission !== undefined &&
-        mission.status !== "archived" &&
-        mission.status !== "completed"
-      ) {
-        this.store.updateMission(mission.id, {
-          status: input.missionStatus,
-          ...(input.nextWakeAt !== undefined ? { next_wake_at: input.nextWakeAt } : {}),
-          updated_at: ts,
-        });
-      }
+    const mission = this.store.getMission(cycle.mission_id);
+    if (
+      mission !== undefined &&
+      mission.status !== "archived" &&
+      mission.status !== "completed" &&
+      (input.missionStatus !== undefined || input.nextWakeAt !== undefined)
+    ) {
+      this.store.updateMission(mission.id, {
+        ...(input.missionStatus !== undefined ? { status: input.missionStatus } : {}),
+        ...(input.nextWakeAt !== undefined ? { next_wake_at: input.nextWakeAt } : {}),
+        updated_at: ts,
+      });
     }
     const latestCycle = this.store.getMissionCycle(cycleId);
     if (latestCycle === undefined) {

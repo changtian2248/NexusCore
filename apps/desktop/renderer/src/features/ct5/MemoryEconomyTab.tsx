@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MemoryEconomy, MemoryViewEdit } from "@nexuscore/contracts";
 import { ct5Api, ct5ErrorMessage } from "./api.js";
 import { formatTime, formatTokenCount } from "./logic.js";
@@ -20,14 +20,19 @@ export function MemoryEconomyTab({ scopeId, onNotify }: { readonly scopeId: stri
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const loadSeqRef = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     setError(null);
     try {
       const [next, viewEdits] = await Promise.all([ct5Api.memoryEconomy(scopeId), ct5Api.listViewEdits(scopeId)]);
+      if (seq !== loadSeqRef.current) return;
       setEconomy(next);
       setEdits(viewEdits);
       setSelected(new Set());
     } catch (e) {
+      if (seq !== loadSeqRef.current) return;
       setError(ct5ErrorMessage(e));
     }
   }, [scopeId]);
@@ -99,7 +104,7 @@ export function MemoryEconomyTab({ scopeId, onNotify }: { readonly scopeId: stri
                     <td>{formatTokenCount(h.injected_token_estimate)}</td>
                     <td>{h.cache_read_tokens === null && h.cache_write_tokens === null
                       ? t.cacheUnknown
-                      : `${formatTokenCount(h.cache_read_tokens)} / ${formatTokenCount(h.cache_write_tokens)}`}</td>
+                      : `${h.cache_read_tokens === null ? "—" : formatTokenCount(h.cache_read_tokens)} / ${h.cache_write_tokens === null ? "—" : formatTokenCount(h.cache_write_tokens)}`}</td>
                     <td>{h.retrieval_median_ms === null ? t.noSample : `${h.retrieval_median_ms.toFixed(1)} ms (${h.retrieval_calls})`}</td>
                   </tr>
                 ))}

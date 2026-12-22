@@ -166,6 +166,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
   const [editTags, setEditTags] = useState("");
   const [editErrors, setEditErrors] = useState<readonly string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [rollingBack, setRollingBack] = useState(false);
 
   // 归档 / 删除确认
   const [forgetMode, setForgetMode] = useState<"archive" | "delete" | null>(null);
@@ -244,6 +245,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
     setCreateBody("");
     setCreateTags("");
     setCreateErrors([]);
+    setTombstoneBlocked(false);
   };
 
   const handleCreate = async (event?: FormEvent<HTMLFormElement>, confirmForgotten = false): Promise<void> => {
@@ -313,37 +315,47 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
       setEditErrors(built.errors);
       return;
     }
+    const targetId = selected.entry.id;
     setSavingEdit(true);
     try {
-      const result = await ct5Api.patchEntry(scopeId, selected.entry.id, built.body);
+      const result = await ct5Api.patchEntry(scopeId, targetId, built.body);
       onNotify("success", memoryWorkspaceText.savedEntryRevisionR(result.entry.title, result.revision));
-      setEditing(false);
       setSearchNonce((n) => n + 1);
+      if (selectedIdRef.current !== targetId) return;
+      setEditing(false);
       try {
         const detail = await ct5Api.getEntry(scopeId, result.entry.id);
-        setSelected(detail);
+        if (selectedIdRef.current === targetId) setSelected(detail);
       } catch {
-        setSelected((previous) =>
-          previous !== null ? { entry: result.entry, revisions: previous.revisions } : previous,
-        );
+        if (selectedIdRef.current === targetId) {
+          setSelected((previous) =>
+            previous !== null && previous.entry.id === targetId
+              ? { entry: result.entry, revisions: previous.revisions }
+              : previous,
+          );
+        }
       }
     } catch (cause) {
-      setEditErrors([ct5ErrorMessage(cause)]);
+      if (selectedIdRef.current === targetId) setEditErrors([ct5ErrorMessage(cause)]);
     } finally {
       setSavingEdit(false);
     }
   };
 
   const handleRollback = async (revision: number): Promise<void> => {
-    if (selected === null) return;
+    if (selected === null || rollingBack) return;
+    const targetId = selected.entry.id;
+    setRollingBack(true);
     setActionError(null);
     try {
-      await ct5Api.rollbackEntry(scopeId, selected.entry.id, revision, selected.entry.revision);
+      await ct5Api.rollbackEntry(scopeId, targetId, revision, selected.entry.revision);
       onNotify("success", met.rolledBack);
       setSearchNonce((n) => n + 1);
-      await refreshSelected();
+      if (selectedIdRef.current === targetId) await refreshSelected();
     } catch (cause) {
-      setActionError(ct5ErrorMessage(cause));
+      if (selectedIdRef.current === targetId) setActionError(ct5ErrorMessage(cause));
+    } finally {
+      setRollingBack(false);
     }
   };
 
@@ -400,7 +412,7 @@ function EntriesTab({ scopeId, refreshNonce, onNotify }: EntriesTabProps) {
               setQueryInput(""); setAppliedQuery(""); setSearchNonce((n) => n + 1);
             }}>{ui.reset}</button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => {
-              setShowCreate((open) => !open); setCreateErrors([]);
+              setShowCreate((open) => !open); setCreateErrors([]); setTombstoneBlocked(false);
             }}>{showCreate ? mt.collapse : mt.newEntry}</button>
           </div>
           {appliedQuery.length > 0 && <p className="ct5-muted ct5-small">{mt.currentSearch}{appliedQuery}</p>}

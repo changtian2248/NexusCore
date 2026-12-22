@@ -138,20 +138,20 @@ export interface CapabilityTag {
   readonly supported: boolean;
 }
 
-const CAPABILITY_TAG_DEFS: readonly { readonly key: CapabilityTagKey; readonly label: string }[] = [
-  { key: "streaming", label: copy.harnessDetail.capability.streaming },
-  { key: "resume", label: copy.harnessDetail.capability.resume },
-  { key: "cancel", label: copy.harnessDetail.capability.cancel },
-  { key: "models", label: copy.harnessDetail.capability.models },
-  { key: "slots", label: copy.harnessDetail.capability.slots },
-  { key: "profiles", label: copy.harnessDetail.capability.profiles },
+const CAPABILITY_TAG_KEYS: readonly CapabilityTagKey[] = [
+  "streaming",
+  "resume",
+  "cancel",
+  "models",
+  "slots",
+  "profiles",
 ];
 
 export function capabilityTags(descriptor: HarnessDescriptor): CapabilityTag[] {
-  return CAPABILITY_TAG_DEFS.map((definition) => ({
-    key: definition.key,
-    label: definition.label,
-    supported: descriptor.capabilities[definition.key],
+  return CAPABILITY_TAG_KEYS.map((key) => ({
+    key,
+    label: copy.harnessDetail.capability[key],
+    supported: descriptor.capabilities[key],
   }));
 }
 

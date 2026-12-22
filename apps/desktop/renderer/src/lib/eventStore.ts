@@ -668,10 +668,11 @@ export function applySessionHistory(
   for (const event of sorted) temp = applyEvent(temp, event);
   const rebuilt = temp.sessions[sessionId] ?? createEmptySessionState();
   const existing = state.sessions[sessionId];
+  const keepExistingView = existing?.view !== undefined && existing.view !== null;
   const session: SessionEventState = {
     ...rebuilt,
-    view: existing?.view ?? rebuilt.view,
-    watermark: Math.max(existing?.watermark ?? 0, rebuilt.watermark),
+    view: keepExistingView ? existing.view : rebuilt.view,
+    watermark: keepExistingView ? existing.watermark : rebuilt.watermark,
     revision: (existing?.revision ?? 0) + 1,
   };
   const sessions = { ...state.sessions, [sessionId]: session };

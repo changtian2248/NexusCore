@@ -186,7 +186,7 @@ export class NexusSocket {
       /* 忽略发送异常，断线由 close 事件兜底 */
       return;
     }
-    this.clearPongTimer();
+    if (this.pongTimer !== null) return;
     const timeout = this.options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
     this.pongTimer = setTimeout(() => {
       this.pongTimer = null;

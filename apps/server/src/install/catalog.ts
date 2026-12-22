@@ -1,4 +1,5 @@
 import {
+  DETECTED_VIAS,
   UNVERIFIED,
   isHonestlyRecommended,
   type DetectedVia,
@@ -56,7 +57,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     installer: "dsh",
     hasConfig: false,
     scripts: "none",
-    estimatedBytes: 1.6 * GB,
+    estimatedBytes: Math.round(1.6 * GB),
     manualGuide: null,
   },
   {
@@ -68,7 +69,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     installer: "mcode",
     hasConfig: true,
     scripts: "required",
-    estimatedBytes: 1.2 * GB,
+    estimatedBytes: Math.round(1.2 * GB),
     manualGuide: null,
   },
   {
@@ -80,7 +81,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     installer: "claude-code",
     hasConfig: true,
     scripts: "required",
-    estimatedBytes: 0.9 * GB,
+    estimatedBytes: Math.round(0.9 * GB),
     manualGuide: null,
   },
   {
@@ -92,7 +93,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     installer: "codex",
     hasConfig: true,
     scripts: "none",
-    estimatedBytes: 1.1 * GB,
+    estimatedBytes: Math.round(1.1 * GB),
     manualGuide: null,
   },
   {
@@ -168,7 +169,9 @@ export function detectVia(
 ): DetectedVia {
   // A10：适配器自己报的探测来源是事实，下面的推断只给旧描述兜底。
   const source = descriptor.detection?.source;
-  if (source && source !== "none" && descriptor.installed) return source as DetectedVia;
+  if (source && source !== "none" && descriptor.installed && (DETECTED_VIAS as readonly string[]).includes(source)) {
+    return source as DetectedVia;
+  }
   if (source === "none") return "none";
   if (entry.id === "mock") return "builtin";
   if (entry.id === "dsh") return ctx.slotCount > 0 ? "slot" : "none";

@@ -73,7 +73,7 @@ export const harnessErrorSchema = z
     hint: z.string().nullable(),
     retryable: z.boolean(),
     /** 结构化判据优先于文本匹配；这里记判据来源，方便查误判。 */
-    basis: z.enum(["preflight_stat", "structured_event", "exit_code", "stderr_text", "signal"]),
+    basis: z.enum(["preflight_stat", "structured_event", "exit_code", "stderr_text", "http_status", "signal"]),
     /** 脱敏后的原始片段，可空。进库前必须过脱敏。 */
     raw_excerpt: z.string().nullable(),
   })

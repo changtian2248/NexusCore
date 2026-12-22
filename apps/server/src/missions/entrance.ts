@@ -82,6 +82,7 @@ export class MissionEntranceService {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly turnTimeoutMs: number;
+  private readonly confirmingIntakes = new Set<string>();
 
   constructor(options: MissionEntranceOptions) {
     this.store=options.store;
@@ -178,7 +179,8 @@ export class MissionEntranceService {
           loc("只有普通会话能谈使命契约并当 lead 本人", "Only an ordinary session can negotiate a mission contract and be the lead itself"), null);
       }
       if(row.harness==="mock"&&body.rehearsal!==true) {
-        assertNotSilentMock(this.instances, { harness_id: "mock", rehearsal: body.rehearsal }, "使命 intake", "The mission intake");
+        const instanceId=this.instances?.instanceForSession(row.id)??undefined;
+        assertNotSilentMock(this.instances, { harness_id: "mock", ...(instanceId!==undefined? { instance_id: instanceId }:{}), rehearsal: body.rehearsal }, "使命 intake", "The mission intake");
       }
       sessionId=row.id;
       leadConfig={ mode: "parent_session", session_id: row.id, rehearsal: body.rehearsal, ...(body.workspace_path!==undefined? { workspace_path: body.workspace_path }:{}) };
@@ -292,11 +294,13 @@ VALUES (?,?, 'collecting',?, '[]', NULL, NULL, NULL,?,?,?)`,
         { detail: error instanceof Error? error.message.slice(0, 500):String(error) });
       }
     }
-    const draft=reply.draft??(row.draft_json? missionContractSchema.parse(JSON.parse(row.draft_json)):null);
-    const budget=reply.suggested_budget??(row.suggested_budget_json? missionCreateBudgetSchema.parse(JSON.parse(row.suggested_budget_json)):null);
+    const latestRow=this.requireIntake(id);
+    if(latestRow.status!=="collecting"&&latestRow.status!=="ready") return;
+    const draft=reply.draft??(latestRow.draft_json? missionContractSchema.parse(JSON.parse(latestRow.draft_json)):null);
+    const budget=reply.suggested_budget??(latestRow.suggested_budget_json? missionCreateBudgetSchema.parse(JSON.parse(latestRow.suggested_budget_json)):null);
     const missing=intakeMissing(draft, budget);
     this.store.db
-      .prepare("UPDATE mission_intakes SET status =?, questions_json =?, draft_json =?, suggested_budget_json =?, updated_at =? WHERE id =?")
+      .prepare("UPDATE mission_intakes SET status =?, questions_json =?, draft_json =?, suggested_budget_json =?, updated_at =? WHERE id =? AND status IN ('collecting','ready')")
       .run(
         missing.length===0&&reply.questions.length===0? "ready":"collecting",
         JSON.stringify(reply.questions),
@@ -308,47 +312,55 @@ VALUES (?,?, 'collecting',?, '[]', NULL, NULL, NULL,?,?,?)`,
   }
 
   async confirmIntake(id: string, body: ConfirmMissionIntakeBody): Promise<MissionDetail> {
-    const row=this.requireIntake(id);
-    if(row.status==="confirmed"&&row.mission_id!==null) return this.missions.getDetail(row.mission_id);
-    if(row.status==="abandoned") {
-      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("intake 已放弃", "The intake was abandoned"), null);
+    if(this.confirmingIntakes.has(id)) {
+      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("正在确认这份 intake，请勿重复提交", "This intake is already being confirmed; please wait"), null);
     }
-    const draft=row.draft_json? missionContractSchema.parse(JSON.parse(row.draft_json)):null;
-    const contract=body.contract??draft;
-    if(contract===null) {
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        loc("还没有契约草稿，确认不了", "There's no contract draft yet, so it can't be confirmed"),
-        loc("继续回答追问，或者在确认时直接给完整 contract", "Keep answering the questions, or provide the full contract at confirmation"));
+    this.confirmingIntakes.add(id);
+    try {
+      const row=this.requireIntake(id);
+      if(row.status==="confirmed"&&row.mission_id!==null) return this.missions.getDetail(row.mission_id);
+      if(row.status==="abandoned") {
+        throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("intake 已放弃", "The intake was abandoned"), null);
+      }
+      const draft=row.draft_json? missionContractSchema.parse(JSON.parse(row.draft_json)):null;
+      const contract=body.contract??draft;
+      if(contract===null) {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          loc("还没有契约草稿，确认不了", "There's no contract draft yet, so it can't be confirmed"),
+          loc("继续回答追问，或者在确认时直接给完整 contract", "Keep answering the questions, or provide the full contract at confirmation"));
+      }
+      const suggested=row.suggested_budget_json? missionCreateBudgetSchema.parse(JSON.parse(row.suggested_budget_json)):null;
+      const stored=(row.lead_config_json? JSON.parse(row.lead_config_json):{}) as Record<string, unknown>;
+      delete stored["timezone"];
+      // 默认 lead 就是谈契约这个会话本人（接缝5）。lead_chat 此时也
+      // 走 parent_session 绑定——会话已经存在，绑的是它本人，不是再
+      // 新开一个陌生人；mode 保留原选择给界面看。
+      const lead: MissionLeadSpec=body.lead??{
+        ...(stored as unknown as MissionLeadSpec),
+        mode: (stored["mode"] as MissionLeadSpec["mode"])??"parent_session",
+        session_id: row.session_id,
+      };
+      const bindLead: MissionLeadSpec=lead.mode==="lead_chat"&&lead.session_id!==undefined
+        ? { ...lead, mode: "parent_session" }
+        :lead;
+      const detail=await this.createMission(
+        {
+          ...contract,
+          lead: bindLead,
+          ...((body.budget??suggested)!==null? { budget: (body.budget??suggested)! }:{}),
+        },
+        { start: body.start },
+      );
+      if(lead.mode==="lead_chat") {
+        this.store.updateMission(detail.mission.id, { lead_mode: "lead_chat", updated_at: this.now() });
+      }
+      this.store.db
+        .prepare("UPDATE mission_intakes SET status = 'confirmed', mission_id =?, updated_at =? WHERE id =? AND status IN ('collecting','ready')")
+        .run(detail.mission.id, this.now(), id);
+      return this.missions.getDetail(detail.mission.id);
+    } finally {
+      this.confirmingIntakes.delete(id);
     }
-    const suggested=row.suggested_budget_json? missionCreateBudgetSchema.parse(JSON.parse(row.suggested_budget_json)):null;
-    const stored=(row.lead_config_json? JSON.parse(row.lead_config_json):{}) as Record<string, unknown>;
-    delete stored["timezone"];
-    // 默认 lead 就是谈契约这个会话本人（接缝5）。lead_chat 此时也
-    // 走 parent_session 绑定——会话已经存在，绑的是它本人，不是再
-    // 新开一个陌生人；mode 保留原选择给界面看。
-    const lead: MissionLeadSpec=body.lead??{
-      ...(stored as unknown as MissionLeadSpec),
-      mode: (stored["mode"] as MissionLeadSpec["mode"])??"parent_session",
-      session_id: row.session_id,
-    };
-    const bindLead: MissionLeadSpec=lead.mode==="lead_chat"&&lead.session_id!==undefined
-      ? { ...lead, mode: "parent_session" }
-      :lead;
-    const detail=await this.createMission(
-      {
-        ...contract,
-        lead: bindLead,
-        ...((body.budget??suggested)!==null? { budget: (body.budget??suggested)! }:{}),
-      },
-      { start: body.start },
-    );
-    if(lead.mode==="lead_chat") {
-      this.store.updateMission(detail.mission.id, { lead_mode: "lead_chat", updated_at: this.now() });
-    }
-    this.store.db
-      .prepare("UPDATE mission_intakes SET status = 'confirmed', mission_id =?, updated_at =? WHERE id =?")
-      .run(detail.mission.id, this.now(), id);
-    return this.missions.getDetail(detail.mission.id);
   }
 
   abandonIntake(id: string): MissionIntake {
@@ -490,6 +502,9 @@ VALUES (?,?, 'collecting',?, '[]', NULL, NULL, NULL,?,?,?)`,
       if(leadDefaults.instance_id) spec["instance_id"]=leadDefaults.instance_id;
       if(leadDefaults.harness_id) spec["harness_id"]=leadDefaults.harness_id;
       if(leadDefaults.model) spec["model"]=leadDefaults.model;
+    }
+    if((typeof spec["harness_id"]!=="string"||spec["harness_id"]==="")&&typeof spec["instance_id"]==="string"&&spec["instance_id"]!==""&&this.instances!==null) {
+      spec["harness_id"]=this.instances.getInstance(spec["instance_id"]).harness;
     }
     if(typeof spec["harness_id"]!=="string"||spec["harness_id"]==="") {
       throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,

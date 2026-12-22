@@ -123,20 +123,26 @@ export function renderSky(motion: Motion): () => void {
       sky.append(cloud);
       clouds.push(cloud);
     }
-    // 星云 93/106 秒一圈。只在位移积累到整像素时更新，避免重采样整屏透明渐变。
+    // 星云 93/106 秒一圈。只在位移积累到整像素且真正变化时更新，避免重采样整屏透明渐变。
     const start = performance.now();
+    const lastCloud = clouds.map(() => "");
     const wander = setInterval(() => {
       if (document.hidden) return;
+      const now = performance.now() - start;
       clouds.forEach((cloud, i) => {
-        const angle = (performance.now()-start) / (i ? 93000 : 106000) * Math.PI * 2;
-        cloud.style.transform = `translate(${Math.round(-65 * Math.sin(angle))}px, ${Math.round(42 * (1-Math.cos(angle)))}px)`;
+        const angle = now / (i ? 93000 : 106000) * Math.PI * 2;
+        const next = `translate(${Math.round(-65 * Math.sin(angle))}px, ${Math.round(42 * (1-Math.cos(angle)))}px)`;
+        if (next !== lastCloud[i]) {
+          lastCloud[i] = next;
+          cloud.style.transform = next;
+        }
       });
     }, 500);
     cleanups.push(() => clearInterval(wander));
     if (motion.meteors !== false) cleanups.push(meteors(sky));
   }
   if (mode !== "static") {
-    const sprites: { el: HTMLElement; speed: number }[] = [];
+    const sprites: { el: HTMLElement; speed: number; lastX: number }[] = [];
     for (const [i, layer] of layers.entries()) {
       if (i && mode === "low") break;
       const el = document.createElement("div");
@@ -147,10 +153,10 @@ export function renderSky(motion: Motion): () => void {
       sky.append(el);
       const speed = mode === "full" ? layer.speed : layer.speed / 2;
       el.dataset["speed"] = String(speed);
-      sprites.push({ el, speed });
+      sprites.push({ el, speed, lastX: -1 });
     }
     // 合并三层的合成请求。位移量按真实时钟算，不用回调次数累加；
-    // 最快的一层每移动一个物理像素才需提交下一帧，避免长期整屏亚像素采样。
+    // 最快的一层每移动一个物理像素才需提交下一帧，较慢层坐标未变时跳过 style 写入。
     const start = performance.now();
     const scale = Math.min(2, Math.max(1, window.devicePixelRatio));
     const tick = 1000 / (sprites.at(-1)!.speed * scale);
@@ -158,9 +164,12 @@ export function renderSky(motion: Motion): () => void {
     const drift = () => {
       if (document.hidden) return;
       const elapsed = performance.now() - start;
-      for (const { el, speed } of sprites) {
-        const x = Math.round(elapsed * speed * scale / 1000) / scale % TILE;
-        el.style.transform = `translateX(-${x}px)`;
+      for (const sprite of sprites) {
+        const x = Math.round(elapsed * sprite.speed * scale / 1000) / scale % TILE;
+        if (x !== sprite.lastX) {
+          sprite.lastX = x;
+          sprite.el.style.transform = `translateX(-${x}px)`;
+        }
       }
       timer = window.setTimeout(drift, tick - elapsed % tick + 1);
     };

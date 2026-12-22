@@ -67,9 +67,19 @@ function boundaries(
     if (duration !== null) {
       return { start: new Date(end - duration).toISOString(), end: new Date(end).toISOString() };
     }
-    // 月窗口只知道重置点：往回推一个日历月。
+    // 月窗口只知道重置点：往回推一个日历月，并把日期钳到上月最后一天（避免 3/31 溢出到 3/3）。
     const d = new Date(end);
-    const start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, d.getUTCDate(), d.getUTCHours(), d.getUTCMinutes());
+    const prevMonthLastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 0)).getUTCDate();
+    const clampedDay = Math.min(d.getUTCDate(), prevMonthLastDay);
+    const start = Date.UTC(
+      d.getUTCFullYear(),
+      d.getUTCMonth() - 1,
+      clampedDay,
+      d.getUTCHours(),
+      d.getUTCMinutes(),
+      d.getUTCSeconds(),
+      d.getUTCMilliseconds(),
+    );
     return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
   }
   switch (kind) {
@@ -109,14 +119,16 @@ export class ProviderQuotaSupply implements QuotaSupply {
   private instancePool(identity: QuotaCallIdentity, nowIso: string): QuotaPool | null {
     if (identity.instance_id === null) return null;
     let poolId: string | null;
+    let supply: ReturnType<ProviderService["quotaPoolSupply"]>;
+    let instance: ReturnType<ProviderService["getInstance"]>;
     try {
       poolId = this.providers.quotaPoolForInstance(identity.instance_id);
+      if (poolId === null) return null;
+      supply = this.providers.quotaPoolSupply(poolId);
+      instance = this.providers.getInstance(identity.instance_id);
     } catch {
-      return null; // 实例删了/引用坏了：没池就是没池，别让闸炸掉轮次
+      return null; // 实例/池删了或引用坏了：没池就是没池，别让闸炸掉轮次
     }
-    if (poolId === null) return null;
-    const supply = this.providers.quotaPoolSupply(poolId);
-    const instance = this.providers.getInstance(identity.instance_id);
 
     // 同类窗口跨账号合并：池是一个护栏，不是一个账号一个。
     const byKind = new Map<string, { sample: SubscriptionQuotaWindow; windows: SubscriptionQuotaWindow[] }>();

@@ -28,6 +28,7 @@ export class AudioEngine {
   private last = new Map<UiPackSoundKey, number>();
   private pending: UiPackSoundKey | null = null;
   private autoPlayed = false;
+  private readyPending = false;
 
   constructor(
     private readonly makeAudio = () => new Audio(),
@@ -39,6 +40,10 @@ export class AudioEngine {
     if (this.pack) this.dispose();
     this.pack = pack;
     this.update(settings);
+    if (this.readyPending) {
+      this.readyPending = false;
+      this.ready();
+    }
   }
 
   private gain(key: UiPackSoundKey): number {
@@ -77,8 +82,12 @@ export class AudioEngine {
 
   ready(): void {
     if (this.autoPlayed) return;
+    if (this.pack === null) {
+      this.readyPending = true;
+      return;
+    }
     this.autoPlayed = true;
-    if (!this.pack?.audio?.skip_auto_boot) this.play("boot");
+    if (!this.pack.audio?.skip_auto_boot) this.play("boot");
   }
 
   play(key: UiPackSoundKey): void {
@@ -154,6 +163,7 @@ export class AudioEngine {
     this.pack = null;
     this.pending = null;
     this.autoPlayed = false;
+    this.readyPending = false;
     this.last.clear();
     for (const channel of this.channels) this.release(channel);
   }

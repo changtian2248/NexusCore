@@ -145,7 +145,15 @@ export function assembleChildEnv(parts: ChildEnvParts = {}): NodeJS.ProcessEnv {
     // 防御第二道：就算数据库里被手改出一条秘密样子的声明，也不下发。
     if (declaredEnvProblem(key) === null) env[key] = value;
   }
-  for (const [key, value] of Object.entries(parts.injected ?? {})) {
+  const injected = parts.injected ?? {};
+  for (const [key, value] of Object.entries(injected)) {
+    const upper = key.toUpperCase();
+    // 清理来自 base/declared 的异大小写同名键，但保留 injected 自己显式双写的变量（如 HTTP_PROXY + http_proxy）。
+    for (const existing of Object.keys(env)) {
+      if (existing !== key && existing.toUpperCase() === upper && !Object.hasOwn(injected, existing)) {
+        delete env[existing];
+      }
+    }
     if (value === undefined) delete env[key];
     else env[key] = value;
   }
