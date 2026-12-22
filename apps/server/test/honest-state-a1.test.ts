@@ -154,11 +154,12 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
             "claude-code": ["tool_bridge", "tool_approval", "streaming", "resume", "cancel"],
             "cc-haha": ["streaming", "resume", "cancel", "tool_bridge"],
             // 第六阶段 stage6-adapters + D18 真测 + 2026-12-21 复跑（hermes-recheck / cancel-recheck / agy-bridge-whitelist）挣来的；
-            // Hermes 取消/工具桥、agy 用量、Codex 整家仍未进。
+            // Hermes 取消/工具桥、agy 用量、Codex 工具桥与审批仍未进；Codex streaming/resume/cancel/usage 由 2026-12-22 stage9-codex-live 挣来。
             dsh: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
             mcode: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
             hermes: ["streaming", "resume", "usage"],
             antigravity: ["streaming", "resume", "cancel", "tool_bridge"],
+            codex: ["streaming", "resume", "cancel", "usage"],
           };
           const earned = (earnedBy[harness.id] ?? []).includes(key);
           if (!earned) assert.notEqual(claim.level, "verified", `${harness.id}.${key} 无证据标 verified`);

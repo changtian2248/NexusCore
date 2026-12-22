@@ -493,3 +493,43 @@ export function render() {
 - 示例包：`examples/ui-packs/hello-pack/`（清单 + 启动动画 + 自带 hash 路由 + 动态模块 + SDK 使用），可直接在管理器中按目录导入，或用任意 ZIP 工具打包后上传导入。
 - 说明：`notify`/`openExternal`/`log`/`setTitle` 已在宿主桥与 SDK 实现并有单测；真实浏览器冒烟未逐一触发系统通知与外部弹窗；`notifyTheme/notifyLocale` 提供于桥接口但宿主当前没有手动切换主题/语言的 UI 触发点（由后续 M5/CT5 设置界面接入）。
 - 2026-12-20 最终全仓回归时 UI 包相关后端/宿主/示例测试仍全绿（contracts 150 / server 751 / renderer 216，`.dispatch/verify/FINAL-all-tests.txt`；另有网关测试 13 条全过），UI 包规范本身未变更。
+
+---
+
+## 14. 主题扩展（schema v2 / 音频 / `theme_role`）· Theme Extensions (W5)
+
+### 14.1 中文说明
+
+自 W0–W4 合入主线起，UI 包清单升至 `schema_version: 2`（向下兼容既有 `schema_version: 1` 安装包与激活索引；索引版本 `UI_PACK_INDEX_VERSION` 独立维持 `1`）：
+
+1. **三套内置主题包与安全兜底**：
+   - `nexus-theme-ember`（枢核 · Ember，新用户默认旗舰主题，含视频启动片、时段光轨、指针跟随、扫描转场与七音 `.ogg`/`.mp3` 回退）
+   - `nexus-theme-plain`（素 · Plain，明暗紧凑布局与可选双提示音）
+   - `nexus-theme-abyss`（深空 · Abyss，星场、流星、跃迁转场与空间音效）
+   - `nexus-default` 继续保留为独立安全恢复内置包；多内置包场景下全部内置包均禁止删除。
+2. **`theme_role` 与主题令牌**：清单支持 `theme_role`（`"theme"` 等）与 `theme.tokens`（如 `--bg-app`、`--accent`、`--accent-end`、`--text-primary`）；宿主不强制覆盖主题自身视觉令牌。
+3. **受控音频（`audio`）**：
+   - 7 个标准事件绑定键：`boot`、`click`、`hover`、`notify`、`success`、`error`、`tab-switch`。
+   - 字段包含 `assets`（主音频，仅限 `.mp3`/`.ogg`/`.wav`）、`fallbacks`（备选格式）、`bindings`（事件到资源 ID 映射）与 `skip_auto_boot`。
+   - **安全与体积硬限**：单包最多 **10** 个音频资源、单文件 ≤ **2 MiB**、总计 ≤ **8 MiB**；路径必须满足安全相对路径规则并拒绝控制字符、`:`、`%`、`?`、`#` 与尾部点/空格；未命中绑定键、超大或坏格式一律拒收。
+4. **动效与音效桥协议**：
+   - `HostContext` 携带 `reduceMotion`、`motionIntensity`（`0..3`）、`soundEnabled` 等外观偏好（与 `uiAppearanceSchema` 一致，持久化在服务端）。
+   - 包通过 `nexus:play-sound` 请求宿主 `AudioEngine` 播放（受并发上限、频率限流、音量硬顶 `0..1` 与静音/hover 开关约束），通过 `nexus:motion` 同步动效状态。
+5. **静态媒体 `Range` 支持**：`GET/HEAD /api/v1/ui-packs/:id/files/*` 与桌面网关均支持单区间 `Range`、`206 Partial Content`、`416 Range Not Satisfiable`、`If-Range` 与媒体 MIME（含 `.mp4`/`.m4v`/`.mov`/`.ogg`/`.opus`/`.mp3`/`.m4a`/`.aac`/`.flac`），同时保持 `Cache-Control: no-store`。
+6. **CLI 主题别名命令**：`nexuscore theme list`、`nexuscore theme current`、`nexuscore theme set <ember|plain|abyss|pack-id>`（复用 UI 包 REST 接口）。
+
+### 14.2 English Summary
+
+Starting with the W0–W4 theme merge, the UI pack manifest uses `schema_version: 2` while staying backward-compatible with `schema_version: 1` packs and keeping `UI_PACK_INDEX_VERSION = 1` independent so existing installs and selections are never dropped:
+
+1. **Built-in Themes & Safe Fallback**: `nexus-theme-ember` (default flagship with video boot, time-of-day light rail, pointer tracking, scan transition, and seven-sound `.ogg`/`.mp3` assets), `nexus-theme-plain` (clean light/dark compact layout with optional dual chimes), and `nexus-theme-abyss` (starfield, meteors, warp transition, spatial audio). `nexus-default` remains a separate recovery builtin; deleting any builtin pack is rejected.
+2. **`theme_role` & Tokens**: Manifests declare `theme_role` and `theme.tokens` (`--bg-app`, `--accent`, `--accent-end`, `--text-primary`) without host overrides.
+3. **Controlled Audio (`audio`)**: Seven standard keys (`boot`, `click`, `hover`, `notify`, `success`, `error`, `tab-switch`) mapped through `assets`, `fallbacks`, and `bindings` (plus `skip_auto_boot`). Hard limits: **10** audio assets per pack, **2 MiB** per file, **8 MiB** total; only `.mp3`/`.ogg`/`.wav` at safe relative paths (no control chars, `:`, `%`, `?`, `#`, or trailing dot/space). Missing binding targets, oversize assets, and invalid formats are rejected.
+4. **Motion & Sound Bridge**: `HostContext` exposes `reduceMotion`, `motionIntensity` (`0..3`), and `soundEnabled` (persisted via `uiAppearanceSchema`). Packs request sound via `nexus:play-sound` through the host `AudioEngine` (rate-limited, concurrency-capped, volume-capped `0..1`, mute/hover-gated) and coordinate motion via `nexus:motion`.
+5. **Single-Range Media Streaming**: `GET/HEAD /api/v1/ui-packs/:id/files/*` and the desktop gateway serve single-range `206`/`416`, `If-Range`, and full media MIME types (`.mp4`, `.m4v`, `.mov`, `.ogg`, `.opus`, `.mp3`, `.m4a`, `.aac`, `.flac`) with consistent `Cache-Control: no-store`.
+6. **CLI Theme Aliases**: `nexuscore theme list`, `nexuscore theme current`, and `nexuscore theme set <ember|plain|abyss|pack-id>` delegate to the UI pack REST endpoints.
+
+### 14.3 合并后三主题真跑冒烟（2026-12-22）
+
+使用 Chrome for Testing `159.0.8154.112` 在隔离数据目录执行 `apps/desktop/renderer/scripts/smoke-themes.mjs`（exit `0`）：默认打开 Ember、不透明源沙箱隔离验证通过、`plain → abyss → ember → plain` 热切换 **299–525 ms**（工作台实例保持不变）、`CLI theme set abyss` 实时切换桌面、重启网关+服务端+浏览器后保持 Abyss。
+

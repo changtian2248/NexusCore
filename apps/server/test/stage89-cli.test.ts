@@ -194,6 +194,17 @@ describe("阶段 8/9 新增 CLI 命令真跑", () => {
       await must(["session", "context", parentId]);
       await must(["extension", "native-dirs"]);
       await must(["extension", "sync-native"]);
+
+      // 阶段 9 托盘生命周期与三平台开机自启（默认关闭）CLI
+      await must(["runtime", "desktop"]);
+      await must(["runtime", "desktop-set", "--close-behavior", "hide_to_tray", "--start-minimized", "false"]);
+      await must(["runtime", "autostart"]);
+      await must(["runtime", "autostart-set", "--enabled", "false"]);
+      await must(["runtime", "tray-attach", "--attached", "true", "--tray-available", "true", "--platform", "linux"]);
+      await must(["runtime", "window-event", "--event", "close_requested"]);
+      await must(["runtime", "tray-attach", "--attached", "false"]);
+      // runtime quit 会真实关闭服务端，放在本用例最后一条；quit 触发的 close 与 finally 中 app.close() 幂等。
+      await must(["runtime", "quit", "--yes", "--reason", "stage89_cli_test"]);
     } finally {
       await app.close();
       rmSync(dir, { recursive: true, force: true });

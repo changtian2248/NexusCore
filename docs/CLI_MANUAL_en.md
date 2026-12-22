@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (369 of them). Commands that exist without that
+test suite** (376 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -5075,6 +5075,121 @@ nexuscore runtime presence
 
 ```sh
 nexuscore runtime presence
+```
+
+#### `nexuscore runtime desktop`
+
+Desktop lifecycle state (hide-to-tray preference, single-instance lock, autostart toggle, active counts).
+
+```sh
+nexuscore runtime desktop
+```
+
+```sh
+nexuscore runtime desktop
+```
+
+#### `nexuscore runtime desktop-set`
+
+Update window close behavior (hide_to_tray/quit) and minimized startup preference.
+
+```sh
+nexuscore runtime desktop-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--close-behavior <string>` | hide_to_tray \| quit | Window close behavior: hide_to_tray/quit |
+| `--start-minimized <boolean>` |  | Start minimized (true/false) |
+
+```sh
+nexuscore runtime desktop-set --close-behavior hide_to_tray
+```
+
+#### `nexuscore runtime autostart`
+
+Show autostart state (off by default) and per-platform backend details.
+
+```sh
+nexuscore runtime autostart
+```
+
+```sh
+nexuscore runtime autostart
+```
+
+#### `nexuscore runtime autostart-set`
+
+Enable or disable autostart (Linux XDG autostart / macOS LaunchAgent / Windows registry).
+
+```sh
+nexuscore runtime autostart-set [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--enabled <boolean>` | required | Whether to enable autostart (off by default) |
+| `--executable <string>` |  | Desktop executable path (auto-detected when omitted) |
+| `--start-minimized <boolean>` |  | Start minimized on login (true/false) |
+
+```sh
+nexuscore runtime autostart-set --enabled false
+```
+
+#### `nexuscore runtime tray-attach`
+
+Attach or detach the desktop tray host (for Tauri tray UI integration).
+
+```sh
+nexuscore runtime tray-attach [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--attached <boolean>` | required | Whether attached (true/false) |
+| `--tray-available <boolean>` |  | Whether system tray is available (true/false) |
+| `--platform <string>` |  | Host platform |
+| `--version <string>` |  | Host version |
+| `--pid <number>` |  | Host process PID |
+
+```sh
+nexuscore runtime tray-attach --attached false
+```
+
+#### `nexuscore runtime window-event`
+
+Report a window lifecycle event (close_requested/hidden_to_tray/restored/quit_requested) and receive the decision.
+
+```sh
+nexuscore runtime window-event [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--event <string>` | required close_requested \| hidden_to_tray \| restored \| quit_requested | Event kind |
+| `--execute <boolean>` |  | Execute quit immediately for quit_requested (true/false) |
+| `--reason <string>` |  | Reason |
+
+```sh
+nexuscore runtime window-event --event close_requested
+```
+
+#### `nexuscore runtime quit`
+
+Quit runtime cleanly (stops workers, cancels active child processes, leaves no orphans).
+
+```sh
+nexuscore runtime quit [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--reason <string>` |  | Quit reason |
+
+Deletes or rewrites state; non-interactive use needs `--yes`.
+
+```sh
+nexuscore runtime quit --yes --reason owner_cli
 ```
 
 

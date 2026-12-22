@@ -278,7 +278,7 @@ describe("B13 唤醒", () => {
     await sleep(200);
     const presence = await api("GET", "/api/v1/runtime/presence");
     assert.equal(presence.json.background_service, false);
-    assert.ok(presence.json.warning.includes("都会停"), presence.json.warning);
+    assert.match(presence.json.warning, /停止使命、团队与定时唤醒|都会停/);
   });
 
   it("监控先做程序检查；预算刷新不用开使命页就醒", async () => {

@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **384 条 `/api/v1` 路由注册**，命令表有
-**394 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **391 条 `/api/v1` 路由注册**，命令表有
+**401 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 369 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 376 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -352,6 +352,13 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore wake update` | 暂停/恢复/取消或改一条唤醒 | `PATCH /api/v1/wakes/{id}` | A |  |
 | `nexuscore wake tick` | 立刻跑一轮唤醒调度（正常每 5 秒自己跑） | `POST /api/v1/wakes/tick` | A |  |
 | `nexuscore runtime presence` | 后台在不在：关掉窗口使命会不会停，如实说 | `GET /api/v1/runtime/presence` | A |  |
+| `nexuscore runtime desktop` | 托盘与桌面生命周期状态（隐藏到托盘偏好、单实例锁、自启开关与活跃数） | `GET /api/v1/runtime/desktop` | A |  |
+| `nexuscore runtime desktop-set` | 调整关闭窗口行为（hide_to_tray/quit）与是否最小化启动 | `PATCH /api/v1/runtime/desktop` | A |  |
+| `nexuscore runtime autostart` | 查看开机自启状态（默认关闭）及三平台后端明细 | `GET /api/v1/runtime/autostart` | A |  |
+| `nexuscore runtime autostart-set` | 开关开机自启（Linux XDG autostart / macOS LaunchAgent / Windows 注册表） | `PUT /api/v1/runtime/autostart` | A |  |
+| `nexuscore runtime tray-attach` | 桌面托盘宿主挂载/卸载登记（供 Tauri 托盘 UI 接入） | `POST /api/v1/runtime/tray/attach` | A |  |
+| `nexuscore runtime window-event` | 上报窗口生命周期事件（close_requested/hidden_to_tray/restored/quit_requested）并获取裁决 | `POST /api/v1/runtime/window-event` | A |  |
+| `nexuscore runtime quit` | 干净退出 runtime（先停后台 worker 再取消活跃子进程，不留孤儿） | `POST /api/v1/runtime/quit` | A |  |
 | `nexuscore user-request record` | 记一条明确的用户请求（会话唤醒绑定用） | `POST /api/v1/user-requests` | A |  |
 | `nexuscore extension list` | MCP/Skills/插件/规则统一清单，含内置工具桥和每家注入是否真接 | `GET /api/v1/extensions` | A |  |
 | `nexuscore extension native-dirs` | 扫描已登记实例及可选工作区里的原生 skills/plugins 目录（只读元数据） | `GET /api/v1/extensions/native-dirs` | A |  |

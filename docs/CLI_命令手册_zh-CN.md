@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（369 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（376 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -5062,6 +5062,121 @@ nexuscore runtime presence
 
 ```sh
 nexuscore runtime presence
+```
+
+#### `nexuscore runtime desktop`
+
+托盘与桌面生命周期状态（隐藏到托盘偏好、单实例锁、自启开关与活跃数）。
+
+```sh
+nexuscore runtime desktop
+```
+
+```sh
+nexuscore runtime desktop
+```
+
+#### `nexuscore runtime desktop-set`
+
+调整关闭窗口行为（hide_to_tray/quit）与是否最小化启动。
+
+```sh
+nexuscore runtime desktop-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--close-behavior <string>` | hide_to_tray \| quit | 关闭窗口行为：hide_to_tray/quit |
+| `--start-minimized <boolean>` |  | 是否最小化启动（true/false） |
+
+```sh
+nexuscore runtime desktop-set --close-behavior hide_to_tray
+```
+
+#### `nexuscore runtime autostart`
+
+查看开机自启状态（默认关闭）及三平台后端明细。
+
+```sh
+nexuscore runtime autostart
+```
+
+```sh
+nexuscore runtime autostart
+```
+
+#### `nexuscore runtime autostart-set`
+
+开关开机自启（Linux XDG autostart / macOS LaunchAgent / Windows 注册表）。
+
+```sh
+nexuscore runtime autostart-set [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--enabled <boolean>` | 必填 | 是否开启开机自启（默认关闭） |
+| `--executable <string>` |  | 桌面可执行文件路径（缺省自动探测） |
+| `--start-minimized <boolean>` |  | 开机自启是否最小化启动（true/false） |
+
+```sh
+nexuscore runtime autostart-set --enabled false
+```
+
+#### `nexuscore runtime tray-attach`
+
+桌面托盘宿主挂载/卸载登记（供 Tauri 托盘 UI 接入）。
+
+```sh
+nexuscore runtime tray-attach [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--attached <boolean>` | 必填 | 是否已挂载（true/false） |
+| `--tray-available <boolean>` |  | 系统托盘是否可用（true/false） |
+| `--platform <string>` |  | 宿主平台 |
+| `--version <string>` |  | 宿主版本 |
+| `--pid <number>` |  | 宿主进程 PID |
+
+```sh
+nexuscore runtime tray-attach --attached false
+```
+
+#### `nexuscore runtime window-event`
+
+上报窗口生命周期事件（close_requested/hidden_to_tray/restored/quit_requested）并获取裁决。
+
+```sh
+nexuscore runtime window-event [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--event <string>` | 必填 close_requested \| hidden_to_tray \| restored \| quit_requested | 事件类型 |
+| `--execute <boolean>` |  | quit_requested 时是否立即执行退出（true/false） |
+| `--reason <string>` |  | 原因说明 |
+
+```sh
+nexuscore runtime window-event --event close_requested
+```
+
+#### `nexuscore runtime quit`
+
+干净退出 runtime（先停后台 worker 再取消活跃子进程，不留孤儿）。
+
+```sh
+nexuscore runtime quit [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--reason <string>` |  | 退出原因 |
+
+会删东西或改状态，非交互要 `--yes`。
+
+```sh
+nexuscore runtime quit --yes --reason owner_cli
 ```
 
 
