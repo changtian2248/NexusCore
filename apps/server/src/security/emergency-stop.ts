@@ -41,11 +41,19 @@ const IDLE: EmergencyStopState = {
 };
 
 export class EmergencyStop {
+  private readonly engageListeners = new Set<(state: EmergencyStopState) => void | Promise<void>>();
+
   constructor(
     private readonly store: Store,
     private readonly audit?: SecurityAudit,
     private readonly now: () => string = () => new Date().toISOString(),
   ) {}
+
+  /** 订阅紧急停止触发事件（例如手机操控服务收到后立即终止全部操控会话）。 */
+  onEngage(listener: (state: EmergencyStopState) => void | Promise<void>): () => void {
+    this.engageListeners.add(listener);
+    return () => this.engageListeners.delete(listener);
+  }
 
   state(): EmergencyStopState {
     const raw = this.store.getKv(EMERGENCY_STOP_KV_KEY);
@@ -104,6 +112,13 @@ export class EmergencyStop {
     };
     this.store.setKv(EMERGENCY_STOP_KV_KEY, JSON.stringify(state), at);
     const result = await input.cancelAll();
+    for (const listener of this.engageListeners) {
+      try {
+        await listener(state);
+      } catch {
+        // 单项停止回调异常不阻断紧急停止落账。
+      }
+    }
     state.cancelled_turns = [...state.cancelled_turns, ...result.cancelled];
     this.store.setKv(EMERGENCY_STOP_KV_KEY, JSON.stringify(state), this.now());
     this.audit?.record({

@@ -73,7 +73,7 @@ describe("9.8 升级迁移安全与卸载干净度", () => {
 
       // 正式用 Store 打开：自动拍 v19 迁移前快照并升到 v20, v21, v22
       const upgraded = new Store(dir);
-      assert.deepEqual(upgraded.migrated, [20, 21, 22]);
+      assert.deepEqual(upgraded.migrated, [20, 21, 22, 23]);
       assert.equal(upgraded.preMigrationSnapshot?.schema_version, 19);
       assert.equal(upgraded.getSession("s-v19")?.title, "old-session");
       assert.equal(upgraded.getTeam("t-v19")?.name, "old-team");

@@ -189,6 +189,7 @@ import type { UiPackService } from "./ui-packs/service.js";
 import { isIfRangeSatisfied, parseSingleByteRange } from "./ui-packs/range.js";
 import type { Store } from "./db.js";
 import {
+  remoteDeviceActorMayAccess,
   teamIdentityActorMayAccess,
   toolActorMayAccess,
   type Actor,
@@ -247,6 +248,13 @@ export async function registerRoutes(
       (request.method === "GET" || request.method === "HEAD") &&
       (pathname === "/api/v1/ui-packs/_sdk/nexus-ui.js" ||
         /^\/api\/v1\/ui-packs\/[a-z0-9][a-z0-9._-]*\/files\/.+/.test(pathname))
+    ) {
+      return;
+    }
+    // 阶段 1：首次配对申请与状态轮询不带长期 Bearer 令牌，改由短时配对码 / 一次性 poll_token 在路由内严格校验。
+    if (
+      (request.method === "POST" && pathname === "/api/v1/node-rpc/pair/request") ||
+      (request.method === "GET" && /^\/api\/v1\/node-rpc\/pair\/status\/[^/]+$/.test(pathname))
     ) {
       return;
     }
@@ -360,6 +368,30 @@ export async function registerRoutes(
         loc("团队身份令牌只能访问所属团队的消息与身份元数据", "A team identity token can only send messages and read identity metadata for its own team"),
         loc("跨团队操作、审批、预算、备份和系统设置均只限主人令牌", "Cross-team actions, approvals, budgets, backups, and settings require the owner token"),
         { actor: `team-identity:${actor.teamId}:${actor.memberId}` },
+      );
+    }
+    if (actor.kind === "remote-device" && !remoteDeviceActorMayAccess(actor, request.method, pathname)) {
+      c1?.audit?.record({
+        actor: `remote-device:${actor.id}`, action: "identity.remote_device_scope", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "remote_device_node_rpc_only", detail: { method: request.method },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("远端设备凭据只能访问节点协议接口（/api/v1/node-rpc/*）", "A remote device credential can only access node protocol endpoints (/api/v1/node-rpc/*)"),
+        loc("设备配对不授予主人面管理权限，也不授予手机操控任务授权", "Device pairing does not grant owner-plane management access or task-level phone control authorization"),
+        { actor: `remote-device:${actor.id}` },
+      );
+    }
+    // 主人面管理接口以外，/api/v1/node-rpc/* 的已鉴权端点只认 remote-device，防止错拿静态主人令牌当远端设备会话。
+    if (actor.kind === "owner" && /^\/api\/v1\/node-rpc\/(hello|call|events)$/.test(pathname)) {
+      c1?.audit?.record({
+        actor: "owner", action: "identity.owner_on_device_rpc", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "remote_device_credential_required", detail: { method: request.method },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("节点协议端点仅接受已配对设备凭据（nxd_）", "Node protocol endpoints only accept paired device credentials (nxd_)"),
+        loc("管理节点与发起控制请使用 /api/v1/nodes/* 与 /api/v1/phone-control/*", "Use /api/v1/nodes/* and /api/v1/phone-control/* for owner management"),
       );
     }
     (request as { nxcActor?: Actor }).nxcActor = actor;
