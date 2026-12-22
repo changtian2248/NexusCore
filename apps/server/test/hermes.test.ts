@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput } from "@nexuscore/contracts";
-import { HermesAdapter, fakeGateway, findHermesInstallHome, resolveHermesShim, type HermesSpawnImpl, type HermesSpawned } from "../src/adapters/hermes.js";
+import { HermesAdapter, expandHomeToken, fakeGateway, findHermesInstallHome, resolveHermesShim, type HermesSpawnImpl, type HermesSpawned } from "../src/adapters/hermes.js";
 import { api, boot, sessionOf, type TestApp } from "./support.js";
 
 const fixtureDir = join(import.meta.dirname, "..", "..", "test", "fixtures", "hermes");
@@ -613,6 +613,37 @@ describe("hermes through the app", () => {
     assert.equal(captured!.args[0], entry);
     assert.equal(captured!.args[1], "chat");
     assert.equal(captured!.hermesHome, dir.home);
+  });
+
+  it("expandHomeToken 按目标平台规范化 $HOME 展开路径，消除 Windows 正反斜杠混写", () => {
+    const winHome = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\hermes-XXXX\\user-home";
+    assert.equal(
+      expandHomeToken("$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3", winHome, "win32"),
+      "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\hermes-XXXX\\user-home\\.hermes-qingning\\tools\\python-3.14.9-linux-x64\\bin\\python3",
+    );
+    assert.equal(
+      expandHomeToken("${HOME}/.hermes-qingning/hermes-agent/hermes", `${winHome}\\`, "win32"),
+      "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\hermes-XXXX\\user-home\\.hermes-qingning\\hermes-agent\\hermes",
+    );
+    // homeDir 含 $ 时不应触发 String.replace 的特殊替换模式。
+    assert.equal(
+      expandHomeToken("$HOME/.hermes/bin/python3.exe", "C:\\Users\\a$b\\home", "win32"),
+      "C:\\Users\\a$b\\home\\.hermes\\bin\\python3.exe",
+    );
+    // 已有混写分隔符的 Windows 绝对路径也要归一。
+    assert.equal(
+      expandHomeToken("C:\\Users\\demo/.hermes/tools/python-3.14.9/bin/python3.exe", "", "win32"),
+      "C:\\Users\\demo\\.hermes\\tools\\python-3.14.9\\bin\\python3.exe",
+    );
+    // Linux 语义保持 POSIX 路径，不破坏含反斜杠的合法文件名。
+    assert.equal(
+      expandHomeToken("$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3", "/home/demo", "linux"),
+      "/home/demo/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3",
+    );
+    assert.equal(
+      expandHomeToken("$HOME/dir\\name/python3", "/home/demo", "linux"),
+      "/home/demo/dir\\name/python3",
+    );
   });
 });
 

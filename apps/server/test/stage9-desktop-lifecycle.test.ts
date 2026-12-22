@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { test } from "node:test";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -24,6 +24,7 @@ import {
   macosLaunchAgentPath,
   parseLinuxDesktopEntry,
   parseMacosLaunchAgentPlist,
+  renderLinuxDesktopEntry,
 } from "../src/desktop/autostart.js";
 
 function tempDir(prefix: string): string {
@@ -68,8 +69,35 @@ test("Autostart Linux (XDG): real enable/parse/disable, escaping, default off, a
     const file = linuxAutostartPath({ XDG_CONFIG_HOME: xdg }, dir);
     assert.equal(existsSync(file), true);
     const content = readFileSync(file, "utf8");
-    assert.match(content, /Exec=".*Nexus Core\/nexuscore-desktop" --minimized/);
+    // 测试在 Windows 上也会强制 platform: "linux" 并传入宿主 tmpdir（含反斜杠）；
+    // 按 Freedesktop Exec 规范反斜杠会转义为 \\，期望值按实际 exe 独立计算而非写死 POSIX "/"。
+    const quoteDesktopArg = (value: string) =>
+      `"${value
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/`/g, "\\`")
+        .replace(/\$/g, "\\$")
+        .replace(/%/g, "%%")}"`;
+    const expectedExec = `${quoteDesktopArg(exe)} --minimized`;
+    assert.equal(content.split(/\r?\n/).includes(`Exec=${expectedExec}`), true);
     assert.equal(parseLinuxDesktopEntry(content).enabled, true);
+    assert.equal(parseLinuxDesktopEntry(content).exec, expectedExec);
+
+    // 显式双跑 POSIX 与 win32 路径语义，在任何宿主上都覆盖两种转义行为。
+    const posixEntry = renderLinuxDesktopEntry({
+      executable: "/opt/Nexus Core/nexuscore-desktop",
+      startMinimized: true,
+    });
+    assert.equal(parseLinuxDesktopEntry(posixEntry).exec, '"/opt/Nexus Core/nexuscore-desktop" --minimized');
+    const winExe = win32.join("C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\nxc-autostart", "Nexus Core", "nexuscore-desktop");
+    const winEntry = renderLinuxDesktopEntry({
+      executable: winExe,
+      startMinimized: true,
+    });
+    assert.equal(
+      parseLinuxDesktopEntry(winEntry).exec,
+      '"C:\\\\Users\\\\RUNNER~1\\\\AppData\\\\Local\\\\Temp\\\\nxc-autostart\\\\Nexus Core\\\\nexuscore-desktop" --minimized',
+    );
 
     const disabled = mgr.apply(false);
     assert.equal(disabled.applied, true);

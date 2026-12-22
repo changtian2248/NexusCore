@@ -33,7 +33,14 @@ describe("8.5 换机迁移真实演练（机器 A → 机器 B）", () => {
     const appA = await createApp(
       { ...process.env, HOME: homeA, NEXUSCORE_DATA_DIR: dirA, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: "token-A" },
       undefined,
-      { missions: { startWorker: false }, teams: { startWorker: false }, nxmAutomation: { startWorker: false }, backup: { homeDir: homeA } },
+      // 演练调用 credentials.initialize()，Windows/桌面环境默认走系统凭据库（无口令），需显式指定口令库。
+      {
+        missions: { startWorker: false },
+        teams: { startWorker: false },
+        nxmAutomation: { startWorker: false },
+        backup: { homeDir: homeA },
+        a4: { credentials: { backend: "passphrase_vault" } },
+      },
     );
     let signerFingerprint = "";
     let expectedTeamId = "";
@@ -162,7 +169,14 @@ describe("8.5 换机迁移真实演练（机器 A → 机器 B）", () => {
     const appB = await createApp(
       { ...process.env, HOME: homeB, NEXUSCORE_DATA_DIR: dirB, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: "token-B" },
       undefined,
-      { missions: { startWorker: false }, teams: { startWorker: false }, nxmAutomation: { startWorker: false }, backup: { homeDir: homeB } },
+      // 与机器 A 一致，显式走口令库，保证全平台都能真跑完整导入与凭据初始化流程。
+      {
+        missions: { startWorker: false },
+        teams: { startWorker: false },
+        nxmAutomation: { startWorker: false },
+        backup: { homeDir: homeB },
+        a4: { credentials: { backend: "passphrase_vault" } },
+      },
     );
     try {
       appB.credentials.initialize("drill-vault-pass-B");
