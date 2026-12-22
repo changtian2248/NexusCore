@@ -100,7 +100,9 @@ describe("迁移重排：三条旧库升级路径", () => {
       store.db.exec("DROP INDEX usage_receipts_memory_scope_idx; ALTER TABLE usage_receipts DROP COLUMN memory_scope_id; ALTER TABLE usage_receipts DROP COLUMN diagnostics_json;");
     }
     if (shape !== "c7-8") {
-      store.db.exec("DROP INDEX sessions_kind_idx; ALTER TABLE sessions DROP COLUMN kind;");
+      // 5568344 在 Store 构造器里幂等补建了复合索引 sessions_kind_updated_idx；SQLite 不允许删除仍被索引引用的列，
+      // 构造模拟旧库时须先删掉引用 kind 的索引（真实旧库升级前并无此索引，迁移完成后会幂等创建）。
+      store.db.exec("DROP INDEX sessions_kind_idx; DROP INDEX IF EXISTS sessions_kind_updated_idx; ALTER TABLE sessions DROP COLUMN kind;");
     }
     // A7：旧库也没有审批收件箱（v12；A9 收据诊断占 v11），不拆掉重跑迁移会撞表已存在。
     store.db.exec("DROP TABLE approval_items; DROP TABLE approval_session_grants;");
@@ -124,7 +126,27 @@ describe("迁移重排：三条旧库升级路径", () => {
       const session = store.getSession("s-old")!;
       // C7 分支上写过的 kind 不能在改号时被抹掉；没 kind 的旧行默认 user_chat。
       assert.equal(session.kind, shape === "c7-8" ? "team_member" : "user_chat");
+      // 升级完成后 9 个性能复合索引应齐全，且再次重开已带索引的 v22 库保持幂等。
+      const expectedIndexes = [
+        "sessions_updated_idx",
+        "sessions_kind_updated_idx",
+        "sessions_mission_updated_idx",
+        "sessions_project_updated_idx",
+        "usage_receipts_created_desc_idx",
+        "usage_receipts_status_created_idx",
+        "usage_receipts_session_created_idx",
+        "usage_receipts_mission_created_idx",
+        "usage_receipts_team_created_idx",
+      ];
+      const indexes = new Set((store.db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all() as { name: string }[]).map((r) => r.name));
+      for (const idx of expectedIndexes) assert.ok(indexes.has(idx), `升级后缺少性能索引 ${idx}`);
+      const dbDir = store.dataDir;
       store.close();
+      const reopened = new Store(dbDir);
+      const reopenedVersions = (reopened.db.prepare("SELECT version FROM schema_migrations ORDER BY version").all() as { version: number }[]).map((r) => Number(r.version));
+      assert.deepEqual(reopenedVersions, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]);
+      assert.equal(reopened.getSession("s-old")?.kind, shape === "c7-8" ? "team_member" : "user_chat");
+      reopened.close();
     });
   }
 
