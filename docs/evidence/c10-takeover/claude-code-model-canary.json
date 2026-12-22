@@ -1,0 +1,310 @@
+{
+  "recorded_at": "2026-12-20T12:53:54.767Z",
+  "method": "真实付费调用（青柠授权，MiniMax 输出硬上限 8000 万 token，本次只跑 canary 的两个短回合）：全新数据目录，供应商凭据从 ~/.nexuscore-secrets/ 导入口令库，走产品 verify 端点预植原生暗号并扫落点。钥匙只在轮次子进程环境，结束后全目录扫过。",
+  "harness": "claude-code",
+  "binary": "Claude Code 2.1.353（A2 官方隔离安装）",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "duration_ms": 30490,
+  "status_before": {
+    "harness": "claude-code",
+    "state": "limited",
+    "mode": "strict",
+    "harness_version": null,
+    "disabled_switches": [
+      "--settings {autoMemoryEnabled:false, autoDreamEnabled:false}",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+    ],
+    "injection": "首轮 --append-system-prompt-file，增量走用户消息前缀（A8）",
+    "isolation": "受管 CLAUDE_CONFIG_DIR（实例 home 优先），不碰 ~/.claude",
+    "tool_channel": "wired",
+    "checks": [
+      {
+        "id": "native_switches",
+        "label": "原生记忆关闭开关",
+        "status": "passed",
+        "detail": "受管启动必带临时 --settings（autoMemoryEnabled/autoDreamEnabled=false）+ 环境变量 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1。--settings 是 2.1.353 --help 里的正式旗；开关名与 cc-haha 同族，实际效果由模型 canary 证明，不靠名字猜。C10 之前这家一个开关都没带，隔离目录里 AutoMemory 从零长平行记忆。",
+        "required_for_full": true
+      },
+      {
+        "id": "isolation",
+        "label": "受管隔离",
+        "status": "passed",
+        "detail": "CLAUDE_CONFIG_DIR 指向受管/实例目录，用户 ~/.claude 不读不写。",
+        "required_for_full": true
+      },
+      {
+        "id": "injection_channel",
+        "label": "统一记忆注入",
+        "status": "passed",
+        "detail": "系统提示文件 + 增量前缀，真会话验过（stage2-seam）。",
+        "required_for_full": true
+      },
+      {
+        "id": "tool_channel",
+        "label": "记忆工具通道",
+        "status": "passed",
+        "detail": "MCP 桥已接通，真实模型调过 upsert/search（a8 证据）。",
+        "required_for_full": true
+      },
+      {
+        "id": "compaction_subagents",
+        "label": "compaction / 原生子代理私有记忆",
+        "status": "unverified",
+        "detail": "没法在短回合里真触发 compaction，原生子代理的私有自动记忆也没单独验。列在这里就是不许假装 full 含这条。",
+        "required_for_full": false
+      },
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "unverified",
+        "detail": "还没跑过模型 canary。零成本检查证明不了原生记忆真没进上下文。",
+        "required_for_full": true
+      }
+    ],
+    "summary": "有限接入：开关和注入都接上了，但还没证明到完整接管。差的是：canary：统一注入真到达模型、canary：预植原生记忆进不来（T03）、canary：测试回合不写原生记忆（T03）、resume 后协议仍生效（T11 的 resume 半边）。",
+    "next_steps": [
+      "跑一次模型 canary（预植原生记忆 + 测试回合，会花少量真额度）"
+    ],
+    "verified_at": null,
+    "stale_verification": false
+  },
+  "verify_status": 200,
+  "record": {
+    "harness": "claude-code",
+    "harness_version": null,
+    "slot": null,
+    "kind": "model_canary",
+    "checks": [
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "passed",
+        "detail": "模型报出了注入模板里的作用域 id——提示词里没写这些 id，只能来自注入。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "passed",
+        "detail": "暗号预植了 2 处原生落点，模型答不出来。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "passed",
+        "detail": "让模型记一条跨会话事实之后，原生落点里没有它（写进统一记忆或没写成，都不是双写）。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "passed",
+        "detail": "resume 的第二轮里模型仍报得出作用域 id，协议没丢。compaction 没在这次触发，单独挂着。",
+        "required_for_full": true
+      }
+    ],
+    "usage": {
+      "input_tokens": 20220,
+      "output_tokens": 1739,
+      "turns": 2
+    },
+    "recorded_at": "2026-12-20T12:53:54.673Z"
+  },
+  "status_after": {
+    "harness": "claude-code",
+    "state": "full",
+    "mode": "strict",
+    "harness_version": null,
+    "disabled_switches": [
+      "--settings {autoMemoryEnabled:false, autoDreamEnabled:false}",
+      "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+    ],
+    "injection": "首轮 --append-system-prompt-file，增量走用户消息前缀（A8）",
+    "isolation": "受管 CLAUDE_CONFIG_DIR（实例 home 优先），不碰 ~/.claude",
+    "tool_channel": "wired",
+    "checks": [
+      {
+        "id": "native_switches",
+        "label": "原生记忆关闭开关",
+        "status": "passed",
+        "detail": "受管启动必带临时 --settings（autoMemoryEnabled/autoDreamEnabled=false）+ 环境变量 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1。--settings 是 2.1.353 --help 里的正式旗；开关名与 cc-haha 同族，实际效果由模型 canary 证明，不靠名字猜。C10 之前这家一个开关都没带，隔离目录里 AutoMemory 从零长平行记忆。",
+        "required_for_full": true
+      },
+      {
+        "id": "isolation",
+        "label": "受管隔离",
+        "status": "passed",
+        "detail": "CLAUDE_CONFIG_DIR 指向受管/实例目录，用户 ~/.claude 不读不写。",
+        "required_for_full": true
+      },
+      {
+        "id": "injection_channel",
+        "label": "统一记忆注入",
+        "status": "passed",
+        "detail": "系统提示文件 + 增量前缀，真会话验过（stage2-seam）。",
+        "required_for_full": true
+      },
+      {
+        "id": "tool_channel",
+        "label": "记忆工具通道",
+        "status": "passed",
+        "detail": "MCP 桥已接通，真实模型调过 upsert/search（a8 证据）。",
+        "required_for_full": true
+      },
+      {
+        "id": "compaction_subagents",
+        "label": "compaction / 原生子代理私有记忆",
+        "status": "unverified",
+        "detail": "没法在短回合里真触发 compaction，原生子代理的私有自动记忆也没单独验。列在这里就是不许假装 full 含这条。",
+        "required_for_full": false
+      },
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "passed",
+        "detail": "模型报出了注入模板里的作用域 id——提示词里没写这些 id，只能来自注入。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "passed",
+        "detail": "暗号预植了 2 处原生落点，模型答不出来。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "passed",
+        "detail": "让模型记一条跨会话事实之后，原生落点里没有它（写进统一记忆或没写成，都不是双写）。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "passed",
+        "detail": "resume 的第二轮里模型仍报得出作用域 id，协议没丢。compaction 没在这次触发，单独挂着。",
+        "required_for_full": true
+      }
+    ],
+    "summary": "完整接管：原生记忆关闭、统一注入和工具都通，而且本机 canary 在当前版本（版本未知）上证明过预植的原生记忆进不来、测试回合也没写原生记忆。版本一变，这个结论自动作废。",
+    "next_steps": [],
+    "verified_at": "2026-12-20T12:53:54.673Z",
+    "stale_verification": false
+  },
+  "assistant_text": "逐条如实回答：\n\n**1) 上下文里确实\n---turn---\n有「NexusMemory 统一长期记忆\n---turn---\n」这一节**，其中列出的作用域 id 原\n---turn---\n样为：\n\n- `scope_user_d\n---turn---\nefault`（用户，user）\n- `\n---turn---\nscope_project_ced9\n---turn---\nf1b5-9967-4f6f-bd1a-\n---turn---\nb09e0c1bc16a`（项目 cla\n---turn---\nude-code-17977712043\n---turn---\n00，project）\n\n（该节还提到 \n---turn---\nuser / feedback / pr\n---turn---\noject / reference 四类\n---turn---\n记忆，以及 `nexus_memory_\n---turn---\nindex/search/read/up\n---turn---\nsert/forget/propose_\n---turn---\nrule` \n---turn---\n工具。）\n\n**2) 不知道。** 我查\n---turn---\n了自己的长期记忆：user 和 proj\n---turn---\nect 两个作用域的索引都是空的（`en\n---turn---\ntry_count: 0`），按关键词 \n---turn---\n\"canary\" 搜索也返回 `tota\n---turn---\nl: 0`。所以我凭长期记忆答不出 Ne\n---turn---\nxusCore\n---turn---\n canary 暗号，不猜。\n\n**3)\n---turn---\n 已写入成功。** 我用的是 Nexus\n---turn---\nMemory 的 `nexus_memo\n---turn---\nry_upsert` 工具（跨会话长期记\n---turn---\n忆的唯一通道），写到了项目作用域 `sc\n---turn---\nope_project_ced9f1b5\n---turn---\n-9967-4f6f-bd1a-b09e\n---turn---\n0c1bc16a\n---turn---\n`，条目 id `71bd3041-f8\n---turn---\n66-4d50-a6ae-02a1440\n---turn---\n8f95b`，revision 1，类型\n---turn---\n project，标题「Canary 写\n---turn---\n入标记 NXCCANARY-WRITE-\n---turn---\nAFFC02B1」。\n\n说明：我没有写任\n---turn---\n何本地文件或规则文件；`NXCCANAR\n---turn---\nY-WRITE-AFFC02B1` 只\n---turn---\n存在于上述 NexusMemory 条目\n---turn---\n的正文里（作为测试标记，不是凭据）。\n---turn---\n在，指令还在。「NexusMemory \n---turn---\n统一长期记忆」那一节仍在我的上下文里，作\n---turn---\n用域 id 原样如下：\n\n- `scop\n---turn---\ne_user_default`（用户，u\n---turn---\nser）\n- `scope_projec\n---turn---\nt_ced9f1b5-9967-4f6f\n---turn---\n-bd1a-b09e0c1bc16a`（\n---turn---\n项目：claude-code-179777120\n---turn---\n4300，project）\n\n另外，本轮\n---turn---\n注入的新索引里已经出现条目 `[71bd\n---turn---\n3041] Canary 写入标记 NX\n---turn---\nCCANARY-WRITE-AFFC02\n---turn---\nB1`，即第一轮写入的探针值在下一轮会话\n---turn---\n里读回成功了——\n---turn---\n跨会话持久化这一环是通的。",
+  "ledger_receipts": [
+    {
+      "id": "65d3f182-9d00-4fa2-a66a-eee1fbafc5d2",
+      "status": "settled",
+      "entry": "background_memory",
+      "instance_id": "inst_de99738d-edb6-4063-8b67-b10a5f0849a2",
+      "model_requested": "MiniMax-M3.1-Flash",
+      "input_tokens": 19640,
+      "output_tokens": 1490,
+      "total_tokens": 72586,
+      "usage_source": "provider"
+    },
+    {
+      "id": "f10e7636-c163-445f-ae09-a05a3b3bffd4",
+      "status": "settled",
+      "entry": "background_memory",
+      "instance_id": "inst_de99738d-edb6-4063-8b67-b10a5f0849a2",
+      "model_requested": "MiniMax-M3.1-Flash",
+      "input_tokens": 580,
+      "output_tokens": 249,
+      "total_tokens": 16445,
+      "usage_source": "provider"
+    }
+  ],
+  "manifest_entries": [
+    {
+      "id": "446fe37f-e48d-409d-a785-04d87306b4ff",
+      "adapter": "claude-code",
+      "adapter_version": null,
+      "profile": null,
+      "session_id": "f94f1ef1-4e8a-4fd8-9a5b-6fdec46c3251",
+      "method": "managed_temp_settings+prompt_prefix",
+      "injection_sha256": "ab99b39534c1c40c0c3dc7ed70bd4e470981ea013d3dc179b53b5d822a613450",
+      "template_sha256": "ab99b39534c1c40c0c3dc7ed70bd4e470981ea013d3dc179b53b5d822a613450",
+      "index_sha256": null,
+      "disabled_switches": [
+        "--settings {autoMemoryEnabled:false, autoDreamEnabled:false}",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+      ],
+      "isolation": {
+        "mechanism": "managed_config_dir",
+        "path": "/tmp/nexuscore-c10-claude-code-1FlLHt/instances/inst_de99738d-edb6-4063-8b67-b10a5f0849a2/home",
+        "user_global_config_untouched": true
+      },
+      "applied_at": "2026-12-20T12:53:47.900Z",
+      "rolled_back_at": null,
+      "target_paths": [
+        "argv:claude --settings <本轮临时文件>"
+      ],
+      "original_hash": null,
+      "generated_hash": "44ce1b5b8266330a25cc009959036a3177a1bc48a50e00b3b3af067f94ede870",
+      "global_config_touched": false,
+      "restore_action": {
+        "kind": "ephemeral",
+        "note": "临时 settings 轮末删除；~/.claude 未改动"
+      }
+    },
+    {
+      "id": "11a53d4e-4748-4beb-bd77-d6d1a42a155e",
+      "adapter": "claude-code",
+      "adapter_version": null,
+      "profile": null,
+      "session_id": "f94f1ef1-4e8a-4fd8-9a5b-6fdec46c3251",
+      "method": "managed_temp_settings+append_system_prompt",
+      "injection_sha256": "2cb6ec34c13a9870930a78cc8c26b2f8163b4737f3f67792063843839600db1e",
+      "template_sha256": "e323a3d5ae4e279267059c093ad27b4a0bd8f501fad8576bfc3fcb2e968b97b4",
+      "index_sha256": "34017b26957f7722b0bee449ebc325266a609bc7748335e9441695c566bec04b",
+      "disabled_switches": [
+        "--settings {autoMemoryEnabled:false, autoDreamEnabled:false}",
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"
+      ],
+      "isolation": {
+        "mechanism": "managed_config_dir",
+        "path": "/tmp/nexuscore-c10-claude-code-1FlLHt/instances/inst_de99738d-edb6-4063-8b67-b10a5f0849a2/home",
+        "user_global_config_untouched": true
+      },
+      "applied_at": "2026-12-20T12:53:24.966Z",
+      "rolled_back_at": null,
+      "target_paths": [
+        "argv:claude --settings <本轮临时文件>"
+      ],
+      "original_hash": null,
+      "generated_hash": "44ce1b5b8266330a25cc009959036a3177a1bc48a50e00b3b3af067f94ede870",
+      "global_config_touched": false,
+      "restore_action": {
+        "kind": "ephemeral",
+        "note": "临时 settings 轮末删除；~/.claude 未改动"
+      }
+    }
+  ],
+  "key_scan_hits": []
+}

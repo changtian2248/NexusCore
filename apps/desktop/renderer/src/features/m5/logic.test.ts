@@ -34,12 +34,13 @@ import {
   profileToForm,
   selectInstallVersions,
   shortcutWorkspace,
+  SHORTCUT_WORKSPACES,
 } from "./logic.js";
+import { pages } from "../../components/shell/WorkspaceBar.js";
 import {
   MEASURE_TARGET_P95_MS,
   PerfProbe,
   computePercentile,
-  runLocalPerfSelfTest,
 } from "./perf.js";
 
 // ---------------------------------------------------------------------------
@@ -169,6 +170,7 @@ function makeMissionBudget(overrides: Partial<MissionBudgetView> = {}): MissionB
     hard_limit_reached: false,
     granted_extra_tokens: 50_000,
     unknown_usage_tokens: 5_000,
+    usage_by_source: { provider: 95_000, estimate: 0, simulated: 0, unknown: 5_000 },
     global_pool: null,
     updated_at: "2026-12-20T02:00:00.000Z",
     ...overrides,
@@ -216,13 +218,14 @@ const overview: InstallOverview = {
       harness_id: "mock",
       name: "Mock 执行器",
       installed: true,
-      availability: "ready",
+      availability: "simulated",
       auth_state: "configured",
       version: "1.0.0",
       detected_via: "builtin",
       installable: "builtin",
       source: { kind: "builtin" },
-      recommended: true,
+      recommended: false,
+      kind: "simulated",
     }),
     overviewItem({
       harness_id: "dsh",
@@ -230,7 +233,7 @@ const overview: InstallOverview = {
       availability: "not_installed",
       installable: "one_click",
       source: { kind: "npm", package: "@deepseek-ai/dsh" },
-      recommended: true,
+      recommended: false,
     }),
     overviewItem({
       harness_id: "codex",
@@ -583,6 +586,7 @@ describe("buildBackupBody", () => {
       scope: { mode: "all" },
       preset: "settings",
       include_sessions: false,
+      include_private_sessions: false,
     });
     expect("password" in result.body).toBe(false);
     expect("custom_categories" in result.body).toBe(false);
@@ -606,6 +610,12 @@ describe("buildBackupBody", () => {
     expect(result.body.scope).toEqual({ mode: "harnesses", harnesses: ["dsh", "codex"] });
     expect(result.body.include_sessions).toBe(true);
     expect(result.body.preset).toBe("standard");
+    // C9：勾了会话也不默认带私有会话，非得显式再勾一格。
+    expect(result.body.include_private_sessions).toBe(false);
+    const explicit = buildBackupBody({ scopeMode: "all", preset: "standard", includeSessions: true, includePrivateSessions: true });
+    if (explicit.ok) expect(explicit.body.include_private_sessions).toBe(true);
+    const leaked = buildBackupBody({ scopeMode: "all", preset: "standard", includePrivateSessions: true });
+    if (leaked.ok) expect(leaked.body.include_private_sessions).toBe(false);
   });
 
   it("custom：必须非空且来自 BACKUP_CATEGORIES；含 secrets 必须密码且 ≥8 位并两次一致", () => {
@@ -791,7 +801,7 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(desc.availableLabel).toBe("3.87 亿");
     expect(desc.hardReached).toBe(false);
     expect(desc.softReached).toBe(false);
-    expect(desc.sourceLabels).toContain("本地台账");
+    expect(desc.sourceLabels).toContain("本地台账（来源未拆分）");
     expect(desc.sourceLabels).toContain("手填预算");
     expect(desc.flags).toEqual([]);
 
@@ -815,7 +825,7 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(reached.flags).toContain("已达硬上限");
   });
 
-  it("describeBudgetLedger 使命：lean 展示手填/未知/增额标签；frontier 无上限（极限探索）", () => {
+  it("describeBudgetLedger 使命：lean 展示手填/未知/增额标签；frontier 无上限（未设护栏）", () => {
     const lean = describeBudgetLedger(makeMissionBudget(), "mission");
     expect(lean.kind).toBe("mission");
     expect(lean.hardLabel).toBe("100 万");
@@ -825,10 +835,10 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(lean.availableLabel).toBe("88 万");
     expect(lean.unknown).toBe(5_000);
     expect(lean.granted).toBe(50_000);
-    for (const label of ["本地台账", "官方用量（provider）", "手填预算", "未知估算", "批准增额"]) {
+    for (const label of ["官方用量（provider）", "手填预算", "未知（按预留保守结算）", "批准增额"]) {
       expect(lean.sourceLabels).toContain(label);
     }
-    expect(lean.flags).toContain("含未知估算");
+    expect(lean.flags).toContain("含未知用量（按预留结算）");
     expect(lean.flags).toContain("含用户批准增额");
 
     const frontier = describeBudgetLedger(
@@ -848,8 +858,7 @@ describe("describeBackup 与 describeBudgetLedger", () => {
     expect(frontier.hard).toBeNull();
     expect(frontier.available).toBeNull();
     expect(frontier.hardLabel).toBe("无上限");
-    expect(frontier.availableLabel).toBe("无上限（极限探索）");
-    expect(frontier.sourceLabels).toContain("本地台账");
+    expect(frontier.availableLabel).toBe("无上限（未设护栏）");
     expect(frontier.sourceLabels).toContain("官方用量（provider）");
     expect(frontier.sourceLabels).not.toContain("手填预算");
     expect(frontier.flags).toContain("已达软上限");
@@ -919,26 +928,17 @@ describe("describeBackup 与 describeBudgetLedger", () => {
 // ---------------------------------------------------------------------------
 
 describe("onboardingPlan", () => {
-  it("映射已安装 / 可一键 / 需手动 / 内置 / 暂不可用与推荐起步项", () => {
+  it("A1：模拟执行器不进向导，没真测过的一家都不推荐", () => {
     const plan = onboardingPlan(overview);
-    expect(plan.items).toHaveLength(5);
+    expect(plan.items).toHaveLength(4);
     const byId = new Map(plan.items.map((item) => [item.harness_id, item]));
-
-    const mock = byId.get("mock");
-    expect(mock?.status).toBe("installed");
-    expect(mock?.statusLabel).toBe("已安装");
-    expect(mock?.canOneClick).toBe(false);
-    expect(mock?.isRecommendedStarter).toBe(true);
-    expect(mock?.availabilityLabel).toBe("可用");
-    expect(mock?.authLabel).toBe("已配置");
-    expect(mock?.detectedViaLabel).toBe("内置");
-    expect(mock?.installableLabel).toBe("内置");
+    expect(byId.get("mock")).toBeUndefined();
 
     const dsh = byId.get("dsh");
     expect(dsh?.status).toBe("one_click");
     expect(dsh?.statusLabel).toBe("可一键安装");
     expect(dsh?.canOneClick).toBe(true);
-    expect(dsh?.isRecommendedStarter).toBe(true);
+    expect(dsh?.isRecommendedStarter).toBe(false);
     expect(dsh?.availabilityLabel).toBe("未安装");
     expect(dsh?.installableLabel).toBe("可一键安装");
 
@@ -962,12 +962,13 @@ describe("onboardingPlan", () => {
     expect(hermes?.authLabel).toBe("受限");
     expect(hermes?.manualHint).toBe("受平台限制");
 
-    expect(plan.recommended.map((item) => item.harness_id)).toEqual(["mock", "dsh"]);
-    expect(plan.installedCount).toBe(1);
+    expect(plan.recommended).toEqual([]);
+    expect(plan.installed).toEqual([]);
+    expect(plan.installedCount).toBe(0);
     expect(plan.oneClickCount).toBe(2);
     expect(plan.manualCount).toBe(1);
     expect(plan.blockedCount).toBe(1);
-    expect(plan.hasUsableHarness).toBe(true);
+    expect(plan.hasUsableHarness).toBe(false);
     expect(plan.steps).toEqual(ONBOARDING_STEPS);
   });
 
@@ -1007,16 +1008,20 @@ describe("onboardingPlan", () => {
 // ---------------------------------------------------------------------------
 
 describe("shortcutWorkspace 与 parseDismiss", () => {
-  it("Ctrl+1..4 映射工作空间；非 Ctrl / 非 1..4 返回 null", () => {
-    expect(shortcutWorkspace("1", true)).toBe("sessions");
-    expect(shortcutWorkspace("2", true)).toBe("missions");
-    expect(shortcutWorkspace("3", true)).toBe("memory");
-    expect(shortcutWorkspace("4", true)).toBe("settings");
+  it("Ctrl+1..6 按真实导航顺序（工作台占 1）；越界和非 Ctrl 返回 null", () => {
+    // 顺序直接对着 WorkspaceBar 的 pages，改导航忘了改这里会红。
+    expect([...SHORTCUT_WORKSPACES]).toEqual(pages.map((page) => page.id));
+    expect(shortcutWorkspace("1", true)).toBe("desk");
+    expect(shortcutWorkspace("2", true)).toBe("sessions");
+    expect(shortcutWorkspace("3", true)).toBe("missions");
+    expect(shortcutWorkspace("4", true)).toBe("memory");
+    expect(shortcutWorkspace("5", true)).toBe("evolution");
+    expect(shortcutWorkspace("6", true)).toBe("settings");
     expect(shortcutWorkspace("1", false)).toBeNull();
-    expect(shortcutWorkspace("5", true)).toBeNull();
+    expect(shortcutWorkspace("7", true)).toBeNull();
     expect(shortcutWorkspace("a", true)).toBeNull();
     expect(shortcutWorkspace("", true)).toBeNull();
-    expect(shortcutWorkspace("4", true, { tagName: "BUTTON", isContentEditable: false })).toBe("settings");
+    expect(shortcutWorkspace("6", true, { tagName: "BUTTON", isContentEditable: false })).toBe("settings");
   });
 
   it("焦点在 INPUT/TEXTAREA/SELECT/contentEditable 中时返回 null", () => {
@@ -1027,8 +1032,8 @@ describe("shortcutWorkspace 与 parseDismiss", () => {
     expect(shortcutWorkspace("3", true, { tagName: "TEXTAREA" })).toBeNull();
     expect(shortcutWorkspace("4", true, { tagName: "SELECT" })).toBeNull();
     expect(shortcutWorkspace("4", true, { tagName: "DIV", isContentEditable: true })).toBeNull();
-    expect(shortcutWorkspace("4", true, { tagName: "DIV", isContentEditable: false })).toBe("settings");
-    expect(shortcutWorkspace("3", true, null)).toBe("memory");
+    expect(shortcutWorkspace("4", true, { tagName: "DIV", isContentEditable: false })).toBe("memory");
+    expect(shortcutWorkspace("3", true, null)).toBe("missions");
   });
 
   it("parseDismiss 解析关闭响应，非法输入返回 null", () => {
@@ -1081,19 +1086,12 @@ describe("computePercentile 与 PerfProbe", () => {
     expect(snapshot[1]).toEqual({ name: "alpha", count: 1, p50: 5, p95: 5, max: 5, mean: 5 });
   });
 
-  it("runLocalPerfSelfTest：30 次计时返回 P50/P95/Max/Mean 与目标 150ms", () => {
+  it("D13：假的本地自测删干净了，perf.ts 只剩真工具", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const source = await readFile(new URL("./perf.ts", import.meta.url), "utf8");
+    expect(source).not.toContain("runLocalPerfSelfTest(");
+    expect(source).not.toContain("SAMPLE_TEAM_BUDGET");
     expect(MEASURE_TARGET_P95_MS).toBe(150);
-    const result = runLocalPerfSelfTest(30);
-    expect(result.iterations).toBe(30);
-    expect(result.samplesMs).toHaveLength(30);
-    expect(result.p50).not.toBeNull();
-    expect(result.p95).not.toBeNull();
-    expect(result.p95 ?? -1).toBeGreaterThanOrEqual(0);
-    expect(result.max ?? -1).toBeGreaterThanOrEqual(0);
-    expect(result.mean ?? -1).toBeGreaterThanOrEqual(0);
-    expect(result.targetMs).toBe(150);
-    expect(typeof result.passed).toBe("boolean");
-    expect(runLocalPerfSelfTest().iterations).toBe(30);
   });
 });
 

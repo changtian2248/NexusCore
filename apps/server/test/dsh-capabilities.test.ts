@@ -77,7 +77,8 @@ function input(over: Partial<AdapterRunInput> = {}): AdapterRunInput {
   };
 }
 
-const PERMISSIONS = ["read-only", "workspace-write", "danger-full-access", "plan-mode"];
+// A5：A2 探针证实预设只有三个，plan-mode 是旧广告编出来的。
+const PERMISSIONS = ["read-only", "workspace-write", "danger-full-access"];
 
 describe("detectDshCapabilities", () => {
   it("reads a K1 slot as json without permission flags", () => {
@@ -157,7 +158,7 @@ describe("dsh feature gating", () => {
       { id: "kept", root: live, dsh_home: dir.home },
     ]);
     const descriptor = await new DshAdapter({ dataDir: dir.data }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.version, "0.1.7-rc.2");
     assert.match(descriptor.description, /1 个：kept@0\.1\.7-rc\.2/);
     assert.match(descriptor.description, /已跳过槽位 ancient@0\.0\.1-rc\.5/);
@@ -197,7 +198,7 @@ describe("dsh feature gating", () => {
         return fakeProcess({ stdout: ['{"type":"final","sessionId":"s","reason":"stop","text":""}\n'] });
       },
     });
-    await collect(watching.run(input({ permission_mode: "plan-mode" })).events);
+    await collect(watching.run(input({ permission_mode: "read-only" })).events);
     assert.equal(spawned, 0);
     assert.ok(calls[0]?.includes("--permission-mode"));
     assert.equal(calls[0]?.at(-1), "-");

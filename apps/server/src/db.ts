@@ -1,7 +1,7 @@
-import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import type { SessionView, TurnStatus } from "@nexuscore/contracts";
+import { nestedTransaction, openGuardedDatabase, type DatabaseSnapshot } from "./db-guard.js";
 
 export interface SessionRow {
   id: string;
@@ -21,6 +21,18 @@ export interface SessionRow {
   updated_at: string;
   /** CT0：所属使命；普通会话为 null / 缺省。 */
   mission_id?: string | null;
+  /**
+   * C7/S3-11：会话种类（user_chat/team_member/mission_member/internal），
+   * 服务端写入。内部会话靠这个字段识别，不再靠标题前缀——用户把普通会话
+   * 起名「NexusMemory 笔记」不该被静默关记忆。
+   */
+  kind?: string;
+  /** B4：原生续接失败后待投的结构化交接（投一次即清）。 */
+  pending_handoff?: string | null;
+  /** D5：项目一等引用（v19）。workspace_path 是兼容字段。 */
+  project_id?: string | null;
+  /** D2：归档时刻（v19）。null = 活跃。 */
+  archived_at?: string | null;
 }
 
 export interface TurnRow {
@@ -36,6 +48,19 @@ export interface TurnRow {
   started_at: string;
   ended_at: string | null;
   adapter_protocol_version: number;
+}
+
+/** C1 服务端签发的凭据行。只存哈希，明文只在签发那一次响应里出现。 */
+export interface IdentityCredentialRow {
+  id: string;
+  principal_kind: string;
+  principal_id: string;
+  token_hash: string;
+  scopes_json: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
 }
 
 export interface InstallJobRow {
@@ -69,6 +94,13 @@ export interface TeamRow {
   status: string;
   lead_member_id: string | null;
   max_messages: number;
+  max_members?: number;
+  discussion_turn_budget?: number;
+  discussion_turns_used?: number;
+  broadcast_cooldown_seconds?: number;
+  closeout_json?: string | null;
+  workspace_path?: string | null;
+  project_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -88,6 +120,10 @@ export interface TeamMemberRow {
   status: string;
   session_id: string;
   last_error_json: string | null;
+  instance_id?: string | null;
+  removed_at?: string | null;
+  last_seen_at?: string | null;
+  workspace_path?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -116,6 +152,22 @@ export interface TeamTaskRow {
   auto_dispatch?: number;
   /** M4：最近一次派单决策/阻塞摘要。 */
   dispatch_json?: string | null;
+  status_reason?: string | null;
+  result_json?: string | null;
+  task_kind?: string;
+  acceptance_checks_json?: string | null;
+  acceptance_commands_approved?: number;
+  include_dirty_workspace?: number;
+  rework_count?: number;
+  gate_json?: string | null;
+  gate_pending?: number;
+  handoff_id?: string | null;
+  /** B12：lead 分配的任务硬配额；null = 只受使命/团队池约束。 */
+  budget_tokens?: number | null;
+  /** B8：1 = 用户锁定（故障停等人），0 = 自动/lead 指派（故障可改派）。 */
+  assignment_locked?: number;
+  /** B8：结构化派单契约（类别/复杂度/工具/权限/上下文估计）JSON。 */
+  dispatch_contract_json?: string | null;
 }
 
 export interface TeamAttemptRow {
@@ -137,6 +189,7 @@ export interface TeamAttemptRow {
   isolation_id?: string | null;
   /** M4：关联的预算预留记录。 */
   reservation_id?: string | null;
+  acceptance_json?: string | null;
 }
 
 export interface TeamMessageRow {
@@ -147,9 +200,14 @@ export interface TeamMessageRow {
   kind: string;
   to_member_id: string | null;
   body: string;
-  /** 0 / 1 */
+  /** 0 / 1。B5 起 worker 不再代发；只留历史行。 */
   auto_reply: number;
+  sender_kind?: string;
   in_reply_to_message_id: string | null;
+  identity_source?: string | null;
+  identity_credential_id?: string | null;
+  identity_fingerprint?: string | null;
+  identity_digest?: string | null;
   created_at: string;
 }
 
@@ -162,6 +220,13 @@ export interface TeamDeliveryRow {
   status: string;
   delivered_at: string | null;
   delivered_turn_id: string | null;
+  claimed_at?: string | null;
+  acknowledged_at?: string | null;
+  /** 唤醒真失败过几次（限流等窗口的不计）；上限是实例的重试次数。 */
+  wake_attempts?: number;
+  /** 退避/冷却到点之前不许再投。null = 现在就能投。 */
+  next_attempt_at?: string | null;
+  last_error_json?: string | null;
   validation_error: string | null;
   file_rel: string;
   created_at: string;
@@ -212,6 +277,8 @@ export interface TeamBudgetRow {
   unknown_reserve_tokens: number;
   created_at: string;
   updated_at: string;
+  /** B3：none/daily/weekly/monthly。旧行迁移后是 none（终身累计，照实标）。 */
+  period?: string;
 }
 
 export interface TeamMemberBudgetRow {
@@ -251,6 +318,12 @@ export interface TaskIsolationRow {
   status: string;
   conflict_files_json: string;
   merge_error: string | null;
+  baseline_json?: string | null;
+  effective_scope_json?: string | null;
+  changed_files_json?: string | null;
+  conflict_detail_json?: string | null;
+  merge_commit_sha?: string | null;
+  include_dirty?: number;
   created_at: string;
   updated_at: string;
 }
@@ -271,6 +344,12 @@ export interface MissionRow {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  /** B11 接缝5：parent_session / lead_chat / derived；存量 null。 */
+  lead_mode?: string | null;
+  /** 创建时选的 lead 配置（实例/执行器/模型/工作区/演练），绑定时消费。 */
+  lead_config_json?: string | null;
+  workspace_path?: string | null;
+  project_id?: string | null;
 }
 
 export interface MissionRevisionRow {
@@ -443,36 +522,9 @@ export interface MissionUsageLedgerRow {
   updated_at: string;
 }
 
-export interface MemoryEntryRow {
-  id: string;
-  mission_id: string | null;
-  agent_id: string | null;
-  layer: string;
-  scope: string;
-  title: string;
-  content: string;
-  structured_json: string | null;
-  source_refs_json: string;
-  confidence: number;
-  privacy: string;
-  validation_status: string;
-  status: string;
-  expires_at: string | null;
-  superseded_by: string | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface MemorySourceRow {
-  id: string;
-  memory_id: string | null;
-  mission_id: string | null;
-  kind: string;
-  ref: string;
-  excerpt: string | null;
-  observed_at: string;
-  created_at: string;
-}
+// C15：主库 CT0 的 memory_entries/memory_sources 已退役。行类型、CRUD
+// 和列白名单一起删，结构上只剩记忆库一个事实源；启动时
+// migrateLegacyMainMemory 把存量行迁过去再删表。
 
 export interface ReviewRunRow {
   id: string;
@@ -574,6 +626,24 @@ export interface FeedbackItemRow {
   received_at: string;
   created_at: string;
   updated_at: string;
+  /** B12：哪一周期真读到了它。没消费就不丢，周期失败下轮还递。 */
+  consumed_cycle_id?: string | null;
+  consumed_at?: string | null;
+}
+
+/** B11：对话建契约的进行中记录。对话本身在会话里，这里只存草稿和进度。 */
+export interface MissionIntakeRow {
+  id: string;
+  session_id: string;
+  status: string;
+  vision: string;
+  questions_json: string;
+  draft_json: string | null;
+  suggested_budget_json: string | null;
+  mission_id: string | null;
+  lead_config_json: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 // ── CT6（迁移 6）：Agent 派生继承记录 / 自我改进提案（D-035、D-046 ②） ──
@@ -585,6 +655,8 @@ export interface AgentInheritanceRow {
   mission_id: string | null;
   inherited_entry_ids_json: string;
   note: string | null;
+  /** B11：派生时定的绑定（实例/执行器），激活时消费。 */
+  binding_json?: string | null;
   created_at: string;
 }
 
@@ -1314,17 +1386,770 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX improvement_proposals_mission_idx ON improvement_proposals(mission_id);
     `,
   },
+  {
+    // C1：身份凭据。principal_kind 现在只签 session，表形已经给 reviewer/ui-pack/remote-device 留好位。
+    version: 7,
+    sql: `
+      CREATE TABLE identity_credentials (
+        id TEXT PRIMARY KEY,
+        principal_kind TEXT NOT NULL,
+        principal_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        scopes_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked_at TEXT,
+        last_used_at TEXT
+      );
+      CREATE INDEX identity_credentials_principal_idx
+        ON identity_credentials(principal_kind, principal_id);
+    `,
+  },
+  {
+    // B2/B3：全局账本。一次模型调用一张收据，turn/attempt 唯一约束让重复
+    // 事件和重试核销在数据库层进不来第二遍。旧的 budget_reservations 和
+    // mission_usage_ledger 不删：新收据在旧表里留同 id 的兼容投影（只读
+    // 兼容，不参与计数），B2 之前的残留行标 legacy 单列，不假装能修好。
+    version: 8,
+    sql: `
+      CREATE TABLE usage_receipts (
+        id TEXT PRIMARY KEY,
+        entry TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        status TEXT NOT NULL,
+        session_id TEXT,
+        turn_id TEXT,
+        team_id TEXT,
+        member_id TEXT,
+        task_id TEXT,
+        attempt_id TEXT,
+        mission_id TEXT,
+        mission_period_id TEXT,
+        agent_id TEXT,
+        cycle_id TEXT,
+        memory_job_id TEXT,
+        actor_kind TEXT NOT NULL,
+        harness TEXT,
+        harness_slot TEXT,
+        harness_profile TEXT,
+        model_requested TEXT,
+        model_actual TEXT,
+        instance_id TEXT,
+        provider_id TEXT,
+        config_snapshot_json TEXT,
+        reserved_tokens INTEGER NOT NULL,
+        settled_tokens INTEGER,
+        input_tokens INTEGER,
+        cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER,
+        output_tokens INTEGER,
+        reasoning_tokens INTEGER,
+        total_tokens INTEGER,
+        total_source TEXT NOT NULL DEFAULT 'unknown',
+        usage_source TEXT NOT NULL DEFAULT 'unknown',
+        partial INTEGER NOT NULL DEFAULT 0,
+        cost_micros INTEGER,
+        cost_currency TEXT,
+        pricing_version TEXT,
+        tool_calls INTEGER,
+        outcome TEXT,
+        denial_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        settled_at TEXT
+      );
+      CREATE UNIQUE INDEX usage_receipts_turn_idx ON usage_receipts(turn_id) WHERE turn_id IS NOT NULL;
+      CREATE UNIQUE INDEX usage_receipts_attempt_idx ON usage_receipts(attempt_id) WHERE attempt_id IS NOT NULL;
+      CREATE INDEX usage_receipts_created_idx ON usage_receipts(created_at);
+      CREATE INDEX usage_receipts_mission_idx ON usage_receipts(mission_id, status);
+      CREATE INDEX usage_receipts_team_idx ON usage_receipts(team_id, status);
+      CREATE INDEX usage_receipts_status_idx ON usage_receipts(status);
+
+      CREATE TABLE usage_receipt_pools (
+        receipt_id TEXT NOT NULL,
+        pool_id TEXT NOT NULL,
+        window_kind TEXT NOT NULL,
+        window_start TEXT NOT NULL,
+        window_end TEXT NOT NULL,
+        PRIMARY KEY (receipt_id, pool_id, window_kind)
+      );
+      CREATE INDEX usage_receipt_pools_pool_idx ON usage_receipt_pools(pool_id, window_start);
+
+      CREATE TABLE budget_increase_requests (
+        id TEXT PRIMARY KEY,
+        decision_id TEXT NOT NULL UNIQUE,
+        mission_id TEXT NOT NULL,
+        period_id TEXT NOT NULL,
+        requested_by_agent_id TEXT,
+        amount_tokens INTEGER NOT NULL,
+        remaining_tokens_at_request INTEGER,
+        purpose TEXT,
+        expected_benefit TEXT,
+        evidence TEXT,
+        alternative_if_rejected TEXT,
+        expires_at TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        approved_amount_tokens INTEGER,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+      );
+      CREATE INDEX budget_increase_requests_mission_idx ON budget_increase_requests(mission_id, status);
+
+      ALTER TABLE team_budgets ADD COLUMN period TEXT NOT NULL DEFAULT 'none';
+    `,
+  },
+  {
+    // C7/S3-11：会话种类落字段。存量行先一律 user_chat，启动时由作用域
+    // 绑定器按归属事实（团队成员/使命团队/agent binding/审查记录）修复；
+    // 故意不按标题回填——标题正是这次要废掉的判据，旧的自动化会话
+    // 宁可留作普通会话，也不能把用户起名「NexusMemory 笔记」的会话关掉。
+    // 合并重排：C7 分支上这条是 v8，B2/B3 账本也占 v8，合并后账本留 8、
+    // 这条改 9。在 C7 分支单独跑过的库由 migrate() 开头的对账改号，不会
+    // 跳过账本也不会重复加列。
+    version: 9,
+    sql: `
+      ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'user_chat';
+      CREATE INDEX sessions_kind_idx ON sessions(kind);
+    `,
+  },
+  {
+    // 接缝3：后台记忆收据记作用域。C7 的提取 job 带全 scope/mission，
+    // B 的收据只有 memory_job_id——查「这个项目作用域的提取花了多少」
+    // 得跨库拼 job。落一列，旧收据 null，不回填造数。
+    version: 10,
+    sql: `
+      ALTER TABLE usage_receipts ADD COLUMN memory_scope_id TEXT;
+      CREATE INDEX usage_receipts_memory_scope_idx ON usage_receipts(memory_scope_id, status);
+    `,
+  },
+  {
+    // A9：收据带诊断。未知事件、截断、降级、注入构成、耗时和错误类
+    // 都进这一列，查「这轮为什么怪」不用再去翻事件流猜。旧收据 null。
+    version: 11,
+    sql: `
+      ALTER TABLE usage_receipts ADD COLUMN diagnostics_json TEXT;
+    `,
+  },
+  {
+    // A7/NEW-008：统一审批收件箱。kind 里工具审批这一包接通，超额申请、
+    // 使命决策、记忆规则、外部配置写入是给各分册留的位置——共用字段
+    // （动作哈希、版本、有效期、消费时刻）在这里定死，各分册往这张表
+    // 接，不许再各建队列。使命现有的 decisions 表这一包不动，接缝在
+    // approvals/service.ts 注释里，迁移归使命分册。
+    // 原文参数不落库：detail_json 只有脱敏摘要，action_hash 绑完整参数。
+    version: 12,
+    sql: `
+      CREATE TABLE approval_items (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        session_id TEXT,
+        turn_id TEXT,
+        harness TEXT,
+        instance_id TEXT,
+        mission_id TEXT,
+        action_kind TEXT,
+        tool_name TEXT,
+        summary TEXT NOT NULL,
+        detail_json TEXT NOT NULL,
+        action_hash TEXT NOT NULL,
+        scope_key TEXT,
+        risk TEXT NOT NULL,
+        supports_modify INTEGER NOT NULL DEFAULT 0,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        decided_at TEXT,
+        decision TEXT,
+        decided_by TEXT,
+        decision_reason TEXT,
+        consumed_at TEXT
+      );
+      CREATE INDEX approval_items_status_idx ON approval_items(status, created_at);
+      CREATE INDEX approval_items_session_idx ON approval_items(session_id, created_at);
+      CREATE INDEX approval_items_turn_idx ON approval_items(turn_id);
+
+      -- 「同类本会话批准」的授权。绑会话+作用域键，会话删了或过期就没了；
+      -- 它不是永久白名单，重启后轮次都没了，授权也该跟着会话走完这一程
+      -- 就算——所以带有效期，审批服务用的时候现查。
+      CREATE TABLE approval_session_grants (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        scope_key TEXT NOT NULL,
+        granted_from_item_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        UNIQUE (session_id, scope_key)
+      );
+    `,
+  },
+  {
+    // B4/B5：团队语义。投递认领/确认、讨论轮次预算、成员移除、任务状态
+    // 原因与结构化结果、系统/用户消息、审批请求、原生会话替换史。
+    // 一个父会话一个活动团队从内存互斥升级成数据库条件唯一约束；存量
+    // 若已有重复活动团队，留最新的、其余归档（数据都在，只是不能再跑），
+    // 不能让迁移因为旧脏数据整个起不来。
+    version: 13,
+    sql: `
+      UPDATE teams SET status = 'archived'
+       WHERE status IN ('active','paused')
+         AND id NOT IN (
+           SELECT (SELECT id FROM teams t2 WHERE t2.parent_session_id = teams.parent_session_id
+                    AND t2.status IN ('active','paused')
+                    ORDER BY t2.created_at DESC, t2.id DESC LIMIT 1)
+             FROM teams WHERE status IN ('active','paused') GROUP BY parent_session_id
+         );
+      CREATE UNIQUE INDEX teams_one_active_parent_idx
+        ON teams(parent_session_id) WHERE status IN ('active','paused');
+      ALTER TABLE teams ADD COLUMN max_members INTEGER NOT NULL DEFAULT 8;
+      ALTER TABLE teams ADD COLUMN discussion_turn_budget INTEGER NOT NULL DEFAULT 40;
+      ALTER TABLE teams ADD COLUMN discussion_turns_used INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE teams ADD COLUMN broadcast_cooldown_seconds INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE teams ADD COLUMN closeout_json TEXT;
+      ALTER TABLE team_members ADD COLUMN instance_id TEXT;
+      ALTER TABLE team_members ADD COLUMN removed_at TEXT;
+      ALTER TABLE team_members ADD COLUMN last_seen_at TEXT;
+      ALTER TABLE team_tasks ADD COLUMN status_reason TEXT;
+      ALTER TABLE team_tasks ADD COLUMN result_json TEXT;
+      ALTER TABLE team_messages ADD COLUMN sender_kind TEXT NOT NULL DEFAULT 'member';
+      ALTER TABLE team_deliveries ADD COLUMN claimed_at TEXT;
+      ALTER TABLE team_deliveries ADD COLUMN acknowledged_at TEXT;
+      ALTER TABLE sessions ADD COLUMN pending_handoff TEXT;
+      CREATE TABLE team_approvals (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        requested_by_member_id TEXT,
+        payload_json TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        resolved_at TEXT,
+        result_json TEXT
+      );
+      CREATE INDEX team_approvals_team_idx ON team_approvals(team_id, status);
+      CREATE TABLE session_native_replacements (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT,
+        previous_native_id TEXT,
+        new_native_id TEXT NOT NULL,
+        handoff_text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      CREATE INDEX session_native_replacements_session_idx
+        ON session_native_replacements(session_id, created_at);
+    `,
+  },
+  {
+    // cc-haha 真测挖出来的两个 bug 的账本（2026-12-20 证据
+    // docs/evidence/b45-team/cc-haha-b45-real.json）：唤醒失败以前
+    // 不记次数也不排时间，45 秒里重投了 16 轮，把讨论预算烧完消息
+    // 还卡着。投递行从此自己带重试账，重启不失忆。
+    // 交接表的 new_native_id 改可空：续接连败到上限时先清掉旧 ID、
+    // 排好交接，新原生会话要等下一轮真跑起来才存在——那一刻编一个
+    // ID 填进去，正是这个 bug 的病根。
+    version: 14,
+    sql: `
+      ALTER TABLE team_deliveries ADD COLUMN wake_attempts INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_deliveries ADD COLUMN next_attempt_at TEXT;
+      ALTER TABLE team_deliveries ADD COLUMN last_error_json TEXT;
+      CREATE TABLE session_native_replacements_v14 (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        turn_id TEXT,
+        previous_native_id TEXT,
+        new_native_id TEXT,
+        handoff_text TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        delivered_at TEXT
+      );
+      INSERT INTO session_native_replacements_v14
+        SELECT id, session_id, turn_id, previous_native_id, new_native_id,
+               handoff_text, created_at, delivered_at
+          FROM session_native_replacements;
+      DROP TABLE session_native_replacements;
+      ALTER TABLE session_native_replacements_v14 RENAME TO session_native_replacements;
+      CREATE INDEX session_native_replacements_session_idx
+        ON session_native_replacements(session_id, created_at);
+    `,
+  },
+  {
+    // B6/B7：项目目录与基线、生效范围、变更/冲突双方版本、合并提交；
+    // 任务分型与程序验收（检查、命令批准、返工账、待验收标记）；
+    // 验收运行账本（本地命令不花 token，成本记时长不伪造用量）；
+    // 交接信封一等表；项目常用验收命令（批准过才记住）。
+    version: 15,
+    sql: `
+      ALTER TABLE teams ADD COLUMN workspace_path TEXT;
+      ALTER TABLE team_members ADD COLUMN workspace_path TEXT;
+      ALTER TABLE team_tasks ADD COLUMN task_kind TEXT NOT NULL DEFAULT 'work';
+      ALTER TABLE team_tasks ADD COLUMN acceptance_checks_json TEXT;
+      ALTER TABLE team_tasks ADD COLUMN acceptance_commands_approved INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE team_tasks ADD COLUMN include_dirty_workspace INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN rework_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN gate_json TEXT;
+      ALTER TABLE team_tasks ADD COLUMN gate_pending INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN handoff_id TEXT;
+      ALTER TABLE team_attempts ADD COLUMN acceptance_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN baseline_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN effective_scope_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN changed_files_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN conflict_detail_json TEXT;
+      ALTER TABLE task_isolations ADD COLUMN merge_commit_sha TEXT;
+      ALTER TABLE task_isolations ADD COLUMN include_dirty INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE task_acceptance_runs (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        attempt_id TEXT,
+        isolation_id TEXT,
+        check_kind TEXT NOT NULL,
+        label TEXT NOT NULL,
+        command TEXT,
+        path TEXT,
+        status TEXT NOT NULL,
+        exit_code INTEGER,
+        output_tail TEXT NOT NULL DEFAULT '',
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX task_acceptance_runs_task_idx ON task_acceptance_runs(task_id, created_at);
+      CREATE TABLE team_handoffs (
+        id TEXT PRIMARY KEY,
+        team_id TEXT NOT NULL,
+        task_id TEXT,
+        attempt_id TEXT,
+        reason TEXT NOT NULL,
+        from_member_id TEXT,
+        to_member_id TEXT,
+        envelope_json TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX team_handoffs_task_idx ON team_handoffs(task_id, created_at);
+      CREATE TABLE workspace_acceptance_commands (
+        workspace_path TEXT NOT NULL,
+        command TEXT NOT NULL,
+        label TEXT,
+        approved_by TEXT NOT NULL,
+        last_used_at TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (workspace_path, command)
+      );
+    `,
+  },
+  {
+    // B11/B12 使命入口与闭环（合并时注意：第五阶段其它线若也用了 16，
+    // 要改号并复跑迁移测试）。intake 草稿、计划应用幂等账（崩在建
+    // 任务中途下一周期不重复建，B11-3）、反馈消费标记、任务配额、
+    // lead 身份与配置。存量使命 lead_mode 留 null，不偷偷改身份。
+    version: 16,
+    sql: `
+      ALTER TABLE missions ADD COLUMN lead_mode TEXT;
+      ALTER TABLE missions ADD COLUMN lead_config_json TEXT;
+      ALTER TABLE missions ADD COLUMN workspace_path TEXT;
+      ALTER TABLE team_tasks ADD COLUMN budget_tokens INTEGER;
+      ALTER TABLE feedback_items ADD COLUMN consumed_cycle_id TEXT;
+      ALTER TABLE feedback_items ADD COLUMN consumed_at TEXT;
+      ALTER TABLE agent_inheritances ADD COLUMN binding_json TEXT;
+      CREATE TABLE mission_intakes (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        vision TEXT NOT NULL,
+        questions_json TEXT NOT NULL DEFAULT '[]',
+        draft_json TEXT,
+        suggested_budget_json TEXT,
+        mission_id TEXT,
+        lead_config_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX mission_intakes_session_idx ON mission_intakes(session_id, status);
+      CREATE TABLE mission_plan_applications (
+        cycle_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        key TEXT NOT NULL,
+        entity_id TEXT,
+        detail_json TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (cycle_id, kind, key)
+      );
+    `,
+  },
+  {
+    // 第六阶段线三（安全与执行边界 C2-C6）：统一安全审计、工具桥
+    // 副作用调用的幂等账、发送前秘密扫描的误报放行名单。
+    // 调度线原也用 17，合并改 v18。
+    // 紧急停止闸不住这里，它在 app_kv（重启还在，直到手动解除）。
+    // 审计表不留明文敏感正文：detail_json 只放脱敏摘要和路径/类型。
+    version: 17,
+    sql: `
+      CREATE TABLE security_audit (
+        id TEXT PRIMARY KEY,
+        at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        object_kind TEXT,
+        object_id TEXT,
+        result TEXT NOT NULL,
+        authorization TEXT,
+        detail_json TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE INDEX security_audit_at_idx ON security_audit(at DESC);
+      CREATE INDEX security_audit_actor_idx ON security_audit(actor, at DESC);
+      CREATE INDEX security_audit_object_idx ON security_audit(object_kind, object_id, at DESC);
+      -- 工具桥幂等账：带副作用的工具调用带 call_id，响应丢了重调
+      -- 直接回第一次的结果，不执行两遍。绑会话+工具，别的会话
+      -- 拿同一个 call_id 也碰不到这条。args_hash 防「同号不同参」。
+      CREATE TABLE tool_call_log (
+        session_id TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        call_id TEXT NOT NULL,
+        args_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        result_json TEXT,
+        error_code TEXT,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT,
+        PRIMARY KEY (session_id, tool, call_id)
+      );
+      -- 发送前扫描的误报放行：只存命中值的 sha256 指纹和类型，
+      -- 值本身永远不落库。用户明确放行过一次，之后同值不再拦。
+      CREATE TABLE secret_scan_allowlist (
+        fingerprint TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        note TEXT,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    // 第六阶段调度线 B8/B9/B10/B13/B15/B16。原分支用了 v17，合并时安全线
+    // 保留 v17、这份改 v18（stage6-seams 有 v16/v17 老库真升级用例）。用户锁定和自动指派分家、
+    // 任务结构化派单契约、不可变画像样本、多态唤醒（使命/会话/系统，
+    // 不再 mission_id NOT NULL 一条使命一条）、显式用户请求记录、
+    // 受管扩展覆盖层、预飞估算账。存量任务 assignment_locked=0：
+    // 以前分不清谁指派的，不追认成用户锁定。
+    version: 18,
+    sql: `
+      ALTER TABLE team_tasks ADD COLUMN assignment_locked INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE team_tasks ADD COLUMN dispatch_contract_json TEXT;
+      CREATE TABLE profile_samples (
+        attempt_id TEXT PRIMARY KEY,
+        combo_key TEXT NOT NULL,
+        harness_id TEXT NOT NULL,
+        harness_slot TEXT, harness_profile TEXT, provider TEXT,
+        model TEXT, effort TEXT, instance_id TEXT, harness_version TEXT,
+        status TEXT NOT NULL,
+        attempt_no INTEGER NOT NULL,
+        tokens INTEGER, duration_ms INTEGER, tool_calls INTEGER,
+        acceptance_verdict TEXT,
+        ended_at TEXT, recorded_at TEXT NOT NULL
+      );
+      CREATE INDEX profile_samples_combo_idx ON profile_samples(combo_key);
+      CREATE TABLE user_request_records (
+        id TEXT PRIMARY KEY,
+        session_id TEXT,
+        text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE wake_schedules (
+        id TEXT PRIMARY KEY,
+        owner_kind TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        timezone TEXT NOT NULL DEFAULT 'UTC',
+        next_wake_at TEXT,
+        interval_seconds INTEGER,
+        time_of_day TEXT,
+        weekday INTEGER,
+        monitor_json TEXT,
+        prompt TEXT,
+        reason TEXT,
+        user_request_id TEXT,
+        catchup TEXT NOT NULL DEFAULT 'once',
+        missed_count INTEGER NOT NULL DEFAULT 0,
+        last_fired_at TEXT,
+        last_result TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX wake_schedules_due_idx ON wake_schedules(status, next_wake_at);
+      CREATE TABLE managed_extensions (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        harness TEXT,
+        workspace_path TEXT,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        config_json TEXT NOT NULL DEFAULT '{}',
+        tools_json TEXT,
+        last_diagnostic TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (kind, name, harness, workspace_path)
+      );
+      CREATE TABLE preflight_estimates (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        estimated_input_tokens INTEGER NOT NULL,
+        detail_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `,
+  },
+  {
+    // 第七阶段线一（D5/D3/D1/D2/D7）：项目注册表、草稿、队列、附件、
+    // 交接关系、产物、运行前基线和全文索引。旧会话/团队/使命的路径
+    // 不在迁移 SQL 里编项目——目录在不在、是不是 Git 要真查，归组在
+    // 服务启动时按事实做（work/projects.ts 的 backfill），这里只建表。
+    // search_fts 是可重建的派生索引，不进备份（backup/database.ts 排除了它和影子表）。
+    version: 19,
+    sql: `
+      CREATE TABLE projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL UNIQUE,
+        git_remote TEXT,
+        is_git INTEGER NOT NULL DEFAULT 0,
+        default_instance_id TEXT,
+        default_harness TEXT,
+        memory_scope_id TEXT,
+        acceptance_commands_json TEXT NOT NULL DEFAULT '[]',
+        last_opened_at TEXT,
+        archived_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      ALTER TABLE sessions ADD COLUMN project_id TEXT;
+      ALTER TABLE sessions ADD COLUMN archived_at TEXT;
+      ALTER TABLE teams ADD COLUMN project_id TEXT;
+      ALTER TABLE missions ADD COLUMN project_id TEXT;
+      CREATE INDEX sessions_project_idx ON sessions(project_id, archived_at);
+      CREATE TABLE session_drafts (
+        session_id TEXT PRIMARY KEY,
+        text TEXT NOT NULL DEFAULT '',
+        attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+        version INTEGER NOT NULL DEFAULT 1,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE attachments (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        media_type TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        stored_rel TEXT NOT NULL,
+        turn_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX attachments_session_idx ON attachments(session_id, created_at);
+      CREATE TABLE turn_attachments (
+        turn_id TEXT NOT NULL,
+        attachment_id TEXT NOT NULL,
+        delivery TEXT NOT NULL,
+        PRIMARY KEY (turn_id, attachment_id)
+      );
+      CREATE TABLE session_queue (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        attachment_ids_json TEXT NOT NULL DEFAULT '[]',
+        position INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'queued',
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX session_queue_idx ON session_queue(session_id, status, position);
+      CREATE TABLE session_handoffs (
+        id TEXT PRIMARY KEY,
+        from_session_id TEXT NOT NULL,
+        to_session_id TEXT NOT NULL,
+        note TEXT,
+        envelope_text TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX session_handoffs_from_idx ON session_handoffs(from_session_id);
+      CREATE INDEX session_handoffs_to_idx ON session_handoffs(to_session_id);
+      CREATE TABLE work_artifacts (
+        id TEXT PRIMARY KEY,
+        project_id TEXT,
+        session_id TEXT,
+        turn_id TEXT,
+        task_id TEXT,
+        mission_id TEXT,
+        kind TEXT NOT NULL,
+        title TEXT NOT NULL,
+        path TEXT NOT NULL,
+        stored_rel TEXT,
+        sha256 TEXT,
+        size_bytes INTEGER,
+        source TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX work_artifacts_session_idx ON work_artifacts(session_id, created_at);
+      CREATE INDEX work_artifacts_project_idx ON work_artifacts(project_id, created_at);
+      CREATE INDEX work_artifacts_task_idx ON work_artifacts(task_id);
+      CREATE TABLE turn_baselines (
+        turn_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        project_id TEXT,
+        workspace_path TEXT NOT NULL,
+        branch TEXT,
+        head TEXT,
+        dirty_json TEXT NOT NULL DEFAULT '[]',
+        captured_at TEXT NOT NULL
+      );
+      CREATE VIRTUAL TABLE search_fts USING fts5(
+        session_id UNINDEXED, turn_id UNINDEXED, kind UNINDEXED, title, body,
+        tokenize = 'trigram'
+      );
+      UPDATE team_budgets SET unknown_reserve_tokens = 1000000 WHERE unknown_reserve_tokens = 10000000;
+    `,
+  },
+  {
+    // 8.6：团队对外消息身份审计字段（NexusCore 自签发 team_identity 令牌，不绑定第三方凭据）。
+    version: 20,
+    sql: `
+      ALTER TABLE team_messages ADD COLUMN identity_source TEXT;
+      ALTER TABLE team_messages ADD COLUMN identity_credential_id TEXT;
+      ALTER TABLE team_messages ADD COLUMN identity_fingerprint TEXT;
+      ALTER TABLE team_messages ADD COLUMN identity_digest TEXT;
+      CREATE INDEX IF NOT EXISTS team_messages_identity_cred_idx
+        ON team_messages(identity_credential_id);
+    `,
+  },
+  {
+    // 9.1：额度中心（窗口用量来源标注 + 冷却到期自动解除暂停并续跑排队任务）。
+    version: 21,
+    sql: `
+      CREATE TABLE IF NOT EXISTS quota_center_windows (
+        id TEXT PRIMARY KEY,
+        provider_id TEXT NOT NULL,
+        account_id TEXT,
+        instance_id TEXT,
+        harness TEXT,
+        label TEXT NOT NULL,
+        window_kind TEXT NOT NULL,
+        custom_minutes INTEGER,
+        unit TEXT NOT NULL,
+        limit_value REAL,
+        used_value REAL,
+        source TEXT NOT NULL,
+        source_detail TEXT,
+        resets_at TEXT,
+        observed_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS quota_center_windows_provider_idx
+        ON quota_center_windows(provider_id, instance_id);
+
+      CREATE TABLE IF NOT EXISTS quota_cooldowns (
+        id TEXT PRIMARY KEY,
+        breaker_key TEXT NOT NULL,
+        harness TEXT NOT NULL,
+        instance_id TEXT,
+        provider_id TEXT,
+        state TEXT NOT NULL DEFAULT 'active',
+        source TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        until_at TEXT NOT NULL,
+        auto_resume INTEGER NOT NULL DEFAULT 1,
+        resumed_at TEXT,
+        resumed_summary_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS quota_cooldowns_state_until_idx
+        ON quota_cooldowns(state, until_at);
+
+      CREATE TABLE IF NOT EXISTS quota_cooldown_holds (
+        id TEXT PRIMARY KEY,
+        cooldown_id TEXT NOT NULL REFERENCES quota_cooldowns(id) ON DELETE CASCADE,
+        target_kind TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        session_id TEXT,
+        created_at TEXT NOT NULL,
+        released_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS quota_cooldown_holds_cd_idx
+        ON quota_cooldown_holds(cooldown_id, released_at);
+    `,
+  },
+  {
+    // 9.2：模型/harness 分工规则引擎（可编辑数据，按任务类型或文件路径路由）。
+    version: 22,
+    sql: `
+      CREATE TABLE IF NOT EXISTS dispatch_routing_rules (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        priority INTEGER NOT NULL DEFAULT 100,
+        task_kind TEXT,
+        path_globs_json TEXT NOT NULL DEFAULT '[]',
+        target_harness_id TEXT,
+        target_model TEXT,
+        target_member_name TEXT,
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS dispatch_routing_rules_prio_idx
+        ON dispatch_routing_rules(enabled, priority DESC, created_at ASC);
+    `,
+  },
 ];
 
 export class Store {
   readonly db: DatabaseSync;
+  /** 第七阶段线一：附件/产物文件要落数据目录，别再让每个服务各传一份。 */
+  readonly dataDir: string;
+  /** D10：这次开门真跑了哪几版迁移、快照在哪。诊断和启动日志读它。 */
+  readonly migrated: number[];
+  readonly preMigrationSnapshot: DatabaseSnapshot | null;
+  readonly databaseFile: string;
 
-  constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true });
-    this.db = new DatabaseSync(join(dataDir, "nexuscore.db"));
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.migrate();
+  constructor(dataDir: string, options?: { onMigrationStep?: (version: number, phase: "before_commit") => void }) {
+    this.dataDir = dataDir;
+    this.databaseFile = join(dataDir, "nexuscore.db");
+    // 开门顺序（文件头 → quick_check → 版本对账 → 快照 → 迁移）
+    // 全在 db-guard，主库和记忆库同一份，别在这里再写一遍。
+    const opened = openGuardedDatabase({
+      file: this.databaseFile,
+      migrationsTable: "schema_migrations",
+      migrations: MIGRATIONS.map((m) => ({ version: m.version, apply: (db) => db.exec(m.sql) })),
+      reconcile: (db, applied) => {
+        // 第二阶段合并对账：C7 分支上 sessions.kind 曾是 v8，账本也是 v8。
+        // 认事实不认号——v8 已记账但没有 usage_receipts、却有 kind 列，
+        // 说明这个库跑的是 C7 版 v8：把那行改记 v9，账本 v8 照常补跑。
+        if (applied.has(8) && !applied.has(9)) {
+          const hasReceipts =
+            db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usage_receipts'").get() !== undefined;
+          const hasKind = (
+            db.prepare("PRAGMA table_info(sessions)").all() as unknown as { name: string }[]
+          ).some((column) => column.name === "kind");
+          if (!hasReceipts && hasKind) {
+            db.prepare("UPDATE schema_migrations SET version = 9 WHERE version = 8").run();
+            applied.delete(8);
+            applied.add(9);
+          }
+        }
+      },
+      ...(options?.onMigrationStep ? { onMigrationStep: options.onMigrationStep } : {}),
+    });
+    this.db = opened.db;
+    this.migrated = opened.migrated;
+    this.preMigrationSnapshot = opened.snapshot;
   }
 
   private closed = false;
@@ -1335,42 +2160,12 @@ export class Store {
     this.db.close();
   }
 
-  private migrate(): void {
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    );
-    const applied = new Set(
-      this.db
-        .prepare("SELECT version FROM schema_migrations")
-        .all()
-        .map((row) => Number((row as { version: number }).version)),
-    );
-    for (const migration of MIGRATIONS) {
-      if (applied.has(migration.version)) continue;
-      this.db.exec("BEGIN");
-      try {
-        this.db.exec(migration.sql);
-        this.db
-          .prepare("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)")
-          .run(migration.version, new Date().toISOString());
-        this.db.exec("COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        throw error;
-      }
-    }
-  }
+  private tx: ReturnType<typeof nestedTransaction> | null = null;
 
+  /** 可嵌套事务，见 db-guard 的 nestedTransaction。 */
   transaction<T>(fn: () => T): T {
-    this.db.exec("BEGIN");
-    try {
-      const result = fn();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
+    this.tx ??= nestedTransaction(this.db);
+    return this.tx(fn);
   }
 
   insertSession(row: SessionRow): void {
@@ -1379,8 +2174,8 @@ export class Store {
         `INSERT INTO sessions (
           id, title, harness, harness_locked, harness_session_id, harness_slot,
           harness_profile, model, effort, permission_mode, workspace_path, status,
-          adapter_protocol_version, created_at, updated_at, mission_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          adapter_protocol_version, created_at, updated_at, mission_id, kind, project_id, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1399,6 +2194,9 @@ export class Store {
         row.created_at,
         row.updated_at,
         row.mission_id ?? null,
+        row.kind ?? "user_chat",
+        row.project_id ?? null,
+        row.archived_at ?? null,
       );
   }
 
@@ -1418,11 +2216,16 @@ export class Store {
       | undefined;
   }
 
-  /** 普通会话列表（CT0：不含使命内部会话，即 mission_id IS NULL）。 */
+  /**
+   * 普通会话列表：只认 kind=user_chat。使命成员/内部会话进不来；
+   * B11 之后使命 lead 本人（parent_session/lead_chat，kind 保持
+   * user_chat、带 mission_id）必须在列表里——用户要能随时跟它说话，
+   * 建个使命就把正聊着的会话藏起来是最糟的体验。
+   */
   listSessions(): SessionRow[] {
     return this.db
       .prepare(
-        "SELECT * FROM sessions WHERE mission_id IS NULL ORDER BY updated_at DESC, id DESC",
+        "SELECT * FROM sessions WHERE kind = 'user_chat' ORDER BY updated_at DESC, id DESC",
       )
       .all() as unknown as SessionRow[];
   }
@@ -1509,7 +2312,7 @@ export class Store {
 
   runningTurns(): TurnRow[] {
     return this.db
-      .prepare("SELECT * FROM turns WHERE status = 'running'")
+      .prepare("SELECT * FROM turns WHERE status IN ('running', 'waiting_approval')")
       .all() as unknown as TurnRow[];
   }
 
@@ -1533,6 +2336,27 @@ export class Store {
         "SELECT * FROM events WHERE seq > ? AND session_id = ? ORDER BY seq ASC LIMIT ?",
       )
       .all(afterSeq, sessionId, limit) as unknown as EventRow[];
+  }
+
+  /** 尾页或倒序翻页：返回 seq < beforeSeq（或末尾）的 limit 条，结果按 seq 升序。 */
+  listEventsBefore(beforeSeq: number | null, limit: number, sessionId?: string): EventRow[] {
+    if (beforeSeq === null) {
+      const rows = sessionId === undefined
+        ? this.db.prepare("SELECT * FROM events ORDER BY seq DESC LIMIT ?").all(limit)
+        : this.db.prepare("SELECT * FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT ?").all(sessionId, limit);
+      return (rows as unknown as EventRow[]).reverse();
+    }
+    const rows = sessionId === undefined
+      ? this.db.prepare("SELECT * FROM events WHERE seq < ? ORDER BY seq DESC LIMIT ?").all(beforeSeq, limit)
+      : this.db.prepare("SELECT * FROM events WHERE seq < ? AND session_id = ? ORDER BY seq DESC LIMIT ?").all(beforeSeq, sessionId, limit);
+    return (rows as unknown as EventRow[]).reverse();
+  }
+
+  countEventsBefore(seq: number, sessionId?: string): number {
+    const row = sessionId === undefined
+      ? (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE seq < ?").get(seq) as { n: number })
+      : (this.db.prepare("SELECT COUNT(*) AS n FROM events WHERE seq < ? AND session_id = ?").get(seq, sessionId) as { n: number });
+    return row.n;
   }
 
   getKv(key: string): string | undefined {
@@ -1659,8 +2483,8 @@ export class Store {
         `INSERT OR REPLACE INTO sessions (
           id, title, harness, harness_locked, harness_session_id, harness_slot,
           harness_profile, model, effort, permission_mode, workspace_path, status,
-          adapter_protocol_version, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          adapter_protocol_version, created_at, updated_at, mission_id, kind, project_id, archived_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1678,12 +2502,184 @@ export class Store {
         row.adapter_protocol_version,
         row.created_at,
         row.updated_at,
+        // C7：以前恢复会把 mission_id 抹掉，使命会话恢复完就漏进普通列表。
+        row.mission_id ?? null,
+        row.kind ?? "user_chat",
+        row.project_id ?? null,
+        row.archived_at ?? null,
       );
   }
 
   /** 仅用于删除刚创建、尚无 turn/event 的会话行（团队创建失败时的清理）。 */
   deleteSession(id: string): void {
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
+  }
+
+  // ── C1 身份凭据 ──
+
+  insertIdentityCredential(row: IdentityCredentialRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO identity_credentials
+           (id, principal_kind, principal_id, token_hash, scopes_json, created_at, expires_at, revoked_at, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.principal_kind,
+        row.principal_id,
+        row.token_hash,
+        row.scopes_json,
+        row.created_at,
+        row.expires_at,
+        row.revoked_at,
+        row.last_used_at,
+      );
+  }
+
+  findIdentityCredentialByHash(tokenHash: string): IdentityCredentialRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM identity_credentials WHERE token_hash = ?")
+      .get(tokenHash) as IdentityCredentialRow | undefined;
+  }
+
+  findIdentityCredentialById(id: string): IdentityCredentialRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM identity_credentials WHERE id = ?")
+      .get(id) as IdentityCredentialRow | undefined;
+  }
+
+  listIdentityCredentialsByPrefix(principalKind: string, prefix: string): IdentityCredentialRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM identity_credentials WHERE principal_kind = ? AND principal_id LIKE ? ORDER BY created_at ASC",
+      )
+      .all(principalKind, `${prefix}%`) as unknown as IdentityCredentialRow[];
+  }
+
+  listIdentityCredentials(principalKind: string, principalId: string): IdentityCredentialRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM identity_credentials WHERE principal_kind = ? AND principal_id = ? ORDER BY created_at ASC",
+      )
+      .all(principalKind, principalId) as unknown as IdentityCredentialRow[];
+  }
+
+  touchIdentityCredential(id: string, usedAt: string): void {
+    this.db.prepare("UPDATE identity_credentials SET last_used_at = ? WHERE id = ?").run(usedAt, id);
+  }
+
+  revokeIdentityCredentials(principalKind: string, principalId: string, revokedAt: string): number {
+    const result = this.db
+      .prepare(
+        "UPDATE identity_credentials SET revoked_at = ? WHERE principal_kind = ? AND principal_id = ? AND revoked_at IS NULL",
+      )
+      .run(revokedAt, principalKind, principalId);
+    return Number(result.changes);
+  }
+
+  deleteIdentityCredentials(principalKind: string, principalId: string): void {
+    this.db
+      .prepare("DELETE FROM identity_credentials WHERE principal_kind = ? AND principal_id = ?")
+      .run(principalKind, principalId);
+  }
+
+  // ── C9 会话删除（主库半边） ──
+
+  sessionTurnIds(sessionId: string): string[] {
+    return (
+      this.db
+        .prepare("SELECT id FROM turns WHERE session_id = ? ORDER BY ordinal ASC")
+        .all(sessionId) as unknown as { id: string }[]
+    ).map((row) => row.id);
+  }
+
+  sessionDeletionCounts(sessionId: string): { turns: number; events: number; credentials: number } {
+    const count = (sql: string, ...params: string[]): number =>
+      Number((this.db.prepare(sql).get(...params) as { n: number }).n);
+    return {
+      turns: count("SELECT COUNT(*) AS n FROM turns WHERE session_id = ?", sessionId),
+      events: count("SELECT COUNT(*) AS n FROM events WHERE session_id = ?", sessionId),
+      credentials: count(
+        "SELECT COUNT(*) AS n FROM identity_credentials WHERE principal_kind = 'session' AND principal_id = ?",
+        sessionId,
+      ),
+    };
+  }
+
+  /**
+   * 现在不能删的理由。团队/使命的历史行把 session_id 写死 NOT NULL，
+   * 硬删只会留一堆指向空气的记录——宁可说清为什么不让删。
+   */
+  sessionDeletionBlockers(sessionId: string): string[] {
+    const session = this.getSession(sessionId);
+    const blockers: string[] = [];
+    const count = (sql: string): number =>
+      Number((this.db.prepare(sql).get(sessionId) as { n: number }).n);
+    if (session?.mission_id) {
+      // B11 之后 lead 本人也是带 mission_id 的普通会话，别再一律
+      // 说成内部会话——用户正聊着的会话被叫成内部的，只会觉得见鬼。
+      blockers.push(
+        (session.kind ?? "user_chat") === "user_chat"
+          ? "这个会话是某个使命的 lead 本人，删掉会弄断使命历史；先在使命里归档或换 lead"
+          : "这是使命内部会话，删掉会弄断使命历史；请在使命里归档",
+      );
+    }
+    if (count("SELECT COUNT(*) AS n FROM teams WHERE parent_session_id = ?") > 0) {
+      blockers.push("这个会话是某个团队的父会话");
+    }
+    if (count("SELECT COUNT(*) AS n FROM team_members WHERE session_id = ?") > 0) {
+      blockers.push("这个会话绑着团队成员");
+    }
+    if (count("SELECT COUNT(*) AS n FROM team_attempts WHERE session_id = ?") > 0) {
+      blockers.push("团队任务的执行记录引用了这个会话");
+    }
+    if (
+      count(
+        "SELECT COUNT(*) AS n FROM agent_bindings WHERE session_id = ? AND status = 'active'",
+      ) > 0
+    ) {
+      blockers.push("有 Agent 正活跃绑定在这个会话上");
+    }
+    if (count("SELECT COUNT(*) AS n FROM review_runs WHERE reviewer_session_id = ?") > 0) {
+      blockers.push("这是独立审查的审查员会话，报告还指着它");
+    }
+    if (count("SELECT COUNT(*) AS n FROM turns WHERE session_id = ? AND status = 'running'") > 0) {
+      blockers.push("会话还有回合在跑，先停掉再删");
+    }
+    return blockers;
+  }
+
+  /** 删主库里的会话本体：事件、回合、凭据、退役绑定解绑，最后删会话行。 */
+  deleteSessionData(sessionId: string): void {
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM events WHERE session_id = ?").run(sessionId);
+      // B11：没确认的契约讨论跟着会话走。已确认的 intake 指着使命，
+      // 那种会话上面就被 mission_id 拦住了，进不到这里。
+      this.db.prepare("DELETE FROM mission_intakes WHERE session_id = ? AND mission_id IS NULL").run(sessionId);
+      this.db.prepare("DELETE FROM turns WHERE session_id = ?").run(sessionId);
+      // 第六阶段新表连带清：会话唤醒不留孤儿（触发时只会撞不存在的
+      // 会话），请求记录/预飞/工具幂等账都是这个会话的痕迹。
+      this.db.prepare("DELETE FROM wake_schedules WHERE owner_kind = 'session' AND owner_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM user_request_records WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM preflight_estimates WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM tool_call_log WHERE session_id = ?").run(sessionId);
+      // 第七阶段线一：草稿/队列/附件行/产物/基线/全文索引跟着会话走。
+      // 附件和 diff 的磁盘文件由 work 服务在删行前清（这里只有库）。
+      this.db.prepare("DELETE FROM session_drafts WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM session_queue WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM turn_attachments WHERE attachment_id IN (SELECT id FROM attachments WHERE session_id = ?)").run(sessionId);
+      this.db.prepare("DELETE FROM attachments WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM work_artifacts WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM turn_baselines WHERE session_id = ?").run(sessionId);
+      this.db.prepare("DELETE FROM session_handoffs WHERE from_session_id = ? OR to_session_id = ?").run(sessionId, sessionId);
+      this.db.prepare("DELETE FROM search_fts WHERE session_id = ?").run(sessionId);
+      this.deleteIdentityCredentials("session", sessionId);
+      this.db
+        .prepare("UPDATE agent_bindings SET session_id = NULL WHERE session_id = ?")
+        .run(sessionId);
+      this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+    });
   }
 
   /** 恢复备份：整行覆盖回合。 */
@@ -1719,11 +2715,17 @@ export class Store {
     type: string;
     data_json: string;
   }): void {
+    // C19 幂等：同一包恢复两次时间线不翻倍。事件没有业务主键，
+    // 按 (session, turn, ts, type, data) 判重——真事件同刻同内容重复
+    // 发生的概率低到可以接受，翻倍的时间线不能接受。
     this.db
       .prepare(
-        "INSERT INTO events (session_id, turn_id, ts, type, data_json) VALUES (?, ?, ?, ?, ?)",
+        `INSERT INTO events (session_id, turn_id, ts, type, data_json)
+         SELECT ?, ?, ?, ?, ?
+         WHERE NOT EXISTS (SELECT 1 FROM events WHERE session_id=? AND turn_id IS ? AND ts=? AND type=? AND data_json=?)`,
       )
-      .run(row.session_id, row.turn_id, row.ts, row.type, row.data_json);
+      .run(row.session_id, row.turn_id, row.ts, row.type, row.data_json,
+           row.session_id, row.turn_id, row.ts, row.type, row.data_json);
   }
 
   countEventsAfter(afterSeq: number, sessionId?: string): number {
@@ -1742,7 +2744,14 @@ export class Store {
   // ── 团队运行时（迁移 3） ──
 
   insertTeam(row: TeamRow): void {
-    insertRow(this.db, "teams", TEAM_COLUMNS, row);
+    insertRow(this.db, "teams", TEAM_COLUMNS, {
+      ...row,
+      max_members: row.max_members ?? 8,
+      discussion_turn_budget: row.discussion_turn_budget ?? 40,
+      discussion_turns_used: row.discussion_turns_used ?? 0,
+      broadcast_cooldown_seconds: row.broadcast_cooldown_seconds ?? 0,
+      closeout_json: row.closeout_json ?? null,
+    });
   }
 
   getTeam(id: string): TeamRow | undefined {
@@ -1776,6 +2785,12 @@ export class Store {
       status?: string;
       lead_member_id?: string | null;
       max_messages?: number;
+      max_members?: number;
+      discussion_turn_budget?: number;
+      discussion_turns_used?: number;
+      broadcast_cooldown_seconds?: number;
+      closeout_json?: string | null;
+      parent_session_id?: string | null;
       updated_at?: string;
     },
   ): void {
@@ -1817,6 +2832,13 @@ export class Store {
       ...row,
       auto_dispatch: row.auto_dispatch ?? 0,
       dispatch_json: row.dispatch_json ?? null,
+      task_kind: row.task_kind ?? "work",
+      acceptance_commands_approved: row.acceptance_commands_approved ?? 1,
+      include_dirty_workspace: row.include_dirty_workspace ?? 0,
+      rework_count: row.rework_count ?? 0,
+      gate_pending: row.gate_pending ?? 0,
+      assignment_locked: row.assignment_locked ?? 0,
+      dispatch_contract_json: row.dispatch_contract_json ?? null,
     });
   }
 
@@ -1837,6 +2859,75 @@ export class Store {
     patch: Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at">>,
   ): void {
     updateRow(this.db, "team_tasks", id, patch, TEAM_TASK_PATCH_COLUMNS);
+  }
+
+  /**
+   * B4：带前置状态的条件 UPDATE。返回 false = 状态已经不是预期的那个
+   * （取消和迟到收尾撞车时，迟到的那方什么都不许改）。
+   */
+  transitionTeamTask(
+    id: string,
+    from: readonly string[],
+    patch: Partial<Omit<TeamTaskRow, "id" | "team_id" | "created_at">>,
+  ): boolean {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    for (const [key] of entries) {
+      if (!TEAM_TASK_PATCH_COLUMNS.has(key)) throw new Error(`非法的列：${key}`);
+    }
+    if (entries.length === 0 || from.length === 0) return false;
+    const sql = `UPDATE team_tasks SET ${entries.map(([k]) => `${k} = ?`).join(", ")}
+      WHERE id = ? AND status IN (${from.map(() => "?").join(", ")})`;
+    const result = this.db
+      .prepare(sql)
+      .run(...entries.map(([, v]) => v as SqlValue), id, ...from);
+    return Number(result.changes) > 0;
+  }
+
+  /** B4：投递同样走条件 UPDATE（认领/投递/确认都不能盖掉并发改动）。 */
+  transitionTeamDelivery(
+    id: string,
+    from: readonly string[],
+    patch: Partial<
+      Omit<TeamDeliveryRow, "id" | "team_id" | "message_id" | "recipient_member_id" | "seq" | "created_at">
+    >,
+  ): boolean {
+    const entries = Object.entries(patch).filter(([, v]) => v !== undefined);
+    for (const [key] of entries) {
+      if (!TEAM_DELIVERY_PATCH_COLUMNS.has(key)) throw new Error(`非法的列：${key}`);
+    }
+    if (entries.length === 0 || from.length === 0) return false;
+    const sql = `UPDATE team_deliveries SET ${entries.map(([k]) => `${k} = ?`).join(", ")}
+      WHERE id = ? AND status IN (${from.map(() => "?").join(", ")})`;
+    const result = this.db
+      .prepare(sql)
+      .run(...entries.map(([, v]) => v as SqlValue), id, ...from);
+    return Number(result.changes) > 0;
+  }
+
+  /**
+   * 会话现在属于哪个团队成员行：只认活动/暂停团队、没被移除的。
+   * 父会话当过好几个已归档团队的 lead 时，旧行不能再给它发钥匙或算账。
+   */
+  currentTeamMemberForSession(sessionId: string):
+    | (TeamMemberRow & { team_status: string; parent_session_id: string; team_name: string })
+    | undefined {
+    return this.db
+      .prepare(
+        `SELECT m.*, t.status AS team_status, t.parent_session_id, t.name AS team_name
+           FROM team_members m JOIN teams t ON t.id = m.team_id
+          WHERE m.session_id = ? AND m.removed_at IS NULL AND t.status IN ('active','paused')
+          ORDER BY m.created_at DESC LIMIT 1`,
+      )
+      .get(sessionId) as
+      | (TeamMemberRow & { team_status: string; parent_session_id: string; team_name: string })
+      | undefined;
+  }
+
+  /** B4-2：本会话最后一个事件（静默检测别只翻全局最近 50 条）。 */
+  lastEventForSession(sessionId: string): EventRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM events WHERE session_id = ? ORDER BY seq DESC LIMIT 1")
+      .get(sessionId) as EventRow | undefined;
   }
 
   insertTeamAttempt(row: TeamAttemptRow): void {
@@ -1878,7 +2969,14 @@ export class Store {
   }
 
   insertTeamMessage(row: TeamMessageRow): void {
-    insertRow(this.db, "team_messages", TEAM_MESSAGE_COLUMNS, row);
+    insertRow(this.db, "team_messages", TEAM_MESSAGE_COLUMNS, {
+      ...row,
+      sender_kind: row.sender_kind ?? "member",
+      identity_source: row.identity_source ?? null,
+      identity_credential_id: row.identity_credential_id ?? null,
+      identity_fingerprint: row.identity_fingerprint ?? null,
+      identity_digest: row.identity_digest ?? null,
+    });
   }
 
   getTeamMessage(id: string): TeamMessageRow | undefined {
@@ -1907,7 +3005,12 @@ export class Store {
   }
 
   insertTeamDelivery(row: TeamDeliveryRow): void {
-    insertRow(this.db, "team_deliveries", TEAM_DELIVERY_COLUMNS, row);
+    insertRow(this.db, "team_deliveries", TEAM_DELIVERY_COLUMNS, {
+      ...row,
+      wake_attempts: row.wake_attempts ?? 0,
+      next_attempt_at: row.next_attempt_at ?? null,
+      last_error_json: row.last_error_json ?? null,
+    });
   }
 
   getTeamDelivery(id: string): TeamDeliveryRow | undefined {
@@ -1985,6 +3088,20 @@ export class Store {
     return this.db
       .prepare("SELECT * FROM team_events WHERE team_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
       .all(teamId, afterSeq, limit) as unknown as TeamEventRow[];
+  }
+
+  listTeamEventsBefore(teamId: string, beforeSeq: number | null, limit: number): TeamEventRow[] {
+    const rows = beforeSeq === null
+      ? this.db.prepare("SELECT * FROM team_events WHERE team_id = ? ORDER BY seq DESC LIMIT ?").all(teamId, limit)
+      : this.db.prepare("SELECT * FROM team_events WHERE team_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(teamId, beforeSeq, limit);
+    return (rows as unknown as TeamEventRow[]).reverse();
+  }
+
+  countTeamEventsBefore(teamId: string, seq: number): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM team_events WHERE team_id = ? AND seq < ?")
+      .get(teamId, seq) as { n: number };
+    return Number(row.n);
   }
 
   headTeamEventSeq(teamId: string): number {
@@ -2088,13 +3205,14 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO team_budgets (
-          team_id, hard_cap_tokens, soft_cap_tokens, unknown_reserve_tokens, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
+          team_id, hard_cap_tokens, soft_cap_tokens, unknown_reserve_tokens, created_at, updated_at, period
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(team_id) DO UPDATE SET
           hard_cap_tokens = excluded.hard_cap_tokens,
           soft_cap_tokens = excluded.soft_cap_tokens,
           unknown_reserve_tokens = excluded.unknown_reserve_tokens,
-          updated_at = excluded.updated_at`,
+          updated_at = excluded.updated_at,
+          period = excluded.period`,
       )
       .run(
         row.team_id,
@@ -2103,6 +3221,7 @@ export class Store {
         row.unknown_reserve_tokens,
         row.created_at,
         row.updated_at,
+        row.period ?? "none",
       );
   }
 
@@ -2214,7 +3333,7 @@ export class Store {
   // ── M4：并发写入隔离 ──
 
   insertTaskIsolation(row: TaskIsolationRow): void {
-    insertRow(this.db, "task_isolations", TASK_ISOLATION_COLUMNS, row);
+    insertRow(this.db, "task_isolations", TASK_ISOLATION_COLUMNS, { ...row, include_dirty: row.include_dirty ?? 0 });
   }
 
   getTaskIsolation(id: string): TaskIsolationRow | undefined {
@@ -2644,74 +3763,6 @@ export class Store {
     return { used: Number(row.used ?? 0), reserved: Number(row.reserved ?? 0) };
   }
 
-  // 记忆条目与来源
-
-  insertMemoryEntry(row: MemoryEntryRow): void {
-    insertRow(this.db, "memory_entries", MEMORY_ENTRY_COLUMNS, row);
-  }
-
-  getMemoryEntry(id: string): MemoryEntryRow | undefined {
-    return this.db.prepare("SELECT * FROM memory_entries WHERE id = ?").get(id) as
-      | MemoryEntryRow
-      | undefined;
-  }
-
-  listMemoryEntries(filter?: {
-    missionId?: string;
-    layer?: string;
-    status?: string;
-  }): MemoryEntryRow[] {
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    if (filter?.missionId !== undefined) {
-      where.push("mission_id = ?");
-      params.push(filter.missionId);
-    }
-    if (filter?.layer !== undefined) {
-      where.push("layer = ?");
-      params.push(filter.layer);
-    }
-    if (filter?.status !== undefined) {
-      where.push("status = ?");
-      params.push(filter.status);
-    }
-    const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-    return this.db
-      .prepare(`SELECT * FROM memory_entries ${clause} ORDER BY updated_at DESC, id DESC`)
-      .all(...params) as unknown as MemoryEntryRow[];
-  }
-
-  updateMemoryEntry(id: string, patch: Partial<MemoryEntryRow>): void {
-    updateRow(this.db, "memory_entries", id, patch, MEMORY_ENTRY_PATCH_COLUMNS);
-  }
-
-  insertMemorySource(row: MemorySourceRow): void {
-    insertRow(this.db, "memory_sources", MEMORY_SOURCE_COLUMNS, row);
-  }
-
-  getMemorySource(id: string): MemorySourceRow | undefined {
-    return this.db.prepare("SELECT * FROM memory_sources WHERE id = ?").get(id) as
-      | MemorySourceRow
-      | undefined;
-  }
-
-  listMemorySources(filter?: { memoryId?: string; missionId?: string }): MemorySourceRow[] {
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    if (filter?.memoryId !== undefined) {
-      where.push("memory_id = ?");
-      params.push(filter.memoryId);
-    }
-    if (filter?.missionId !== undefined) {
-      where.push("mission_id = ?");
-      params.push(filter.missionId);
-    }
-    const clause = where.length > 0 ? `WHERE ${where.join(" AND ")}` : "";
-    return this.db
-      .prepare(`SELECT * FROM memory_sources ${clause} ORDER BY observed_at ASC, id ASC`)
-      .all(...params) as unknown as MemorySourceRow[];
-  }
-
   // 审查运行与发现项
 
   insertReviewRun(row: ReviewRunRow): void {
@@ -2782,6 +3833,20 @@ export class Store {
         "SELECT * FROM mission_events WHERE mission_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
       )
       .all(missionId, afterSeq, limit) as unknown as MissionEventRow[];
+  }
+
+  listMissionEventsBefore(missionId: string, beforeSeq: number | null, limit = 100): MissionEventRow[] {
+    const rows = beforeSeq === null
+      ? this.db.prepare("SELECT * FROM mission_events WHERE mission_id = ? ORDER BY seq DESC LIMIT ?").all(missionId, limit)
+      : this.db.prepare("SELECT * FROM mission_events WHERE mission_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?").all(missionId, beforeSeq, limit);
+    return (rows as unknown as MissionEventRow[]).reverse();
+  }
+
+  countMissionEventsBefore(missionId: string, seq: number): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS n FROM mission_events WHERE mission_id = ? AND seq < ?")
+      .get(missionId, seq) as { n: number };
+    return Number(row.n);
   }
 
   /** 当前最大 seq；无事件时返回 0。 */
@@ -3035,11 +4100,15 @@ const SESSION_COLUMNS = new Set([
   "effort",
   "permission_mode",
   "workspace_path",
+  "project_id",
+  "archived_at",
   "status",
   "adapter_protocol_version",
   "created_at",
   "updated_at",
   "mission_id",
+  "kind",
+  "pending_handoff",
 ]);
 
 const TURN_COLUMNS = new Set([
@@ -3112,6 +4181,13 @@ const TEAM_COLUMNS = [
   "status",
   "lead_member_id",
   "max_messages",
+  "max_members",
+  "discussion_turn_budget",
+  "discussion_turns_used",
+  "broadcast_cooldown_seconds",
+  "closeout_json",
+  "workspace_path",
+  "project_id",
   "created_at",
   "updated_at",
 ] as const;
@@ -3131,6 +4207,10 @@ const TEAM_MEMBER_COLUMNS = [
   "status",
   "session_id",
   "last_error_json",
+  "instance_id",
+  "removed_at",
+  "last_seen_at",
+  "workspace_path",
   "created_at",
   "updated_at",
 ] as const;
@@ -3158,6 +4238,19 @@ const TEAM_TASK_COLUMNS = [
   // M4 新增列。
   "auto_dispatch",
   "dispatch_json",
+  "status_reason",
+  "result_json",
+  "task_kind",
+  "acceptance_checks_json",
+  "acceptance_commands_approved",
+  "include_dirty_workspace",
+  "rework_count",
+  "gate_json",
+  "gate_pending",
+  "handoff_id",
+  "budget_tokens",
+  "assignment_locked",
+  "dispatch_contract_json",
 ] as const;
 
 const TEAM_ATTEMPT_COLUMNS = [
@@ -3178,6 +4271,7 @@ const TEAM_ATTEMPT_COLUMNS = [
   // M4 新增列。
   "isolation_id",
   "reservation_id",
+  "acceptance_json",
 ] as const;
 
 const TEAM_MESSAGE_COLUMNS = [
@@ -3189,7 +4283,12 @@ const TEAM_MESSAGE_COLUMNS = [
   "to_member_id",
   "body",
   "auto_reply",
+  "sender_kind",
   "in_reply_to_message_id",
+  "identity_source",
+  "identity_credential_id",
+  "identity_fingerprint",
+  "identity_digest",
   "created_at",
 ] as const;
 
@@ -3202,6 +4301,11 @@ const TEAM_DELIVERY_COLUMNS = [
   "status",
   "delivered_at",
   "delivered_turn_id",
+  "claimed_at",
+  "acknowledged_at",
+  "wake_attempts",
+  "next_attempt_at",
+  "last_error_json",
   "validation_error",
   "file_rel",
   "created_at",
@@ -3213,9 +4317,17 @@ function columnSet(columns: readonly string[], exclude: readonly string[] = []):
 
 const TEAM_PATCH_COLUMNS = new Set([
   "name",
+  // B11：lead 换绑时团队父会话跟着换（只有换绑路径写它）。
+  "parent_session_id",
   "status",
   "lead_member_id",
   "max_messages",
+  "max_members",
+  "discussion_turn_budget",
+  "discussion_turns_used",
+  "broadcast_cooldown_seconds",
+  "closeout_json",
+  "workspace_path",
   "updated_at",
 ]);
 const TEAM_MEMBER_PATCH_COLUMNS = columnSet(TEAM_MEMBER_COLUMNS, [
@@ -3282,6 +4394,7 @@ const TEAM_BUDGET_PATCH_COLUMNS = columnSet(
     "unknown_reserve_tokens",
     "created_at",
     "updated_at",
+    "period",
   ],
   ["team_id", "created_at"],
 );
@@ -3322,6 +4435,12 @@ const TASK_ISOLATION_COLUMNS = [
   "status",
   "conflict_files_json",
   "merge_error",
+  "baseline_json",
+  "effective_scope_json",
+  "changed_files_json",
+  "conflict_detail_json",
+  "merge_commit_sha",
+  "include_dirty",
   "created_at",
   "updated_at",
 ] as const;
@@ -3402,6 +4521,10 @@ const MISSION_COLUMNS = [
   "created_at",
   "updated_at",
   "archived_at",
+  "lead_mode",
+  "lead_config_json",
+  "workspace_path",
+  "project_id",
 ] as const;
 const MISSION_PATCH_COLUMNS = new Set([
   "title",
@@ -3413,6 +4536,10 @@ const MISSION_PATCH_COLUMNS = new Set([
   "next_wake_at",
   "updated_at",
   "archived_at",
+  "lead_mode",
+  "lead_config_json",
+  "workspace_path",
+  "project_id",
 ]);
 
 const MISSION_REVISION_COLUMNS = [
@@ -3667,52 +4794,6 @@ const MISSION_USAGE_LEDGER_PATCH_COLUMNS = new Set([
   "updated_at",
 ]);
 
-const MEMORY_ENTRY_COLUMNS = [
-  "id",
-  "mission_id",
-  "agent_id",
-  "layer",
-  "scope",
-  "title",
-  "content",
-  "structured_json",
-  "source_refs_json",
-  "confidence",
-  "privacy",
-  "validation_status",
-  "status",
-  "expires_at",
-  "superseded_by",
-  "created_at",
-  "updated_at",
-] as const;
-const MEMORY_ENTRY_PATCH_COLUMNS = new Set([
-  "layer",
-  "scope",
-  "title",
-  "content",
-  "structured_json",
-  "source_refs_json",
-  "confidence",
-  "privacy",
-  "validation_status",
-  "status",
-  "expires_at",
-  "superseded_by",
-  "updated_at",
-]);
-
-const MEMORY_SOURCE_COLUMNS = [
-  "id",
-  "memory_id",
-  "mission_id",
-  "kind",
-  "ref",
-  "excerpt",
-  "observed_at",
-  "created_at",
-] as const;
-
 const REVIEW_RUN_COLUMNS = [
   "id",
   "mission_id",
@@ -3731,6 +4812,7 @@ const REVIEW_RUN_COLUMNS = [
 ] as const;
 const REVIEW_RUN_PATCH_COLUMNS = new Set([
   "status",
+  "isolation_json",
   "report_artifact_id",
   "report_summary",
   "started_at",
@@ -3843,8 +4925,10 @@ const FEEDBACK_ITEM_COLUMNS = [
   "received_at",
   "created_at",
   "updated_at",
+  "consumed_cycle_id",
+  "consumed_at",
 ] as const;
-const FEEDBACK_ITEM_PATCH_COLUMNS = new Set(["content", "severity", "status", "updated_at"]);
+const FEEDBACK_ITEM_PATCH_COLUMNS = new Set(["content", "severity", "status", "updated_at", "consumed_cycle_id", "consumed_at"]);
 
 // ── CT6（迁移 6）列白名单 ──
 
@@ -3856,6 +4940,7 @@ const AGENT_INHERITANCE_COLUMNS = [
   "inherited_entry_ids_json",
   "note",
   "created_at",
+  "binding_json",
 ] as const;
 
 const IMPROVEMENT_PROPOSAL_COLUMNS = [

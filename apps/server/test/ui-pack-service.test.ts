@@ -193,7 +193,7 @@ describe("UiPackService", () => {
     assert.equal(builtin.source, "builtin");
     assert.equal(builtin.name, "默认界面（内置）");
     assert.equal(builtin.entry, "index.html");
-    assert.deepEqual(builtin.capabilities, [...UI_PACK_CAPABILITIES]);
+    assert.deepEqual(builtin.capabilities, [], "C4：内置界面不走桥，列全套不诚实");
     const active = uiPackActiveResponseSchema.parse(svc.getActive());
     assert.equal(active.active.id, "nexus-default");
     assert.equal(active.active.entry_url, "/index.html");
@@ -222,7 +222,8 @@ describe("UiPackService", () => {
     assert.equal(pack.icon, null);
     assert.equal(pack.start_path, null);
     assert.equal(pack.source_path, null);
-    assert.deepEqual(pack.capabilities, [...UI_PACK_CAPABILITIES]);
+    assert.deepEqual(pack.capabilities, [], "C4：清单没写能力就是零能力，不再默认全套");
+    assert.equal(pack.capabilities_confirmed, true, "零能力导入即确认");
     assert.deepEqual(pack.boot, { timeout_ms: 15000, background: null });
     assert.equal(pack.installed_at, "2026-12-19T10:00:00.000Z");
     assert.equal(pack.updated_at, "2026-12-19T10:00:00.000Z");
@@ -909,5 +910,97 @@ describe("extractZip", () => {
       () => extractZip(multi, { maxFileBytes: 100, maxTotalBytes: 150 }),
       isZipError("zip_limit_total"),
     );
+  });
+});
+
+function pcmWave(length = 128): Buffer {
+  const data = Buffer.alloc(length);
+  data.write("RIFF");
+  data.writeUInt32LE(length - 8, 4);
+  data.write("WAVEfmt ", 8);
+  data.writeUInt32LE(16, 16);
+  data.writeUInt16LE(1, 20);
+  data.writeUInt16LE(1, 22);
+  data.writeUInt32LE(44100, 24);
+  data.writeUInt32LE(88200, 28);
+  data.writeUInt16LE(2, 32);
+  data.writeUInt16LE(16, 34);
+  data.write("data", 36);
+  data.writeUInt32LE(length - 44, 40);
+  return data;
+}
+
+describe("UI 包 v2 音频与内置主题", () => {
+  const audio = { volume: 0.5, assets: { click: "sounds/test.wav" }, bindings: { click: "click" } };
+  const pack = { schema_version: 2, audio };
+  const sound = { name: "sounds/test.wav", data: pcmWave() };
+  it("实际 ZIP 导入、激活和重启后保留绑定与资源，索引仍为 v1", () => {
+    const dataDir = tempDir();
+    const svc = new UiPackService({ dataDir });
+    const result = svc.importZip(buildZip(packSpecs({ manifest: pack, extra: [sound] })));
+    assert.deepEqual(result.pack.audio, audio);
+    const active = svc.activate(result.pack.id).active;
+    assert.deepEqual(active.manifest, manifest(pack));
+    assert.equal(svc.resolveFile(result.pack.id, sound.name)?.contentType, "audio/wav");
+    assert.equal(JSON.parse(readFileSync(join(dataDir, "ui-packs", "index.json"), "utf8")).schema_version, 1);
+    assert.deepEqual(new UiPackService({ dataDir }).getActive().active, active);
+  });
+  it("拒绝缺失、伪造、穿越、越界绑定和坏备用，已激活代不变", () => {
+    const svc = new UiPackService({ dataDir: tempDir() });
+    svc.importZip(buildZip(packSpecs({ manifest: pack, extra: [sound] })));
+    const before = svc.activate("com.example.demo");
+    for (const spec of [
+      { manifest: pack },
+      { manifest: pack, extra: [{ name: sound.name, data: "not a WAVE" }] },
+      { manifest: { ...pack, audio: { ...audio, assets: { click: "../test.wav" } } } },
+      { manifest: { ...pack, audio: { ...audio, bindings: { click: "missing" } } }, extra: [sound] },
+      { manifest: { ...pack, audio: { ...audio, fallbacks: { click: "bad.ogg" } } }, extra: [sound, { name: "bad.ogg", data: "OggS" }] },
+      { manifest: { ...pack, boot: { asset: "missing.mp4" } }, extra: [sound] },
+    ]) {
+      expectHttpError(() => svc.importZip(buildZip(packSpecs(spec))), ERROR_CODES.UI_PACK_INVALID, 400);
+      assert.deepEqual(svc.getActive(), before);
+    }
+  });
+  it("单文件 2 MiB 和总量 8 MiB 的边界，备用编码也计入", () => {
+    const svc = new UiPackService({ dataDir: tempDir() });
+    const limit = 2 * 1024 * 1024;
+    const extra = Array.from({ length: 4 }, (_, i) => ({ name: i + ".wav", data: pcmWave(limit), method: 8 }));
+    const assets = Object.fromEntries(extra.map((entry, i) => [i.toString(), entry.name]));
+    const allowed = { ...pack, audio: { assets, bindings: { notify: "0" } } };
+    assert.ok(svc.importZip(buildZip(packSpecs({ manifest: allowed, extra }))).pack.audio);
+    const tooLarge = { ...pack, audio: { ...allowed.audio, fallbacks: { "0": sound.name } } };
+    expectHttpError(() => svc.importZip(buildZip(packSpecs({ manifest: tooLarge, extra: [...extra, sound] }))), ERROR_CODES.UI_PACK_INVALID);
+    expectHttpError(() => svc.importZip(buildZip(packSpecs({ manifest: pack, extra: [{ ...sound, data: pcmWave(limit + 2) }] }))), ERROR_CODES.UI_PACK_INVALID);
+  });
+  it("四个内置包不可删除、抢占或借名提权，主题可重载，既有恢复选择优先", () => {
+    const dataDir = tempDir();
+    const builtinRoot = tempDir();
+    const ids = ["nexus-theme-ember", "nexus-theme-plain", "nexus-theme-abyss"];
+    const theme = { tokens: { "--bg-app": "#000000", "--accent": "#ff8800", "--accent-end": "#ffcc00", "--text-primary": "#ffffff" } };
+    for (const id of ids) {
+      const dir = join(builtinRoot, id);
+      mkdirSync(dir);
+      writeFileSync(join(dir, "nexus-ui-pack.json"), jsonBuffer(manifest({ schema_version: 2, id, theme_role: "theme", theme })));
+      writeFileSync(join(dir, "index.html"), INDEX_HTML);
+    }
+    const svc = new UiPackService({ dataDir, builtinRoot });
+    assert.equal(svc.getActive().active.id, ids[0]);
+    assert.equal(svc.list().packs.length, 4);
+    for (const id of ["nexus-default", ...ids]) {
+      assert.equal(svc.getPack(id)?.builtin, true);
+      expectHttpError(() => svc.remove(id), ERROR_CODES.UI_PACK_INVALID, 400);
+      expectHttpError(() => svc.importZip(buildZip(packSpecs({ manifest: { id } }))), ERROR_CODES.UI_PACK_INVALID);
+    }
+    for (const id of ids) {
+      assert.deepEqual(svc.getPack(id)?.theme, theme);
+      assert.equal(svc.activate(id).active.builtin, true);
+      assert.equal(svc.reload(id).pack.generation, 2);
+      assert.match(svc.getActive().active.entry_url, /index\.html\?gen=2$/);
+      assert.equal(svc.resolveFile(id, "../index.html"), null);
+      assert.equal(svc.resolveFile(id, "index.html")?.contentType, "text/html");
+      assert.equal(new UiPackService({ dataDir, builtinRoot }).getActive().active.id, id);
+    }
+    svc.activate("nexus-default");
+    assert.equal(new UiPackService({ dataDir, builtinRoot }).getActive().active.id, "nexus-default");
   });
 });

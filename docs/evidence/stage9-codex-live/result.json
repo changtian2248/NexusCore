@@ -1,0 +1,164 @@
+{
+  "recorded_at": "2026-12-22T04:08:43.803Z",
+  "executor_version": "0.164.0-alpha.9",
+  "model": "gpt-6-luna",
+  "codex_home_note": "external existing login (auth.json never read or logged)",
+  "fixture": "docs/evidence/d18-fixtures/codex-0.164.0-alpha.9-conformance.ndjson",
+  "fixture_lines": 139,
+  "nonces": {
+    "resume": "CODEX_ECHO_8962",
+    "mcp": "CODEX_MCP_8027"
+  },
+  "steps": {
+    "codex_first": {
+      "turn_id": "d72fa8b9-815c-4061-a26f-22f88cf971ec",
+      "status": "succeeded",
+      "duration_ms": 12325,
+      "native_session_id": "01a29bef-a6af-7d02-9ab6-c508f8c8d7da",
+      "usage": {
+        "input_tokens": 44689,
+        "cache_read_tokens": 41442,
+        "cache_write_tokens": null,
+        "output_tokens": 281,
+        "reasoning_tokens": 174,
+        "total_tokens": 44970,
+        "source": "provider",
+        "final": false
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：codex 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "codex 本轮诊断：2 条未知事件（account/updated×1、warning×1）。diagnostics={\"unknown_events\":2,\"unknown_kinds\":{\"account/updated\":1,\"warning\":1},\"invalid_lines\":0,\"truncated\":[],\"degraded\":[],\"sa"
+        }
+      ],
+      "unknown_events": [
+        "{\"native_type\":\"account/updated\",\"excerpt\":\"\"}",
+        "{\"native_type\":\"warning\",\"excerpt\":\"\"}"
+      ],
+      "reply": "长期记忆和 MCP 工具暂不可用；这次没写成，也无法调用状态工具。"
+    },
+    "codex_resume": {
+      "turn_id": "91605b71-0247-407a-b5c0-674b5da2c476",
+      "status": "succeeded",
+      "duration_ms": 3908,
+      "native_session_id": "01a29bef-a6af-7d02-9ab6-c508f8c8d7da",
+      "usage": {
+        "input_tokens": 36577,
+        "cache_read_tokens": 29895,
+        "cache_write_tokens": null,
+        "output_tokens": 143,
+        "reasoning_tokens": 104,
+        "total_tokens": 36720,
+        "source": "provider",
+        "final": false
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：codex 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "codex 本轮诊断：4 条未知事件（deprecationNotice×1、account/updated×1、thread/goal/cleared×1、warning×1）。diagnostics={\"unknown_events\":4,\"unknown_kinds\":{\"deprecationNotice\":1,\"account/updated\":1"
+        }
+      ],
+      "unknown_events": [
+        "{\"native_type\":\"deprecationNotice\",\"excerpt\":\"\"}",
+        "{\"native_type\":\"account/updated\",\"excerpt\":\"\"}",
+        "{\"native_type\":\"thread/goal/cleared\",\"excerpt\":\"\"}",
+        "{\"native_type\":\"warning\",\"excerpt\":\"\"}"
+      ],
+      "reply": "CODEX_ECHO_8962"
+    },
+    "codex_cancel": {
+      "turn_id": "e525d4ad-e35a-4ddc-948e-d291bc4fec6c",
+      "status": "succeeded",
+      "duration_ms": 3622,
+      "native_session_id": "01a29bef-e665-7ab3-a653-9e2f009befc3",
+      "usage": {
+        "input_tokens": 14406,
+        "cache_read_tokens": 11392,
+        "cache_write_tokens": null,
+        "output_tokens": 16,
+        "reasoning_tokens": 0,
+        "total_tokens": 14422,
+        "source": "provider",
+        "final": false
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：codex 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "codex 本轮诊断：2 条未知事件（warning×1、account/updated×1）。diagnostics={\"unknown_events\":2,\"unknown_kinds\":{\"warning\":1,\"account/updated\":1},\"invalid_lines\":0,\"truncated\":[],\"degraded\":[],\"sa"
+        }
+      ],
+      "unknown_events": [
+        "{\"native_type\":\"warning\",\"excerpt\":\"\"}",
+        "{\"native_type\":\"account/updated\",\"excerpt\":\"\"}"
+      ],
+      "reply": "I can’t fit all 500 lines in this response."
+    }
+  },
+  "checks": {
+    "first_succeeded": true,
+    "tool_bridge_called": false,
+    "resume_succeeded": true,
+    "resume_same_native_id": true,
+    "resume_recalled_nonce": true,
+    "cancel_cancelled": false
+  },
+  "tool_bridge_audit": [],
+  "usage_receipts": [
+    {
+      "harness": "codex",
+      "status": "settled",
+      "input_tokens": 44689,
+      "cache_read_tokens": 41442,
+      "cache_write_tokens": null,
+      "output_tokens": 281,
+      "reasoning_tokens": 174,
+      "total_tokens": 44970,
+      "usage_source": "provider"
+    },
+    {
+      "harness": "codex",
+      "status": "settled",
+      "input_tokens": 36577,
+      "cache_read_tokens": 29895,
+      "cache_write_tokens": null,
+      "output_tokens": 143,
+      "reasoning_tokens": 104,
+      "total_tokens": 36720,
+      "usage_source": "provider"
+    },
+    {
+      "harness": "codex",
+      "status": "settled",
+      "input_tokens": 14406,
+      "cache_read_tokens": 11392,
+      "cache_write_tokens": null,
+      "output_tokens": 16,
+      "reasoning_tokens": 0,
+      "total_tokens": 14422,
+      "usage_source": "provider"
+    }
+  ],
+  "security_audit_sample": [],
+  "key_scan_hits": []
+}

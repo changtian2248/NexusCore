@@ -1,0 +1,176 @@
+/* 素。小字号灰字在浅灰侧栏上仍需达到 4.5:1。 */
+:root[data-skin="plain"] {
+  color-scheme: light;
+  --bg-app: #fafafa;
+  --bg-main: #fff;
+  --bg-sidebar: #f4f4f5;
+  --surface-1: var(--bg-main);
+  --surface-2: var(--bg-app);
+  --surface-3: #f1f1f3;
+  --surface-inset: var(--bg-main);
+  --surface-hover: #ebebee;
+  --surface-active: #e2e2e7;
+  --text-primary: #18181b;
+  --text-secondary: #52525b;
+  --text-tertiary: #5e5e68;
+  --text-inverse: #fff;
+  --line: #e4e4e7;
+  --border-subtle: var(--line);
+  --border-default: #d4d4d8;
+  --border-strong: #84848d;
+  --accent: #2563eb;
+  --accent-end: var(--accent);
+  --accent-strong: #194fbc;
+  --accent-soft: #ecf2ff;
+  --accent-soft-strong: #dbe7ff;
+  --accent-border: #7699e3;
+  --accent-contrast: var(--text-inverse);
+  --accent-gradient: var(--accent);
+  --desk-pulse: var(--accent);
+  --tone-amber: var(--text-secondary);
+  --tone-violet: var(--text-secondary);
+  --tone-sky: var(--text-secondary);
+  --tone-rose: var(--text-secondary);
+  --tone-teal: var(--text-secondary);
+  --tone-lime: var(--text-secondary);
+  --blue: var(--accent-strong);
+  --success: #326749;
+  --warning: #75521e;
+  --danger: #9d4045;
+  --success-soft: color-mix(in srgb, var(--success) 7%, var(--bg-main));
+  --warning-soft: color-mix(in srgb, var(--warning) 7%, var(--bg-main));
+  --danger-soft: color-mix(in srgb, var(--danger) 7%, var(--bg-main));
+  --success-border: color-mix(in srgb, var(--success) 31%, var(--bg-main));
+  --warning-border: color-mix(in srgb, var(--warning) 31%, var(--bg-main));
+  --danger-border: color-mix(in srgb, var(--danger) 31%, var(--bg-main));
+  --overlay-bg: rgb(12 12 13 / 38%);
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-pop: 0 4px 14px rgb(0 0 0 / 10%);
+  --shadow-modal: var(--shadow-pop);
+  --shadow-card: none;
+  --glow: none;
+  --radius-xs: 6px;
+  --radius-sm: 6px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 8px;
+  --font-sans: system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --font-display: var(--font-sans);
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --fs-xs: 12px;
+  --fs-2xl: 20px;
+  --fs-3xl: 20px;
+  --space: 14px;
+  --control-h: 30px;
+  --gap: 8px;
+  --ease: linear;
+  --transition-fast: 0s;
+  --transition-med: 0s;
+  --transition-slow: 0s;
+  --motion-intensity: 0;
+  --sidebar-width: 260px;
+  --content-max: 1024px;
+  --scrollbar-thumb: var(--border-default);
+  --scrollbar-thumb-hover: var(--border-strong);
+  --user-bubble-bg: var(--surface-3);
+  --user-bubble-border: var(--line);
+}
+:root[data-skin="plain"][data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #111113;
+  --bg-main: #18181b;
+  --bg-sidebar: #141416;
+  --surface-2: #1e1e21;
+  --surface-3: #242428;
+  --surface-hover: #29292e;
+  --surface-active: #303036;
+  --text-primary: #f4f4f5;
+  --text-secondary: #b9b9c2;
+  --text-tertiary: #a9a9b2;
+  --text-inverse: #101014;
+  --line: #27272a;
+  --border-default: #39393e;
+  --border-strong: #797983;
+  --accent: #8fb5ff;
+  --accent-strong: #a7c6ff;
+  --accent-soft: #1d2a42;
+  --accent-soft-strong: #243758;
+  --accent-border: #557abf;
+  --success: #90c6a8;
+  --warning: #d1b486;
+  --danger: #ed9c9c;
+}
+:root[data-skin="plain"][data-density="comfortable"] {
+  --space: 20px;
+  --control-h: 36px;
+  --gap: 12px;
+}
+/* 规则仅作用于素主题。保留功能性加载指示、流式插入符和定位变换。 */
+:root[data-skin="plain"] *,
+:root[data-skin="plain"] *::before,
+:root[data-skin="plain"] *::after {
+  transition: none !important;
+  scroll-behavior: auto !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+:root[data-skin="plain"] *:not(.spinner, .spin, .stream-caret),
+:root[data-skin="plain"] *::before, :root[data-skin="plain"] *::after { animation: none !important; }
+:root[data-skin="plain"] :is(.desk-head-line, .status-dot-pulse),
+:root[data-skin="plain"] .session-header::before, :root[data-skin="plain"] .desk-pulse::after { display: none; }
+:root[data-skin="plain"] :is(.modal, [role="dialog"], [role="listbox"], [role="menu"], .picker-pop, .ct5-notif-panel) {
+  box-shadow: var(--shadow-pop) !important;
+}
+:root[data-skin="plain"] .host-workbench { font-variant-numeric: tabular-nums; }
+:root[data-skin="plain"] .main-area { background-color: var(--bg-main); }
+:root[data-skin="plain"] :is(.ct5-ws-title, .m5-ws-title, .evo-title, .welcome-title) { font-size: var(--fs-xl); }
+:root[data-skin="plain"] :is(button, textarea, select, .text-input, .m5-tag, .ct5-tag, .badge, .chip, .pill, kbd, .tag) { border-radius: 6px; }
+:root[data-skin="plain"] :is(button, .team-board-card, .desk-stat, .ct5-mission-item):is(:hover, :active):not(.nc-pin) {
+  transform: none !important; filter: none !important;
+}
+:root[data-skin="plain"] button:not(:disabled):active { background-color: var(--surface-active); color: var(--text-primary); }
+:root[data-skin="plain"] :is(.btn-primary, .composer-btn-send, .host-btn-primary):enabled:hover {
+  color: var(--accent-contrast); background-color: var(--accent-strong);
+}
+:root[data-skin="plain"] :is(.btn-primary, .composer-btn-send, .host-btn-primary):enabled:active {
+  background-color: color-mix(in srgb, var(--accent-strong) 90%, var(--text-primary));
+}
+:root[data-skin="plain"] :is(.desk-tabs button.is-active, .ct5-workspace-tab.is-active, .m5-tab.is-active) {
+  background: var(--accent-soft); color: var(--accent-strong); border-color: transparent;
+}
+:root[data-skin="plain"] .desk-tabs button.is-active::after,
+:root[data-skin="plain"] :is(.desk-column i.is-max, .desk-bar-track i.is-max) {
+  background-color: var(--accent);
+}
+:root[data-skin="plain"] .evolution-workspace { --accent-gradient: var(--accent); }
+:root[data-skin="plain"] :is(.desk-stat, .m5-tabs, .m5-ws-header, .timeline-intro-logo, .composer, .ct5-card, .ct5-subcard, .ct5-mission-item, .m5-card, .ct5-panel, .evo-card, .team-board-card) {
+  border-radius: 8px;
+}
+:root[data-skin="plain"] :is(.m5-workspace, .ct5-workspace, .desk-body, .evolution-workspace) { padding: var(--space); gap: var(--gap); }
+:root[data-skin="plain"] :is(.desk-grid, .desk-stats, .m5-card-grid, .desk-body > .panel-boundary) { gap: var(--gap); }
+:root[data-skin="plain"] .desk-head { padding: var(--space) var(--space) 4px; }
+:root[data-skin="plain"] :is(.desk-card, .m5-card, .desk-stat, .ct5-card, .evo-card) { padding: var(--space); }
+:root[data-skin="plain"] :is(.desk-card, .m5-card, .ct5-card, .evo-card) :is(.desk-card, .m5-card, .ct5-subcard, .evo-card) {
+  border: 0; border-block-start: 1px solid var(--line); border-radius: 0; padding-inline: 0; background: transparent;
+}
+:root[data-skin="plain"] .m5-ws-header { border: 0; padding: 0; background: transparent; }
+:root[data-skin="plain"] .m5-tabs { padding: 0 0 var(--gap); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
+:root[data-skin="plain"] .m5-card-grid { gap: var(--space); }
+:root[data-skin="plain"] .m5-card-grid > .m5-card { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; padding: var(--gap) 0; }
+:root[data-skin="plain"] .desk-stat.is-clickable:hover { background: var(--surface-hover); }
+:root[data-skin="plain"] .m5-progress > span { background: var(--accent); }
+:root[data-skin="plain"] :is(.ct5-subcard.is-pending, .skeleton, .desk-skeleton i) { background-color: var(--surface-3); }
+:root[data-skin="plain"] .ct5-notif-item.is-unread { background-color: var(--accent-soft); }
+:root[data-skin="plain"] *:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px; }
+:root[data-skin="plain"] :is([role="tabpanel"], .m5-tab, input):focus-visible { outline-offset: -2px; }
+:root[data-skin="plain"] :is(.ct5-tab, .evo-tab).is-active { color: var(--accent-strong); }
+:root[data-skin="plain"] .m5-eyebrow { display: none; }
+:root[data-skin="plain"] :is(.ct5-tab, .evo-tab, .m5-connection, .m5-hint, .m5-tag) { font-size: var(--fs-sm); }
+:root[data-skin="plain"] :is(.harness-state, .status-badge, .harness-session-chip, .ct5-tag, .desk-tag) { border-radius: 6px; }
+:root[data-skin="plain"] .session-item:is(.is-active, [aria-current="true"]),
+:root[data-skin="plain"] .team-item:is(.is-active, [aria-current="true"]) { border-color: transparent; }
+:root[data-skin="plain"] :is(.ct5-badge, .ct5-tag, .ct5-stat span, .ct5-kv dt, .ct5-event-data, .ct5-table th) { font-size: 12px; }
+:root[data-skin="plain"] .ct5-tag-accent { color: var(--accent-strong); }

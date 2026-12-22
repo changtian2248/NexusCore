@@ -1,5 +1,10 @@
 // CT4-BE-03：NM4 记忆作用域自动供给（mission / agent / team）与授权（docs/CT4_SPEC.md §4.2）。
 // 全部按确定性 id 幂等建 scope，并以 owner 身份幂等 upsert grant；重复调用不重复建 scope/授权。
+//
+// C7 之后这里不再是会话钥匙的唯一来源：会话的自动绑定由 scope-binding.ts
+// 按归属事实对账（团队成员没传 memberSessionIds 也照样有钥匙）。这里继续
+// 负责 agent 主体的授权（执行器按 agent 身份读使命索引）和提前把作用域建好；
+// 它发的 grant 一律标 auto，用户亲手改过的行不会被覆盖。
 import type { GrantMemoryScopeBody } from "@nexuscore/contracts";
 import type { MemoryService } from "./service.js";
 
@@ -16,9 +21,9 @@ export class MemoryProvisioner {
     this.memory = options.memory;
   }
 
-  /** owner 身份幂等授权（grantScope 内部为 upsert 复用）。 */
+  /** 服务端自动授权（auto；explicit 行不覆盖）。 */
   private grant(scopeId: string, body: GrantMemoryScopeBody): void {
-    this.memory.grantScope({ kind: "owner" }, scopeId, body);
+    this.memory.grantScopeAuto(scopeId, body);
   }
 
   /** 确保 Agent 自身作用域存在，并授予该 agent 读/写/遗忘权限。 */

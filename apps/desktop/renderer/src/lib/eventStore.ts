@@ -80,6 +80,12 @@ export interface PendingUserMessage {
   readonly ts: string;
 }
 
+/** C16：会话里的记忆事件，低干扰展示，点开看真投递的索引或写下的条目。 */
+export type SessionMemoryEvent =
+  | { readonly seq: number; readonly turnId: string | null; readonly ts: string; readonly kind: "injected"; readonly data: EventDataMap["memory.injected"] }
+  | { readonly seq: number; readonly turnId: string | null; readonly ts: string; readonly kind: "extracted"; readonly data: EventDataMap["memory.extracted"] }
+  | { readonly seq: number; readonly turnId: string | null; readonly ts: string; readonly kind: "saved"; readonly data: EventDataMap["memory.saved"] };
+
 export interface SessionWarning {
   readonly seq: number;
   readonly code: string;
@@ -97,6 +103,7 @@ export interface SessionEventState {
   readonly turns: readonly TurnState[];
   readonly pendingUserMessages: readonly PendingUserMessage[];
   readonly warnings: readonly SessionWarning[];
+  readonly memoryEvents: readonly SessionMemoryEvent[];
 }
 
 export interface EventStoreState {
@@ -109,7 +116,12 @@ export interface EventStoreState {
 export type EventStoreAction =
   | { readonly type: "events"; readonly events: readonly NexusEvent[] }
   | { readonly type: "sessions.snapshot"; readonly sessions: readonly SessionView[] }
-  | { readonly type: "session.upsert"; readonly session: SessionView };
+  | { readonly type: "session.upsert"; readonly session: SessionView }
+  | { readonly type: "session.remove"; readonly sessionId: string }
+  /** D13：冷启动只拿 head_seq，游标直接跳到头，不回放全部历史。 */
+  | { readonly type: "cursor"; readonly lastSeq: number }
+  /** D13：打开会话时才拉它的历史，整条时间线重建（见 applySessionHistory）。 */
+  | { readonly type: "session.history"; readonly sessionId: string; readonly events: readonly NexusEvent[] };
 
 type SessionDict = Readonly<Record<string, SessionEventState>>;
 
@@ -121,6 +133,7 @@ export function createEmptySessionState(): SessionEventState {
     turns: [],
     pendingUserMessages: [],
     warnings: [],
+    memoryEvents: [],
   };
 }
 
@@ -546,6 +559,24 @@ function applyEvent(state: EventStoreState, event: NexusEvent): EventStoreState 
       break;
     }
 
+    case "memory.injected":
+    case "memory.extracted":
+    case "memory.saved": {
+      const data = parseEventData(event.type, event.data);
+      if (data !== null) {
+        const kind = event.type.slice("memory.".length) as SessionMemoryEvent["kind"];
+        sessions = mutateSession(sessions, sessionId, (session) => ({
+          ...session,
+          revision: session.revision + 1,
+          memoryEvents: [
+            ...(session.memoryEvents ?? []),
+            { seq: event.seq, turnId: event.turn_id, ts: event.ts, kind, data } as SessionMemoryEvent,
+          ],
+        }));
+      }
+      break;
+    }
+
     default:
       // 未知事件类型：只推进 lastSeq，不破坏已有状态。
       break;
@@ -598,9 +629,57 @@ export function eventStoreReducer(
       return applySnapshotViews(state, action.sessions);
     case "session.upsert":
       return applySnapshotViews(state, [action.session]);
+    case "cursor":
+      return action.lastSeq > state.lastSeq ? { ...state, lastSeq: action.lastSeq } : state;
+    case "session.history":
+      return applySessionHistory(state, action.sessionId, action.events);
+    case "session.remove": {
+      if (state.sessions[action.sessionId] === undefined) return state;
+      const sessions = { ...state.sessions };
+      delete sessions[action.sessionId];
+      return { ...state, sessions, order: state.order.filter((id) => id !== action.sessionId) };
+    }
     default:
       return state;
   }
+}
+
+/**
+ * D13：用一个会话的完整事件重建它的时间线。
+ *
+ * 为什么是重建而不是增量合并：全局 lastSeq 在冷启动时已经跳到头，
+ * 历史事件的 seq 全都 <= lastSeq，增量路径会把它们全当过期丢掉；
+ * 而且文本增量不是幂等的，半条实时轮次和历史拼在一起必然重复。
+ * 调用方把「拉历史期间到达的实时事件」一并递进来，这里按 seq 去重排序，
+ * 从空状态跑一遍同一套 applyEvent——一条实现，不写第二套归约。
+ * 会话视图保留现有的（它比历史里的 session.updated 新）。
+ */
+export function applySessionHistory(
+  state: EventStoreState,
+  sessionId: string,
+  events: readonly NexusEvent[],
+): EventStoreState {
+  const bySeq = new Map<number, NexusEvent>();
+  for (const event of events) {
+    if (event.session_id === sessionId && Number.isFinite(event.seq)) bySeq.set(event.seq, event);
+  }
+  const sorted = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+  let temp = createInitialEventState();
+  for (const event of sorted) temp = applyEvent(temp, event);
+  const rebuilt = temp.sessions[sessionId] ?? createEmptySessionState();
+  const existing = state.sessions[sessionId];
+  const session: SessionEventState = {
+    ...rebuilt,
+    view: existing?.view ?? rebuilt.view,
+    watermark: Math.max(existing?.watermark ?? 0, rebuilt.watermark),
+    revision: (existing?.revision ?? 0) + 1,
+  };
+  const sessions = { ...state.sessions, [sessionId]: session };
+  return {
+    lastSeq: Math.max(state.lastSeq, temp.lastSeq),
+    sessions,
+    order: session.view !== null && !state.order.includes(sessionId) ? computeOrder(sessions) : state.order,
+  };
 }
 
 /** 按 reducer 维护的顺序返回有视图的会话。 */

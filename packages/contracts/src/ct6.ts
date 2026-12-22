@@ -35,8 +35,31 @@ export const deriveAgentBodySchema = z
     memory_scope: z.enum(AGENT_MEMORY_SCOPES).optional(),
     inherit_entry_ids: z.array(z.string().min(1)).max(100).default([]),
     note: z.string().max(500).optional(),
+    /**
+     * B11：派生出来的人要能干活。给了绑定（或激活时给），激活就会
+     * 真建会话、进使命团队、把选中的经验递进首轮交接；不给绑定就
+     * 继承 lead 的实例/执行器。两边都没有时激活明确报错，不再是
+     * 「只改状态字段」的假激活。
+     */
+    instance_id: z.string().min(1).optional(),
+    harness_id: z.string().min(1).max(80).optional(),
+    model: z.string().nullable().optional(),
+    effort: z.string().nullable().optional(),
+    permission_mode: z.string().nullable().optional(),
   })
   .strict();
+
+/** B11：激活派生成员时可补绑定；不给就用派生时存的，再没有就继承 lead。 */
+export const activateAgentBodySchema = z
+  .object({
+    instance_id: z.string().min(1).optional(),
+    harness_id: z.string().min(1).max(80).optional(),
+    model: z.string().nullable().optional(),
+    effort: z.string().nullable().optional(),
+    permission_mode: z.string().nullable().optional(),
+  })
+  .strict();
+export type ActivateAgentBody = z.infer<typeof activateAgentBodySchema>;
 
 export type DeriveAgentBody = z.infer<typeof deriveAgentBodySchema>;
 
@@ -50,10 +73,12 @@ export const agentDeriveResponseSchema = z
 
 export type AgentDeriveResponse = z.infer<typeof agentDeriveResponseSchema>;
 
-/** 显式启用派生 Agent 响应（suspended → active）。 */
+/** 显式启用派生 Agent 响应（suspended → active；B11 起带真会话和团队成员）。 */
 export const agentActivateResponseSchema = z
   .object({
     agent: agentSchema,
+    session_id: z.string().nullable().default(null),
+    team_member_id: z.string().nullable().default(null),
   })
   .strict();
 

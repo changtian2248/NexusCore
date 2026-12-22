@@ -87,10 +87,10 @@ describe("capabilities：resolveCapabilities 能力驱动显隐/禁用", () => {
     expect(state.modelsReason).toBe(zhCN.capabilities.modelsUnsupported);
   });
 
-  it("capabilities.models=true 但 models 列表为空 → 禁用并说明未提供模型", () => {
+  it("BUG-A5-1：models=true 但目录为空 → 手填必须可用，不许把本来能用的路误杀", () => {
     const state = resolveCapabilities(makeDescriptor({ models: [] }));
-    expect(state.modelsSupported).toBe(false);
-    expect(state.modelsReason).toBe(zhCN.capabilities.modelsEmpty);
+    expect(state.modelsSupported).toBe(true);
+    expect(state.modelsReason).toBeNull();
   });
 
   it("efforts / permission_modes 为空 → 禁用并给出诚实原因（含只读隔离提示）", () => {

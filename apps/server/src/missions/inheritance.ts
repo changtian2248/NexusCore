@@ -20,6 +20,7 @@ import { HttpError } from "../errors.js";
 import type { MemoryEntryRow } from "../memory/store.js";
 import type { MemoryProvisioner } from "../memory/provisioning.js";
 import type { MemoryService } from "../memory/service.js";
+import { loc } from "@nexuscore/contracts";
 
 /** AgentDerivationService 构造选项。 */
 export interface AgentDerivationServiceOptions {
@@ -117,21 +118,21 @@ export class AgentDerivationService {
     const body = deriveAgentBodySchema.parse(rawBody);
     const source = this.store.getAgent(sourceAgentId);
     if (source === undefined) {
-      throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, `Agent 不存在: ${sourceAgentId}`, null);
+      throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, loc(`Agent 不存在: ${sourceAgentId}`, `Agent doesn't exist: ${sourceAgentId}`), null);
     }
     if (source.role === "temp_reviewer" || source.memory_scope === "none") {
-      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, "该 Agent 无可继承记忆", null);
+      throw new HttpError(ERROR_CODES.MISSION_INVALID_STATE, loc("该 Agent 无可继承记忆", "That agent has no inheritable memory"), null);
     }
 
     const mission = this.store.getMission(body.mission_id);
     if (mission === undefined) {
-      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, `使命不存在: ${body.mission_id}`, null);
+      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, loc(`使命不存在: ${body.mission_id}`, `Mission doesn't exist: ${body.mission_id}`), null);
     }
     if (mission.status === "archived" || mission.status === "completed") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${mission.status} 不允许派生成员`,
-        "已归档或已完成的使命只读",
+        loc(`使命当前状态 ${mission.status} 不允许派生成员`, `The mission's current status ${mission.status} doesn't allow deriving members`),
+        loc("已归档或已完成的使命只读", "Archived or completed missions are read-only"),
       );
     }
 
@@ -147,8 +148,8 @@ export class AgentDerivationService {
     if (requestedIds.length > 0 && memoryScope === "none") {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "选择了继承条目但 memory_scope 为 none",
-        "memory_scope 取 agent / mission，或清空 inherit_entry_ids",
+        loc("选择了继承条目但 memory_scope 为 none", "Inherited entries were selected, but memory_scope is none"),
+        loc("memory_scope 取 agent / mission，或清空 inherit_entry_ids", "Set memory_scope to agent or mission, or clear inherit_entry_ids"),
       );
     }
 
@@ -161,20 +162,20 @@ export class AgentDerivationService {
     for (const id of requestedIds) {
       const row = this.memory.store.getMemoryEntry(id);
       if (row === undefined) {
-        throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, `记忆条目不存在: ${id}`, null);
+        throw new HttpError(ERROR_CODES.MEMORY_ENTRY_NOT_FOUND, loc(`记忆条目不存在: ${id}`, `Memory entry doesn't exist: ${id}`), null);
       }
       if (row.status !== "active") {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "仅可继承 active 状态的经验",
-          `条目 ${id} 当前状态 ${row.status}`,
+          loc("仅可继承 active 状态的经验", "Only experience in active status can be inherited"),
+          loc(`条目 ${id} 当前状态 ${row.status}`, `Entry ${id} is currently ${row.status}`),
         );
       }
       if (!allowedScopes.has(row.scope_id)) {
         throw new HttpError(
           ERROR_CODES.MEMORY_ACCESS_DENIED,
-          "不可继承该作用域的记忆条目",
-          "不复制权限与私有历史：只允许从源 Agent 自身作用域或其所在使命作用域选择",
+          loc("不可继承该作用域的记忆条目", "Memory entries from that scope can't be inherited"),
+          loc("不复制权限与私有历史：只允许从源 Agent 自身作用域或其所在使命作用域选择", "Permissions and private history aren't copied: pick only from the source agent's own scope or its mission's scope"),
         );
       }
       sourceRows.push(row);
@@ -237,6 +238,13 @@ export class AgentDerivationService {
       mission_id: body.mission_id,
       inherited_entry_ids_json: JSON.stringify(copiedIds),
       note: body.note ?? null,
+      binding_json: JSON.stringify({
+        ...(body.instance_id !== undefined ? { instance_id: body.instance_id } : {}),
+        ...(body.harness_id !== undefined ? { harness_id: body.harness_id } : {}),
+        ...(body.model !== undefined ? { model: body.model } : {}),
+        ...(body.effort !== undefined ? { effort: body.effort } : {}),
+        ...(body.permission_mode !== undefined ? { permission_mode: body.permission_mode } : {}),
+      }),
       created_at: ts,
     };
     this.store.insertAgentInheritance(inheritanceRow);
@@ -252,13 +260,13 @@ export class AgentDerivationService {
   activate(agentId: string): Agent {
     const agent = this.store.getAgent(agentId);
     if (agent === undefined) {
-      throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, `Agent 不存在: ${agentId}`, null);
+      throw new HttpError(ERROR_CODES.AGENT_NOT_FOUND, loc(`Agent 不存在: ${agentId}`, `Agent doesn't exist: ${agentId}`), null);
     }
     if (agent.status !== "suspended") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        "仅 suspended 状态的派生成员可激活",
-        `当前状态 ${agent.status}`,
+        loc("仅 suspended 状态的派生成员可激活", "Only a derived member in suspended status can be activated"),
+        loc(`当前状态 ${agent.status}`, `Current status: ${agent.status}`),
       );
     }
     this.store.updateAgent(agentId, { status: "active", updated_at: this.now() });

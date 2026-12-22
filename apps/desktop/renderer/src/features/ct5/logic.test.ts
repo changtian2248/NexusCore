@@ -106,6 +106,7 @@ function baseMissionForm(overrides: Partial<MissionFormInput> = {}): MissionForm
     decisionAuthority: "collaborative_delegation",
     behaviorTendency: "independent_partner",
     resourceStrategy: "lean",
+    timezone: "Asia/Shanghai",
     ...overrides,
   };
 }
@@ -127,10 +128,10 @@ describe("buildMissionBody", () => {
     expect(body.resource_refs).toEqual([]);
     expect(body.wake_policy).toEqual({
       mode: "interval",
-      min_cooldown_seconds: 0,
+      min_cooldown_seconds: 3600,
       interval_seconds: 1800,
       max_next_wake_days: 30,
-      timezone: "UTC",
+      timezone: "Asia/Shanghai",
     });
     expect(body.completion_policy).toEqual({
       on_target: "maintain",
@@ -198,7 +199,7 @@ describe("buildMissionBody", () => {
 });
 
 describe("describeBudget", () => {
-  it("frontier（hard null / available null）→ 无上限（极限探索）与来源标签", () => {
+  it("frontier（hard null / available null）→ 无上限（未设护栏）与来源标签", () => {
     const view: BudgetViewInput = {
       strategy: "frontier",
       hard_limit_tokens: null,
@@ -207,6 +208,7 @@ describe("describeBudget", () => {
       available_tokens: null,
       unknown_usage_tokens: 0,
       granted_extra_tokens: 0,
+      usage_by_source: { provider: 1234, estimate: 0, simulated: 0, unknown: 0 },
     };
     const desc = describeBudget(view);
     expect(desc.used).toBe(1234);
@@ -218,8 +220,24 @@ describe("describeBudget", () => {
     expect(desc.sourceLabels).toContain("官方用量（provider）");
     expect(desc.sourceLabels).not.toContain("手填预算");
     expect(desc.flags).toEqual([]);
-    expect(budgetAvailableLabel(desc)).toBe("无上限（极限探索）");
+    expect(budgetAvailableLabel(desc)).toBe("无上限（未设护栏）");
     expect(budgetHardLabel(desc)).toBe("无上限");
+  });
+
+  it("frontier 填了硬上限就按上限显示（S2-05，不许盖成无上限）", () => {
+    const desc = describeBudget({
+      strategy: "frontier",
+      hard_limit_tokens: 1_000_000,
+      used_tokens: 900_000,
+      reserved_tokens: 50_000,
+      available_tokens: 50_000,
+      unknown_usage_tokens: 0,
+      granted_extra_tokens: 0,
+      usage_by_source: { provider: 900_000, estimate: 0, simulated: 0, unknown: 0 },
+    });
+    expect(desc.hard).toBe(1_000_000);
+    expect(desc.available).toBe(50_000);
+    expect(budgetAvailableLabel(desc)).not.toContain("无上限");
   });
 
   it("lean hard 1000/used 200/reserved 50/unknown 30/granted 100 → 字段与四个来源标签", () => {
@@ -231,6 +249,7 @@ describe("describeBudget", () => {
       available_tokens: null,
       unknown_usage_tokens: 30,
       granted_extra_tokens: 100,
+      usage_by_source: { provider: 170, estimate: 0, simulated: 0, unknown: 30 },
     });
     expect(desc.used).toBe(200);
     expect(desc.reserved).toBe(50);
@@ -238,10 +257,10 @@ describe("describeBudget", () => {
     expect(desc.available).toBe(750);
     expect(desc.unknown).toBe(30);
     expect(desc.granted).toBe(100);
-    for (const label of ["官方用量", "未知估算", "手填预算", "批准增额"]) {
+    for (const label of ["官方用量", "未知", "手填预算", "批准增额"]) {
       expect(desc.sourceLabels.some((item) => item.includes(label))).toBe(true);
     }
-    expect(desc.flags).toContain("含未知估算");
+    expect(desc.flags).toContain("含未知用量（按预留结算）");
     expect(desc.flags).toContain("含用户批准增额");
     expect(budgetAvailableLabel(desc)).toBe("750");
     expect(budgetHardLabel(desc)).toBe("1,000");
@@ -563,6 +582,10 @@ describe("legacyCandidateToImportItem", () => {
     suggested_type: "feedback",
     suggested_scope_kind: "project",
     confidence: 0.82,
+    kind: "memory",
+    kind_reason: "事实陈述",
+    body_md: "# 旧规则标题\n\n- 优先使用 pnpm\n- 不要修改全局配置",
+    title: "旧规则标题",
   };
 
   it("字段映射：excerpt→body_md、title/summary 派生、tags legacy、幂等键 = candidate_id", () => {

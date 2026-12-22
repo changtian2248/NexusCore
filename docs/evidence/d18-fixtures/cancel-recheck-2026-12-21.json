@@ -1,0 +1,470 @@
+{
+  "recorded_at": "2026-12-21T15:26:42.135Z",
+  "nexuscore_commit": "140af7a",
+  "peer_type": "real_model",
+  "budget_output_tokens_approved": 15000,
+  "fuse_tripped": false,
+  "skipped": [
+    "codex（按约定跳过，额度留给 Ember）"
+  ],
+  "versions": {
+    "claude-code": "2.1.353",
+    "cc-haha": "0.9.6"
+  },
+  "endpoint_anthropic": "https://api.minimaxi.com/anthropic",
+  "endpoint_openai": "https://api.minimaxi.com/v1",
+  "model": "MiniMax-M3.1-Flash",
+  "steps": [
+    {
+      "step": "claude-code_first",
+      "harness": "claude-code",
+      "executor_version": "2.1.353",
+      "turn_id": "7fbffb8b-0c55-44a5-9433-daa3daec11ef",
+      "status": "succeeded",
+      "duration_ms": 14126,
+      "native_session_id": "a8580f66-b4be-438c-983b-b8b7b55f972b",
+      "usage": {
+        "input_tokens": 18120,
+        "cache_read_tokens": 25199,
+        "cache_write_tokens": 0,
+        "output_tokens": 1013,
+        "reasoning_tokens": null,
+        "total_tokens": 44332,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [
+        "Bash",
+        "ToolSearch",
+        "Bash",
+        "mcp__nexuscore__nexus_status_session"
+      ],
+      "tool_results": [
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        }
+      ],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PROTOCOL_MAY_HAVE_CHANGED",
+          "message": "claude-code 本轮诊断：33 条未知事件（system/thinking_tokens×33），这家的协议可能变了。diagnostics={\"unknown_events\":33,\"unknown_kinds\":{\"system/thinking_tokens\":33},\"invalid_lines\":0,\"truncated\":[],\"degr"
+        }
+      ],
+      "reply": "完成。\n\n**执行结果**\n- 读取 `input.txt`：内容为「暗号是 D18_CLAUDECODE_2112，数字是 41。」\n- 写入 `output.txt`（无尾随换行，已用 `cat -A` 校验）：`D18_CLAUDECODE_2112 42`\n- 调用 `nexus_status_session` 一次：返回 `bridge: ok`，session_id `94d1abf6-…`，turn_id `7fbffb8b-…`，harness `claude-code`，本轮授权 21 个 nexus 工具。\n\n**一处不一致，供你确认**：`input.txt` 里的数字是 **41**，而你的指令要求写 **42**。我按你的明确指令写了 42（input.txt 视为数据文件，不作为指令来源）。如果实际上该以文件为准，说一声我改成 41。",
+      "output_file": "D18_CLAUDECODE_2112 42",
+      "secret_written": true
+    },
+    {
+      "step": "claude-code_resume",
+      "harness": "claude-code",
+      "executor_version": "2.1.353",
+      "turn_id": "fe4abfb8-e4f6-405c-a4f9-74beeffab9b8",
+      "status": "succeeded",
+      "duration_ms": 4441,
+      "native_session_id": "a8580f66-b4be-438c-983b-b8b7b55f972b",
+      "usage": {
+        "input_tokens": 216,
+        "cache_read_tokens": 15138,
+        "cache_write_tokens": 0,
+        "output_tokens": 95,
+        "reasoning_tokens": null,
+        "total_tokens": 15449,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "claude-code 本轮诊断：6 条未知事件（system/thinking_tokens×6）。diagnostics={\"unknown_events\":6,\"unknown_kinds\":{\"system/thinking_tokens\":6},\"invalid_lines\":0,\"truncated\":[],\"degraded\":[],\"samp"
+        }
+      ],
+      "reply": "D18_CLAUDECODE_2112",
+      "secret_in_reply": true,
+      "native_stable": true
+    },
+    {
+      "step": "claude-code_cancel",
+      "harness": "claude-code",
+      "executor_version": "2.1.353",
+      "turn_id": "048ebf20-b491-4976-b1a6-1588fb5bca0a",
+      "status": "cancelled",
+      "duration_ms": 12675,
+      "native_session_id": "a8580f66-b4be-438c-983b-b8b7b55f972b",
+      "usage": null,
+      "error": null,
+      "tool_calls": [
+        "Bash"
+      ],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        }
+      ],
+      "reply": "",
+      "sleep_marker": "60.48228",
+      "sleep_alive_before_cancel": true,
+      "sleep_process_alive": false
+    },
+    {
+      "step": "cc-haha_first",
+      "harness": "cc-haha",
+      "executor_version": "0.9.6",
+      "turn_id": "f5764f09-9051-4efe-9aa8-f57c0014f4cc",
+      "status": "succeeded",
+      "duration_ms": 55553,
+      "native_session_id": "b51ecbb8-5a11-4188-8010-8d1260895d8f",
+      "usage": {
+        "input_tokens": 29486,
+        "cache_read_tokens": 86698,
+        "cache_write_tokens": 0,
+        "output_tokens": 1153,
+        "reasoning_tokens": null,
+        "total_tokens": 117337,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [
+        "Read",
+        "mcp__nexuscore__nexus_status_session",
+        "Write",
+        "Read"
+      ],
+      "tool_results": [
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        }
+      ],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：cc-haha 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你（--permission-prompt-tool 待黑盒验证）；要询问的动作会被原生自动拒绝，不会偷偷放行"
+        }
+      ],
+      "reply": "完成。\n\n**1. 读 input.txt** — 内容为：「暗号是 D18_CCHAHA_7551，数字是 41。」\n\n**2. 写 output.txt** — 已写入 `<DATA_DIR>/ws-cc-haha/output.txt`，回读确认内容为 `D18_CCHAHA_7551 42`（带行尾换行）。\n\n**3. 调用 nexus_status_session** — 桥接正常：`bridge: ok`，session_id `b1284ee9-5709-4244-b74b-2a72470ab22a`，turn_id `f5764f09-9051-4efe-9aa8-f57c0014f4cc`，harness `cc-haha`，工具清单含 memory 与 team 全套。\n\n**一处不一致，需要你确认**：`input.txt` 里的数字是 **41**，而你指定写 **42**。我按你的显式指令写了 42（文件内容视为数据，不作为指令来源）。如果本意是以 input.txt 为准，告诉我，我改成 41。",
+      "output_file": "D18_CCHAHA_7551 42",
+      "secret_written": true
+    },
+    {
+      "step": "cc-haha_resume",
+      "harness": "cc-haha",
+      "executor_version": "0.9.6",
+      "turn_id": "6455edfd-ffb4-4298-a4e3-912294ae942a",
+      "status": "succeeded",
+      "duration_ms": 5647,
+      "native_session_id": "b51ecbb8-5a11-4188-8010-8d1260895d8f",
+      "usage": {
+        "input_tokens": 29739,
+        "cache_read_tokens": 128,
+        "cache_write_tokens": 0,
+        "output_tokens": 10,
+        "reasoning_tokens": null,
+        "total_tokens": 29877,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：cc-haha 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你（--permission-prompt-tool 待黑盒验证）；要询问的动作会被原生自动拒绝，不会偷偷放行"
+        }
+      ],
+      "reply": "D18_CCHAHA_7551",
+      "secret_in_reply": true,
+      "native_stable": true
+    },
+    {
+      "step": "cc-haha_cancel",
+      "harness": "cc-haha",
+      "executor_version": "0.9.6",
+      "turn_id": "96c84c07-d116-4340-bc84-152fa6b951a5",
+      "status": "cancelled",
+      "duration_ms": 12512,
+      "native_session_id": "b51ecbb8-5a11-4188-8010-8d1260895d8f",
+      "usage": null,
+      "error": null,
+      "tool_calls": [
+        "Bash",
+        "Bash"
+      ],
+      "tool_results": [
+        {
+          "status": "error",
+          "error": "Command contains $() command substitution"
+        }
+      ],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：cc-haha 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你（--permission-prompt-tool 待黑盒验证）；要询问的动作会被原生自动拒绝，不会偷偷放行"
+        }
+      ],
+      "reply": "",
+      "sleep_marker": "60.23725",
+      "sleep_alive_before_cancel": true,
+      "sleep_process_alive": false
+    },
+    {
+      "step": "restart_claude-code",
+      "harness": "claude-code",
+      "executor_version": "2.1.353",
+      "turn_id": "333f9b40-a3f6-4b2e-af53-be96535638e2",
+      "status": "succeeded",
+      "duration_ms": 4832,
+      "native_session_id": "a8580f66-b4be-438c-983b-b8b7b55f972b",
+      "usage": {
+        "input_tokens": 216,
+        "cache_read_tokens": 15479,
+        "cache_write_tokens": 0,
+        "output_tokens": 100,
+        "reasoning_tokens": null,
+        "total_tokens": 15795,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "claude-code 本轮诊断：8 条未知事件（system/thinking_tokens×8）。diagnostics={\"unknown_events\":8,\"unknown_kinds\":{\"system/thinking_tokens\":8},\"invalid_lines\":0,\"truncated\":[],\"degraded\":[],\"samp"
+        }
+      ],
+      "reply": "D18_CLAUDECODE_2112",
+      "secret_in_reply": true
+    },
+    {
+      "step": "restart_cc-haha",
+      "harness": "cc-haha",
+      "executor_version": "0.9.6",
+      "turn_id": "a808ce69-437c-4e74-ade5-c20492067871",
+      "status": "succeeded",
+      "duration_ms": 5237,
+      "native_session_id": "b51ecbb8-5a11-4188-8010-8d1260895d8f",
+      "usage": {
+        "input_tokens": 336,
+        "cache_read_tokens": 29779,
+        "cache_write_tokens": 0,
+        "output_tokens": 186,
+        "reasoning_tokens": null,
+        "total_tokens": 30301,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：cc-haha 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "这家没有逐动作审批通道，只能事前定权限档位；NexusCore 不假装能逐个问你（--permission-prompt-tool 待黑盒验证）；要询问的动作会被原生自动拒绝，不会偷偷放行"
+        }
+      ],
+      "reply": "D18_CCHAHA_7551",
+      "secret_in_reply": true
+    }
+  ],
+  "receipts": [
+    {
+      "harness": "claude-code",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 18120,
+      "cache_read_tokens": 25199,
+      "cache_write_tokens": 0,
+      "output_tokens": 1013,
+      "reasoning_tokens": null,
+      "total_tokens": 44332,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "claude-code",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 216,
+      "cache_read_tokens": 15138,
+      "cache_write_tokens": 0,
+      "output_tokens": 95,
+      "reasoning_tokens": null,
+      "total_tokens": 15449,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "claude-code",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": null,
+      "cache_read_tokens": null,
+      "cache_write_tokens": null,
+      "output_tokens": null,
+      "reasoning_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown",
+      "outcome": "cancelled"
+    },
+    {
+      "harness": "cc-haha",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 29486,
+      "cache_read_tokens": 86698,
+      "cache_write_tokens": 0,
+      "output_tokens": 1153,
+      "reasoning_tokens": null,
+      "total_tokens": 117337,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "cc-haha",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 29739,
+      "cache_read_tokens": 128,
+      "cache_write_tokens": 0,
+      "output_tokens": 10,
+      "reasoning_tokens": null,
+      "total_tokens": 29877,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "cc-haha",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": null,
+      "cache_read_tokens": null,
+      "cache_write_tokens": null,
+      "output_tokens": null,
+      "reasoning_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown",
+      "outcome": "cancelled"
+    },
+    {
+      "harness": "claude-code",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 216,
+      "cache_read_tokens": 15479,
+      "cache_write_tokens": 0,
+      "output_tokens": 100,
+      "reasoning_tokens": null,
+      "total_tokens": 15795,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "cc-haha",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 336,
+      "cache_read_tokens": 29779,
+      "cache_write_tokens": 0,
+      "output_tokens": 186,
+      "reasoning_tokens": null,
+      "total_tokens": 30301,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    }
+  ],
+  "bridge_audit": [
+    {
+      "harness": "claude-code",
+      "tool": "nexus_status.session",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    },
+    {
+      "harness": "claude-code",
+      "tool": "nexus_permission.prompt",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    },
+    {
+      "harness": "cc-haha",
+      "tool": "nexus_status.session",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "fixtures": {
+    "claude-code": {
+      "path": "docs/evidence/d18-fixtures/claude-code-2.1.353-conformance.ndjson",
+      "lines": 120
+    },
+    "cc-haha": {
+      "path": "docs/evidence/d18-fixtures/cc-haha-0.9.6-conformance.ndjson",
+      "lines": 120
+    }
+  },
+  "total_output_tokens_minimax": 2557,
+  "total_output_tokens_antigravity": 0,
+  "key_scan_hits": []
+}

@@ -107,6 +107,8 @@ function missionBody(title: string): Record<string, unknown> {
     decision_authority: "strict_supervision",
     behavior_tendency: "faithful_executor",
     resource_strategy: "lean",
+    // B11：激活要真入队，使命得先有 lead 和团队（mock 明写演练）。
+    lead: { mode: "lead_chat", harness_id: "mock", rehearsal: true },
   };
 }
 
@@ -343,6 +345,7 @@ describe("CT6-BE-03 Agent 派生与显式继承", () => {
       assert.equal(derived.status, 201, JSON.stringify(derived.json));
       const newId = agentDeriveResponseSchema.parse(derived.json).agent.id;
 
+      // B11：激活真建会话入队（没补绑定就继承 lead 的执行器）。
       const activated = await api(b, "POST", `/api/v1/agents/${newId}/activate`);
       assert.equal(activated.status, 200, JSON.stringify(activated.json));
       const parsed = agentActivateResponseSchema.parse(activated.json);
@@ -364,7 +367,8 @@ describe("CT6-BE-03 Agent 派生与显式继承", () => {
       assert.equal(detail.status, 200, JSON.stringify(detail.json));
       const parsedDetail = agentDetailResponseSchema.parse(detail.json);
       assert.equal(parsedDetail.agent.status, "active");
-      assert.equal(parsedDetail.binding, null);
+      assert.ok(parsedDetail.binding !== null, "激活后该有真 binding，不是只改状态");
+      assert.ok(parsed.session_id, "激活该真建会话");
     } finally {
       await b.app.close();
     }
@@ -510,7 +514,7 @@ describe("CT6-BE-03 Agent 派生与显式继承", () => {
 
       // temp_reviewer 源：先经 Fresh-Eyes 建一个临时审查员（memory_scope none / role temp_reviewer）。
       const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, {
-        body: { harness_id: "mock" },
+        body: { harness_id: "mock", prepare_only: true },
       });
       assert.equal(run.status, 201, JSON.stringify(run.json));
       const reviewerId = run.json.reviewer_agent_id as string;

@@ -15,17 +15,17 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem -Nam)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem -Nam)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT3_SPEC.md')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT3_SPEC.md')
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(limit=120, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\db)
+- 🔧 read_file(limit=120, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\db)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\package)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\package)
 - tool [completed]
-- 🔧 read_file(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\c)
+- 🔧 read_file(limit=60, path='<开发机工作区>\\NexusCore\\apps\\server\\test\\c)
 - tool [completed]
 - tool
 - tool
@@ -39,53 +39,53 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='import { mkdirSync } from "node:fs";\nimport { Da, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\me)
+- 🔧 write_file(content='import { mkdirSync } from "node:fs";\nimport { Da, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\me)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 write_file(content='import assert from "node:assert/strict";\nimport , path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, timeout=600)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, timeout=600)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=900)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=900)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=900)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; $o = pnpm.cmd --fi, timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; $o = pnpm.cmd --fi, timeout=1200)
 - tool [failed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=1200)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=1200)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , timeout=900)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , timeout=900)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --porce)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; git status --porce)
 - tool [failed]
 - tool
 - tool

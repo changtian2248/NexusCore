@@ -1,5 +1,6 @@
 // CT1-BE-02a：使命生命周期 / 契约版本 / 事件分页 / mission.event WS 的集成测试。
-// 真实 HTTP/WS + 临时 dataDir；worker 不存在（本单不含 worker），team worker 关闭。
+// 真实 HTTP/WS + 临时 dataDir；team / mission / 记忆自动化三个后台 worker 全部关闭：
+// 本文件手动驱动生命周期，后台 worker 抢先建周期/消费 trigger 会让 wake 撞 409（慢机器上必现）。
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -41,7 +42,13 @@ async function bootMissions(): Promise<Booted> {
   const app = await createApp(
     { ...process.env, NEXUSCORE_DATA_DIR: dir, NEXUSCORE_PORT: "0", NEXUSCORE_AUTH_TOKEN: TOKEN },
     undefined,
-    { teams: { startWorker: false }, missions: { service: { now: () => clock } } },
+    // A1：主控没配置时周期失败得很快，worker 开着会抢在断言前消费 trigger。本文件测生命周期，不测 worker。
+    // D17：记忆自动化 worker 同理关掉，三个后台 worker 全部关闭（见文件头）。
+    {
+      teams: { startWorker: false },
+      missions: { startWorker: false, service: { now: () => clock } },
+      nxmAutomation: { startWorker: false },
+    },
   );
   const address = app.server.app.server.address();
   if (address === null || typeof address === "string") throw new Error("没绑上端口");

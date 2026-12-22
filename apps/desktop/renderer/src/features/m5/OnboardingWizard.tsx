@@ -1,22 +1,33 @@
+import { ct } from "../control/strings.js";
+import { ThemePicker } from "./ThemePicker.js";
+import { InstancesPanel } from "./panels/InstancesPanel.js";
+import { LogoMark } from "../../components/Icons.js";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { InstallJob, InstallOverview } from "@nexuscore/contracts";
+import type { InstallJob, InstallOverview, SessionView } from "@nexuscore/contracts";
+import { deskText } from "../desk/strings.js";
+import { WizardTail } from "./WizardTail.js";
+
+/** 关于页重开向导用这个事件；向导关掉不是一次性消费。 */
+export const OPEN_WIZARD_EVENT = "nexuscore:open-onboarding";
 import { m5Api, m5ErrorMessage } from "./api.js";
 import {
-  INSTALL_NOTICE,
   buildInstallJobBody,
   describeInstallJob,
   onboardingPlan,
-  parseDismiss,
-} from "./logic.js";
+  parseDismiss, m5Notes } from "./logic.js";
 import { ErrorLine, Notice, type UiNotice } from "./ui.js";
+import { onboardingText } from "./OnboardingWizard.strings.js";
+import { commonText } from "../../i18n/common.js";
 
 export interface OnboardingWizardProps {
   /** 关闭向导后回调；dismissOnboarding 失败时传入错误文本（不阻塞关闭）。 */
   readonly onDone?: ((dismissError: string | null) => void) | undefined;
+  /** 第 4 步建好的会话交给主界面打开。 */
+  readonly onSession?: ((session: SessionView) => void) | undefined;
 }
 
 type WizardPhase = "checking" | "hidden" | "visible";
-type WizardStep = 1 | 2;
+type WizardStep = 1 | 2 | 3 | 4;
 
 function isActiveJob(job: InstallJob): boolean {
   return job.status === "queued" || job.status === "running";
@@ -37,10 +48,11 @@ function jobTone(job: InstallJob): "ok" | "warn" | "bad" | "muted" {
  *   点击先 window.confirm("将运行安装任务（不静默安装）：<name>")，再 installVersions 取默认版本
  *   （dist_tags.latest ?? versions[0]）→ createInstallJob → 1s 轮询 getInstallJob 至终态，可取消；
  *   manual / blocked 显示 manual_hint 与「需手动」/「暂不可用」标记；绝不自动安装；
- * - 步骤 2「推荐起步配置」：onboardingPlan(overview) 的推荐起步项与上手步骤，无网络请求；
+ * - 步骤 2「起步配置（如实版）」：onboardingPlan(overview) 的推荐（只列真实端到端通过的）/ 已安装未验证与上手步骤，无网络请求；
  * - 底部「完成并关闭」→ dismissOnboarding()（失败也关闭，错误经 onDone 交给上层提示）。
  */
-export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
+export function OnboardingWizard({ onDone, onSession }: OnboardingWizardProps) {
+  const [loginOpen, setLoginOpen] = useState(false);
   const [phase, setPhase] = useState<WizardPhase>("checking");
   const [step, setStep] = useState<WizardStep>(1);
   const [overview, setOverview] = useState<InstallOverview | null>(null);
@@ -78,6 +90,12 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
     return () => {
       alive = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const open = () => { setStep(1); setPhase("visible"); };
+    window.addEventListener(OPEN_WIZARD_EVENT, open);
+    return () => window.removeEventListener(OPEN_WIZARD_EVENT, open);
   }, []);
 
   // 显示后加载 installOverview（供步骤 1 与步骤 2 共用）
@@ -131,11 +149,11 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
           setJobsByHarness((previous) => ({ ...previous, [next.harness_id]: next }));
           if (next.status === "succeeded") {
             succeededAny = true;
-            setNotice({ kind: "success", message: `安装完成：${next.harness_id}@${next.version}` });
+            setNotice({ kind: "success", message: onboardingText.installComplete(next.harness_id, next.version) });
           } else if (next.status === "failed" && next.error !== null) {
             setNotice({
               kind: "error",
-              message: `安装失败：${next.error.code}: ${next.error.message}`,
+              message: onboardingText.installFailed(next.error.code, next.error.message),
             });
           }
         } catch (cause) {
@@ -178,7 +196,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
     if (busyHarness !== null) return;
     const existing = jobsByHarness[harnessId];
     if (existing !== undefined && isActiveJob(existing)) return;
-    if (!window.confirm(`将运行安装任务（不静默安装）：${name}`)) return;
+    if (!window.confirm(onboardingText.thisWillRunAnInstall(name))) return;
     setBusyHarness(harnessId);
     setJobError(harnessId, null);
     setNotice(null);
@@ -189,12 +207,12 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
       const defaultVersion =
         typeof latest === "string" && latest.trim().length > 0 ? latest.trim() : versions.versions[0];
       if (defaultVersion === undefined || defaultVersion.trim().length === 0) {
-        setJobError(harnessId, "没有可用版本（registry 未返回任何版本）");
+        setJobError(harnessId, onboardingText.noVersionAvailableTheRegistry);
         return;
       }
       const built = buildInstallJobBody(harnessId, defaultVersion);
       if (!built.ok) {
-        setJobError(harnessId, built.errors.join("；"));
+        setJobError(harnessId, built.errors.join(commonText.semi));
         return;
       }
       const job = await m5Api.createInstallJob(built.body);
@@ -202,7 +220,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
       setJobsByHarness((previous) => ({ ...previous, [harnessId]: job }));
       setNotice({
         kind: "info",
-        message: `已创建安装任务：${job.harness_id}@${job.version}（槽位 ${job.slot_id}）`,
+        message: onboardingText.installJobCreatedSlot(job.harness_id, job.version, job.slot_id),
       });
     } catch (cause) {
       if (!mountedRef.current) return;
@@ -219,10 +237,10 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
       const next = await m5Api.cancelInstallJob(job.id);
       if (!mountedRef.current) return;
       setJobsByHarness((previous) => ({ ...previous, [next.harness_id]: next }));
-      setNotice({ kind: "info", message: `已请求取消安装任务：${next.harness_id}@${next.version}` });
+      setNotice({ kind: "info", message: onboardingText.cancelRequestedForTheInstall(next.harness_id, next.version) });
     } catch (cause) {
       if (!mountedRef.current) return;
-      setJobError(job.harness_id, `取消失败：${m5ErrorMessage(cause)}`);
+      setJobError(job.harness_id, onboardingText.cancelFailed(m5ErrorMessage(cause)));
     } finally {
       if (mountedRef.current) setCancelBusyId(null);
     }
@@ -258,14 +276,14 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
       >
         <header className="m5-modal-head m5-onboarding-head">
           <div className="m5-onboarding-brand">
-            <span className="m5-onboarding-mark" aria-hidden="true">N</span>
+            <LogoMark className="m5-onboarding-mark" size={42} />
             <div>
               <span className="m5-eyebrow">NEXUSCORE · QUICK START</span>
               <h2 className="m5-modal-title" id="m5-onboarding-title">
-                欢迎使用 NexusCore
+                {onboardingText.welcomeToNexusCore}
               </h2>
               <p className="m5-modal-subtitle">
-                先检查本机执行器，再完成推荐起步配置。不会自动安装任何内容。
+                {onboardingText.firstWeLlCheckThe}
               </p>
             </div>
           </div>
@@ -274,26 +292,26 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
             className="m5-icon-btn"
             onClick={() => void handleDismiss()}
             disabled={dismissing}
-            aria-label="关闭首次向导"
-            title="关闭首次向导"
+            aria-label={onboardingText.closeTheSetupWizard}
+            title={onboardingText.closeTheSetupWizard}
           >
             ×
           </button>
         </header>
 
-        <nav className="m5-steps" aria-label="向导步骤">
-          <div className="m5-wizard-progress" role="progressbar" aria-label="向导进度" aria-valuemin={1} aria-valuemax={2} aria-valuenow={step}>
-            <span style={{ width: `${step * 50}%` }} />
+        <nav className="m5-steps" aria-label={onboardingText.wizardSteps}>
+          <div className="m5-wizard-progress" role="progressbar" aria-label={onboardingText.wizardProgress} aria-valuemin={1} aria-valuemax={4} aria-valuenow={step}>
+            <span style={{ width: `${step * 25}%` }} />
           </div>
-          {overviewLoading && <span className="m5-wizard-status" role="status">扫描执行器中</span>}
-          {overviewError !== null && <span className="m5-wizard-status is-error" role="alert">扫描未完成，可重试</span>}
+          {overviewLoading && <span className="m5-wizard-status" role="status">{onboardingText.scanningExecutors}</span>}
+          {overviewError !== null && <span className="m5-wizard-status is-error" role="alert">{onboardingText.theScanDidnTFinish}</span>}
           <button
             type="button"
             className={`m5-step${step === 1 ? " is-active" : ""}`}
             aria-current={step === 1 ? "step" : undefined}
             onClick={() => setStep(1)}
           >
-            步骤 1 · 本机执行器扫描
+            {onboardingText.step1ScanLocalExecutors}
           </button>
           <button
             type="button"
@@ -301,37 +319,48 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
             aria-current={step === 2 ? "step" : undefined}
             onClick={() => setStep(2)}
           >
-            步骤 2 · 推荐起步配置
+            {onboardingText.step2StarterSetupThe}
           </button>
+          {([3, 4] as const).map((n) => (
+            <button key={n} type="button" data-testid={`wizard-tab-${n}`}
+              className={`m5-step${step === n ? " is-active" : ""}`}
+              aria-current={step === n ? "step" : undefined} onClick={() => setStep(n)}>
+              {n === 3 ? deskText.wizard.step3 : deskText.wizard.step4}
+            </button>
+          ))}
         </nav>
 
         <Notice notice={notice} onDismiss={() => setNotice(null)} />
 
         {step === 1 && (
           <div className="m5-ob-body">
+            <details onToggle={(event) => setLoginOpen(event.currentTarget.open)}>
+              <summary>{ct.signInExecutor}</summary>
+              {loginOpen && <InstancesPanel />}
+            </details>
             <div className="m5-section-head">
-              <h3 className="m5-section-title">本机执行器扫描</h3>
+              <h3 className="m5-section-title">{onboardingText.localExecutorScan}</h3>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={reloadOverview}
                 disabled={overviewLoading}
               >
-                {overviewLoading ? "扫描中…" : "刷新扫描"}
+                {overviewLoading ? onboardingText.scanning : onboardingText.rescan}
               </button>
             </div>
-            <p className="m5-hint">{INSTALL_NOTICE}</p>
+            <p className="m5-hint">{m5Notes.installNotice}</p>
 
             {overviewError !== null && (
               <div className="m5-error-block" role="alert">
-                <p>扫描执行器失败：{overviewError}</p>
+                <p>{onboardingText.scanningExecutorsFailed}{overviewError}</p>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={reloadOverview}>
-                  重试
+                  {onboardingText.retry}
                 </button>
               </div>
             )}
             {overviewLoading && overview === null && overviewError === null && (
-              <p className="m5-muted">正在扫描本机执行器…</p>
+              <p className="m5-muted">{onboardingText.scanningLocalExecutors}</p>
             )}
 
             {overview !== null && (
@@ -361,7 +390,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                           >
                             {item.statusLabel}
                           </span>
-                          {item.isRecommendedStarter && <span className="m5-badge">推荐起步</span>}
+                          {item.isRecommendedStarter && <span className="m5-badge">{onboardingText.recommendedStarter}</span>}
                         </div>
                         {item.canOneClick && (
                           <button
@@ -370,32 +399,34 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                             onClick={() => void handleOneClickInstall(item.harness_id, item.name)}
                             disabled={busy || busyHarness !== null || jobActive}
                           >
-                            {busy ? "正在准备…" : jobActive ? "安装中…" : "一键安装"}
+                            {busy ? onboardingText.preparing : jobActive ? onboardingText.installing : onboardingText.oneClickInstall}
                           </button>
                         )}
                       </div>
 
                       <div className="m5-tag-row">
                         <span className="m5-tag">
-                          {item.installed ? "已安装" : "未安装"}
+                          {item.installed ? onboardingText.installed : onboardingText.notInstalled}
                         </span>
-                        <span className="m5-tag">可用性：{item.availabilityLabel}</span>
-                        <span className="m5-tag">登录/配置：{item.authLabel}</span>
-                        <span className="m5-tag">版本：{item.version ?? "—"}</span>
-                        <span className="m5-tag">检测途径：{item.detectedViaLabel}</span>
-                        <span className="m5-tag">安装方式：{item.installableLabel}</span>
+                        <span className="m5-tag">{onboardingText.installConfig}{item.installAxisLabel}</span>
+                        <span className="m5-tag">{onboardingText.verification}{item.verificationLabel}</span>
+                        <span className="m5-tag">{onboardingText.loginConfig}{item.authLabel}</span>
+                        <span className="m5-tag">{onboardingText.version}{item.version ?? "—"}</span>
+                        <span className="m5-tag">{onboardingText.detectedVia}{item.detectedViaLabel}</span>
+                        <span className="m5-tag">{onboardingText.installMethod}{item.installableLabel}</span>
                       </div>
 
                       {item.status === "manual" && (
                         <p className="m5-warn-text">
-                          需手动：{item.manualHint ?? "需按官方渠道手动安装并配置。"}
+                          {onboardingText.manual}{item.manualHint ?? onboardingText.installAndConfigureItManually}
                         </p>
                       )}
                       {item.status === "blocked" && (
                         <p className="m5-warn-text">
-                          暂不可用（blocked）：{item.manualHint ?? "当前环境不支持自动安装，请查看执行器文档。"}
+                          {onboardingText.unavailableForNowBlocked}{item.manualHint ?? onboardingText.thisEnvironmentDoesnTSupport}
                         </p>
                       )}
+                      {item.runWarning !== null && <p className="m5-warn-text">{item.runWarning}</p>}
                       {item.installed && item.manualHint !== null && item.manualHint.length > 0 && (
                         <p className="m5-hint">{item.manualHint}</p>
                       )}
@@ -416,7 +447,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                                 onClick={() => void handleCancelJob(job)}
                                 disabled={cancelBusyId === job.id}
                               >
-                                {cancelBusyId === job.id ? "取消中…" : "取消安装"}
+                                {cancelBusyId === job.id ? onboardingText.canceling : onboardingText.cancelInstall}
                               </button>
                             )}
                           </div>
@@ -426,21 +457,21 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={desc.percent}
-                            aria-label={`${job.harness_id}@${job.version} 安装进度`}
+                            aria-label={onboardingText.installProgress(job.harness_id, job.version)}
                           >
                             <span style={{ width: `${desc.percent}%` }} />
                           </div>
                           <p className="m5-meta-line">{desc.summary}</p>
                           {job.progress_message !== null && job.progress_message.length > 0 && (
-                            <p className="m5-meta-line m5-muted">进度消息：{job.progress_message}</p>
+                            <p className="m5-meta-line m5-muted">{onboardingText.progress}{job.progress_message}</p>
                           )}
                           {job.error !== null && (
                             <div className="m5-error-block" role="alert">
                               <p>
-                                <code className="m5-code">{job.error.code}</code>：{job.error.message}
+                                <code className="m5-code">{job.error.code}</code>{commonText.colon}{job.error.message}
                               </p>
                               {job.error.hint !== null && job.error.hint.length > 0 && (
-                                <p className="m5-muted">提示：{job.error.hint}</p>
+                                <p className="m5-muted">{onboardingText.hint}{job.error.hint}</p>
                               )}
                             </div>
                           )}
@@ -457,53 +488,69 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
 
         {step === 2 && (
           <div className="m5-ob-body">
+            <ThemePicker />
             <div className="m5-section-head">
-              <h3 className="m5-section-title">推荐起步配置</h3>
+              <h3 className="m5-section-title">{onboardingText.starterSetupTheHonestVersion}</h3>
               <span className="m5-muted">
-                已安装 {plan.installedCount} · 可一键安装 {plan.oneClickCount} · 需手动 {plan.manualCount} · 暂不可用{" "}
+                {onboardingText.installed2}{plan.installedCount}{onboardingText.oneClickInstallable}{plan.oneClickCount}{onboardingText.manual2}{plan.manualCount}{onboardingText.unavailable}{" "}
                 {plan.blockedCount}
               </span>
             </div>
-            <p className="m5-hint">本步骤只做本地摘要与上手提示，不发起网络请求。</p>
+            <p className="m5-hint">{onboardingText.thisStepOnlySummarizesWhat}</p>
 
             {overview === null && overviewError !== null && (
               <div className="m5-error-block" role="alert">
-                <p>尚未获取到执行器扫描结果：{overviewError}</p>
+                <p>{onboardingText.noExecutorScanResultYet}{overviewError}</p>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => setStep(1)}
                 >
-                  返回步骤 1 重试扫描
+                  {onboardingText.backToStep1And}
                 </button>
               </div>
             )}
             {overview === null && overviewError === null && (
-              <p className="m5-muted">正在等待执行器扫描结果…</p>
+              <p className="m5-muted">{onboardingText.waitingForTheExecutorScan}</p>
             )}
             {overview !== null && (
               <>
                 <div className="m5-subcard">
-                  <h4 className="m5-card-title">推荐起步项（已安装或推荐）</h4>
+                  <h4 className="m5-card-title">{onboardingText.recommendedOnlyExecutorsVerifiedEnd}</h4>
                   {plan.recommended.length === 0 ? (
                     <p className="m5-warn-text">
-                      暂无已安装或推荐的执行器。建议先回到步骤 1 一键安装，或按手动提示配置一个可用执行器。
+                      {onboardingText.noExecutorHasPassedA}
                     </p>
                   ) : (
                     <ul className="m5-bullet-list">
                       {plan.recommended.map((item) => (
                         <li key={item.harness_id}>
-                          <strong>{item.name}</strong>（<span className="m5-mono">{item.harness_id}</span>）·{" "}
-                          {item.statusLabel} · 可用性：{item.availabilityLabel} · 登录/配置：{item.authLabel}
-                          {item.version !== null ? ` · 版本 ${item.version}` : ""}
-                          {item.installed ? " · 已安装" : item.recommended ? " · 官方推荐" : ""}
+                          <strong>{item.name}</strong>{commonText.openParen}<span className="m5-mono">{item.harness_id}</span>{`${commonText.closeParen}·`}{" "}
+                          {item.installAxisLabel}{onboardingText.verified}{item.verificationLabel}
+                          {item.version !== null ? onboardingText.version2(item.version) : ""}
                         </li>
                       ))}
                     </ul>
                   )}
                 </div>
                 <div className="m5-subcard">
-                  <h4 className="m5-card-title">简短上手步骤</h4>
+                  <h4 className="m5-card-title">{onboardingText.installedRealExecutors}</h4>
+                  {plan.installed.length === 0 ? (
+                    <p className="m5-warn-text">{onboardingText.noRealExecutorIsInstalled}</p>
+                  ) : (
+                    <ul className="m5-bullet-list">
+                      {plan.installed.map((item) => (
+                        <li key={item.harness_id}>
+                          <strong>{item.name}</strong>{commonText.openParen}<span className="m5-mono">{item.harness_id}</span>{`${commonText.closeParen}·`}{" "}
+                          {item.installAxisLabel}{onboardingText.verified}{item.verificationLabel}
+                          {item.runWarning !== null ? ` · ${item.runWarning}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className="m5-subcard">
+                  <h4 className="m5-card-title">{onboardingText.quickGettingStartedSteps}</h4>
                   <ol className="m5-bullet-list">
                     {plan.steps.map((text) => (
                       <li key={text}>{text}</li>
@@ -511,12 +558,17 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
                   </ol>
                 </div>
                 <p className="m5-hint">
-                  提示：在「设置 → 执行器」可检查版本并确认后一键安装；「设置 → 额度与预算」只展示本地台账与手填配置，
-                  不访问供应商额度接口、不读取凭据。
+                  {onboardingText.tipInSettingsExecutorsYou}
                 </p>
               </>
             )}
           </div>
+        )}
+
+        {(step === 3 || step === 4) && (
+          <WizardTail step={step} installed={plan.installed} onStep={setStep}
+            onSkip={() => void handleDismiss()}
+            onSession={(session) => { void handleDismiss().then(() => onSession?.(session)); }} />
         )}
 
         <footer className="m5-modal-foot">
@@ -526,27 +578,27 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
             onClick={() => void handleDismiss()}
             disabled={dismissing}
           >
-            稍后再说
+            {onboardingText.later}
           </button>
           <div className="m5-actions">
-            {step === 2 && (
+            {step > 1 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setStep(1)}
+                onClick={() => setStep((step - 1) as WizardStep)}
                 disabled={dismissing}
               >
-                上一步
+                {onboardingText.back}
               </button>
             )}
-            {step === 1 && (
+            {step < 4 && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setStep(2)}
+                onClick={() => setStep((step + 1) as WizardStep)}
                 disabled={dismissing}
               >
-                下一步：推荐起步配置
+                {step === 1 ? onboardingText.nextStarterSetup : deskText.wizard.next}
               </button>
             )}
             <button
@@ -555,7 +607,7 @@ export function OnboardingWizard({ onDone }: OnboardingWizardProps) {
               onClick={() => void handleDismiss()}
               disabled={dismissing}
             >
-              {dismissing ? "正在关闭…" : "完成并关闭"}
+              {dismissing ? onboardingText.closing : onboardingText.finishAndClose}
             </button>
           </div>
         </footer>

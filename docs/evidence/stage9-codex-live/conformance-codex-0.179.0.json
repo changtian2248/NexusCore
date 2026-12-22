@@ -1,0 +1,92 @@
+{
+  "recorded_at": "2026-12-22T04:25:56.183Z",
+  "executor_version": "0.179.0",
+  "codex_bin": "<HOME>/workspace/nexuscore/tools/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
+  "sibling_code_mode_host": true,
+  "model": "gpt-6-luna",
+  "codex_home_note": "external existing login (auth.json never read or logged)",
+  "source_receipts": [
+    "docs/evidence/stage9-codex-live/result-0.179.0.json"
+  ],
+  "fixture": "docs/evidence/d18-fixtures/codex-0.179.0-conformance.ndjson",
+  "fixture_lines": 41,
+  "steps": [
+    {
+      "step": "codex_tool_bridge",
+      "status": "succeeded",
+      "duration_ms": 7514,
+      "native_session_id": "01a29bff-9ab0-7aa3-9f63-3e77c178c38f",
+      "tool_calls": [
+        "mcp.nexuscore.nexus_status_session"
+      ],
+      "tool_bridge_audit": [
+        {
+          "tool": "nexus_status.session",
+          "result": "ok",
+          "transport": "mcp_stdio"
+        }
+      ],
+      "reply_has_mcp_nonce": true,
+      "usage": {
+        "input_tokens": 45826,
+        "cache_read_tokens": 39909,
+        "output_tokens": 83,
+        "reasoning_tokens": 0,
+        "total_tokens": 45909,
+        "source": "provider"
+      },
+      "unknown_events": [
+        "account/updated",
+        "skills/changed"
+      ],
+      "note": "Full official release 0.179.0 with sibling codex-code-mode-host invoked nexus_status_session on server nexuscore (mcpToolCall completed in 5ms, tool_bridge_audit=ok, reply=OK CODEX_MCP_9280), streamed item/agentMessage/delta piece by piece, and reported OpenAI-semantics provider usage (45826+83=45909)."
+    }
+  ],
+  "tool_bridge_status": "verified",
+  "protocol_diff_vs_0_164": {
+    "methods_only_in_0_179": [
+      "skills/changed"
+    ],
+    "methods_only_in_0_164_fixture": [
+      "deprecationNotice",
+      "thread/goal/cleared",
+      "warning"
+    ],
+    "added_fields_in_0_179": {
+      "account/updated.params": [
+        "reason"
+      ],
+      "item/completed.params": [
+        "contentTokenCount"
+      ],
+      "mcpServer/startupStatus/updated.params": [
+        "environmentId",
+        "durationMs"
+      ],
+      "thread": [
+        "attachedToThreadId",
+        "daybreakProgramPropagationEnrolled"
+      ],
+      "turn": [
+        "clientTurnId"
+      ],
+      "item.userMessage": [
+        "startedAtMs",
+        "completedAtMs"
+      ],
+      "item.agentMessage": [
+        "moderation",
+        "startedAtMs",
+        "completedAtMs"
+      ]
+    },
+    "note": "deprecationNotice and thread/goal/cleared appeared during thread/resume on 0.164.0-alpha.9 (not executed on 0.179.0); warning on 0.164.0-alpha.9 was for missing codex-code-mode-host; skills/changed and extra fields on 0.179.0 require version-separated A19 cells."
+  },
+  "unverified_on_0_179": [
+    "resume",
+    "cancel",
+    "tool_approval"
+  ],
+  "total_output_tokens_settled": 83,
+  "key_scan_hits": []
+}

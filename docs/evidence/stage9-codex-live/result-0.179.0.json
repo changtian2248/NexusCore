@@ -1,0 +1,85 @@
+{
+  "recorded_at": "2026-12-22T04:25:56.183Z",
+  "executor_version": "0.179.0",
+  "codex_bin": "<HOME>/workspace/nexuscore/tools/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/bin/codex",
+  "sibling_code_mode_host": true,
+  "model": "gpt-6-luna",
+  "mode": "tool-bridge-only",
+  "codex_home_note": "external existing login (auth.json never read or logged)",
+  "fixture": "docs/evidence/d18-fixtures/codex-0.179.0-conformance.ndjson",
+  "fixture_lines": 41,
+  "nonces": {
+    "mcp": "CODEX_MCP_9280"
+  },
+  "steps": {
+    "codex_tool_bridge": {
+      "turn_id": "a37f701f-0e89-4112-bc4e-0e966fcab02e",
+      "status": "succeeded",
+      "duration_ms": 7514,
+      "native_session_id": "01a29bff-9ab0-7aa3-9f63-3e77c178c38f",
+      "usage": {
+        "input_tokens": 45826,
+        "cache_read_tokens": 39909,
+        "cache_write_tokens": null,
+        "output_tokens": 83,
+        "reasoning_tokens": 0,
+        "total_tokens": 45909,
+        "source": "provider",
+        "final": false
+      },
+      "error": null,
+      "tool_calls": [
+        "mcp.nexuscore.nexus_status_session"
+      ],
+      "tool_results": [
+        {
+          "status": "ok",
+          "error": null
+        }
+      ],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：codex 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "RUN_DIAGNOSTICS",
+          "message": "codex 本轮诊断：2 条未知事件（account/updated×1、skills/changed×1）。diagnostics={\"unknown_events\":2,\"unknown_kinds\":{\"account/updated\":1,\"skills/changed\":1},\"invalid_lines\":0,\"truncated\":[],\"de"
+        }
+      ],
+      "unknown_events": [
+        "{\"native_type\":\"account/updated\",\"excerpt\":\"\"}",
+        "{\"native_type\":\"skills/changed\",\"excerpt\":\"\"}"
+      ],
+      "reply": "OK CODEX_MCP_9280"
+    }
+  },
+  "checks": {
+    "tool_bridge_turn_succeeded": true,
+    "tool_bridge_called": true,
+    "reply_has_mcp_nonce": true,
+    "tool_event_observed": true
+  },
+  "tool_bridge_audit": [
+    {
+      "tool": "nexus_status.session",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "usage_receipts": [
+    {
+      "harness": "codex",
+      "status": "settled",
+      "input_tokens": 45826,
+      "cache_read_tokens": 39909,
+      "cache_write_tokens": null,
+      "output_tokens": 83,
+      "reasoning_tokens": 0,
+      "total_tokens": 45909,
+      "usage_source": "provider"
+    }
+  ],
+  "security_audit_sample": [],
+  "key_scan_hits": []
+}

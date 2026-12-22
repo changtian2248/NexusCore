@@ -22,7 +22,7 @@
 | 安装目录 | `C:\Program Files\@raccoonoffice-desktop\` |
 | 主程序 | `C:\Program Files\@raccoonoffice-desktop\商汤小浣熊.exe` |
 | Agent 运行时 | `...\resources\box-agent-runtime\bin\box-agent-acp.exe`（Box-Agent v1.0.9） |
-| Agent 数据根目录 | `C:\Users\Administrator\.office-raccoon\agent\` |
+| Agent 数据根目录 | `%USERPROFILE%\.office-raccoon\agent\` |
 | 配置文件 | `...\agent\config\config.yaml`（模型、API 端点等） |
 | 登录态 | `...\agent\config\auth.json`（**含凭据，禁止打印/外传**） |
 | 会话工作区 | `...\agent\user-data` |
@@ -32,8 +32,8 @@
 关键环境变量（**必须设置，否则报 `Please configure a valid API Key`**）：
 
 ```
-BOX_AGENT_HOME       = C:\Users\Administrator\.office-raccoon\agent
-BOX_AGENT_CONFIG_DIR = C:\Users\Administrator\.office-raccoon\agent\config
+BOX_AGENT_HOME       = %USERPROFILE%\.office-raccoon\agent
+BOX_AGENT_CONFIG_DIR = %USERPROFILE%\.office-raccoon\agent\config
 ```
 
 ---
@@ -50,7 +50,7 @@ BOX_AGENT_CONFIG_DIR = C:\Users\Administrator\.office-raccoon\agent\config
 ```powershell
 $env:BOX_AGENT_HOME="$env:USERPROFILE\.office-raccoon\agent"
 $env:BOX_AGENT_CONFIG_DIR="$env:USERPROFILE\.office-raccoon\agent\config"
-node "C:\Users\Administrator\Desktop\代码动画_341种风格提示词_免费\代码动画\raccoon_acp_agent.js" "你的任务描述" --cwd "C:\路径\到\工作目录"
+node "%USERPROFILE%\Desktop\<本地脚本目录>\raccoon_acp_agent.js" "你的任务描述" --cwd "C:\路径\到\工作目录"
 ```
 
 输出三段：`agent/版本与 sessionId`、`tool calls`（它实际调用了哪些工具）、`final answer`（最终回复文本）。

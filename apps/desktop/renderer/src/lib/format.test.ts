@@ -30,7 +30,7 @@ const EMPTY_USAGE: Usage = {
 describe("format：用量展示逻辑", () => {
   it("null 字段显示「—」，绝不显示为 0；source 为 unknown 时显示 unknown", () => {
     const line = formatUsageLine(EMPTY_USAGE);
-    expect(line).toBe("输入 — · 输出 — · 缓存读 — · 缓存写 — · 总计 — · 来源 unknown");
+    expect(line).toBe("输入 — · 输出 — · 缓存读 — · 缓存写 — · 总计 — · 来源 未知");
     expect(line).not.toMatch(/(^|[^\w])0([^\w]|$)/);
   });
 
@@ -46,7 +46,7 @@ describe("format：用量展示逻辑", () => {
       final: true,
     };
     expect(formatUsageLine(usage)).toBe(
-      "输入 12,345 · 输出 0 · 缓存读 0 · 缓存写 1,200 · 总计 13,545 · 来源 provider",
+      "输入 12,345 · 输出 0 · 缓存读 0 · 缓存写 1,200 · 总计 13,545 · 来源 官方用量",
     );
   });
 
@@ -125,7 +125,9 @@ describe("format：工具输出 / JSON / 折叠 / 标签", () => {
   });
 
   it("中文标签映射", () => {
-    expect(availabilityLabel("ready")).toBe("就绪");
+    expect(availabilityLabel("ready")).toBe("就绪（已真测）");
+    expect(availabilityLabel("unverified")).toBe("未验证");
+    expect(availabilityLabel("simulated")).toBe("模拟");
     expect(availabilityLabel("not_installed")).toBe("未安装");
     expect(availabilityLabel("not_configured")).toBe("未配置");
     expect(availabilityLabel("blocked")).toBe("已封禁");

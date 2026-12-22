@@ -12,6 +12,7 @@ import { createApp, type AppHandle } from "../src/app.js";
 import type { InstallJobRow } from "../src/db.js";
 import type { InstallDeps, SpawnedProcess } from "../src/install/engine.js";
 import { dshSlotRoot } from "../src/install/slots.js";
+import { okProbe, writeRealisticSlot } from "./support-install.js";
 
 const TOKEN = "test-token";
 const roots: string[] = [];
@@ -45,6 +46,7 @@ async function bootInstall(overrides: Partial<InstallDeps> = {}): Promise<Booted
         killTreeImpl: () => {},
         npmCliPath: join(dir, "fake-npm-cli.js"),
         minFreeBytes: 1,
+        probeImpl: okProbe,
         ...overrides,
       },
     },
@@ -118,17 +120,9 @@ function fakeSpawn(mode: SpawnMode, version: string, pid?: number) {
     const spec = args[args.length - 1] ?? "";
     const cut = spec.lastIndexOf("@");
     const pkgName = cut > 0 ? spec.slice(0, cut) : spec;
-    const shortName = pkgName.split("/").pop() ?? pkgName;
-    const entryRel = shortName === "dsh" ? join("lib", "bin.js") : shortName === "codex" ? join("bin", "codex.js") : "cli.js";
     setImmediate(() => {
       if (mode === "hang") return;
-      const dir = join(prefix, "node_modules", ...pkgName.split("/"));
-      mkdirSync(join(dir, dirname(entryRel)), { recursive: true });
-      writeFileSync(join(dir, entryRel), "");
-      writeFileSync(
-        join(dir, "package.json"),
-        JSON.stringify({ name: pkgName, version, bin: { [shortName]: `./${entryRel.replaceAll("\\", "/")}` } }),
-      );
+      writeRealisticSlot(prefix, pkgName, version);
       child.emit("exit", 0);
     });
     return child;
@@ -256,7 +250,7 @@ describe("安装中心 HTTP", () => {
 
     const overview = await api(app, "GET", "/api/v1/install/overview");
     const dsh = (overview.json as InstallOverview).harnesses.find((item) => item.harness_id === "dsh")!;
-    assert.equal(dsh.availability, "ready");
+    assert.equal(dsh.availability, "not_configured"); // A1：槽位在，凭据未知
     assert.equal(dsh.slots.length, 1);
     assert.equal(dsh.detected_via, "slot");
     await app.close();

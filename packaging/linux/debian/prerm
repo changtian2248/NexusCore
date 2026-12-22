@@ -1,0 +1,17 @@
+#!/bin/sh
+# NexusCore deb prerm: warn if it's still running, never kill it.
+# Missions may be mid-run; killing them is not the package manager's call.
+# Upgrades replace files under /opt while the old server keeps its loaded
+# code in memory, so we warn instead of blocking the transaction.
+set -e
+
+case "$1" in
+  remove|upgrade|deconfigure)
+    if command -v pgrep >/dev/null 2>&1 && pgrep -x NexusCore >/dev/null 2>&1; then
+      echo "NexusCore is still running. Close its window when you can;" >&2
+      echo "until then the running copy keeps using the old version." >&2
+    fi
+    ;;
+esac
+
+exit 0

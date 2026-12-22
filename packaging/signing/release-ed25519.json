@@ -1,0 +1,15 @@
+{
+  "algorithm": "ed25519",
+  "fingerprint": "c3a37179642a7e88",
+  "sha256_spki": "c3a37179642a7e88e3c98f6414b4bd65a3fbec1c90c0fab96f45763e8c00889a",
+  "public_key_file": "packaging/signing/release-ed25519.pub",
+  "status": "self_signed_initial",
+  "created_at": "2026-12-22T04:05:34.668Z",
+  "custody_doc": "docs/RELEASE_SIGNING.md",
+  "ci_secret_name": "NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY",
+  "windows_authenticode": {
+    "status": "blocked",
+    "reason": "No commercial EV/OV code signing certificate or Azure Trusted Signing account configured"
+  },
+  "rotation_note": "Initial self-signed release keypair; rotate to an offline hardware-backed/HSM-custodied key before public v1.0 release."
+}

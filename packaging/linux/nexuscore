@@ -1,0 +1,15 @@
+#!/bin/sh
+# NexusCore CLI, installed as /usr/bin/nexuscore by the .deb package.
+#
+# The CLI lives inside the server runtime (resources/app/runtime/dist/cli),
+# so it always matches the server it talks to and needs no Node of its own:
+# the bundled one runs it. Desktop and CLI share ~/.nexuscore, which is how
+# the CLI finds the running server — or starts one when none is up.
+#
+# NEXUSCORE_APP_DIR exists for unpacked/user installs (see install-cli.sh)
+# and for testing the shim without touching /opt.
+set -eu
+APP_DIR="${NEXUSCORE_APP_DIR:-/opt/nexuscore}"
+export NEXUSCORE_DATA_DIR="${NEXUSCORE_DATA_DIR:-$HOME/.nexuscore}"
+export NEXUSCORE_NODE_EXE="${NEXUSCORE_NODE_EXE:-$APP_DIR/resources/node/node}"
+exec "$APP_DIR/resources/node/node" "$APP_DIR/resources/app/runtime/dist/cli/main.js" "$@"

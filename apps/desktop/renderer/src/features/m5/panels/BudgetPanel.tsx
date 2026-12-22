@@ -9,17 +9,18 @@ import type {
 } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage, type ListReservationsParams } from "../api.js";
 import {
-  BUDGET_NOTICE,
   buildMissionBudgetPatch,
   buildTeamBudgetPatch,
   describeBudgetLedger,
   formatDateTime,
   formatTokenCount,
   reservationStatusLabel,
-  resourceStrategyLabel,
-} from "../logic.js";
+  resourceStrategyLabel, m5Notes } from "../logic.js";
 import type { MissionBudgetPeriodChoice, M5ToastFn } from "../logic.js";
 import { ErrorLine, ErrorList, Notice, type UiNotice } from "../ui.js";
+import { budgetText } from "./BudgetPanel.strings.js";
+import { m5LogicText } from "../logic.strings.js";
+import { commonText } from "../../../i18n/common.js";
 
 export interface BudgetPanelProps {
   readonly refreshNonce?: number | undefined;
@@ -279,7 +280,7 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
       setSoftCap(form.softCap);
       setUnknownReserve(form.unknownReserve);
       setMemberCaps(form.memberCaps);
-      report("success", "团队预算已保存（本地台账与手填上限）");
+      report("success", budgetText.teamBudgetSavedLocalLedger);
     } catch (cause) {
       if (!mountedRef.current) return;
       setTeamFormErrors([m5ErrorMessage(cause)]);
@@ -304,7 +305,7 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
       setMissionBudget(updated);
       setHardLimit(updated.hard_limit_tokens === null ? "" : String(updated.hard_limit_tokens));
       setPeriod("");
-      report("success", "使命预算配置已保存");
+      report("success", budgetText.missionBudgetConfigurationSaved);
     } catch (cause) {
       if (!mountedRef.current) return;
       setMissionFormErrors([m5ErrorMessage(cause)]);
@@ -319,14 +320,14 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
   const missionArchived = selectedMission?.status === "archived";
 
   return (
-    <section className="m5-panel" aria-label="额度与预算">
+    <section className="m5-panel" aria-label={budgetText.quotaBudget}>
       <div className="m5-panel-head">
         <div>
-          <h3 className="m5-panel-title">额度与预算</h3>
-          <p className="m5-policy-note">{BUDGET_NOTICE}</p>
+          <h3 className="m5-panel-title">{budgetText.quotaBudget}</h3>
+          <p className="m5-policy-note">{m5Notes.budgetNotice}</p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-          刷新
+          {budgetText.refresh}
         </button>
       </div>
 
@@ -334,39 +335,39 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
 
       {/* ───────────── 区块 1：团队预算 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">团队预算</h4>
-        <span className="m5-muted">本地台账 + 手填上限（D-046 ③）</span>
+        <h4 className="m5-section-title">{budgetText.teamBudget}</h4>
+        <span className="m5-muted">{budgetText.localLedgerHandEnteredCaps}</span>
       </div>
 
       {teamsError !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载团队列表失败：{teamsError}</p>
+          <p>{budgetText.loadingTheTeamListFailed}{teamsError}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {budgetText.retry}
           </button>
         </div>
       )}
       {teamsLoading && teams.length === 0 && teamsError === null && (
-        <p className="m5-muted">正在加载团队…</p>
+        <p className="m5-muted">{budgetText.loadingTeams}</p>
       )}
       {!teamsLoading && teamsError === null && teams.length === 0 && (
-        <p className="m5-empty">暂无团队。可在侧栏「团队」区新建团队后再设置团队预算。</p>
+        <p className="m5-empty">{budgetText.noTeamsYetCreateOne}</p>
       )}
 
       {teams.length > 0 && (
         <>
           <div className="m5-form-row">
             <label className="m5-field m5-field-inline">
-              <span className="m5-field-label">选择团队</span>
+              <span className="m5-field-label">{budgetText.pickATeam}</span>
               <select
                 className="m5-select"
                 value={teamId}
                 onChange={(event) => setTeamId(event.target.value)}
-                aria-label="选择团队"
+                aria-label={budgetText.pickATeam}
               >
                 {teams.map((team) => (
                   <option key={team.id} value={team.id}>
-                    {team.name}（{team.id}）
+                    {team.name}{commonText.openParen}{team.id}{commonText.closeParen}
                   </option>
                 ))}
               </select>
@@ -375,74 +376,74 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
 
           {budgetError !== null && (
             <div className="m5-error-block" role="alert">
-              <p>加载团队预算失败：{budgetError}</p>
+              <p>{budgetText.loadingTheTeamBudgetFailed}{budgetError}</p>
               <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-                重试
+                {budgetText.retry}
               </button>
             </div>
           )}
           {budgetLoading && budget === null && budgetError === null && (
-            <p className="m5-muted">正在加载团队预算…</p>
+            <p className="m5-muted">{budgetText.loadingTheTeamBudget}</p>
           )}
 
           {budget !== null && teamDesc !== null && (
             <>
               <div className="m5-stat-grid">
                 <div className="m5-stat">
-                  <span>硬上限</span>
+                  <span>{budgetText.hardCap}</span>
                   <strong>{teamDesc.hardLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>软上限</span>
+                  <span>{budgetText.softCap}</span>
                   <strong>{teamDesc.softLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>已用</span>
+                  <span>{budgetText.used}</span>
                   <strong>{teamDesc.usedLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>预留</span>
+                  <span>{budgetText.reserved}</span>
                   <strong>{teamDesc.reservedLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>可用</span>
+                  <span>{budgetText.available}</span>
                   <strong>{teamDesc.availableLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>未知用量预留</span>
+                  <span>{budgetText.unknownUsageReserve}</span>
                   <strong>{formatTokenCount(budget.unknown_reserve_tokens)}</strong>
                 </div>
               </div>
               <div className="m5-tag-row">
                 <span className={`m5-badge ${teamDesc.softReached ? "m5-badge-warn" : "m5-badge-muted"}`}>
-                  {teamDesc.softReached ? "已达软上限" : "未达软上限"}
+                  {teamDesc.softReached ? budgetText.softCapReached : budgetText.softCapNotReached}
                 </span>
                 <span className={`m5-badge ${teamDesc.hardReached ? "m5-badge-bad" : "m5-badge-muted"}`}>
-                  {teamDesc.hardReached ? "已达硬上限" : "未达硬上限"}
+                  {teamDesc.hardReached ? budgetText.hardCapReached : budgetText.hardCapNotReached}
                 </span>
                 {teamDesc.sourceLabels.map((label) => (
                   <span className="m5-tag" key={label}>
-                    来源：{label}
+                    {budgetText.source}{label}
                   </span>
                 ))}
-                <span className="m5-muted">更新：{formatDateTime(budget.updated_at)}</span>
+                <span className="m5-muted">{budgetText.updated}{formatDateTime(budget.updated_at)}</span>
               </div>
 
               <div className="m5-table-wrap">
                 <table className="m5-table">
                   <thead>
                     <tr>
-                      <th>成员</th>
-                      <th>成员硬上限</th>
-                      <th>已用</th>
-                      <th>预留</th>
+                      <th>{budgetText.member}</th>
+                      <th>{budgetText.memberHardCap}</th>
+                      <th>{budgetText.used}</th>
+                      <th>{budgetText.reserved}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {budget.members.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="m5-muted">
-                          暂无成员预算数据
+                          {budgetText.noMemberBudgetDataYet}
                         </td>
                       </tr>
                     ) : (
@@ -451,7 +452,7 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
                           <td className="m5-mono">{member.member_id}</td>
                           <td>
                             {member.hard_cap_tokens === null
-                              ? "无上限"
+                              ? budgetText.noCap
                               : formatTokenCount(member.hard_cap_tokens)}
                           </td>
                           <td>{formatTokenCount(member.used_tokens)}</td>
@@ -465,52 +466,52 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
 
               <form className="m5-subcard" onSubmit={(event) => void handleSaveTeam(event)}>
                 <div className="m5-card-head">
-                  <h4 className="m5-card-title">编辑团队预算（只提交变更字段）</h4>
-                  <span className="m5-muted">留空 = 不设上限（null）；未知预留必须为正整数</span>
+                  <h4 className="m5-card-title">{budgetText.editTheTeamBudgetOnly}</h4>
+                  <span className="m5-muted">{budgetText.emptyMeansNoCapNull}</span>
                 </div>
                 <div className="m5-form-grid">
                   <label className="m5-field">
-                    <span className="m5-field-label">硬上限 hard_cap_tokens</span>
+                    <span className="m5-field-label">{budgetText.hardCapHardCapTokens}</span>
                     <input
                       className="m5-input"
                       type="text"
                       inputMode="numeric"
                       value={hardCap}
-                      placeholder="留空 = 无上限"
+                      placeholder={budgetText.emptyMeansNoCap}
                       onChange={(event) => setHardCap(event.target.value)}
                     />
                   </label>
                   <label className="m5-field">
-                    <span className="m5-field-label">软上限 soft_cap_tokens</span>
+                    <span className="m5-field-label">{budgetText.softCapSoftCapTokens}</span>
                     <input
                       className="m5-input"
                       type="text"
                       inputMode="numeric"
                       value={softCap}
-                      placeholder="留空 = 不设软上限"
+                      placeholder={budgetText.emptyMeansNoSoftCap}
                       onChange={(event) => setSoftCap(event.target.value)}
                     />
                   </label>
                   <label className="m5-field">
-                    <span className="m5-field-label">未知用量预留 unknown_reserve_tokens</span>
+                    <span className="m5-field-label">{budgetText.unknownUsageReserveUnknownReserve}</span>
                     <input
                       className="m5-input"
                       type="text"
                       inputMode="numeric"
                       value={unknownReserve}
-                      placeholder="正整数"
+                      placeholder={budgetText.positiveInteger}
                       onChange={(event) => setUnknownReserve(event.target.value)}
                     />
                   </label>
                   {budget.members.map((member) => (
                     <label className="m5-field" key={member.member_id}>
-                      <span className="m5-field-label">成员 {member.member_id} 硬上限（空 = 无上限）</span>
+                      <span className="m5-field-label">{budgetText.member2}{member.member_id}{budgetText.hardCapEmptyMeansNo}</span>
                       <input
                         className="m5-input"
                         type="text"
                         inputMode="numeric"
                         value={memberCaps[member.member_id] ?? ""}
-                        placeholder="留空 = 无上限"
+                        placeholder={budgetText.emptyMeansNoCap}
                         onChange={(event) =>
                           setMemberCaps((previous) => ({
                             ...previous,
@@ -524,28 +525,28 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
                 <ErrorList errors={teamFormErrors} />
                 <div className="m5-form-actions">
                   <button type="submit" className="btn btn-primary btn-sm" disabled={savingTeam}>
-                    {savingTeam ? "正在保存…" : "保存团队预算"}
+                    {savingTeam ? budgetText.saving : budgetText.saveTeamBudget}
                   </button>
                 </div>
               </form>
 
               <div className="m5-section-head">
-                <h5 className="m5-subsection-title">预留记录（最近 {RESERVATION_LIMIT} 条）</h5>
+                <h5 className="m5-subsection-title">{budgetText.reservationsLatest}{RESERVATION_LIMIT}{budgetText.text}</h5>
                 <div className="m5-actions">
                   <label className="m5-field m5-field-inline">
-                    <span className="m5-field-label">状态</span>
+                    <span className="m5-field-label">{budgetText.status}</span>
                     <select
                       className="m5-select"
                       value={reservationStatus}
                       onChange={(event) =>
                         setReservationStatus(event.target.value as "" | BudgetReservationStatus)
                       }
-                      aria-label="预留记录状态过滤"
+                      aria-label={budgetText.filterReservationsByStatus}
                     >
-                      <option value="">全部</option>
-                      <option value="reserved">预留中</option>
-                      <option value="settled">已结算</option>
-                      <option value="released">已释放</option>
+                      <option value="">{budgetText.all}</option>
+                      <option value="reserved">{budgetText.reserved2}</option>
+                      <option value="settled">{budgetText.settled}</option>
+                      <option value="released">{budgetText.released}</option>
                     </select>
                   </label>
                   <button
@@ -554,28 +555,28 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
                     onClick={() => setReservationsNonce((value) => value + 1)}
                     disabled={reservationsLoading}
                   >
-                    刷新记录
+                    {budgetText.refreshRecords}
                   </button>
                 </div>
               </div>
               {reservationsError !== null && (
-                <ErrorLine message={`加载预留记录失败：${reservationsError}`} />
+                <ErrorLine message={budgetText.loadingReservationsFailed(reservationsError)} />
               )}
               {reservationsLoading && reservations.length === 0 ? (
-                <p className="m5-muted">正在加载预留记录…</p>
+                <p className="m5-muted">{budgetText.loadingReservations}</p>
               ) : reservations.length === 0 ? (
-                <p className="m5-empty">当前过滤条件下没有预留记录。</p>
+                <p className="m5-empty">{budgetText.noReservationsMatchTheCurrent}</p>
               ) : (
                 <div className="m5-table-wrap">
                   <table className="m5-table">
                     <thead>
                       <tr>
-                        <th>成员</th>
-                        <th>任务</th>
-                        <th>预留</th>
-                        <th>已结算</th>
-                        <th>状态</th>
-                        <th>创建时间</th>
+                        <th>{budgetText.member}</th>
+                        <th>{budgetText.task}</th>
+                        <th>{budgetText.reserved}</th>
+                        <th>{budgetText.settled}</th>
+                        <th>{budgetText.status}</th>
+                        <th>{budgetText.createdAt}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -616,39 +617,39 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
 
       {/* ───────────── 区块 2：使命预算 ───────────── */}
       <div className="m5-section-head">
-        <h4 className="m5-section-title">使命预算（本地台账）</h4>
-        <span className="m5-muted">官方用量 / 手填预算 / 未知估算 / 批准增额 / 本地台账</span>
+        <h4 className="m5-section-title">{budgetText.missionBudgetLocalLedger}</h4>
+        <span className="m5-muted">{budgetText.sourcesAreLabeledAsThe}</span>
       </div>
 
       {missionsError !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载使命列表失败：{missionsError}</p>
+          <p>{budgetText.loadingTheMissionListFailed}{missionsError}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {budgetText.retry}
           </button>
         </div>
       )}
       {missionsLoading && missions.length === 0 && missionsError === null && (
-        <p className="m5-muted">正在加载使命…</p>
+        <p className="m5-muted">{budgetText.loadingMissions}</p>
       )}
       {!missionsLoading && missionsError === null && missions.length === 0 && (
-        <p className="m5-empty">暂无使命。可在「使命」工作空间新建使命后再查看预算台账。</p>
+        <p className="m5-empty">{budgetText.noMissionsYetCreateOne}</p>
       )}
 
       {missions.length > 0 && (
         <>
           <div className="m5-form-row">
             <label className="m5-field m5-field-inline">
-              <span className="m5-field-label">选择使命</span>
+              <span className="m5-field-label">{budgetText.pickAMission}</span>
               <select
                 className="m5-select"
                 value={missionId}
                 onChange={(event) => setMissionId(event.target.value)}
-                aria-label="选择使命"
+                aria-label={budgetText.pickAMission}
               >
                 {missions.map((mission) => (
                   <option key={mission.id} value={mission.id}>
-                    {mission.title}（{mission.status}）· {mission.id}
+                    {mission.title}{commonText.openParen}{mission.status}{`${commonText.closeParen}· `}{mission.id}
                   </option>
                 ))}
               </select>
@@ -657,88 +658,86 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
 
           {missionError !== null && (
             <div className="m5-error-block" role="alert">
-              <p>加载使命预算失败：{missionError}</p>
+              <p>{budgetText.loadingTheMissionBudgetFailed}{missionError}</p>
               <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-                重试
+                {budgetText.retry}
               </button>
             </div>
           )}
           {missionLoading && missionBudget === null && missionError === null && (
-            <p className="m5-muted">正在加载使命预算…</p>
+            <p className="m5-muted">{budgetText.loadingTheMissionBudget}</p>
           )}
 
           {missionBudget !== null && missionDesc !== null && (
             <>
               <div className="m5-tag-row">
                 <span className="m5-badge m5-badge-accent">
-                  资源策略：{resourceStrategyLabel(missionBudget.strategy)}
+                  {budgetText.resourceStrategy}{resourceStrategyLabel(missionBudget.strategy)}
                 </span>
                 {missionBudget.pool !== null && (
-                  <span className="m5-tag">周期：{missionBudget.pool.period}</span>
+                  <span className="m5-tag">{budgetText.period}{missionBudget.pool.period}</span>
                 )}
-                <span className="m5-muted">更新：{formatDateTime(missionBudget.updated_at)}</span>
+                <span className="m5-muted">{budgetText.updated}{formatDateTime(missionBudget.updated_at)}</span>
               </div>
               <div className="m5-stat-grid">
                 <div className="m5-stat">
-                  <span>硬上限</span>
+                  <span>{budgetText.hardCap}</span>
                   <strong>{missionDesc.hardLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>软上限</span>
+                  <span>{budgetText.softCap}</span>
                   <strong>{missionDesc.softLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>已用</span>
+                  <span>{budgetText.used}</span>
                   <strong>{missionDesc.usedLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>预留</span>
+                  <span>{budgetText.reserved}</span>
                   <strong>{missionDesc.reservedLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>可用</span>
+                  <span>{budgetText.available}</span>
                   <strong>{missionDesc.availableLabel}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>未知用量</span>
+                  <span>{budgetText.unknownUsage}</span>
                   <strong>{formatTokenCount(missionBudget.unknown_usage_tokens)}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>批准增额</span>
+                  <span>{budgetText.approvedTopUp}</span>
                   <strong>{formatTokenCount(missionBudget.granted_extra_tokens)}</strong>
                 </div>
                 <div className="m5-stat">
-                  <span>全局池</span>
+                  <span>{budgetText.globalPool}</span>
                   <strong>
                     {missionBudget.global_pool === null
                       ? "—"
-                      : `${missionBudget.global_pool.name}（${
-                          missionBudget.global_pool.hard_limit === null
-                            ? "无上限"
-                            : formatTokenCount(missionBudget.global_pool.hard_limit)
-                        }）`}
+                      : `${missionBudget.global_pool.name}${commonText.openParen}${missionBudget.global_pool.hard_limit === null
+                            ? budgetText.noCap
+                            : formatTokenCount(missionBudget.global_pool.hard_limit)}${commonText.closeParen}`}
                   </strong>
                 </div>
               </div>
               <p className="m5-meta-line m5-muted">
-                当前周期：
+                {budgetText.currentPeriod}
                 {missionBudget.current_period === null
                   ? "—"
                   : `${formatDateTime(missionBudget.current_period.period_start)} ~ ${formatDateTime(
                       missionBudget.current_period.period_end,
-                    )}（used ${formatTokenCount(missionBudget.current_period.used_tokens)} / reserved ${formatTokenCount(
+                    )}${commonText.openParen}used ${formatTokenCount(missionBudget.current_period.used_tokens)} / reserved ${formatTokenCount(
                       missionBudget.current_period.reserved_tokens,
-                    )}）`}
+                    )}${commonText.closeParen}`}
               </p>
               <div className="m5-tag-row">
                 {missionBudget.soft_limit_reached && (
-                  <span className="m5-badge m5-badge-warn">已达软上限</span>
+                  <span className="m5-badge m5-badge-warn">{budgetText.softCapReached}</span>
                 )}
                 {missionBudget.hard_limit_reached && (
-                  <span className="m5-badge m5-badge-bad">已达硬上限</span>
+                  <span className="m5-badge m5-badge-bad">{budgetText.hardCapReached}</span>
                 )}
                 {missionDesc.flags
-                  .filter((flag) => flag !== "已达软上限" && flag !== "已达硬上限")
+                  .filter((flag) => flag !== m5LogicText.softCapReached && flag !== m5LogicText.hardCapReached) // 标志是 logic 生成的，比对必须用同一份字典，译文以后分叉也不会失效
                   .map((flag) => (
                     <span className="m5-badge m5-badge-warn" key={flag}>
                       {flag}
@@ -746,36 +745,36 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
                   ))}
                 {missionDesc.sourceLabels.map((label) => (
                   <span className="m5-tag" key={label}>
-                    来源：{label}
+                    {budgetText.source}{label}
                   </span>
                 ))}
               </div>
 
               <form className="m5-subcard" onSubmit={(event) => void handleSaveMission(event)}>
                 <div className="m5-card-head">
-                  <h4 className="m5-card-title">手填调整（仅支持契约允许的字段）</h4>
+                  <h4 className="m5-card-title">{budgetText.handAdjustmentsOnlyTheFields}</h4>
                   <span className="m5-muted">
-                    契约仅允许修改 hard_limit_tokens 与 period；其余台账字段只读展示
+                    {budgetText.theContractOnlyAllowsChanging}
                   </span>
                 </div>
                 {missionArchived && (
-                  <p className="m5-warn-text">该使命已归档，预算只读，不能修改配置。</p>
+                  <p className="m5-warn-text">{budgetText.thisMissionIsArchivedSo}</p>
                 )}
                 <div className="m5-form-grid">
                   <label className="m5-field">
-                    <span className="m5-field-label">硬上限 hard_limit_tokens（留空 = 取消上限，0 合法）</span>
+                    <span className="m5-field-label">{budgetText.hardCapHardLimitTokens}</span>
                     <input
                       className="m5-input"
                       type="text"
                       inputMode="numeric"
                       value={hardLimit}
-                      placeholder="留空 = 取消上限"
+                      placeholder={budgetText.emptyRemovesTheCap}
                       onChange={(event) => setHardLimit(event.target.value)}
                       disabled={missionArchived}
                     />
                   </label>
                   <label className="m5-field">
-                    <span className="m5-field-label">预算周期 period</span>
+                    <span className="m5-field-label">{budgetText.budgetPeriodPeriod}</span>
                     <select
                       className="m5-select"
                       value={period}
@@ -784,15 +783,15 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
                       }
                       disabled={missionArchived}
                     >
-                      <option value="">不修改</option>
-                      <option value="weekly">weekly（每周）</option>
-                      <option value="mission_total">mission_total（使命总计）</option>
-                      <option value="none">none（不设周期）</option>
+                      <option value="">{budgetText.donTChange}</option>
+                      <option value="weekly">{budgetText.weekly}</option>
+                      <option value="mission_total">{budgetText.missionTotalMissionTotal}</option>
+                      <option value="none">{budgetText.noneNoPeriod}</option>
                     </select>
                   </label>
                 </div>
                 <p className="m5-hint">
-                  软上限由服务端按硬上限自动计算（80%）；增额请通过决策中心发起申请并等待批准。
+                  {budgetText.theServiceComputesTheSoft}
                 </p>
                 <ErrorList errors={missionFormErrors} />
                 <div className="m5-form-actions">
@@ -801,7 +800,7 @@ export function BudgetPanel({ refreshNonce = 0, onToast }: BudgetPanelProps) {
                     className="btn btn-primary btn-sm"
                     disabled={savingMission || missionArchived}
                   >
-                    {savingMission ? "正在保存…" : "保存使命预算"}
+                    {savingMission ? budgetText.saving : budgetText.saveMissionBudget}
                   </button>
                 </div>
               </form>

@@ -3,7 +3,14 @@
  * 纯原生浏览器 JS（ES2017），无依赖、无 TypeScript 语法；不引用任何 Node/宿主对象。
  * 由 GET /api/v1/ui-packs/_sdk/nexus-ui.js 原样提供。
  */
-export const NEXUS_UI_SDK_SOURCE = `(function () {
+export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capability READ-ONLY access:
+ * request() only passes GETs your manifest declared and the user confirmed.
+ * Writes, backups, memory text, credentials, approvals and installs are
+ * closed to packs no matter what you declare; out-of-scope calls are refused
+ * by the host bridge and again by the server, and they land in the audit.
+ * post()/patch()/delete() stay for protocol compatibility but the bridge
+ * will refuse them. See docs/UI_PACK_SPEC.md. */
+(function () {
   "use strict";
 
   if (typeof window === "undefined") return;
@@ -17,6 +24,7 @@ export const NEXUS_UI_SDK_SOURCE = `(function () {
   var context = null;
   var outbox = [];
   var themeCallbacks = [];
+  var motionCallbacks = [];
   var localeCallbacks = [];
   var deactivateCallbacks = [];
   var handlers = [];
@@ -117,7 +125,7 @@ export const NEXUS_UI_SDK_SOURCE = `(function () {
         clearTimeout(initTimer);
         clearHelloTimers();
         flushOutbox();
-        sendSubscribe();
+        if (handlers.length) sendSubscribe();
         if (!initSettled) {
           initSettled = true;
           initResolve(context);
@@ -171,12 +179,28 @@ export const NEXUS_UI_SDK_SOURCE = `(function () {
       case "nexus:theme": {
         if (context && context.host) {
           context.host.theme = m.theme;
+          if (typeof m.soundEnabled === "boolean") context.host.soundEnabled = m.soundEnabled;
+          if (typeof m.reduceMotion === "boolean") context.host.reduceMotion = m.reduceMotion;
+          if (typeof m.motionIntensity === "number") context.host.motionIntensity = m.motionIntensity;
           if (m.tokens !== undefined) context.host.themeTokens = m.tokens;
         }
         for (var ti = 0; ti < themeCallbacks.length; ti++) {
           try {
             themeCallbacks[ti](m.theme, m.tokens);
           } catch (err) {}
+        }
+        break;
+      }
+      case "nexus:motion": {
+        if (context && context.host) {
+          context.host.reduceMotion = m.reduceMotion;
+          context.host.motionIntensity = m.motionIntensity;
+          if (typeof m.meteors === "boolean") context.host.meteors = m.meteors;
+          if (typeof m.powerSaver === "boolean") context.host.powerSaver = m.powerSaver;
+        }
+        for (var mi = 0; mi < motionCallbacks.length; mi++) {
+          try { motionCallbacks[mi]({ reduceMotion: m.reduceMotion, motionIntensity: m.motionIntensity,
+            powerSaver: context && context.host.powerSaver, meteors: context && context.host.meteors }); } catch (err) {}
         }
         break;
       }
@@ -357,6 +381,11 @@ export const NEXUS_UI_SDK_SOURCE = `(function () {
     send({ type: "nexus:set-title", title: String(title) });
   }
 
+  function playSound(key) {
+    if (["boot", "click", "hover", "notify", "success", "error", "tab-switch"].indexOf(key) < 0) return;
+    try { send({ type: "nexus:play-sound", key: key }); } catch (err) {}
+  }
+
   function notify(title, body) {
     var msg = { type: "nexus:notify", title: String(title) };
     if (body !== undefined) msg.body = String(body);
@@ -426,9 +455,11 @@ export const NEXUS_UI_SDK_SOURCE = `(function () {
     reload: reload,
     setTitle: setTitle,
     notify: notify,
+    playSound: playSound,
     openExternal: openExternal,
     log: log,
     onTheme: onTheme,
+    onMotion: function (cb) { return addCallback(motionCallbacks, cb); },
     onLocale: onLocale,
     onDeactivate: onDeactivate
   };

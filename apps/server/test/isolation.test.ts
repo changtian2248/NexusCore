@@ -145,7 +145,7 @@ describe("adapter isolation", () => {
     assert.match(byId["broken"]!.unavailable_reason ?? "", /元数据/);
     assert.equal(byId["old"]!.availability, "unsupported");
     assert.match(byId["old"]!.unavailable_reason ?? "", /协议版本 99/);
-    assert.equal(byId["ok"]!.availability, "ready");
+    assert.equal(byId["ok"]!.availability, "unverified");
 
     const created = await api(app, "POST", "/api/v1/sessions", { body: { harness: "ok" } });
     assert.equal(created.status, 201);

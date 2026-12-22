@@ -16,6 +16,12 @@ import { defineConfig, type ProxyOptions } from "vite";
  *  - WebSocket：rewrite 在升级 URL 上补 `token=<token>`（保留原有 after_seq），
  *    proxyReqWs 兜底
  *  - 后端未启动 / server.json 缺失：返回 502 + 错误信封（WS 直接断开让客户端退避重连）
+ *
+ * C1：这条代理会替请求补主人令牌，所以它跟生产网关一样得先问「你从哪来」。
+ * Host 必须是本机回环、Origin 有就必须跟 Host 同源、跨站请求直接 403——
+ * 否则开发者浏览器里随便哪个网页都能借这条代理调全部 API。
+ * 它仍然没有生产网关那枚桌面凭据 cookie：本机进程直接连 5173 还是进得来，
+ * 开发时别把这个端口暴露出去。
  */
 
 interface RuntimeInfo {
@@ -45,7 +51,11 @@ function readRuntime(): RuntimeInfo | null {
     if (typeof parsed !== "object" || parsed === null) return null;
     const record = parsed as Record<string, unknown>;
     const port = record["port"];
-    const token = record["token"];
+    let token = typeof record["token"] === "string" ? record["token"] : "";
+    const tokenFile = record["token_file"];
+    if (token === "" && typeof tokenFile === "string" && /^[A-Za-z0-9._-]+$/.test(tokenFile)) {
+      token = fs.readFileSync(path.join(path.dirname(resolveRuntimeFile()), tokenFile), "utf8").trim();
+    }
     if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
       return null;
     }
@@ -129,8 +139,33 @@ function injectDynamicTarget(proxy: ProxyInstance): void {
   };
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+/** Host 必须是回环地址，Origin（有的话）必须与 Host 同源，跨站一律拒。 */
+function isLocalSameOrigin(req: IncomingMessage): boolean {
+  const host = req.headers.host;
+  if (host === undefined) return false;
+  const hostname = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0];
+  if (hostname === undefined || !LOOPBACK_HOSTS.has(hostname)) return false;
+  if (req.headers["sec-fetch-site"] === "cross-site") return false;
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 function createUnavailableBypass(): NonNullable<ProxyOptions["bypass"]> {
-  return (_req: IncomingMessage, res: ServerResponse | undefined) => {
+  return (req: IncomingMessage, res: ServerResponse | undefined) => {
+    if (!isLocalSameOrigin(req)) {
+      if (res !== undefined && isServerResponse(res) && !res.headersSent) {
+        res.writeHead(403, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ error: { code: "NXC-AUTH-FORBIDDEN", message: "开发代理只接受本机同源请求", hint: "从 http://127.0.0.1:5173 打开界面", details: {} } }));
+      }
+      return false;
+    }
     if (readRuntime() !== null) return undefined;
     if (res !== undefined && isServerResponse(res)) {
       sendUnavailable(res);

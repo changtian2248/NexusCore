@@ -1,0 +1,123 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "dsh-0.2.2-rc.5",
+  "scenario": "fake-key",
+  "harness_version": "@deepseek-ai/dsh@0.2.2-rc.5 (npm --ignore-scripts)",
+  "note": "DEEPSEEK_API_KEY=假 key",
+  "recorded_at": "2026-12-20T09:31:56.460Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<NODE>",
+  "argv": [
+    "<INSTALLS>/dsh-0.2.2-rc.5/node_modules/@deepseek-ai/dsh/lib/bin.js",
+    "--profile",
+    "headless",
+    "--json",
+    "-"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "DEEPSEEK_API_KEY",
+      "DSH_HOME",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "DSH_HOME": "<DATA>/dsh",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [
+    {
+      "t_ms": 7,
+      "text": "Reply with exactly: probe-ok"
+    },
+    {
+      "t_ms": 7,
+      "eof": true
+    }
+  ],
+  "stdin_mode": "pipe",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 120000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 70171,
+    "first_byte_ms": 49806,
+    "stdout_chunks": [
+      {
+        "t_ms": 49806,
+        "bytes": 165
+      },
+      {
+        "t_ms": 49873,
+        "bytes": 48
+      },
+      {
+        "t_ms": 50496,
+        "bytes": 57
+      },
+      {
+        "t_ms": 68679,
+        "bytes": 55
+      },
+      {
+        "t_ms": 68685,
+        "bytes": 148
+      },
+      {
+        "t_ms": 68775,
+        "bytes": 188
+      }
+    ],
+    "stderr_chunks": [
+      {
+        "t_ms": 50776,
+        "bytes": 168
+      },
+      {
+        "t_ms": 68775,
+        "bytes": 51
+      }
+    ]
+  },
+  "stdout": {
+    "bytes": 661,
+    "redacted_sha256": "3df57213e362739b25552c9d55e6227cc43525a95cc6344c2695418565846fca",
+    "valid_utf8": true,
+    "text": "{\"type\":\"session\",\"sessionId\":\"session-<uuid-1>\",\"cwd\":\"<WORK>\"}\n{\"type\":\"status\",\"phase\":\"turn_start\",\"turn\":1}\n{\"type\":\"status\",\"phase\":\"step_start\",\"turn\":1,\"step\":1}\n{\"type\":\"status\",\"phase\":\"step_end\",\"turn\":1,\"step\":1}\n{\"type\":\"status\",\"phase\":\"turn_end\",\"turn\":1,\"reason\":{\"kind\":\"error\",\"error\":{\"message\":\"DeepSeek Messages transport failed\",\"code\":\"TRANSPORT\"}}}\n{\"type\":\"final\",\"sessionId\":\"session-<uuid-1>\",\"reason\":{\"kind\":\"error\",\"error\":{\"message\":\"DeepSeek Messages transport failed\",\"code\":\"TRANSPORT\"}},\"text\":\"\"}\n"
+  },
+  "stderr": {
+    "bytes": 219,
+    "redacted_sha256": "8724773e5162607b61c56a787d9a72aeeb973a5bab83e587f5973b395d68008d",
+    "valid_utf8": true,
+    "text": "[llm-deepseek-api-key] model listing from https://api.deepseek.com/models failed (LlmError: could not reach https://api.deepseek.com/models); using the bundled catalog\ndsh: TRANSPORT: DeepSeek Messages transport failed\n"
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

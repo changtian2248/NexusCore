@@ -2,13 +2,15 @@
   "name": "nexuscore",
   "private": true,
   "version": "0.1.0",
-  "license": "GPL-3.0-only",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "packageManager": "pnpm@12.26.0",
   "scripts": {
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
-    "build": "pnpm -r build",
+    "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
+    "test": "pnpm -r --workspace-concurrency=1 test",
+    "build": "pnpm -r --workspace-concurrency=1 build",
+    "check": "node scripts/check.mjs",
+    "smoke": "node scripts/smoke-all.mjs",
     "dev": "pnpm --filter @nexuscore/server dev"
   },
   "engines": {

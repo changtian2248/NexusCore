@@ -432,7 +432,7 @@ describe("CT4-BE-03 Agent 身份/绑定 + NM4 记忆作用域供给", () => {
       const mission = b.app.store.getMission(missionId);
       assert.ok(mission !== undefined);
       await b.app.agents.ensureLeadBinding(mission);
-      b.app.missions.stop(missionId);
+      await b.app.missions.stop(missionId);
       assert.equal(b.app.store.getMission(missionId)?.status, "archived");
 
       const archived = await api(b, "PATCH", `/api/v1/agents/${leadId}/binding`, {

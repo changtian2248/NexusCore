@@ -172,8 +172,8 @@ describe("CT mission budget", () => {
     assert.equal(new Set(RESOURCE_POOL_PERIODS).size, 5);
     assert.equal(MISSION_USAGE_KINDS.length, 5);
     assert.equal(new Set(MISSION_USAGE_KINDS).size, 5);
-    assert.equal(USAGE_SOURCES.length, 4);
-    assert.equal(new Set(USAGE_SOURCES).size, 4);
+    assert.equal(USAGE_SOURCES.length, 5); // A1: simulated
+    assert.equal(new Set(USAGE_SOURCES).size, 5);
     assert.equal(USAGE_RESERVATION_STATUSES.length, 3);
     assert.equal(new Set(USAGE_RESERVATION_STATUSES).size, 3);
   });

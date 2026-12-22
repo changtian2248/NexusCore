@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream";
 import { EventEmitter } from "node:events";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput } from "@nexuscore/contracts";
-import { HermesAdapter, fakeGateway, type HermesSpawnImpl, type HermesSpawned } from "../src/adapters/hermes.js";
+import { HermesAdapter, expandHomeToken, fakeGateway, findHermesInstallHome, resolveHermesShim, type HermesSpawnImpl, type HermesSpawned } from "../src/adapters/hermes.js";
 import { api, boot, sessionOf, type TestApp } from "./support.js";
 
 const fixtureDir = join(import.meta.dirname, "..", "..", "test", "fixtures", "hermes");
@@ -123,13 +123,13 @@ describe("hermes describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.match(descriptor.unavailable_reason ?? "", /harness[\\/]hermes[\\/]config\.json/);
-    assert.match(descriptor.unavailable_reason ?? "", /"root"/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Hermes/);
+    assert.equal(/\{/.test(descriptor.unavailable_reason ?? ""), false); // A10：不再把 JSON 结构甩给用户
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.resume, true);
     assert.equal(descriptor.capabilities.cancel, true);
-    assert.deepEqual(descriptor.capabilities.efforts, []);
+    assert.deepEqual(descriptor.capabilities.efforts, ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]); // A5：A2 帮助文本全表
     assert.deepEqual(descriptor.capabilities.permission_modes, []);
   });
 
@@ -143,7 +143,7 @@ describe("hermes describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
     assert.match(descriptor.description, /gateway/);
   });
@@ -167,11 +167,11 @@ describe("hermes describe", () => {
     writeConfig(dir, { root: dir.runtime, home: dir.home, channel: "chat" });
     const adapter = new HermesAdapter({ dataDir: dir.data, env: {} });
     const descriptor = await adapter.describe();
-    assert.equal(descriptor.availability, "ready");
-    assert.equal(descriptor.capabilities.streaming, false);
-    assert.equal(descriptor.capabilities.resume, false);
+    assert.equal(descriptor.availability, "unverified");
+    assert.equal(descriptor.capabilities.streaming, true);
+    assert.equal(descriptor.capabilities.resume, true);
     assert.equal(descriptor.capabilities.cancel, true);
-    assert.match(descriptor.description, /无流式/);
+    assert.match(descriptor.description, /stream-json/);
   });
 
   it("is not_installed when the python cannot be found", async () => {
@@ -181,7 +181,7 @@ describe("hermes describe", () => {
     const adapter = new HermesAdapter({ dataDir: dir.data, env: { PATH: "" } });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, false);
-    assert.match(descriptor.unavailable_reason ?? "", /python\.exe/);
+    assert.match(descriptor.unavailable_reason ?? "", /python/);
   });
 });
 
@@ -268,7 +268,7 @@ describe("hermes gateway launch", () => {
     assert.equal(events.find((event) => event.type === "item.text.delta") && true, true);
   });
 
-  it("ignores unknown notifications", async () => {
+  it("counts unknown notifications in diagnostics instead of dropping them silently", async () => {
     const dir = scratch();
     installRuntime(dir);
     touch(join(dir.home, "config.yaml"), "x: 1\n");
@@ -278,7 +278,7 @@ describe("hermes gateway launch", () => {
     const events = await collect(adapter.run(input()).events);
     assert.deepEqual(
       events.map((event) => event.type),
-      ["harness.session", "item.text.delta"],
+      ["harness.session", "item.text.delta", "adapter.unknown_event", "adapter.warning"],
     );
   });
 });
@@ -319,7 +319,7 @@ describe("hermes failures", () => {
     const adapter = new HermesAdapter({ dataDir: dir.data, platform: "linux", spawnImpl: () => proc });
     await assert.rejects(collect(adapter.run(input()).events), (error: unknown) => {
       assert.ok(error instanceof NxcError);
-      assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+      assert.equal(error.code, ERROR_CODES.HARNESS_QUOTA_EXHAUSTED);
       assert.match(error.message, /额度用完/);
       return true;
     });
@@ -449,42 +449,27 @@ describe("hermes cancel", () => {
 });
 
 describe("hermes chat channel", () => {
-  it("collects stdout into one text delta and does not resume", async () => {
+  it("parses the probed stream-json result and keeps the prompt in a restricted file", async () => {
     const dir = scratch();
     const python = installRuntime(dir);
     touch(join(dir.home, "config.yaml"), "x: 1\n");
     writeConfig(dir, { root: dir.runtime, home: dir.home, channel: "chat" });
-    const proc = fakeChat("查完了。\n");
+    // 形状来自 A2 实测（docs/evidence/a2-probes）：system/init 后接
+    // 带 session_id/exit_code/text/tokens/error 的 result。
+    const stdout =
+      JSON.stringify({ type: "system", subtype: "init", session_id: "h-1" }) + "\n" +
+      JSON.stringify({ type: "result", session_id: "h-1", exit_code: 0, text: "查完了。", tokens: { input: 10, output: 4, total: 14, cache_read: 2, cache_write: 0 }, error: null }) + "\n";
+    const proc = fakeChat(stdout);
     const { spawn, calls } = recordingSpawn(proc);
     const adapter = new HermesAdapter({ dataDir: dir.data, platform: "linux", spawnImpl: spawn });
     const events = await collect(adapter.run(input({ model: "m" })).events);
-    assert.deepEqual(calls[0]!.args.slice(0, 5), [join(dir.runtime, "entry.py"), "chat", "--oneshot", "-q", "你好"]);
-    assert.deepEqual(calls[0]!.args.slice(5), ["--model", "m"]);
+    assert.deepEqual(calls[0]!.args.slice(0, 4), [join(dir.runtime, "entry.py"), "chat", "--oneshot", "--query-file"]);
+    assert.equal(calls[0]!.args.includes("你好"), false);
+    assert.equal(calls[0]!.args[calls[0]!.args.indexOf("--format") + 1], "stream-json");
     assert.equal(calls[0]!.command, python);
     assert.equal(calls[0]!.env?.["HERMES_HOME"], dir.home);
-    assert.deepEqual(
-      events.map((event) => event.type),
-      ["item.text.delta"],
-    );
-    assert.deepEqual(dataOf(events[0]), { item_id: "turn-1:text:0", delta: "查完了。" });
-
-    let spawned = 0;
-    const refusing = new HermesAdapter({
-      dataDir: dir.data,
-      spawnImpl: () => {
-        spawned += 1;
-        throw new Error("不应启动");
-      },
-    });
-    await assert.rejects(
-      collect(refusing.run(input({ harness_session_id: "stored-9" })).events),
-      (error: unknown) => {
-        assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_NOT_SUPPORTED);
-        return true;
-      },
-    );
-    assert.equal(spawned, 0);
+    assert.deepEqual(events.map((event) => event.type), ["harness.session", "usage", "item.text.delta"]);
+    assert.deepEqual(dataOf(events[2]), { item_id: "turn-1:text:0", delta: "查完了。" });
   });
 
   it("redacts a non-zero chat exit", async () => {
@@ -558,7 +543,7 @@ describe("hermes through the app", () => {
     assert.equal(health.status, 200);
   });
 
-  it("lists eight harnesses including a not_installed hermes from the default registry", async () => {
+  it("lists eight harnesses including hermes from the default registry", async () => {
     const app = await boot();
     apps.push(app);
     const res = await api(app, "GET", "/api/v1/harnesses");
@@ -570,9 +555,95 @@ describe("hermes through the app", () => {
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
     const hermes = harnesses.find((item) => item.id === "hermes")!;
-    assert.equal(hermes.availability, "not_installed");
-    assert.equal(hermes.version, null);
-    assert.match(hermes.unavailable_reason ?? "", /config\.json/);
+    // 这台机器可能真装了 Hermes；注册表要列出它，但不能报 ready。
+    assert.ok(["not_installed", "not_configured", "unverified"].includes(hermes.availability));
+    assert.match(hermes.unavailable_reason ?? "", /Hermes/);
+  });
+
+  it("解析覆盖 HERMES_HOME 的官方 shell shim，保住托管隔离并链接依赖", () => {
+    const dir = scratch();
+    const fakeHome = join(dir.root, "user-home");
+    const installHome = join(fakeHome, ".hermes-qingning");
+    const py = join(installHome, "tools", "python-3.14.9-linux-x64", "bin", "python3");
+    const entry = join(installHome, "hermes-agent", "hermes");
+    const shim = join(fakeHome, ".local", "bin", "hermes");
+    mkdirSync(join(installHome, "installs"), { recursive: true });
+    touch(py, "#!/bin/sh\n");
+    touch(entry, "# hermes\n");
+    touch(
+      shim,
+      '#!/bin/sh\nexport HERMES_HOME="$HOME/.hermes-qingning"\nexec "$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3" "$HOME/.hermes-qingning/hermes-agent/hermes" "$@"\n',
+    );
+    const resolved = resolveHermesShim(shim, fakeHome);
+    assert.deepEqual(resolved, { command: py, prefix: [entry] });
+    assert.equal(findHermesInstallHome(shim, fakeHome), installHome);
+    // 即使传入的 homeDir 不同（如临时目录/重定向 HOME），也能从 ~/.local/bin 路径反推安装根
+    assert.deepEqual(resolveHermesShim(shim, join(dir.root, "other-home")), { command: py, prefix: [entry] });
+    assert.equal(findHermesInstallHome(shim, join(dir.root, "other-home")), installHome);
+  });
+
+  it("官方 shim 模式下 chat 直接拉起真实 python+entry 并保留托管 HERMES_HOME", async () => {
+    const dir = scratch();
+    const fakeHome = join(dir.root, "user-home");
+    const installHome = join(fakeHome, ".hermes-qingning");
+    const py = join(installHome, "tools", "python-3.14.9-linux-x64", "bin", "python3");
+    const entry = join(installHome, "hermes-agent", "hermes");
+    const shim = join(fakeHome, ".local", "bin", "hermes");
+    mkdirSync(join(installHome, "installs"), { recursive: true });
+    touch(py, "#!/bin/sh\n");
+    touch(entry, "# hermes\n");
+    touch(
+      shim,
+      '#!/bin/sh\nexport HERMES_HOME="$HOME/.hermes-qingning"\nexec "$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3" "$HOME/.hermes-qingning/hermes-agent/hermes" "$@"\n',
+    );
+    touch(join(dir.home, "config.yaml"), "providers:\n  p1:\n    base_url: http://127.0.0.1:9/v1\n");
+    writeConfig(dir, { exe: shim, home: dir.home });
+    let captured: { cmd: string; args: readonly string[]; hermesHome: string | undefined } | null = null;
+    const adapter = new HermesAdapter({
+      dataDir: dir.data,
+      homeDir: fakeHome,
+      spawnImpl: (cmd, args, opts) => {
+        captured = { cmd, args, hermesHome: opts.env?.["HERMES_HOME"] };
+        return fakeChat(`${JSON.stringify({ type: "result", session_id: "s1", exit_code: 0, text: "OK" })}\n`);
+      },
+    });
+    const events = await collect(adapter.run(input({ workspace_path: dir.work })).events);
+    assert.ok(events.some((e) => e.type === "item.text.delta" && dataOf(e)["delta"] === "OK"));
+    assert.equal(captured!.cmd, py);
+    assert.equal(captured!.args[0], entry);
+    assert.equal(captured!.args[1], "chat");
+    assert.equal(captured!.hermesHome, dir.home);
+  });
+
+  it("expandHomeToken 按目标平台规范化 $HOME 展开路径，消除 Windows 正反斜杠混写", () => {
+    const winHome = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\hermes-XXXX\\user-home";
+    assert.equal(
+      expandHomeToken("$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3", winHome, "win32"),
+      "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\hermes-XXXX\\user-home\\.hermes-qingning\\tools\\python-3.14.9-linux-x64\\bin\\python3",
+    );
+    assert.equal(
+      expandHomeToken("${HOME}/.hermes-qingning/hermes-agent/hermes", `${winHome}\\`, "win32"),
+      "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\hermes-XXXX\\user-home\\.hermes-qingning\\hermes-agent\\hermes",
+    );
+    // homeDir 含 $ 时不应触发 String.replace 的特殊替换模式。
+    assert.equal(
+      expandHomeToken("$HOME/.hermes/bin/python3.exe", "C:\\Users\\a$b\\home", "win32"),
+      "C:\\Users\\a$b\\home\\.hermes\\bin\\python3.exe",
+    );
+    // 已有混写分隔符的 Windows 绝对路径也要归一。
+    assert.equal(
+      expandHomeToken("C:\\Users\\demo/.hermes/tools/python-3.14.9/bin/python3.exe", "", "win32"),
+      "C:\\Users\\demo\\.hermes\\tools\\python-3.14.9\\bin\\python3.exe",
+    );
+    // Linux 语义保持 POSIX 路径，不破坏含反斜杠的合法文件名。
+    assert.equal(
+      expandHomeToken("$HOME/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3", "/home/demo", "linux"),
+      "/home/demo/.hermes-qingning/tools/python-3.14.9-linux-x64/bin/python3",
+    );
+    assert.equal(
+      expandHomeToken("$HOME/dir\\name/python3", "/home/demo", "linux"),
+      "/home/demo/dir\\name/python3",
+    );
   });
 });
 

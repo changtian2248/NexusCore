@@ -7,8 +7,6 @@ import type {
   ArtifactRow,
   BudgetPeriodRow,
   FeedbackItemRow,
-  MemoryEntryRow,
-  MemorySourceRow,
   MissionCheckpointRow,
   MissionEventRow,
   MissionUsageLedgerRow,
@@ -79,43 +77,6 @@ function ledgerRow(id: string, over: Partial<MissionUsageLedgerRow> = {}): Missi
     status: "reserved",
     created_at: "2026-01-01T00:00:00.000Z",
     updated_at: "2026-01-01T00:00:00.000Z",
-    ...over,
-  };
-}
-
-function memoryRow(id: string, over: Partial<MemoryEntryRow> = {}): MemoryEntryRow {
-  return {
-    id,
-    mission_id: "m-1",
-    agent_id: null,
-    layer: "episodic",
-    scope: "mission",
-    title: `记忆-${id}`,
-    content: "内容",
-    structured_json: JSON.stringify({ k: 1 }),
-    source_refs_json: JSON.stringify([{ kind: "event", ref: "e-1" }]),
-    confidence: 0.8,
-    privacy: "team",
-    validation_status: "unverified",
-    status: "active",
-    expires_at: null,
-    superseded_by: null,
-    created_at: "2026-01-01T00:00:00.000Z",
-    updated_at: "2026-01-01T00:00:00.000Z",
-    ...over,
-  };
-}
-
-function memorySourceRow(id: string, over: Partial<MemorySourceRow> = {}): MemorySourceRow {
-  return {
-    id,
-    memory_id: "mem-1",
-    mission_id: "m-1",
-    kind: "event",
-    ref: "evt-1",
-    excerpt: null,
-    observed_at: "2026-01-01T00:00:00.000Z",
-    created_at: "2026-01-01T00:00:00.000Z",
     ...over,
   };
 }
@@ -346,53 +307,13 @@ describe("CT0 其余表 Store CRUD（02b）", () => {
     );
   });
 
-  it("memory_entries + memory_sources：更新白名单、过滤与来源查询", () => {
-    store.insertMemoryEntry(memoryRow("mem-1"));
-    store.insertMemoryEntry(
-      memoryRow("mem-2", {
-        layer: "semantic",
-        status: "archived",
-        updated_at: "2026-02-01T00:00:00.000Z",
-      }),
-    );
-    store.insertMemoryEntry(memoryRow("mem-3", { mission_id: "m-2" }));
-
-    assert.deepEqual(
-      store.listMemoryEntries({ missionId: "m-1" }).map((row) => row.id),
-      ["mem-2", "mem-1"],
-    );
-    assert.deepEqual(
-      store.listMemoryEntries({ missionId: "m-1", layer: "episodic" }).map((row) => row.id),
-      ["mem-1"],
-    );
-    assert.deepEqual(
-      store.listMemoryEntries({ status: "archived" }).map((row) => row.id),
-      ["mem-2"],
-    );
-    assert.equal(store.getMemoryEntry("mem-1")?.structured_json, JSON.stringify({ k: 1 }));
-
-    store.updateMemoryEntry("mem-1", { status: "superseded", confidence: 0.5 });
-    const updated = store.getMemoryEntry("mem-1");
-    assert.equal(updated?.status, "superseded");
-    assert.equal(updated?.confidence, 0.5);
-    assert.throws(() =>
-      store.updateMemoryEntry("mem-1", { mission_id: "m-9" } as Partial<MemoryEntryRow>),
-    );
-
-    store.insertMemorySource(memorySourceRow("ms-1", { observed_at: "2026-01-03T00:00:00.000Z" }));
-    store.insertMemorySource(
-      memorySourceRow("ms-2", { memory_id: "mem-2", observed_at: "2026-01-02T00:00:00.000Z" }),
-    );
-
-    assert.deepEqual(
-      store.listMemorySources({ memoryId: "mem-1" }).map((row) => row.id),
-      ["ms-1"],
-    );
-    assert.deepEqual(
-      store.listMemorySources({ missionId: "m-1" }).map((row) => row.id),
-      ["ms-2", "ms-1"],
-    );
-    assert.equal(store.getMemorySource("ms-1")?.ref, "evt-1");
+  it("C15 主库旧记忆表退役：Store 上没有记忆 CRUD，记忆库是唯一事实源", () => {
+    const anyStore = store as unknown as Record<string, unknown>;
+    assert.equal(anyStore["insertMemoryEntry"], undefined);
+    assert.equal(anyStore["listMemoryEntries"], undefined);
+    assert.equal(anyStore["insertMemorySource"], undefined);
+    // 表本身由启动时的 migrateLegacyMainMemory 迁完再删（c12-c16 测试验），
+    // 这里钉的是代码层：谁也写不进旧表了。
   });
 
   it("review_runs + review_findings：isolation_json 往返、状态更新、finding_no 升序与唯一约束", () => {

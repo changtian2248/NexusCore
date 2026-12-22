@@ -12,6 +12,7 @@ import {
   missionEventsPageSchema,
   missionRevisionSchema,
   missionSchema,
+  policyConfigSchema,
   policyRevisionSchema,
   scheduleSchema,
   triggerEventSchema,
@@ -44,6 +45,9 @@ import type {
   TriggerEventRow,
 } from "../db.js";
 import { HttpError } from "../errors.js";
+import { ensureProject } from "../work/projects.js";
+import { loc } from "@nexuscore/contracts";
+import { redactDeep } from "../tool-bridge/redact.js";
 
 /** 供 app 选项注入的可控时钟 / id 生成器（与 M4 服务同风格）。 */
 export interface MissionWiringOptions {
@@ -55,6 +59,14 @@ export interface MissionWiringOptions {
 export interface MissionWiring extends MissionWiringOptions {
   store: Store;
   dataDir: string;
+  /**
+   * C6：暂停/停止时真取消在跑轮次的口（runtime.cancelAll）。
+   * 没接线时（裸建服务的单测）只改库，app 永远接。
+   */
+  cancelTurns?: (sessionIds: readonly string[]) => Promise<{
+    cancelled: { session_id: string; turn_id: string }[];
+    failed: { session_id: string; error: string }[];
+  }>;
 }
 
 /** 追加事件的可选项。 */
@@ -73,6 +85,10 @@ function parseJson(raw: string): unknown {
 /** 使命行 → 契约视图（contract_json 经 missionContractSchema 解析）。 */
 export function missionView(row: MissionRow): Mission {
   const contract = missionContractSchema.parse(parseJson(row.contract_json));
+  let leadConfig: { session_id?: string; rehearsal?: boolean; harness_id?: string } | null = null;
+  if (row.lead_config_json) {
+    try { leadConfig = JSON.parse(row.lead_config_json); } catch { leadConfig = null; }
+  }
   return missionSchema.parse({
     id: row.id,
     owner_id: row.owner_id,
@@ -82,6 +98,11 @@ export function missionView(row: MissionRow): Mission {
     contract,
     lead_agent_id: row.lead_agent_id,
     team_id: row.team_id,
+    lead_mode: row.lead_mode ?? null,
+    lead_session_id: leadConfig?.session_id ?? null,
+    rehearsal: leadConfig?.rehearsal === true || leadConfig?.harness_id === "mock",
+    workspace_path: row.workspace_path ?? null,
+    project_id: row.project_id ?? null,
     next_wake_at: row.next_wake_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -205,12 +226,41 @@ export class MissionService {
   private readonly now: () => string;
   private readonly newId: () => string;
   private readonly listeners = new Set<(event: MissionEvent) => void>();
+  private cancelTurns: MissionWiring["cancelTurns"];
 
   constructor(options: MissionWiring) {
     this.store = options.store;
     this.dataDir = options.dataDir;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newId = options.newId ?? (() => randomUUID());
+    this.cancelTurns = options.cancelTurns;
+  }
+
+  /** app 在 runtime 建好后接进来（构造顺序上 missions 在 runtime 之后，通常直接传）。 */
+  attachTurnCanceller(cancel: NonNullable<MissionWiring["cancelTurns"]>): void {
+    this.cancelTurns = cancel;
+  }
+
+  /**
+   * C6：使命暂停/停止要真停。以前只改数据库——lead 这一轮照跑完、
+   * 团队任务照干，和团队暂停真杀成员完全不一致，最坑人。现在先
+   * 收集这个使命的全部会话（lead 本人、成员、审查员都带 mission_id），
+   * 逐轮取消，结果进事件对账：已花费用照常入账，未完成如实标。
+   */
+  private async stopLiveTurns(missionId: string): Promise<{ cancelled: unknown[]; failed: unknown[] }> {
+    if (this.cancelTurns === undefined) return { cancelled: [], failed: [] };
+    const sessions = new Set<string>();
+    for (const row of this.store.db
+      .prepare("SELECT id FROM sessions WHERE mission_id = ?")
+      .all(missionId) as unknown as { id: string }[]) sessions.add(row.id);
+    // B15 那半边：团队成员的会话不一定带 mission_id，按成员表再收一遍，
+    // 否则暂停停了 lead、成员还在烧钱。
+    const mission = this.store.getMission(missionId);
+    if (mission?.team_id) {
+      for (const member of this.store.listTeamMembers(mission.team_id)) sessions.add(member.session_id);
+    }
+    if (sessions.size === 0) return { cancelled: [], failed: [] };
+    return this.cancelTurns([...sessions]);
   }
 
   /** 数据目录（worker 后续可能需要；本单只保存）。 */
@@ -227,7 +277,7 @@ export class MissionService {
   requireMissionRow(id: string): MissionRow {
     const row = this.store.getMission(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, `使命不存在: ${id}`);
+      throw new HttpError(ERROR_CODES.MISSION_NOT_FOUND, loc(`使命不存在: ${id}`, `Mission doesn't exist: ${id}`));
     }
     return row;
   }
@@ -236,8 +286,8 @@ export class MissionService {
     if (!(allowed as readonly string[]).includes(row.status)) {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${row.status} 不允许 ${action}`,
-        `允许的状态：${allowed.join("/")}`,
+        loc(`使命当前状态 ${row.status} 不允许 ${action}`, `The mission's current status ${row.status} doesn't allow ${action}`),
+        loc(`允许的状态：${allowed.join("/")}`, `Allowed statuses: ${allowed.join("/")}`),
       );
     }
   }
@@ -268,7 +318,8 @@ export class MissionService {
       task_id: opts?.taskId ?? null,
       agent_id: opts?.agentId ?? null,
       type,
-      data_json: JSON.stringify(data),
+      // C5：使命事件先脱敏再落库。
+      data_json: JSON.stringify(redactDeep(data)),
       dedupe_key: opts?.dedupeKey ?? null,
       schema_version: 1,
       visibility: opts?.visibility ?? "mission",
@@ -289,19 +340,47 @@ export class MissionService {
   }
 
   /** 事件分页（after_seq 之后 limit 条；多取一条判断 has_more）。 */
-  listEvents(missionId: string, query: { after_seq: number; limit: number }): MissionEventsPage {
+  listEvents(
+    missionId: string,
+    query: { after_seq: number; limit: number; before_seq?: number | undefined; tail?: boolean | undefined },
+  ): MissionEventsPage {
     this.requireMissionRow(missionId);
+    const headSeq = this.store.headMissionEventSeq(missionId);
+    if (query.before_seq !== undefined || query.tail === true) {
+      const rows = this.store.listMissionEventsBefore(missionId, query.before_seq ?? null, query.limit);
+      const firstSeq = rows.length > 0 ? rows[0]!.seq : null;
+      const lastSeq = rows.length > 0 ? rows[rows.length - 1]!.seq : (query.before_seq ?? headSeq);
+      const hasMore = firstSeq !== null && this.store.countMissionEventsBefore(missionId, firstSeq) > 0;
+      return missionEventsPageSchema.parse({
+        events: rows.map((row) => missionEventView(row)),
+        last_seq: lastSeq,
+        first_seq: firstSeq,
+        head_seq: headSeq,
+        has_more: hasMore,
+      });
+    }
     const rows = this.store.listMissionEvents(missionId, query.after_seq, query.limit + 1);
     const hasMore = rows.length > query.limit;
     const slice = rows.slice(0, query.limit);
+    const firstSeq = slice.length > 0 ? slice[0]!.seq : null;
     const lastSeq = slice.length > 0 ? slice[slice.length - 1]!.seq : query.after_seq;
-    const headSeq = this.store.headMissionEventSeq(missionId);
     return missionEventsPageSchema.parse({
       events: slice.map((row) => missionEventView(row)),
       last_seq: lastSeq,
+      first_seq: firstSeq,
       head_seq: headSeq,
       has_more: hasMore,
     });
+  }
+
+  /** D9：WS 断线重放。使命 seq 只在单个使命内递增，游标必须按使命给。 */
+  replayEvents(cursors: Record<string, number>, limitPerMission = 1000): MissionEvent[] {
+    const out: MissionEvent[] = [];
+    for (const [missionId, after] of Object.entries(cursors)) {
+      if (this.store.getMission(missionId) === undefined) continue;
+      out.push(...this.store.listMissionEvents(missionId, after, limitPerMission).map(missionEventView));
+    }
+    return out;
   }
 
   // ── 详情 ────────────────────────────────────────────────────────────
@@ -344,10 +423,17 @@ export class MissionService {
   // ── 创建 ────────────────────────────────────────────────────────────
 
   createMission(body: CreateMissionBody): MissionDetail {
-    const contract = missionContractSchema.parse(body);
+    // B11：lead/budget 是创建参数不是契约字段，进契约前先剥掉。
+    // lead 绑定和预算落库由 entrance 编排（要异步建会话），这里只
+    // 把选择存进 lead_config_json，草稿也不会丢了用户的选择。
+    const { lead, budget: _budget, ...contractBody } = body;
+    const contract = missionContractSchema.parse(contractBody);
     const id = this.newId();
     const ts = this.now();
     const contractJson = JSON.stringify(contract);
+    // D5：没明写工作区就继承 lead 会话的，会话/团队/使命认同一个项目。
+    const leadSession = lead?.session_id ? this.store.getSession(lead.session_id) : undefined;
+    const missionWorkspace = lead?.workspace_path ?? leadSession?.workspace_path ?? null;
 
     this.store.insertMission({
       id,
@@ -362,6 +448,10 @@ export class MissionService {
       created_at: ts,
       updated_at: ts,
       archived_at: null,
+      lead_mode: lead?.mode ?? null,
+      lead_config_json: lead === undefined ? null : JSON.stringify(lead),
+      workspace_path: missionWorkspace,
+      project_id: missionWorkspace ? ensureProject(this.store, missionWorkspace)?.id ?? null : null,
     });
 
     const leadAgentId = this.newId();
@@ -413,6 +503,44 @@ export class MissionService {
     };
   }
 
+  /** B1：当前策略（预设 + 覆盖项）和修订历史。以前 overrides 永远空对象，没有任何读写面。 */
+  getPolicy(id: string): { config: unknown; revisions: PolicyRevision[] } {
+    const row = this.requireMissionRow(id);
+    const revisions = this.store.listPolicyRevisions(id);
+    const config = revisions.length > 0
+      ? policyConfigSchema.parse(parseJson(revisions[revisions.length - 1]!.config_json))
+      : this.policyConfigOf(missionContractSchema.parse(parseJson(row.contract_json)));
+    return { config, revisions: revisions.map(policyView) };
+  }
+
+  /**
+   * B1：逐动作覆盖。传 null 清掉一条，回到预设矩阵。校验走契约
+   * schema 本身（永远要审批的不能设 allow、只读不能 deny），不另写
+   * 一份会漂移的规则。每次改动都是一条新修订，历史查得回。
+   */
+  setPolicyOverrides(id: string, patch: Record<string, string | null>): { config: unknown; version: number } {
+    this.requireMissionRow(id);
+    const current = this.getPolicy(id).config as { overrides: Record<string, string> } & Record<string, unknown>;
+    const overrides = { ...current.overrides };
+    for (const [action, decision] of Object.entries(patch)) {
+      if (decision === null) delete overrides[action]; else overrides[action] = decision;
+    }
+    const parsed = policyConfigSchema.safeParse({ ...current, overrides });
+    if (!parsed.success) {
+      throw new HttpError(ERROR_CODES.POLICY_INVALID,
+        loc("这份策略覆盖不合法", "That policy override isn't valid"),
+        loc(parsed.error.issues.map((i) => i.message).join("；"), parsed.error.issues.map((i) => i.message).join("; ")));
+    }
+    const ts = this.now();
+    const revisions = this.store.listPolicyRevisions(id);
+    const version = (revisions[revisions.length - 1]?.version ?? 0) + 1;
+    const revision: PolicyRevisionRow = { id: this.newId(), mission_id: id, version,
+      config_json: JSON.stringify(parsed.data), created_by: "user", effective_at: ts, created_at: ts };
+    this.store.insertPolicyRevision(revision);
+    this.appendEvent(id, "policy.updated", { policy: policyView(revision) });
+    return { config: parsed.data, version };
+  }
+
   // ── 契约修订 ────────────────────────────────────────────────────────
 
   patchContract(id: string, body: PatchMissionContractBody): MissionDetail {
@@ -421,8 +549,8 @@ export class MissionService {
     if (body.base_version !== row.current_version) {
       throw new HttpError(
         ERROR_CODES.MISSION_VERSION_CONFLICT,
-        `契约版本冲突：base_version=${body.base_version}，当前版本=${row.current_version}`,
-        "先 GET 详情取最新 current_version 再提交",
+        loc(`契约版本冲突：base_version=${body.base_version}，当前版本=${row.current_version}`, `Contract version conflict: base_version=${body.base_version}, current version=${row.current_version}`),
+        loc("先 GET 详情取最新 current_version 再提交", "GET the details for the latest current_version first, then submit"),
       );
     }
     const contract = missionContractSchema.parse(body.contract);
@@ -463,7 +591,9 @@ export class MissionService {
           id: this.newId(),
           mission_id: id,
           version: last.version + 1,
-          config_json: JSON.stringify(this.policyConfigOf(contract)),
+          // B1：换预设不许顺手清掉用户逐动作的覆盖项。以前这里
+          // 重新生成 overrides:{}，调一次预设、细调全没，还没提示。
+          config_json: JSON.stringify({ ...this.policyConfigOf(contract), overrides: (lastConfig["overrides"] as Record<string, unknown> | undefined) ?? {} }),
           created_by: body.approved_by ?? "user",
           effective_at: ts,
           created_at: ts,
@@ -549,16 +679,25 @@ export class MissionService {
     return { mission: missionView(row), trigger: triggerView(trigger) };
   }
 
-  pause(id: string, body?: MissionActionBody): MissionDetail {
+  async pause(id: string, body?: MissionActionBody): Promise<MissionDetail> {
     const row = this.requireMissionRow(id);
     this.requireState(row, PAUSABLE_STATES, "pause");
     const ts = this.now();
     const reason = body?.reason ?? "paused";
+    // 先落暂停状态再取消轮次：取消间隙里 worker 看到的使命已经是
+    // paused，不会再唤醒新周期把刚停下的活又派出去。
     this.cancelRunningCycles(id, reason, ts);
     this.store.updateMission(id, { status: "paused", updated_at: ts });
+    // B15 暂停语义：默认立刻取消（C6 的 awaited 取消，结果进事件对账），
+    // 用户显式选了「跑完这轮」才让在跑轮次收尾；worker 查状态挡新派单。
+    const stopped = body?.finish_current_turn === true
+      ? { cancelled: [] as unknown[], failed: [] as unknown[] }
+      : await this.stopLiveTurns(id);
     this.appendEvent(id, "mission.paused", {
       mission: missionView(this.latestMissionRow(id)),
       reason: body?.reason ?? null,
+      cancelled_turns: stopped.cancelled,
+      cancel_failures: stopped.failed,
     });
     return this.getDetail(id);
   }
@@ -575,13 +714,13 @@ export class MissionService {
     return this.getDetail(id);
   }
 
-  stop(id: string, body?: MissionActionBody): MissionDetail {
+  async stop(id: string, body?: MissionActionBody): Promise<MissionDetail> {
     const row = this.requireMissionRow(id);
     if (row.status === "archived") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${row.status} 不允许 stop`,
-        "已归档的使命只读",
+        loc(`使命当前状态 ${row.status} 不允许 stop`, `The mission's current status ${row.status} doesn't allow stop`),
+        loc("已归档的使命只读", "An archived mission is read-only"),
       );
     }
     const ts = this.now();
@@ -598,13 +737,19 @@ export class MissionService {
       this.appendEvent(id, "wake.skipped", { trigger_id: trigger.id, reason: "mission_stopped" });
     }
 
+    // 停止是终局：不认 finish_current_turn，归档后下面统一真取消。
     this.store.updateMission(id, {
       status: "archived",
       next_wake_at: null,
       archived_at: ts,
       updated_at: ts,
     });
-    this.appendEvent(id, "mission.stopped", { mission: missionView(this.latestMissionRow(id)) });
+    const stopped = await this.stopLiveTurns(id);
+    this.appendEvent(id, "mission.stopped", {
+      mission: missionView(this.latestMissionRow(id)),
+      cancelled_turns: stopped.cancelled,
+      cancel_failures: stopped.failed,
+    });
     this.appendEvent(id, "mission.archived", { mission: missionView(this.latestMissionRow(id)) });
     return this.getDetail(id);
   }
@@ -728,7 +873,7 @@ export class MissionService {
   /** 完成周期：cycle → completed，mission → sleeping，emit cycle.completed（+ wake.scheduled）。 */
   completeCycle(
     cycleId: string,
-    input: { summary: string; nextWakeAt: string | null },
+    input: { summary: string; nextWakeAt: string | null; missionStatus?: MissionStatus },
   ): { cycle: MissionCycleRow; mission: MissionRow } {
     const cycle = this.store.getMissionCycle(cycleId);
     if (cycle === undefined) {
@@ -743,7 +888,8 @@ export class MissionService {
       ended_at: ts,
     });
     this.store.updateMission(cycle.mission_id, {
-      status: "sleeping",
+      // B12：等决策时真进 waiting_approval，不再一律 sleeping 装没事。
+      status: input.missionStatus ?? "sleeping",
       next_wake_at: input.nextWakeAt,
       updated_at: ts,
     });
@@ -941,8 +1087,8 @@ export class MissionService {
     if (mission.status === "archived") {
       throw new HttpError(
         ERROR_CODES.MISSION_INVALID_STATE,
-        `使命当前状态 ${mission.status} 不允许完成`,
-        "已归档的使命只读",
+        loc(`使命当前状态 ${mission.status} 不允许完成`, `The mission's current status ${mission.status} doesn't allow completing`),
+        loc("已归档的使命只读", "An archived mission is read-only"),
       );
     }
     const ts = this.now();

@@ -1,9 +1,8 @@
-import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
   ERROR_CODES,
@@ -15,13 +14,71 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import {
+  composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
+  sha256Hex,
+} from "../memory/harness-control.js";
+import { assembleChildEnv } from "./child-env.js";
+import {
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  finalizeRun,
+  killTree,
+  realSpawn,
+  resolveWorkspace,
+  runLineChild,
+  spawnFailureFor,
+  writeStdin,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { fakeChild } from "./common/fake.js";
+import { removeTempFile, writeRestrictedTemp } from "./temp-files.js";
+import { yamlScalar } from "../providers/yaml-lite.js";
 import { detectDshCapabilities, type DshCapabilities } from "./dsh-capabilities.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
+import { classifyHomePath, detectionEnv, findNpmGlobalPackage, findOnPath, packageVersion } from "./common/detect.js";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
 const MESSAGE_LIMIT = 500;
-const STDERR_LIMIT = 300;
-const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access", "plan-mode"];
+// A2 实测：plan-mode 没注册，全集只有这三个。
+const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"];
+
+/**
+ * C10：DSH 默认 headless profile 没有记忆插件（三个槽位 --dump-config
+ * 验过），风险在用户往 profile 里装的插件。启动时扫 profile 的依赖和
+ * patch 层，名字像记忆/回忆类的列出来警告。启发式就是启发式：
+ * 改了名的插件认不出来，接管状态里写明了，不拿它冒充证明。
+ */
+export function scanDshMemoryPlugins(dshHome: string, profile: string): string[] {
+  const dir = join(dshHome, "profiles", profile);
+  const suspicious = new Set<string>();
+  const looksLikeMemory = (name: string): boolean =>
+    /memory|mem0|letta|recall|long[-_]?term|knowledge[-_]?base/i.test(name) &&
+    !/in[-_]?memory/i.test(name);
+  try {
+    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+    };
+    for (const name of Object.keys(pkg.dependencies ?? {})) {
+      if (looksLikeMemory(name)) suspicious.add(name);
+    }
+  } catch {
+    // profile 还没建（首次启动 dsh 自己建），没东西可扫。
+  }
+  try {
+    const patch = readFileSync(join(dir, "cordis.patch.yml"), "utf8");
+    for (const match of patch.matchAll(/(?:name|id):\s*['"]?([^'"\s]+)/g)) {
+      if (looksLikeMemory(match[1]!)) suspicious.add(match[1]!);
+    }
+  } catch {
+    // 同上。
+  }
+  return [...suspicious];
+}
 
 export interface SpawnedProcess {
   stdout: Readable | null;
@@ -46,6 +103,9 @@ export interface DshOptions {
   spawnImpl?: SpawnImpl;
   /** 启动 dsh 的 node。默认 process.execPath。 */
   nodePath?: string;
+  homeDir?: string;
+  envPath?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 interface Slot {
@@ -56,10 +116,12 @@ interface Slot {
   version: string;
   bin: string;
   capabilities: DshCapabilities;
+  externalHome: boolean;
 }
 
 interface RunState {
   child: SpawnedProcess | null;
+  patchFile: string | null;
   aborted: boolean;
   settled: boolean;
   finishAbort: (() => void) | null;
@@ -79,33 +141,11 @@ const BASE_CAPABILITIES = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  models: true,
   slots: true,
   profiles: true,
-  efforts: [] as string[],
+  efforts: ["low", "medium", "high", "max"],
 };
-
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
 
 function fileStat(path: string): Stats | null {
   try {
@@ -173,80 +213,9 @@ const SURVEYED_VERSIONS = new Set([
   "0.3.0-alpha.1", "0.3.0-rc.1", "0.3.0-rc.2", "0.3.0-rc.3", "0.3.0-rc.4",
 ]);
 
-function killTree(child: SpawnedProcess, platform: NodeJS.Platform): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // 进程可能已经退出
-  }
-}
 
 /** 把「有新数据」收成一个可等待的门，避免漏掉 await 之前发生的事件。 */
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
 
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
 
 function emptyUsage(): UsageAcc {
   return {
@@ -268,9 +237,11 @@ function addUsage(acc: UsageAcc, step: Usage): void {
     "cache_read_tokens",
     "cache_write_tokens",
     "reasoning_tokens",
-    "total_tokens",
   ] as const;
   acc.seen = true;
+  // step 的 totalTokens 是单请求上下文总量（input+cache+output），
+  // 跨 step 累加会把历史上下文重复计数。最终 total 由 usageEvent
+  // 从累加分量现算，不吃上游这个数。
   for (const key of keys) {
     const value = step[key];
     if (value === null) continue;
@@ -279,31 +250,87 @@ function addUsage(acc: UsageAcc, step: Usage): void {
 }
 
 function usageEvent(acc: UsageAcc, final: boolean): Usage {
+  const parts = [acc.input_tokens, acc.output_tokens, acc.cache_read_tokens, acc.cache_write_tokens];
   return {
     input_tokens: acc.input_tokens,
     output_tokens: acc.output_tokens,
     cache_read_tokens: acc.cache_read_tokens,
     cache_write_tokens: acc.cache_write_tokens,
     reasoning_tokens: acc.reasoning_tokens,
-    total_tokens: acc.total_tokens,
+    total_tokens: parts.some((v) => v !== null) ? parts.reduce<number>((a, v) => a + (v ?? 0), 0) : null,
     source: "provider",
     final,
   };
 }
 
+
+/**
+ * 每轮 Cordis patch（2026-12-21 真二进制验过）。DSH 没有 --model，
+ * 供应商和模型都靠这份 patch：llm-pi-ai 命名供应商（apiKeyEnv 只写
+ * 变量名，密钥在子进程环境）加 agent-default-model 钉路由。工具桥
+ * 走官方 `- insert:` 插 @deepseek-ai/dsh-mcp-client——直接写新 id
+ * 会被 patch 校验拒。stdio 桥接器启动前会清掉凭据样的环境变量，
+ * 所以桥配置路径必须显式进 config.env。没供应商也没桥就回 null，
+ * DSH 沿用槽位 profile 自己的配置。
+ */
+export function buildDshPatch(input: AdapterRunInput, cwd: string): string | null {
+  const provider = input.instance_run?.provider_run ?? null;
+  const model = input.model ?? input.instance_run?.model ?? null;
+  const channel = input.tool_channel ?? null;
+  const lines: string[] = [];
+  if (provider && !provider.official && provider.base_url && model) {
+    const api = provider.protocol === "anthropic_compat" ? "anthropic-messages" : "openai-completions";
+    const entry = provider.models.find((m) => m.id === model);
+    const efforts = entry && entry.efforts.length > 0 ? entry.efforts : ["low", "medium", "high", "max"];
+    lines.push("- id: llm-pi-ai", "  config:", "    providers:", `      ${provider.native_id}:`);
+    lines.push("        apiKeyEnv: NEXUSCORE_DSH_API_KEY", `        api: ${api}`, `        baseURL: ${yamlScalar(provider.base_url)}`);
+    if (api === "openai-completions") {
+      // 官方文档：OpenAI 兼容网关常不认 developer role 和新 max 字段。
+      lines.push("        compat:", "          supportsDeveloperRole: false", "          maxTokensField: max_tokens");
+    }
+    if (input.effort) lines.push(`        reasoning: ${yamlScalar(input.effort)}`);
+    lines.push("        models:", `          - id: ${yamlScalar(model)}`);
+    lines.push(`            contextWindow: ${entry?.context_tokens ?? 262144}`);
+    lines.push(`            maxTokens: ${entry?.max_output_tokens ?? 16384}`);
+    if (entry?.multimodal) lines.push("            input: [text, image]");
+    lines.push("            reasoningEfforts:");
+    for (const level of efforts) if (level !== "off") lines.push(`              ${level}: ${yamlScalar(level)}`);
+    lines.push("- id: agent-default-model", "  config:", `    provider: ${provider.native_id}`, `    model: ${yamlScalar(model)}`);
+  } else if (provider && !provider.official && !provider.base_url && model) {
+    // DeepSeek 官方路由只钉模型，密钥走 DEEPSEEK_API_KEY。
+    lines.push("- id: agent-default-model", "  config:", "    provider: deepseek-official", `    model: ${yamlScalar(model)}`);
+    if (input.effort) lines.push("- id: llm-deepseek", "  config:", `    reasoningEffort: ${yamlScalar(input.effort)}`);
+  }
+  if (channel) {
+    lines.push("- insert:", "    - id: nexuscore-mcp", '      name: "@deepseek-ai/dsh-mcp-client"', "      config:");
+    lines.push("        transport: stdio", `        serverName: ${yamlScalar(channel.server_name)}`);
+    lines.push(`        command: ${yamlScalar(channel.node_path)}`);
+    lines.push(`        args: [${JSON.stringify(channel.shim_path)}]`);
+    lines.push(`        env: { NEXUSCORE_TOOL_BRIDGE_CONFIG: ${JSON.stringify(channel.bridge_config_file)} }`);
+    lines.push(`        cwd: ${yamlScalar(cwd)}`, "        toolCallTimeoutMs: 120000", "        closeTimeoutMs: 5000", "        expandTemplates: false", "        failOnStartupError: true");
+  }
+  return lines.length ? `${lines.join("\n")}\n` : null;
+}
+
 export class DshAdapter implements HarnessAdapter {
   readonly id = "dsh";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly platform: NodeJS.Platform;
   private readonly spawnImpl: SpawnImpl;
   private readonly nodePath: string;
   private readonly dataDirOf: () => string;
+  private readonly homeDir: string;
+  private readonly detectEnv: NodeJS.ProcessEnv;
+  private rejectedSlots: string[] = [];
 
   constructor(options: DshOptions = {}) {
     this.platform = options.platform ?? osPlatform();
-    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+    this.spawnImpl = options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as SpawnedProcess);
     this.nodePath = options.nodePath ?? process.execPath;
+    this.homeDir = options.homeDir ?? homedir();
+    this.detectEnv = detectionEnv(options.env, options.envPath);
     const injected = options.dataDir;
     this.dataDirOf =
       injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
@@ -312,13 +339,17 @@ export class DshAdapter implements HarnessAdapter {
   async describe(): Promise<HarnessDescriptor> {
     const { usable, skipped } = this.partitionSlots(this.loadSlots());
     const first = usable[0];
-    const permission = usable.some((slot) => slotPermission(slot)) ? [...PERMISSION_MODES] : [];
+    // BUG-A5-2：以前只要任一槽位支持权限就广告全部，选了旧槽位的人要等发
+    // 消息才被拒。描述符现在只广告所有可用槽位都支持的（交集）；选定槽位后
+    // 的真实能力走 slotCapabilities()，设置页和会话校验都用那份。
+    const permission =
+      usable.length > 0 && usable.every((slot) => slotPermission(slot)) ? [...PERMISSION_MODES] : [];
     const versions = usable.map((slot) => `${slot.id}@${slot.version}`).join(", ");
     const notes = [...this.detectionNotes(usable), ...this.skipNotes(skipped)];
     const tail = notes.length > 0 ? notes.join("") : "";
     const description = first
-      ? `dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征自动识别；模型与 effort 走槽位 profile 配置（M5 接入）。${tail}`
-      : `dsh 多版本槽位。能力按槽位包内特征自动识别；模型与 effort 走槽位 profile 配置（M5 接入）。${tail}`;
+      ? localized(loc(`dsh 多版本槽位（${usable.length} 个：${versions}）。能力按槽位包内特征识别；模型、effort 和 MCP 工具桥走每轮 Cordis patch，自定义供应商已真跑通；DeepSeek 官方路由等真 Key。${tail}`, `dsh multi-version slots (${usable.length}: ${versions}). Capabilities come from features inside each slot's package; model, effort, and the MCP tool bridge go through a per-turn Cordis patch; a custom provider ran for real, while the DeepSeek official route still waits on a real key.${tail}`))
+      : localized(loc(`dsh 多版本槽位。能力按槽位包内特征识别；模型、effort 和 MCP 工具桥走每轮 Cordis patch，自定义供应商已真跑通；DeepSeek 官方路由等真 Key。${tail}`, `dsh multi-version slots. Capabilities come from features inside each slot's package; model, effort, and the MCP tool bridge go through a per-turn Cordis patch; a custom provider ran for real, while the DeepSeek official route still waits on a real key.${tail}`));
     return {
       id: "dsh",
       name: "dsh",
@@ -326,20 +357,72 @@ export class DshAdapter implements HarnessAdapter {
       installed: first !== undefined,
       version: first?.version ?? null,
       auth_state: "unknown",
-      availability: first ? "ready" : "not_configured",
+      // A1：有槽位只证明装了某个版本，凭据在不在探测不到，不许 ready。
+      // 槽位全都缺 --json 时装了也跑不了，runnable 明确给 false。
+      install_state: first || skipped.length > 0 ? "installed_unconfigured" : "not_installed",
+      availability: first || skipped.length > 0 ? "not_configured" : "not_installed",
+      ...(first ? {} : { runnable: false }),
       unavailable_reason: first
-        ? null
+        ? localized(loc("已登记可用槽位，但槽位里的凭据/登录状态探测不到；真实调用未验证", "Usable slots are registered, but the credential and login state inside them can't be probed; real calls are unverified"))
         : skipped.length > 0
-          ? `已配置的 DSH 槽位都不支持 --json 无头事件流（${this.slotsPath()}）`
-          : `尚未配置 DSH 槽位（${this.slotsPath()}）`,
+          ? localized(loc(`已配置的 DSH 槽位都不支持 --json 无头事件流（${this.slotsPath()}）`, `None of the configured DSH slots supports the --json headless event stream (${this.slotsPath()})`))
+          : this.globalHint().reason,
       capabilities: { ...BASE_CAPABILITIES, permission_modes: permission },
       models: [],
+      detection: first
+        ? {
+            source: "slot",
+            path: first.bin,
+            version_source: join(first.root, "node_modules", "@deepseek-ai", "dsh", "package.json"),
+            reason: localized(loc(`用受管槽位 ${first.id}（${first.version}），能力按包内特征识别${this.rejectedSlots.length ? `；另有槽位被拒：${this.rejectedSlots.join("；")}` : ""}`, `Using managed slot ${first.id} (${first.version}), with capabilities read from the package itself${this.rejectedSlots.length ? `; other slots were rejected: ${this.rejectedSlots.join("; ")}` : ""}`)),
+            executable: null,
+            external_home: first.externalHome,
+          }
+        : this.globalHint(),
+    };
+  }
+
+  /**
+   * A10：没有槽位时也去 PATH 和 npm 全局看一眼。DSH 必须走槽位（每槽
+   * 独立 home 和 profile），全局那份不能直接跑，但发现它就该告诉用户
+   * 「在安装中心把它登记成槽位」，而不是装作这台机器上什么都没有。
+   */
+  private globalHint(): NonNullable<HarnessDescriptor["detection"]> {
+    const rejected = this.rejectedSlots.length ? localized(loc(`槽位被拒：${this.rejectedSlots.join("；")}。`, `Slots rejected: ${this.rejectedSlots.join("; ")}. `)) : "";
+    const pkgDir = findNpmGlobalPackage("@deepseek-ai/dsh", this.detectEnv, this.platform);
+    if (pkgDir) {
+      const version = packageVersion(pkgDir, "@deepseek-ai/dsh");
+      return {
+        source: "global_npm",
+        path: pkgDir,
+        version_source: version?.source ?? null,
+        reason: localized(loc(`${rejected}在 npm 全局找到 @deepseek-ai/dsh${version ? `@${version.version}` : ""}，但 DSH 要按槽位跑（每槽独立 home）。在安装中心手选这个目录就能登记成槽位，或者一键装一个新槽位`, `${rejected}Found @deepseek-ai/dsh${version ? `@${version.version}` : ""} in the npm global install, but DSH runs per slot (each slot gets its own home). Pick this directory in the install center to register it as a slot, or one-click install a new one`)),
+        executable: null,
+      };
+    }
+    const onPath = findOnPath(["dsh"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) {
+      return {
+        source: "path",
+        path: onPath,
+        version_source: null,
+        reason: localized(loc(`${rejected}PATH 上有 dsh 入口，但 DSH 要按槽位跑。在安装中心手选它的安装目录登记成槽位，或者一键装新槽位`, `${rejected}There's a dsh entry point on PATH, but DSH runs per slot. Pick its install directory in the install center to register it as a slot, or one-click install a new one`)),
+        executable: true,
+      };
+    }
+    return {
+      source: "none",
+      path: null,
+      version_source: null,
+      reason: localized(loc(`${rejected}受管槽位、PATH、npm 全局都没有 DSH。在安装中心一键装一个槽位`, `${rejected}No DSH in managed slots, on PATH, or in the npm global install. One-click install a slot in the install center`)),
+      executable: null,
     };
   }
 
   run(input: AdapterRunInput): AdapterRun {
     const state: RunState = {
       child: null,
+      patchFile: null,
       aborted: input.signal.aborted,
       settled: false,
       finishAbort: null,
@@ -365,6 +448,44 @@ export class DshAdapter implements HarnessAdapter {
     };
   }
 
+  /**
+   * 每个槽位自己的能力（A5）。设置界面按所选槽位收窄权限选项，服务端建
+   * 会话时按同一份校验——两处共用，免得界面拦了、接口放行。
+   */
+  slotCapabilities(): {
+    id: string;
+    version: string;
+    permission_modes: string[];
+    basis: string;
+    usable: boolean;
+    note: string | null;
+    default_profile: string;
+    home: string;
+  }[] {
+    const { usable, skipped } = this.partitionSlots(this.loadSlots());
+    const usableIds = new Set(usable.map((slot) => slot.id));
+    return [...usable, ...skipped].map((slot) => {
+      const hasPermission = slotPermission(slot);
+      const basis = slot.capabilities.detected
+        ? "包内特征（headless 包的旗表）"
+        : "未能读取 headless 包，按版本号保守推断（0.2.2 起才有权限旗）";
+      return {
+        id: slot.id,
+        version: slot.version,
+        permission_modes: hasPermission ? [...PERMISSION_MODES] : [],
+        basis,
+        usable: usableIds.has(slot.id),
+        note: !usableIds.has(slot.id)
+          ? "这个槽位不支持 --json 无头事件流，跑不了"
+          : hasPermission
+            ? null
+            : `槽位 ${slot.id}（${slot.version}）没有 --permission-mode，选它就不能强制权限；换 0.2.2 以上的槽位才有`,
+        default_profile: slot.defaultProfile,
+        home: slot.dshHome,
+      };
+    });
+  }
+
   private slotsPath(): string {
     return join(this.dataDirOf(), "harness", "dsh", "slots.json");
   }
@@ -385,24 +506,28 @@ export class DshAdapter implements HarnessAdapter {
     const unread = slots.filter((slot) => !slot.capabilities.detected);
     if (unread.length > 0) {
       const listed = unread.map((slot) => `${slot.id}@${slot.version}`).join(", ");
-      notes.push(`槽位 ${listed} 未能读取 headless 包特征，按版本号保守推断。`);
+      notes.push(localized(loc(`槽位 ${listed} 未能读取 headless 包特征，按版本号保守推断。`, ` Slots ${listed} wouldn't yield their headless package features, so they're inferred conservatively from the version number.`)));
     }
     const unlisted = slots.filter((slot) => !SURVEYED_VERSIONS.has(slot.version));
     if (unlisted.length > 0) {
       const listed = [...new Set(unlisted.map((slot) => slot.version))].join(", ");
-      notes.push(`版本 ${listed} 未列入兼容矩阵（已按包内特征自动识别）。`);
+      notes.push(localized(loc(`版本 ${listed} 未列入兼容矩阵（已按包内特征自动识别）。`, ` Versions ${listed} aren't in the compatibility matrix (recognized automatically from package features).`)));
     }
     return notes;
   }
 
   private skipNotes(slots: Slot[]): string[] {
     if (slots.length === 0) return [];
-    const listed = slots.map((slot) => `${slot.id}@${slot.version}（不支持 --json 无头事件流）`).join(", ");
-    return [`已跳过槽位 ${listed}。`];
+    const listed = slots.map((slot) => localized(loc(
+      `${slot.id}@${slot.version}（不支持 --json 无头事件流）`,
+      `${slot.id}@${slot.version} (no --json headless event stream)`,
+    ))).join(", ");
+    return [localized(loc(`已跳过槽位 ${listed}。`, ` Skipped slots ${listed}.`))];
   }
 
   /** 只读 slots.json 与 package.json。坏槽位跳过，文件缺失或 JSON 非法视为未配置。 */
   private loadSlots(): Slot[] {
+    this.rejectedSlots = [];
     let raw: string;
     try {
       raw = readFileSync(this.slotsPath(), "utf8");
@@ -432,6 +557,13 @@ export class DshAdapter implements HarnessAdapter {
     const root = typeof record["root"] === "string" ? record["root"] : "";
     const dshHome = typeof record["dsh_home"] === "string" ? record["dsh_home"] : "";
     if (id === "" || root === "" || dshHome === "") return null;
+    // S1A-6：手写槽位表把 dsh_home 指回 ~/.dsh 以前不校验。默认拒绝，
+    // 槽位记录显式带 allow_external_home 才放行并持续标注外部目录。
+    const homeVerdict = classifyHomePath(dshHome, this.dataDirOf(), this.homeDir);
+    if (homeVerdict.kind === "protected" && record["allow_external_home"] !== true) {
+      this.rejectedSlots.push(localized(loc(`${id} 的数据目录${homeVerdict.detail}，默认不碰真实目录`, `${id}'s data directory${homeVerdict.detail}; NexusCore doesn't touch real directories by default`)));
+      return null;
+    }
     const defaultProfile =
       typeof record["default_profile"] === "string" && record["default_profile"] !== ""
         ? record["default_profile"]
@@ -456,7 +588,7 @@ export class DshAdapter implements HarnessAdapter {
     const pkgDir = join(pkgPath, "..");
     const bin = isAbsolute(rel) ? rel : join(pkgDir, rel);
     if (fileStat(bin)?.isFile() !== true) return null;
-    return { id, root, dshHome, defaultProfile, version, bin, capabilities: detectDshCapabilities(root) };
+    return { id, root, dshHome, defaultProfile, version, bin, capabilities: detectDshCapabilities(root), externalHome: homeVerdict.kind !== "managed" };
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -466,8 +598,8 @@ export class DshAdapter implements HarnessAdapter {
     if (slots.length === 0) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "尚未配置 DSH 槽位",
-        `在 ${this.slotsPath()} 配置槽位（M5 提供图形化管理）`,
+        localized(loc("尚未配置 DSH 槽位", "No DSH slot is configured yet")),
+        localized(loc(`在 ${this.slotsPath()} 配置槽位（M5 提供图形化管理）`, `Configure a slot in ${this.slotsPath()} (M5 provides graphical management)`)),
       );
     }
     const wanted = input.harness_slot ?? slots[0]!.id;
@@ -475,69 +607,126 @@ export class DshAdapter implements HarnessAdapter {
     if (!slot) {
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        `DSH 槽位不存在: ${wanted}`,
-        "检查会话的 harness_slot 或 slots.json",
+        localized(loc(`DSH 槽位不存在: ${wanted}`, `DSH slot doesn't exist: ${wanted}`)),
+        localized(loc("检查会话的 harness_slot 或 slots.json", "Check the session's harness_slot or slots.json")),
       );
     }
     this.assertRunnable(slot, input);
+    if (input.permission?.native_mode && !slotPermission(slot)) {
+      yield {
+        type: "adapter.warning",
+        data: {
+          code: "PERMISSION_LIMITED",
+          message: `这个 DSH 槽位（${slot.version}）没有权限旗，工作区预设对它只是标签：没有沙箱，它实际能写工作区外`,
+        },
+      };
+    }
 
     const cwd = this.resolveCwd(input);
     const profile = input.harness_profile ?? slot.defaultProfile;
+    const patch = buildDshPatch(input, cwd);
+    if (patch !== null) state.patchFile = writeRestrictedTemp(this.dataDirOf(), "dsh-patch.yml", patch);
     const args = [
       slot.bin,
       "--profile",
       profile,
+      // --patch 是根命令的旗，放在 --json 后面它直接报 unknown option。
+      ...(state.patchFile ? ["--patch", state.patchFile] : []),
       "--json",
       ...(input.harness_session_id ? ["--session-id", input.harness_session_id] : []),
-      ...(input.permission_mode ? ["--permission-mode", input.permission_mode] : []),
+      // A7（BUG-A7-2）：探到的 approval-policy/add-dir 特征真用上。
+      // headless 里 ask 没人应答，预设一律给 never 靠沙箱定边界，
+      // 越界直接失败；--add-dir 只在 workspace-write 下追加工作区。
+      // 旗只在槽位真有的时候传，旧槽位在 assertRunnable 已经拦了
+      // 权限模式，这里不重复发明。
+      ...(() => {
+        const permission = input.permission ?? null;
+        const mode = permission ? permission.native_mode : input.permission_mode;
+        const flags: string[] = [];
+        if (mode && slotPermission(slot)) flags.push("--permission-mode", mode);
+        if (permission?.approval_policy && slot.capabilities.flags.approvalPolicy) {
+          flags.push("--approval-policy", permission.approval_policy);
+        }
+        if (mode === "workspace-write" && slot.capabilities.flags.addDir) {
+          for (const dir of permission?.additional_dirs ?? []) flags.push("--add-dir", dir);
+        }
+        return flags;
+      })(),
       "-",
     ];
 
     let child: SpawnedProcess;
     try {
-      child = this.spawnImpl(this.nodePath, args, {
+      child = this.spawnImpl(this.nodePath, args, childSpawnOptions(this.platform, {
         cwd,
-        env: { ...process.env, DSH_HOME: slot.dshHome },
+        env: assembleChildEnv({
+          injected: { ...(input.instance_run?.env ?? {}), DSH_HOME: slot.dshHome },
+        }),
         stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      });
+      }));
     } catch (error) {
       throw this.spawnFailure(error);
     }
     state.child = child;
-    this.writePrompt(child, input.text);
+    // C10：注入 + 插件扫描 + manifest。逐槽插件落地前，统一记忆走前缀；
+    // 扫到记忆类插件就当场警告，不悄悄让它和统一记忆并行。
+    let promptText = input.text;
+    if (input.memory_injection !== null && input.memory_injection !== undefined) {
+      const memoryText = composeMemoryInjectionText(input.memory_injection);
+      if (memoryText !== "") promptText = `${memoryText}\n\n---\n\n${input.text}`;
+      const plugins = scanDshMemoryPlugins(slot.dshHome, profile);
+      if (plugins.length > 0) {
+        yield {
+          type: "adapter.warning",
+          data: {
+            code: "MEMORY_NATIVE_PLUGIN_PRESENT",
+            message: `DSH 槽位 ${slot.id} 的 ${profile} profile 里有疑似记忆插件（${plugins.join("、")}），它可能和统一记忆平行读写。想符合唯一记忆保证，先把它从 profile 里拿掉。`,
+          },
+        };
+      }
+      const { warning } = recordInjection(this.dataDirOf(), {
+        ...manifestBase({
+          adapter: "dsh",
+          adapterVersion: slot.version,
+          profile,
+          sessionId: input.session_id,
+          method: `prompt_prefix(slot=${slot.id})`,
+          injection: input.memory_injection,
+          injectionText: memoryText,
+          disabledSwitches:
+            plugins.length > 0
+              ? [`警告：profile 含疑似记忆插件 ${plugins.join("、")}`]
+              : ["默认 profile 无记忆插件（启动时扫描过依赖与 patch）"],
+          isolation: { mechanism: "managed_home", path: slot.dshHome, user_global_config_untouched: true },
+        }),
+        target_paths: [join(slot.dshHome, "profiles", profile)],
+        original_hash: null,
+        generated_hash: sha256Hex(`${slot.id}@${slot.version}:${profile}`),
+        global_config_touched: false,
+        restore_action: { kind: "ephemeral", note: "没改 DSH 配置；注入只在这一轮的 stdin 里" },
+      });
+      if (warning !== null) yield manifestWarningEvent(warning);
+    }
+    writeStdin(child, `${promptText}\n`);
 
-    const gate = new Gate();
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    const stopOnAbort = (): Promise<never> => abortWait;
-    const rawTail: string[] = [];
-    let stderr = "";
     let sawSession: string | null = input.harness_session_id;
     let sawFinal = false;
-    let finalReason: string | null = null;
+    let finalError: { code: string | null; message: string } | null = null;
     let textN = 0;
     let reasoningN = 0;
     let toolN = 0;
     let sawText = false;
+    let lastText = "";
+    let lastTextId = "";
+    let lastTextTruncated = false;
     const usageAcc = emptyUsage();
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let stdoutDone = false;
-    let exited = false;
+    let usageStepN = 0;
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const lines = new LineBuffer();
     const queue: AdapterEvent[] = [];
-    const pending: string[] = [];
     let failure: NxcError | null = null;
 
-    const noteRaw = (line: string): void => {
-      const clipped = line.length > RAW_LINE_LIMIT ? line.slice(0, RAW_LINE_LIMIT) : line;
-      rawTail.push(clipped);
-      if (rawTail.length > RAW_TAIL) rawTail.shift();
-    };
+    const diagnostics = new RunDiagnostics();
+    const noteRaw = (line: string): void => diagnostics.invalid(line);
 
     const pushSession = (id: string): void => {
       if (id === "" || id === sawSession) return;
@@ -594,6 +783,7 @@ export class DshAdapter implements HarnessAdapter {
         if (typeof record["sessionId"] === "string") pushSession(record["sessionId"]);
         return;
       }
+      if (record["truncated"] === true) diagnostics.truncated(`${type} 超过 8 KiB 被上游截断`);
       if (type === "thinking") {
         if (typeof record["text"] !== "string") return;
         queue.push({
@@ -605,10 +795,10 @@ export class DshAdapter implements HarnessAdapter {
       if (type === "text") {
         if (typeof record["text"] !== "string") return;
         sawText = true;
-        queue.push({
-          type: "item.text.delta",
-          data: { item_id: `${input.turn_id}:text:${textN++}`, delta: record["text"] },
-        });
+        lastText = record["text"];
+        lastTextTruncated = record["truncated"] === true;
+        lastTextId = `${input.turn_id}:text:${textN++}`;
+        queue.push({ type: "item.text.delta", data: { item_id: lastTextId, delta: record["text"] } });
         return;
       }
       if (type === "tool_call") {
@@ -624,7 +814,7 @@ export class DshAdapter implements HarnessAdapter {
       if (type === "tool_result") {
         const callId =
           typeof record["callId"] === "string" && record["callId"] !== "" ? record["callId"] : String(toolN++);
-        const errored = record["status"] === "error";
+        const errored = record["status"] !== undefined && record["status"] !== "completed" && record["status"] !== "ok";
         queue.push({
           type: "item.tool_result",
           data: {
@@ -638,11 +828,23 @@ export class DshAdapter implements HarnessAdapter {
         return;
       }
       if (type === "status") {
+        if (record["phase"] === "turn_end") {
+          const reason = asRecord(record["reason"]);
+          const err = asRecord(reason?.["error"]);
+          if (err) finalError = { code: typeof err["code"] === "string" ? err["code"] : null, message: String(err["message"] ?? "") };
+        }
         if (record["phase"] === "step_end") {
           const raw = asRecord(record["usage"]);
           if (raw) {
             const step = mapUsage(raw);
             if (step) {
+              // B2：带步 id，runtime 靠它去重；上游没给就按到达序编号。
+              const native =
+                record["stepId"] ?? record["step_id"] ?? record["step"] ?? record["index"];
+              step.event_id =
+                typeof native === "string" || typeof native === "number"
+                  ? `${input.turn_id}:step:${native}`
+                  : `${input.turn_id}:step:${usageStepN++}`;
               addUsage(usageAcc, step);
               queue.push({ type: "usage", data: { usage: step } });
             }
@@ -652,102 +854,87 @@ export class DshAdapter implements HarnessAdapter {
       }
       if (type === "final") {
         sawFinal = true;
-        finalReason = typeof record["reason"] === "string" ? record["reason"] : null;
+        // A2 实测：reason 是 {kind:"error",error:{code,message}}，旧代码
+        // 当字符串读永远是 null；0.1.7 的 final 没 reason，靠 turn_end 那份。
+        const reason = asRecord(record["reason"]);
+        const err = asRecord(reason?.["error"]);
+        if (err) finalError = { code: typeof err["code"] === "string" ? err["code"] : null, message: String(err["message"] ?? "") };
+        if (finalError && (reason?.["kind"] === "error" || err)) {
+          failure = classifiedError(
+            { harness: "dsh", exit_code: 1, stdout: trimmed, stderr: "", message: finalError.message, structured_code: finalError.code },
+            redact(clip(finalError.message || "dsh 轮次失败", MESSAGE_LIMIT)),
+          );
+        }
         if (typeof record["sessionId"] === "string") pushSession(record["sessionId"]);
-        if (!sawText && typeof record["text"] === "string" && record["text"] !== "") {
-          sawText = true;
-          queue.push({
-            type: "item.text.delta",
-            data: { item_id: `${input.turn_id}:text:${textN++}`, delta: record["text"] },
-          });
+        if (typeof record["text"] === "string" && record["text"] !== "") {
+          // BUG-A12-1：final.text 是最后一 step 全文。step 文本被 8 KiB
+          // 截断时旧代码因为 sawText 为真把全文丢了；现在补发差额。
+          // final 自己也被截断时补不回来，诊断里留着 truncated，不装完整。
+          const full = record["text"];
+          if (!sawText) {
+            sawText = true;
+            queue.push({ type: "item.text.delta", data: { item_id: `${input.turn_id}:text:${textN++}`, delta: full } });
+          } else if (full.startsWith(lastText) && full.length > lastText.length) {
+            queue.push({ type: "item.text.delta", data: { item_id: lastTextId, delta: full.slice(lastText.length) } });
+            lastText = full;
+          } else if (lastTextTruncated && record["truncated"] !== true && full !== lastText) {
+            // 截断标记可能改了尾巴，前缀对不上就别猜着拼，诊断说清。
+            diagnostics.truncated("DSH step 文本被截断且 final 全文前缀对不上，尾巴没补");
+          }
         }
         if (usageAcc.seen) queue.push({ type: "usage", data: { usage: usageEvent(usageAcc, true) } });
         return;
       }
       if (type === "error") {
         const message = typeof record["message"] === "string" ? record["message"] : "dsh 返回错误";
-        failure = new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        failure = classifiedError(
+          { harness: "dsh", exit_code: 1, stdout: trimmed, stderr: "", message },
           redact(clip(message, MESSAGE_LIMIT)) || "dsh 返回错误",
-          "检查 DSH 配置、登录态与 profile",
         );
+        return;
       }
+      diagnostics.unknown(type, trimmed);
     };
 
-    stdout.setEncoding("utf8");
-    stderrStream.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      pending.push(...lines.push(chunk));
-      gate.open();
-    });
-    stdout.on("end", () => {
-      pending.push(...lines.flush());
-      stdoutDone = true;
-      gate.open();
-    });
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      stdoutDone = true;
-      gate.open();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      gate.open();
-    });
-
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
-
+    void abortWait.catch(() => undefined);
     try {
-      for (;;) {
-        while (pending.length > 0) {
-          if (state.aborted) throw abortError();
-          handleLine(pending.shift()!);
-          while (queue.length > 0) yield queue.shift()!;
-          if (failure) throw failure;
-        }
-        if (stdoutDone) break;
-        await Promise.race([gate.wait(), stopOnAbort()]);
-      }
-      while (queue.length > 0) yield queue.shift()!;
-      if (failure) throw failure;
-      if (state.aborted) throw abortError();
-
-      if (!exited) await Promise.race([gate.wait(), stopOnAbort()]);
-      if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (exitCode !== 0 || exitSignal !== null) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : String(exitCode ?? "null");
-        const reason = finalReason ?? "-";
-        const detail = tail === "" ? "" : `：${tail}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `dsh 退出码 ${codeText}（reason: ${reason}）${detail}`,
-          "检查 DSH 登录、模型配置与 profile",
-        );
-      }
-      if (!sawFinal) {
-        yield { type: "adapter.warning", data: { code: "dsh.no_final", message: "dsh 以退出码 0 结束，但没有 final 事件" } };
-      }
-    } catch (error) {
-      if (isAbort(error) || state.aborted) {
-        if (state.child) killTree(state.child, this.platform);
-        throw abortError();
-      }
-      throw error;
+      const outcome = yield* runLineChild(
+        child,
+        {
+          harness: "dsh",
+          platform: this.platform,
+          diagnostics,
+          isAborted: () => state.aborted,
+          abortWait,
+          totalTimeoutMs: input.instance_run?.run_timeout_ms ?? null,
+          isPaused: () => input.approval_waiting?.() ?? false,
+        },
+        (line) => {
+          handleLine(line);
+          const events = queue.splice(0);
+          return { events, fatal: failure };
+        },
+      );
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
+      const warning = diagnostics.warning("dsh");
+      if (warning) yield warning;
+      const failed = finalizeRun({
+        harness: "dsh",
+        outcome,
+        diagnostics,
+        sawTerminal: sawFinal && !finalError,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } finally {
       state.settled = true;
       state.finishAbort = null;
+      if (state.patchFile) removeTempFile(this.dataDirOf(), state.patchFile, "dsh patch");
+      state.patchFile = null;
     }
   }
 
@@ -760,130 +947,58 @@ export class DshAdapter implements HarnessAdapter {
     if (caps.detected && !caps.flags.json) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `该 DSH 槽位（${slot.version}）不支持 --json 无头事件流`,
-        "换用受支持的槽位版本",
+        localized(loc(`该 DSH 槽位（${slot.version}）不支持 --json 无头事件流`, `That DSH slot (${slot.version}) doesn't support the --json headless event stream`)),
+        localized(loc("换用受支持的槽位版本", "Switch to a supported slot version")),
       );
     }
-    if (input.permission_mode && !slotPermission(slot)) {
+    const legacyMode = input.permission ? input.permission.legacy_native_mode : input.permission_mode;
+    if (legacyMode && !PERMISSION_MODES.includes(legacyMode)) {
+      // A5：plan-mode 是旧广告编出来的（A2 探针：预设只有三个）。存量会话里
+      // 还可能带着它，运行前当场说清，别把非法值递给子进程。
+      throw new NxcError(
+        ERROR_CODES.HARNESS_NOT_SUPPORTED,
+        localized(loc(`dsh 没有权限模式 ${legacyMode}`, `dsh has no permission mode ${legacyMode}`)),
+        localized(loc(`合法值：${PERMISSION_MODES.join(" / ")}，或统一预设 read_only / workspace / full_access。在会话设置里改掉再发。`, `Valid values: ${PERMISSION_MODES.join(" / ")}, or the unified presets read_only / workspace / full_access. Change it in the session settings and send again.`)),
+      );
+    }
+    // A7：只读预设和显式原生档落到没权限旗的旧槽位上必须拒绝，不能
+    // 跑起来才发现没闸。工作区/完全放行预设在旧槽位上能跑，但没有
+    // 沙箱——produce 会发警告明说，旗也不会硬传给不认它的旧版本。
+    const needsFlag = input.permission
+      ? input.permission.preset === "read_only" || input.permission.legacy_native_mode !== null
+      : !!input.permission_mode;
+    if (needsFlag && !slotPermission(slot)) {
       const basis = caps.detected ? "包内没有 --permission-mode" : "未能读取 headless 包特征，按版本号保守推断";
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `该 DSH 槽位（${slot.version}）不支持 --permission-mode（${basis}），无法强制执行权限`,
-        "改用带 --permission-mode 的槽位（0.2.2 起），或清空权限模式",
+        localized(loc(`该 DSH 槽位（${slot.version}）不支持 --permission-mode（${basis}），无法强制执行权限`, `That DSH slot (${slot.version}) doesn't support --permission-mode (${basis}), so permissions can't be enforced`)),
+        localized(loc("改用带 --permission-mode 的槽位（0.2.2 起），或清空权限模式", "Switch to a slot with --permission-mode (0.2.2 and up), or clear the permission mode")),
       );
     }
     if (input.harness_session_id && caps.detected && !caps.flags.sessionId) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
-        `该 DSH 槽位（${slot.version}）不支持 --session-id，无法续接会话`,
-        "换用 0.1.6 及以上的槽位，或清空 harness_session_id",
+        localized(loc(`该 DSH 槽位（${slot.version}）不支持 --session-id，无法续接会话`, `That DSH slot (${slot.version}) doesn't support --session-id, so the session can't be resumed`)),
+        localized(loc("换用 0.1.6 及以上的槽位，或清空 harness_session_id", "Switch to a slot 0.1.6 or newer, or clear harness_session_id")),
       );
     }
   }
 
-  /** prompt 只走 stdin。写失败（EPIPE 等）忽略。 */
-  private writePrompt(child: SpawnedProcess, text: string): void {
-    const stdin = child.stdin;
-    if (!stdin) return;
-    const done = (): void => undefined;
-    stdin.on("error", done);
-    try {
-      stdin.write(`${text}\n`, "utf8", () => {
-        try {
-          stdin.end();
-        } catch {
-          // 进程可能已经关掉 stdin
-        }
-      });
-    } catch {
-      // EPIPE
-    }
-  }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 dsh 的 node 或入口文件",
-        "检查槽位的 node 与 lib/bin.js",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 dsh";
-    return new NxcError(
-      ERROR_CODES.HARNESS_EXEC_FAILED,
-      redact(clip(message, MESSAGE_LIMIT)),
-      "检查 DSH 槽位配置",
-    );
+    return spawnFailureFor("dsh", error, "检查 DSH 槽位与 node 路径");
   }
 }
 
-/** 测试用假子进程。stdout/stderr 按块推，exit 在流结束之后。 */
-export function fakeProcess(options: {
-  stdout?: string[];
-  stderr?: string[];
-  exitCode?: number;
-  /** 卡住：不结束 stdout，直到 kill。 */
-  hang?: boolean;
-  /** spawn 阶段直接失败。 */
-  spawnError?: NodeJS.ErrnoException;
-}): SpawnedProcess & { killed: boolean; stdinText: string } {
-  const stdout = new Readable({ read() {} });
-  const stderr = new Readable({ read() {} });
-  const emitter = new EventEmitter();
-  let stdinText = "";
-  const stdin = new Writable({
-    write(chunk, _encoding, callback) {
-      stdinText += String(chunk);
-      proc.stdinText = stdinText;
-      callback();
-    },
-  });
-  const proc: SpawnedProcess & { killed: boolean; stdinText: string } = {
-    stdout,
-    stderr,
-    stdin,
-    pid: 4242,
-    killed: false,
-    stdinText: "",
-    kill() {
-      proc.killed = true;
-      queueMicrotask(() => emitter.emit("exit", null, "SIGKILL"));
-      return true;
-    },
-    once(event: "error" | "exit", listener: (...args: never[]) => void) {
-      emitter.once(event, listener as (...args: unknown[]) => void);
-      return proc;
-    },
-  };
-  queueMicrotask(() => {
-    if (options.spawnError) {
-      emitter.emit("error", options.spawnError);
-      return;
-    }
-    for (const chunk of options.stderr ?? []) stderr.push(chunk);
-    stderr.push(null);
-    if (options.hang) return;
-    for (const chunk of options.stdout ?? []) stdout.push(chunk);
-    stdout.push(null);
-    queueMicrotask(() => emitter.emit("exit", options.exitCode ?? 0, null));
-  });
-  return proc;
+/** 测试用假子进程（A9 公共实现）。 */
+export function fakeProcess(options: Parameters<typeof fakeChild>[0]): ReturnType<typeof fakeChild> {
+  return fakeChild(options);
 }

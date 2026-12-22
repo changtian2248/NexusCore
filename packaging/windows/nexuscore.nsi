@@ -50,8 +50,8 @@ VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
 VIAddVersionKey "FileDescription" "NexusCore 安装程序（Windows x64，未签名）"
 VIAddVersionKey "FileVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
-VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 NexusCore contributors. GPL-3.0-only."
-VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source under GPL-3.0."
+VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 NexusCore contributors. MIT + NO ANTHROPIC."
+VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Licensed under MIT + NO ANTHROPIC."
 
 ; ---- 现代品牌界面（MUI2，简体中文） ----
 !define MUI_ICON "${ASSET_DIR}\installer.ico"
@@ -64,13 +64,13 @@ VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source 
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "${ASSET_DIR}\unwelcome.bmp"
 
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 ${PRODUCT_DISPLAY_NAME}"
-!define MUI_WELCOMEPAGE_TEXT "版本 ${PRODUCT_VERSION}（Windows x64）· 开源 GPL-3.0$\r$\n$\r$\n本地优先的多 Harness AI 协作工作台：会话、团队、持续思考使命、NexusMemory 统一记忆、可替换 UI 包、通知与决策中心、预算与备份。$\r$\n$\r$\n本安装包未进行代码签名：首次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，请选择“更多信息 → 仍要运行”。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；会创建桌面与开始菜单快捷方式。用户数据保存在 %USERPROFILE%\.nexuscore，与安装目录分离，卸载时默认保留。$\r$\n$\r$\n运行需要 Windows 10/11 x64 与 WebView2 运行时（Windows 11 及已更新的 Windows 10 通常已内置）。$\r$\n$\r$\n点击“下一步”继续。"
+!define MUI_WELCOMEPAGE_TEXT "版本 ${PRODUCT_VERSION}（Windows x64）· MIT + NO ANTHROPIC$\r$\n$\r$\n本地优先的多 Harness AI 协作工作台：会话、团队、持续思考使命、NexusMemory 统一记忆、可替换 UI 包、通知与决策中心、预算与备份。$\r$\n$\r$\n本安装包未进行代码签名：首次运行时 Windows SmartScreen 可能提示“已保护你的电脑”，请选择“更多信息 → 仍要运行”。$\r$\n$\r$\n安装到当前用户目录，无需管理员权限；会创建桌面与开始菜单快捷方式。用户数据保存在 %USERPROFILE%\.nexuscore，与安装目录分离，卸载时默认保留。$\r$\n$\r$\n运行需要 Windows 10/11 x64 与 WebView2 运行时（Windows 11 及已更新的 Windows 10 通常已内置）。$\r$\n$\r$\n点击“下一步”继续。"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "NexusCore 安装完成"
-!define MUI_FINISHPAGE_TEXT "NexusCore ${PRODUCT_VERSION} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n已创建桌面快捷方式与开始菜单快捷方式（${PRODUCT_NAME}），可从那里或按 Win 键搜索启动。$\r$\n$\r$\n用户数据位于 %USERPROFILE%\.nexuscore，卸载时会保留；首次启动后请在界面中配置要使用的执行器（harness），可先用 mock 模拟执行器离线体验。"
+!define MUI_FINISHPAGE_TEXT "NexusCore ${PRODUCT_VERSION} 已安装到：$\r$\n$INSTDIR$\r$\n$\r$\n已创建桌面快捷方式与开始菜单快捷方式（${PRODUCT_NAME}），可从那里或按 Win 键搜索启动。命令行也装好了：新开一个终端敲 nexuscore --help 就能用（桌面只是壳，CLI 调的是同一个服务端和同一份数据）。已经开着的终端不会自动认新 PATH，关掉重开即可。$\r$\n$\r$\n用户数据位于 %USERPROFILE%\.nexuscore，卸载时会保留；首次启动后请在界面中配置要使用的执行器（harness），可先用 mock 模拟执行器离线体验。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "立即运行 ${PRODUCT_DISPLAY_NAME}"
 !define MUI_FINISHPAGE_LINK "项目主页（GitHub）"
@@ -82,9 +82,160 @@ VIAddVersionKey "Comments" "Local-first multi-harness AI workbench. Open source 
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
+; ---- 用户 PATH：装完桌面，新终端里 nexuscore 就得能用 ----
+; 进 PATH 的是 $INSTDIR\bin，不是安装根目录。根目录里有 NexusCore.exe，
+; PATHEXT 里 .EXE 排在 .CMD 前面，把根目录加进去的话终端里敲 nexuscore
+; 永远会开桌面，CLI 一次都轮不上。bin\ 里只有 nexuscore.cmd，没人跟它抢。
+;
+; 只动 HKCU\Environment（当前用户），不需要管理员，也不动系统 PATH。
+; 逐段比对而不是子串查找：C:\NexusCore\bin-old 不该算「已经有了」，
+; 卸载时也不该被顺手删掉。写完广播 WM_SETTINGCHANGE，新开的终端立刻认；
+; 已经开着的终端不会，安装完成页上把这句话说清了。
+!macro NXC_PATH_FUNCTIONS UN
+; $0 = 目录。逐段扫当前用户 PATH，$1 回 1（在）或 0（不在），$2 回原样 PATH。
+Function ${UN}NxcPathScan
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  ReadRegStr $2 HKCU "Environment" "Path"
+  StrCpy $1 0
+  StrCpy $3 $2
+  ${UN}nxcScanLoop:
+    StrCmp $3 "" ${UN}nxcScanDone
+    ; 取第一段（到分号为止），剩下的留给下一圈。
+    StrCpy $4 ""
+    StrCpy $5 0
+    ${UN}nxcScanChars:
+      StrCpy $6 $3 1 $5
+      StrCmp $6 "" ${UN}nxcScanSegment
+      StrCmp $6 ";" ${UN}nxcScanSegment
+      StrCpy $4 "$4$6"
+      IntOp $5 $5 + 1
+      Goto ${UN}nxcScanChars
+    ${UN}nxcScanSegment:
+    IntOp $5 $5 + 1
+    StrCpy $3 $3 8192 $5
+    ; NSIS 的 StrCmp 默认不分大小写，Windows 路径正好也要这样比。
+    StrCmp $4 $0 0 ${UN}nxcScanLoop
+    StrCpy $1 1
+  ${UN}nxcScanDone:
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+FunctionEnd
+
+Function ${UN}NxcPathBroadcast
+  System::Call 'user32::SendMessageTimeout(p 0xffff, i 0x001A, p 0, t "Environment", i 0x0002, i 5000, *p .r0)'
+FunctionEnd
+!macroend
+
+!insertmacro NXC_PATH_FUNCTIONS ""
+!insertmacro NXC_PATH_FUNCTIONS "un."
+
+; ---- D19 正在运行就先停下 ----
+; 覆盖安装/卸载时 NexusCore.exe 还开着，文件被占着，NSIS 会一半成功一半
+; 失败，装出一个新旧混杂的目录；服务端还写着数据目录，这时问「删不删
+; 数据」更危险。用 tasklist 查进程名（窗口标题能被 UI 包改，不靠它）：
+; 交互模式说清并中止让用户先关，静默模式直接以非零退出，不硬杀进程——
+; 使命可能正在跑，杀掉它不是安装器该替用户做的决定。
+!macro NXC_RUNNING_FUNCTION UN
+Function ${UN}NxcCheckRunning
+  Push $0
+  ExecWait 'cmd /c tasklist /FI "IMAGENAME eq ${PRODUCT_EXE}" /NH 2>nul | find /I "${PRODUCT_EXE}" >nul' $0
+  ${If} $0 == 0
+    ${If} ${Silent}
+      SetErrorLevel 3
+      Abort
+    ${Else}
+      MessageBox MB_OK|MB_ICONEXCLAMATION "NexusCore 还在运行。$\r$\n$\r$\n请先关掉 NexusCore 窗口（关窗口会停掉服务端和正在跑的使命），再重新运行安装/卸载。安装器不会替你强杀进程，正在跑的任务不该被这样打断。"
+      Abort
+    ${EndIf}
+  ${EndIf}
+  Pop $0
+FunctionEnd
+!macroend
+
+!insertmacro NXC_RUNNING_FUNCTION ""
+!insertmacro NXC_RUNNING_FUNCTION "un."
+
+Function NxcPathAdd
+  Push $0
+  Push $1
+  Push $2
+  StrCpy $0 "$INSTDIR\bin"
+  Call NxcPathScan
+  StrCmp $1 1 nxcAddDone
+  StrCmp $2 "" nxcAddFresh
+  WriteRegExpandStr HKCU "Environment" "Path" "$2;$0"
+  Goto nxcAddBroadcast
+  nxcAddFresh:
+  WriteRegExpandStr HKCU "Environment" "Path" "$0"
+  nxcAddBroadcast:
+  Call NxcPathBroadcast
+  DetailPrint "CLI on PATH: $0"
+  nxcAddDone:
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; 卸载只摘自己那一段，其余原样拼回去（顺序和重复项都不替用户整理，只丢掉空段）。
+Function un.NxcPathRemove
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  StrCpy $0 "$INSTDIR\bin"
+  Call un.NxcPathScan
+  StrCmp $1 0 nxcRemoveDone
+  StrCpy $3 $2
+  StrCpy $7 ""
+  nxcRemoveLoop:
+    StrCmp $3 "" nxcRemoveWrite
+    StrCpy $4 ""
+    StrCpy $5 0
+    nxcRemoveChars:
+      StrCpy $6 $3 1 $5
+      StrCmp $6 "" nxcRemoveSegment
+      StrCmp $6 ";" nxcRemoveSegment
+      StrCpy $4 "$4$6"
+      IntOp $5 $5 + 1
+      Goto nxcRemoveChars
+    nxcRemoveSegment:
+    IntOp $5 $5 + 1
+    StrCpy $3 $3 8192 $5
+    StrCmp $4 $0 nxcRemoveLoop
+    StrCmp $4 "" nxcRemoveLoop
+    StrCmp $7 "" nxcRemoveFirst
+    StrCpy $7 "$7;$4"
+    Goto nxcRemoveLoop
+    nxcRemoveFirst:
+    StrCpy $7 $4
+    Goto nxcRemoveLoop
+  nxcRemoveWrite:
+  WriteRegExpandStr HKCU "Environment" "Path" "$7"
+  Call un.NxcPathBroadcast
+  nxcRemoveDone:
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
 ; ---- 安装段（必需，不可取消勾选） ----
 Section "NexusCore（必需）" SecMain
   SectionIn RO
+  Call NxcCheckRunning
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
@@ -129,14 +280,17 @@ Section "NexusCore（必需）" SecMain
   ${If} $R1 != ""
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $R1
   ${EndIf}
+
+  ; CLI 进当前用户 PATH（见上面 NXC_PATH_FUNCTIONS 的说明）。
+  Call NxcPathAdd
 SectionEnd
 
 ; ---- 卸载段 ----
 ; 清理安装目录、快捷方式、HKCU 卸载项、WebView2 缓存（%LOCALAPPDATA%\com.NexusCore.desktop）；
-; 个人数据目录 %USERPROFILE%\.nexuscore：交互卸载时询问（默认“是”=彻底删除）；静默 /S 默认保留，传 /PURGEDATA 时删除。
+; 个人数据目录 %USERPROFILE%\.nexuscore：默认保留。交互卸载会问一次，但默认按钮是“否”（保留），一路回车不会丢数据；静默 /S 同样保留，传 /PURGEDATA 时才删除。
 Section "Uninstall"
+  Call un.NxcCheckRunning
   SetShellVarContext current
-  ; 建议先退出正在运行的 NexusCore，再执行卸载。
 
   ; 开始菜单/桌面快捷方式（含旧版子文件夹位置与 OneDrive 重定向桌面）
   Delete "$SMPROGRAMS\NexusCore.lnk"
@@ -156,7 +310,7 @@ Section "Uninstall"
   RMDir /r "$LOCALAPPDATA\com.NexusCore.desktop"
   RMDir /r "$APPDATA\com.NexusCore.desktop"
 
-  ; 个人数据目录：交互询问（默认删除），静默模式仅 /PURGEDATA 时删除
+  ; 个人数据目录：交互询问但默认保留（BUG-A21-1：以前默认“是”还写着“推荐彻底删除”，一路回车就没了全部会话和记忆），静默模式仅 /PURGEDATA 时删除
   ${If} ${Silent}
     ${GetParameters} $R2
     ClearErrors
@@ -164,11 +318,13 @@ Section "Uninstall"
     IfErrors uninstallDataDone
     RMDir /r "$PROFILE\.nexuscore"
   ${Else}
-    MessageBox MB_YESNO|MB_ICONQUESTION "是否同时删除个人数据目录？$\r$\n$\r$\n$PROFILE\.nexuscore（数据库、会话、使命、记忆、执行器配置、WebView 缓存等）$\r$\n$\r$\n选择“是”：彻底删除（推荐，卸载更干净）$\r$\n选择“否”：保留数据以便以后重装" IDNO uninstallDataDone
+    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "是否同时删除个人数据目录？$\r$\n$\r$\n$PROFILE\.nexuscore$\r$\n$\r$\n选择“否”（默认）：保留。以后重装，会话、使命、记忆和配置都还在。$\r$\n选择“是”：彻底删除数据库、会话、使命、记忆、执行器配置和 WebView 缓存，删了找不回来（除非你另有备份）。" IDNO uninstallDataDone
     RMDir /r "$PROFILE\.nexuscore"
   ${EndIf}
   uninstallDataDone:
 
+  ; 先摘 PATH 再删目录：顺序反了的话，中途失败会留下一条指向空气的 PATH。
+  Call un.NxcPathRemove
   RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

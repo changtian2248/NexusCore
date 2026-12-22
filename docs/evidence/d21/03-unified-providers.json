@@ -1,0 +1,111 @@
+{
+  "file": "03-unified-providers.json",
+  "scenario": "03",
+  "title": "统一供应商（双供应商隔离 + 重启持久化 + 认证代理 + MiniMax 最小真请求）",
+  "date": "2026-12-21T14:47:48.445Z",
+  "git_head": "6804225",
+  "peer_type": "local_stub_and_real_model",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "budget_output_tokens_limit": 5000,
+  "verdict": "partial",
+  "stub_turn": {
+    "status": "succeeded",
+    "reply": "STUB_OK_D21_03",
+    "header_checks": [
+      {
+        "x_api_key_matches_stub": true,
+        "auth_matches_stub": false,
+        "has_minimax_key": false
+      }
+    ]
+  },
+  "after_restart": {
+    "provider_proxy_stored_redacted": "http://hatch-egress-proxy:3128",
+    "provider_proxy_credential_set": true,
+    "effective_env_check": {
+      "base_url": "https://api.minimaxi.com/anthropic",
+      "has_api_key_in_env": true,
+      "api_key_is_stub": false,
+      "has_proxy_env": true
+    }
+  },
+  "minimax_turn": {
+    "turn_id": "27a9a1aa-9dc4-469b-ad00-28141193c536",
+    "status": "succeeded",
+    "duration_ms": 5206,
+    "native_session_id": "e6e3efde-7bdf-4298-82e8-cbcb8606d3c3",
+    "usage": {
+      "input_tokens": 13642,
+      "cache_read_tokens": 128,
+      "cache_write_tokens": 0,
+      "output_tokens": 8,
+      "reasoning_tokens": null,
+      "total_tokens": 13778,
+      "source": "provider",
+      "final": true
+    },
+    "error": null,
+    "tool_calls": [],
+    "tool_results": [],
+    "warnings": [
+      {
+        "code": "MEMORY_TAKEOVER_COMPAT",
+        "message": "兼容模式运行：claude-code 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+      }
+    ],
+    "reply": "PONG_D21_03"
+  },
+  "accounting": {
+    "totals": {
+      "receipt_count": 2,
+      "provider_receipts": 2,
+      "input_tokens": 13652,
+      "cache_read_tokens": 128,
+      "output_tokens": 13,
+      "reasoning_tokens": 0,
+      "total_tokens": 13793
+    },
+    "receipts": [
+      {
+        "id": "c8307ef0-2bba-4b78-bf52-b56dd1d38f4f",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "stub-d21",
+        "model_actual": null,
+        "input_tokens": 10,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 5,
+        "reasoning_tokens": null,
+        "total_tokens": 15,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "fd907d89-a0cd-4377-ad99-79c634e6f990",
+        "entry": "interactive",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "input_tokens": 13642,
+        "cache_read_tokens": 128,
+        "cache_write_tokens": 0,
+        "output_tokens": 8,
+        "reasoning_tokens": null,
+        "total_tokens": 13778,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      }
+    ]
+  },
+  "leak_scan_hits": [],
+  "note": "双供应商不串 Key、重启后配置/凭据库/代理通道生效且 MiniMax 真请求通过；但任务书 03 条款还要求『画像页的假 provider 文本框已撤』，经核实 apps/desktop/renderer/src/features/m5/panels/ProfilesPanel.tsx:276 仍保留 providerOptional 文本框（渲染层归 Astra，未在本单修改），故如实判 partial。",
+  "gaps": [
+    "UI 缺口（归 Astra）：apps/desktop/renderer/src/features/m5/panels/ProfilesPanel.tsx 仍保留旧的 providerOptional 文本框"
+  ]
+}

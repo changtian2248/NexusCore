@@ -1,0 +1,98 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "claude-code",
+  "scenario": "resume-unknown",
+  "harness_version": "@anthropic-ai/claude-code@2.1.353 (npm, native binary)",
+  "note": "续接不存在的会话 id",
+  "recorded_at": "2026-12-20T09:23:03.840Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/claude-code/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+  "argv": [
+    "-p",
+    "Reply with exactly: probe-ok",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--include-partial-messages",
+    "--resume",
+    "<uuid-1>"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+      "CLAUDE_CONFIG_DIR",
+      "DISABLE_AUTOUPDATER",
+      "DISABLE_TELEMETRY",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+      "CLAUDE_CONFIG_DIR": "<DATA>/claude",
+      "DISABLE_AUTOUPDATER": "1",
+      "DISABLE_TELEMETRY": "1",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": 1,
+    "signal": null,
+    "spawn_error": null,
+    "timed_out": false,
+    "timeout_ms": 45000,
+    "killed_by_recorder": null,
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 1691,
+    "first_byte_ms": 1593,
+    "stdout_chunks": [
+      {
+        "t_ms": 1593,
+        "bytes": 852
+      }
+    ],
+    "stderr_chunks": [
+      {
+        "t_ms": 1593,
+        "bytes": 76
+      }
+    ]
+  },
+  "stdout": {
+    "bytes": 852,
+    "redacted_sha256": "32db19620214067c6a6c53c2684cde64d2cd00c65721ecc808ef5572bd8708d0",
+    "valid_utf8": true,
+    "text": "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"duration_ms\":0,\"duration_api_ms\":0,\"is_error\":true,\"num_turns\":0,\"stop_reason\":null,\"session_id\":\"<uuid-1>\",\"total_cost_usd\":0,\"usage\":{\"output_tokens_details\":{\"thinking_tokens\":0},\"input_tokens\":0,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":0,\"server_tool_use\":{\"web_search_requests\":0,\"web_fetch_requests\":0},\"service_tier\":\"standard\",\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":0},\"inference_geo\":\"\",\"iterations\":[],\"speed\":\"standard\",\"fallback_credit\":null},\"modelUsage\":{},\"permission_denials\":[],\"uuid\":\"<uuid-2>\",\"errors\":[\"No conversation found with session ID: <uuid-1>\"],\"startup_failure_reason\":\"resume_target_not_found\",\"result_index\":0}\n"
+  },
+  "stderr": {
+    "bytes": 76,
+    "redacted_sha256": "f1f6a21eda338e34f20d0fbb278eed7dda3991d71b2dce59c780fb9a28e131ad",
+    "valid_utf8": true,
+    "text": "No conversation found with session ID: <uuid-1>\n"
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

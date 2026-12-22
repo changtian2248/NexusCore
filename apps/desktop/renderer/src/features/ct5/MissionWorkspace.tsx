@@ -14,6 +14,9 @@ import { MISSION_STATUS_LABELS, completionLabels, missionText as t, ui } from ".
 import type { MissionFormInput } from "./logic.js";
 import { ActivityIcon, Loading, Notice, Retry, useCardData } from "./WorkspaceUI.js";
 import { DecisionCenter, ReviewCenter } from "./MissionReviews.js";
+import { MissionFeedbackPanel, MissionIntakePanel, leadModeLabel, rehearsalTag } from "./MissionEntrance.js";
+import { commonText } from "../../i18n/common.js";
+import { fetchWithLocale } from "../../i18n/locale.js";
 
 export interface MissionWorkspaceProps {
   readonly focusMissionId?: string | null;
@@ -126,11 +129,11 @@ function ContractCard({ mission }: { mission: MissionDetail["mission"] }) {
   const wake = contract.wake_policy;
   const label = (key: string) => completionLabels[key] ?? key;
   const fields = [
-    [t.why, contract.purpose], [t.goal, contract.objective], [t.scope, contract.scope.join("、") || ui.empty],
-    [t.excluded, contract.non_goals.join("、") || ui.empty], [t.authority, decisionAuthorityLabel(contract.decision_authority)],
+    [t.why, contract.purpose], [t.goal, contract.objective], [t.scope, contract.scope.join(commonText.listSep) || ui.empty],
+    [t.excluded, contract.non_goals.join(commonText.listSep) || ui.empty], [t.authority, decisionAuthorityLabel(contract.decision_authority)],
     [t.behavior, behaviorTendencyLabel(contract.behavior_tendency)],
     [t.completion, t.completionSummary(label(policy.on_target), label(policy.on_behind), label(policy.on_deadline))],
-    [t.strategy, `${resourceStrategyLabel(contract.resource_strategy)}（${resourceStrategyHint(contract.resource_strategy)}）`],
+    [t.strategy, `${resourceStrategyLabel(contract.resource_strategy)}${commonText.openParen}${resourceStrategyHint(contract.resource_strategy)}${commonText.closeParen}`],
     [t.wake, t.wakeSummary(wakeModeLabel(wake.mode), wake.min_cooldown_seconds, wake.max_next_wake_days, wake.timezone, wake.interval_seconds)],
   ] as const;
   return <section className="ct5-card">
@@ -250,6 +253,8 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
           <div className="ct5-title-row">
             <h2 className="ct5-mission-title">{mission.title}</h2><MissionBadge status={mission.status} />
             <span className="ct5-tag">{t.contractVersion}{mission.current_version}</span>
+            <span className="ct5-tag">{leadModeLabel(mission)}</span>
+            {mission.rehearsal && <span className="ct5-tag ct5-tag-warn">{rehearsalTag()}</span>}
           </div>
           <div className="ct5-actions">
             {primary && <button type="button" className="btn btn-primary btn-sm" disabled={busy || detail.loading}
@@ -286,7 +291,7 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
         <span className="ct5-muted">{t.eventCount(events.data?.length ?? 0, EVENT_DISPLAY_LIMIT)}</span>
         <button type="button" className="btn btn-secondary btn-sm" disabled={events.loading} onClick={() => { void events.reload(); void detail.reload(); }}>{ui.refresh}</button>
       </div>
-      {cycle && <p className="ct5-note">{t.latest}{cycle.cycle_no}（{cycle.status}）：{cycle.summary ?? t.noSummary}</p>}
+      {cycle && <p className="ct5-note">{t.latest}{cycle.cycle_no}{commonText.openParen}{cycle.status}{`${commonText.closeParen}${commonText.colon}`}{cycle.summary ?? t.noSummary}</p>}
       {events.error ? <Retry message={events.error} retry={events.reload} /> : events.loading ? <Loading /> : !events.data?.length ? <p className="ct5-muted">{t.noEvents}</p> : (
         <ol className="ct5-list ct5-event-list" tabIndex={0} aria-label={t.events}>
           {events.data.map((event) => <li className="ct5-event-row" key={event.id}>
@@ -299,9 +304,27 @@ function MissionDashboard({ id, notify, reloadList }: { id: string; notify: Noti
         </ol>
       )}
     </section>
+    <MissionFeedbackPanel key={`feedback-${dataEpoch}`} missionId={id} />
     <DecisionCenter key={`decisions-${dataEpoch}`} {...panels} />
-    <ReviewCenter key={`reviews-${dataEpoch}`} {...panels} />
+    <ReviewCenter key={`reviews-${dataEpoch}`} {...panels} rehearsal={mission?.rehearsal} />
   </>;
+}
+
+/**
+ * B13/B14 的诚实口径（无条件 P1）：没有后台服务和托盘之前，关掉
+ * 窗口使命就会停。这句话必须在使命页上看得见，不能只躺在手册里。
+ * 文案读服务端的 /runtime/presence，界面和 CLI 说同一份话。
+ */
+function PresenceBanner() {
+  const [presence, setPresence] = useState<{ warning: string; active_missions: number; active_wakes: number; background_service: boolean } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetchWithLocale("/api/v1/runtime/presence").then((r) => r.json()).then((j) => { if (alive) setPresence(j); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  if (!presence || presence.background_service) return null;
+  if (presence.active_missions === 0 && presence.active_wakes === 0) return null;
+  return <div className="ct5-notice ct5-notice-warning" role="status" data-testid="runtime-presence-warning">{presence.warning}</div>;
 }
 
 export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }: MissionWorkspaceProps) {
@@ -351,6 +374,7 @@ export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }:
         </div>
       </header>
       <Notice notice={notice} close={() => setNotice(null)} />
+      <PresenceBanner />
       <div className="ct5-mission-grid">
         <aside className="ct5-card ct5-col-left">
           <div className="ct5-card-head"><h2 className="ct5-card-title">{t.list}</h2><span className="ct5-tag">{ui.items(filtered.length)}</span></div>
@@ -374,12 +398,12 @@ export function MissionWorkspace({ focusMissionId, createRequest = 0, onToast }:
               </ul>
             )}
         </aside>
-        <CreateMission open={open} request={createRequest} close={close} created={(mission) => {
-          notify("success", t.created(mission.title));
-          reset();
-          select(mission.id);
-          void list.reload();
-        }} />
+        {open && <div className="ct5-col-right">
+          <MissionIntakePanel created={(mission) => { notify("success", t.created(mission.title)); reset(); select(mission.id); void list.reload(); }} />
+          <CreateMission open={open} request={createRequest} close={close} created={(mission) => {
+            notify("success", t.created(mission.title)); reset(); select(mission.id); void list.reload();
+          }} />
+        </div>}
         <div className="ct5-col-right" hidden={open}>
           {selectedId ? <MissionDashboard key={selectedId} id={selectedId} notify={notify} reloadList={list.reload} /> : (
             <div className="ct5-card ct5-empty"><LayersIcon size={28} /><p>{t.select}</p></div>

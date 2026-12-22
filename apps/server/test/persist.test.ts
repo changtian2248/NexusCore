@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES } from "@nexuscore/contracts";
 import { createApp } from "../src/app.js";
+import { Store } from "../src/db.js";
 import { api, boot, errorCode, sessionOf, type TestApp } from "./support.js";
 
 describe("persistence and recovery", () => {
@@ -48,14 +49,15 @@ describe("persistence and recovery", () => {
     assert.equal((afterPage.json as { events: unknown[] }).events.length, beforeCount);
 
     const runtime = JSON.parse(readFileSync(join(dir, "runtime", "server.json"), "utf8")) as {
-      token: string;
+      token_file: string;
       api_version: string;
     };
-    assert.equal(runtime.token, "persist-token");
+    assert.equal(readFileSync(join(dir, "runtime", runtime.token_file), "utf8").trim(), "persist-token");
+    assert.ok(!readFileSync(join(dir, "runtime", "server.json"), "utf8").includes("persist-token"), "C5：令牌不进 server.json");
     assert.equal(runtime.api_version, "1.0.0");
   });
 
-  it("interrupts a turn that was running when the process died", async () => {
+  it("D10: a turn running when the process died comes back unknown, not interrupted", async () => {
     const app = await boot();
     apps.push(app);
     const created = await api(app, "POST", "/api/v1/sessions", {
@@ -67,6 +69,14 @@ describe("persistence and recovery", () => {
     });
     const turnId = (sent.json as { turn_id: string }).turn_id;
     await app.close();
+
+    // 模拟硬崩溃：优雅关闭（B14）现在会先调 cancelAll() 回收活跃轮次，
+    // 所以此处把落盘库还原回崩溃前未收尾的 running 态再重启，验 D10 恢复语义。
+    const crashed = new Store(app.dir);
+    crashed.db.prepare("UPDATE turns SET status = 'running', ended_at = NULL, error_json = NULL WHERE id = ?").run(turnId);
+    crashed.db.prepare("DELETE FROM events WHERE session_id = ? AND type = 'turn.completed' AND turn_id = ?").run(session.id, turnId);
+    crashed.db.prepare("UPDATE sessions SET status = 'running' WHERE id = ?").run(session.id);
+    crashed.close();
 
     const dir = app.dir;
     const restarted = await createApp({
@@ -91,7 +101,9 @@ describe("persistence and recovery", () => {
       page.json as { events: { type: string; data: { turn_id?: string; status?: string; error?: { code: string } } }[] }
     ).events.filter((event) => event.type === "turn.completed");
     const interrupted = completed.find((event) => event.data.turn_id === turnId);
-    assert.equal(interrupted!.data.status, "interrupted");
+    // 崩溃时不知道工具动没动文件、计没计费。「中断」暗示我们知道它
+    // 没做完，会诱导用户直接重发造成重复副作用。
+    assert.equal(interrupted!.data.status, "unknown");
     assert.equal(interrupted!.data.error!.code, ERROR_CODES.SESSION_INTERRUPTED);
   });
 });

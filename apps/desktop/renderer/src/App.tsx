@@ -1,4 +1,6 @@
+import { Mobile, useNarrow } from "./features/control/Mobile.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useThemedRoute } from "./themes/transition/route.js";
 import type { SessionView } from "@nexuscore/contracts";
 import { HarnessDetailPanel } from "./components/HarnessDetailPanel.js";
 import { NewSessionPanel } from "./components/NewSessionPanel.js";
@@ -12,10 +14,11 @@ import { ShellDialog } from "./components/shell/ShellDialog.js";
 import { WelcomeView } from "./components/shell/WelcomeView.js";
 import { WorkspaceBar, pages, useShellShortcuts, type Overlay, type Workspace } from "./components/shell/WorkspaceBar.js";
 import { LogoMark, RefreshIcon, ServerIcon } from "./components/Icons.js";
-import { fmt, zhCN } from "./i18n/zh-CN.js";
+import { copy, fmt, useLocale } from "./i18n/index.js";
+import { inline } from "./i18n/inline.js";
 import { toApiError } from "./lib/api.js";
 import { selectOrderedSessions } from "./lib/eventStore.js";
-import { useTheme } from "./lib/theme.js";
+import { useTheme, type ThemeState } from "./lib/theme.js";
 import { useNexus } from "./lib/useNexus.js";
 import { useTeams } from "./lib/useTeams.js";
 import { useNow } from "./lib/useNow.js";
@@ -27,6 +30,22 @@ import { OnboardingWizard } from "./features/m5/OnboardingWizard.js";
 import { SettingsWorkspace } from "./features/m5/SettingsWorkspace.js";
 import { EvolutionWorkspace } from "./features/evolution/EvolutionWorkspace.js";
 import { UiPackCenter, openManager } from "./features/packs/UiPackCenter.js";
+import { DeskWorkspace, DESK_TABS } from "./features/desk/DeskWorkspace.js";
+import type { DeskTab } from "./features/desk/context.js";
+
+/**
+ * 深链：#desk/budget、#sessions、#settings。没有深链时冷启动还是工作台总览
+ * （D12），深链是用户或脚本明确点名去哪，不算布局记忆抢第一屏。
+ */
+function initialRoute(): { workspace: Workspace; deskTab: DeskTab } {
+  if (typeof window === "undefined") return { workspace: "desk", deskTab: "overview" };
+  const [head, tail] = window.location.hash.replace(/^#\/?/, "").split("/");
+  const workspace = pages.some((p) => p.id === head) ? head as Workspace : "desk";
+  return { workspace, deskTab: DESK_TABS.includes(tail as DeskTab) ? tail as DeskTab : "overview" };
+}
+import { ErrorBoundary } from "./components/ErrorBoundary.js";
+import { SplitPicker, SplitSession } from "./components/SplitSession.js";
+import { fetchUiPreference, saveUiPreference } from "./lib/ui-preferences.js";
 import "./features/ct5/ct5.css";
 import "./features/m5/m5.css";
 
@@ -37,8 +56,8 @@ function BootingView() {
         <span className="center-card-icon" aria-hidden="true">
           <LogoMark size={34} />
         </span>
-        <p className="center-title">{zhCN.connection.bootingTitle}</p>
-        <p className="center-hint">{zhCN.connection.bootingHint}</p>
+        <p className="center-title">{copy.connection.bootingTitle}</p>
+        <p className="center-hint">{copy.connection.bootingHint}</p>
         <span className="spinner" aria-hidden="true" />
       </div>
     </div>
@@ -52,14 +71,14 @@ function OfflineView({ onRetry }: { readonly onRetry: () => void }) {
         <span className="center-card-icon center-card-icon-warn" aria-hidden="true">
           <ServerIcon size={28} />
         </span>
-        <p className="center-title">{zhCN.connection.offlineTitle}</p>
-        <p className="center-hint">{zhCN.connection.offlineHint}</p>
+        <p className="center-title">{copy.connection.offlineTitle}</p>
+        <p className="center-hint">{copy.connection.offlineHint}</p>
         <div className="center-retry-row">
           <span className="spinner spinner-sm" aria-hidden="true" />
-          <span className="center-retrying">{zhCN.connection.retrying}</span>
+          <span className="center-retrying">{copy.connection.retrying}</span>
           <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
             <RefreshIcon size={13} />
-            {zhCN.connection.retryNow}
+            {copy.connection.retryNow}
           </button>
         </div>
       </div>
@@ -68,7 +87,7 @@ function OfflineView({ onRetry }: { readonly onRetry: () => void }) {
 }
 
 function ShortcutHelp() {
-  const t = zhCN.shell;
+  const t = copy.shell;
   return (
     <dl className="m5-kv">
       {pages.map(({ id }, index) => (
@@ -88,18 +107,28 @@ function ReconnectBanner() {
   return (
     <div className="reconnect-banner" role="status">
       <span className="spinner spinner-xs" aria-hidden="true" />
-      <span>{zhCN.connection.reconnectingBanner}</span>
+      <span>{copy.connection.reconnectingBanner}</span>
     </div>
   );
 }
 
 export function App() {
-  const nexus = useNexus();
   const theme = useTheme();
+  return <Workbench theme={theme} />;
+}
+
+export function Workbench({ theme, onReadyChange }: { theme: ThemeState; onReadyChange?: (ready: boolean) => void }) {
+  const narrow = useNarrow();
+  const nexus = useNexus();
+  useEffect(() => { onReadyChange?.(nexus.phase === "ready"); }, [nexus.phase, onReadyChange]);
+  // 订阅语言：切换时整树重渲染，文案活代理随即落到新字典，不刷新页面。
+  const { locale } = useLocale();
   const nowMs = useNow(30_000);
   const [newSessionOpen, setNewSessionOpen] = useState(false);
   const [harnessDetailsOpen, setHarnessDetailsOpen] = useState(false);
-  const [workspace, setWorkspace] = useState<Workspace>("sessions");
+  // D12：冷启动第一屏是工作台总览，不是上次停的会话。
+  const [route] = useState(initialRoute);
+  const [workspace, setWorkspace, workspaceRef] = useThemedRoute<Workspace>(route.workspace);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -110,6 +139,24 @@ export function App() {
     null,
   );
   const teamsState = useTeams(nexus);
+  const [splitId, setSplitId] = useState<string | null>(null);
+  const setSplit = (id: string | null) => {
+    setSplitId(id);
+    saveUiPreference("split_session_id", id);
+    if (id) nexus.ensureHistory(id);
+  };
+  useEffect(() => {
+    void fetchUiPreference<string | null>("split_session_id").then((v) => {
+      if (typeof v === "string") setSplitId(v);
+    });
+  }, []);
+  // D15：侧栏折叠进服务端偏好（进备份），换机恢复后还在。
+  useEffect(() => {
+    void fetchUiPreference<boolean>("sidebar_collapsed").then((v) => {
+      if (typeof v === "boolean") setSidebarCollapsed(v);
+    });
+  }, []);
+  const toggleSidebar = () => setSidebarCollapsed((c) => { saveUiPreference("sidebar_collapsed", !c); return !c; });
 
   const sessions: SessionView[] = useMemo(
     () => selectOrderedSessions(nexus.store),
@@ -119,19 +166,25 @@ export function App() {
   const selectedSessionState =
     nexus.selectedSessionId !== null ? nexus.store.sessions[nexus.selectedSessionId] : undefined;
   const selectedView = selectedSessionState?.view ?? null;
+  const splitView = splitId !== null && splitId !== nexus.selectedSessionId
+    ? nexus.store.sessions[splitId]?.view ?? null : null;
+  useEffect(() => {
+    if (splitView !== null && nexus.phase === "ready") nexus.ensureHistory(splitView.id);
+  }, [splitView?.id, nexus.phase]);
 
   const connection: ConnectionIndicator = useMemo(() => {
     if (nexus.phase === "ready" && nexus.wsStatus === "connected") {
-      return { label: zhCN.sidebar.serviceConnected, tone: "ok" };
+      return { label: copy.sidebar.serviceConnected, tone: "ok" };
     }
     if (
       nexus.phase === "booting" ||
       (nexus.phase === "ready" && nexus.wsStatus === "connecting" && !nexus.hasConnectedOnce)
     ) {
-      return { label: zhCN.sidebar.serviceConnecting, tone: "warn" };
+      return { label: copy.sidebar.serviceConnecting, tone: "warn" };
     }
-    return { label: zhCN.sidebar.serviceDisconnected, tone: "bad" };
-  }, [nexus.phase, nexus.wsStatus, nexus.hasConnectedOnce]);
+    return { label: copy.sidebar.serviceDisconnected, tone: "bad" };
+    // locale 在依赖里：文案是活代理，useMemo 不重算就一直是旧语言。
+  }, [nexus.phase, nexus.wsStatus, nexus.hasConnectedOnce, locale]);
 
   const showReconnectBanner =
     nexus.phase === "ready" &&
@@ -143,7 +196,7 @@ export function App() {
     // 离开使命页后不在下次挂载时重放创建请求。
     if (next !== "missions") setMissionCreateRequest(0);
     setWorkspace(next);
-  }, []);
+  }, [setWorkspace]);
   const openOverlay = useCallback((next: Overlay) => {
     setNotificationsOpen(false);
     setOverlay(next);
@@ -182,21 +235,23 @@ export function App() {
   };
   // 使命页自行维护选中项；消费后允许再次跳转到同一个 ID。
   useEffect(() => {
-    if (missionFocusId !== null) setMissionFocusId(null);
-  }, [missionFocusId]);
+    if (missionFocusId !== null && workspace === "missions") setMissionFocusId(null);
+  }, [missionFocusId, workspace]);
 
+  if (narrow) return <Mobile sessions={sessions} ready={connection.tone === "ok"} />;
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-phase={nexus.phase}>
       <Sidebar
         sessions={sessions}
         selectedSessionId={teamView === null ? nexus.selectedSessionId : null}
         onSelectSession={openSession}
         onNewSession={openNewSession}
         collapsed={sidebarCollapsed}
-        onToggleCollapsed={() => setSidebarCollapsed((collapsed) => !collapsed)}
+        onToggleCollapsed={toggleSidebar}
         onOpenCommands={openCommands}
         harnesses={nexus.harnesses}
         harnessesLoading={nexus.harnessesLoading}
+        harnessesError={nexus.harnessesError}
         onRefreshHarnesses={() => void nexus.refreshHarnesses()}
         onOpenHarnessDetails={() => setHarnessDetailsOpen(true)}
         connection={connection}
@@ -215,9 +270,9 @@ export function App() {
           <button
             type="button"
             className="nc-tool"
-            aria-label={zhCN.shell.help}
+            aria-label={copy.shell.help}
             aria-haspopup="dialog"
-            title={`${zhCN.shell.help} · ?`}
+            title={`${copy.shell.help} · ?`}
             onClick={() => openOverlay("help")}
           >
             ?
@@ -230,12 +285,26 @@ export function App() {
         </WorkspaceBar>
         <div
           className="main-area"
+          ref={workspaceRef}
           id={`workspace-${workspace}`}
           role="tabpanel"
-          aria-label={zhCN.shell.pages[workspace]}
+          aria-label={copy.shell.pages[workspace]}
           tabIndex={0}
         >
-          {workspace === "settings" ? (
+         <ErrorBoundary key={workspace} label={copy.shell.pages[workspace]}>
+          {workspace === "desk" ? (
+            nexus.phase === "booting" ? <BootingView />
+            : nexus.phase === "offline" ? <OfflineView onRetry={nexus.retryConnect} />
+            : (
+              <DeskWorkspace initialTab={route.deskTab} ctx={{
+                sessions, teams: teamsState.teams, harnesses: nexus.harnesses,
+                harnessesError: nexus.harnessesError,
+                openSession, openTeam, openMission, newSession: openNewSession,
+                openSettings: () => navigate("settings"),
+                toast: (kind, message) => nexus.pushToast({ kind, message }),
+              }} />
+            )
+          ) : workspace === "settings" ? (
             <SettingsWorkspace
               theme={theme}
               connectionLabel={connection.label}
@@ -266,14 +335,14 @@ export function App() {
                 setTeamView({ kind: "team", teamId: team.id });
                 nexus.pushToast({
                   kind: "success",
-                  message: fmt(zhCN.team.create.success, { name: team.name }),
+                  message: fmt(copy.team.create.success, { name: team.name }),
                 });
               }}
               onError={(error) => {
                 const apiError = toApiError(error);
                 nexus.pushToast({
                   kind: "error",
-                  title: zhCN.team.toasts.actionFailed,
+                  title: copy.team.toasts.actionFailed,
                   message: apiError.message,
                   hint: apiError.hint,
                   code: apiError.code,
@@ -291,10 +360,16 @@ export function App() {
               }}
             />
           ) : selectedView !== null ? (
-            <div className="ct5-session-wrap">
+            <div className={splitView ? "session-split" : "ct5-session-wrap"}>
+             <div className="ct5-session-wrap">
+              <div className="desk-toolbar" style={{ padding: "6px 14px 0" }}>
+                <span className="desk-push" />
+                {!splitView && <SplitPicker sessions={sessions} currentId={selectedView.id} onPick={setSplit} />}
+              </div>
               <SessionMemoryStrip
                 sessionId={selectedView.id}
                 onOpenMemory={() => navigate("memory")}
+                onDeleted={(id) => nexus.forgetSessionLocally(id)}
               />
               <SessionViewComponent
                 key={selectedView.id}
@@ -304,9 +379,17 @@ export function App() {
                 onPatch={(patch, failureTitle) =>
                   nexus.patchSession(selectedView.id, patch, failureTitle)
                 }
-                onSend={(text) => nexus.sendMessage(selectedView.id, text)}
+                onSend={(text, attachmentIds) => nexus.sendMessage(selectedView.id, text, attachmentIds)}
                 onCancel={() => nexus.cancelTurn(selectedView.id)}
+                history={nexus.historyState[selectedView.id]}
               />
+             </div>
+             {splitView && (
+               <SplitSession session={splitView} sessionState={nexus.store.sessions[splitView.id]}
+                 history={nexus.historyState[splitView.id]}
+                 onClose={() => setSplit(null)}
+                 onSwitch={() => { const id = splitView.id; setSplit(null); openSession(id); }} />
+             )}
             </div>
           ) : (
             <WelcomeView
@@ -317,6 +400,7 @@ export function App() {
               onCommands={openCommands}
             />
           )}
+         </ErrorBoundary>
         </div>
       </main>
 
@@ -333,7 +417,7 @@ export function App() {
               onNewSession={openNewSession}
               onNewTeam={openNewTeam}
               onNewMission={openNewMission}
-              onTheme={theme.cycle}
+              onTheme={theme.fixed ? undefined : theme.cycle}
               onPacks={() => openOverlay("packs")}
               onManager={() => {
                 try {
@@ -341,7 +425,7 @@ export function App() {
                 } catch (error) {
                   nexus.pushToast({
                     kind: "error",
-                    title: zhCN.shell.managerError,
+                    title: copy.shell.managerError,
                     message: toApiError(error).message,
                   });
                 }
@@ -365,6 +449,7 @@ export function App() {
           preferredHarnessId={selectedView?.harness ?? null}
           onClose={closeNewSession}
           onCreate={nexus.createSession}
+          onAdopt={nexus.adoptSession}
         />
       )}
 
@@ -380,9 +465,10 @@ export function App() {
 
       {nexus.phase === "ready" && (
         <OnboardingWizard
+          onSession={(session) => { nexus.adoptSession(session); openSession(session.id); }}
           onDone={(dismissError) => {
             if (dismissError !== null) {
-              nexus.pushToast({ kind: "error", title: "首次上手向导", message: dismissError });
+              nexus.pushToast({ kind: "error", title: inline.misc.setupWizard, message: dismissError });
             }
           }}
         />

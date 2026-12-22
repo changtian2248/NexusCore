@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 /**
  * NexusCore 渲染进程离线兜底冒烟（先起 Vite，后端尚未启动 / server.json 不存在）：
- *  1. 用空临时数据目录启动 Vite dev（5173），此时 server.json 不存在；
+ *  1. 用空临时数据目录启动 Vite dev（默认 5173，NEXUSCORE_VITE_PORT 可换），此时 server.json 不存在；
  *  2. 经代理 GET /api/v1/health → 502 + 错误信封；WS 升级被拒绝；
  *  3. 无头浏览器加载页面 → 渲染「未连接到本地服务」兜底页（不白屏、不抛堆栈）；
  *  4. 再启动后端（同 dataDir，非默认端口，自动生成 server.json）→ 代理自动恢复 200、
- *     WS 收到 ready；浏览器重新加载后进入正常界面（执行器就绪、本地服务 · 已连接、欢迎页）。
+ *     WS 收到 ready；浏览器重新加载后进入正常界面（本地服务 · 已连接、工作台总览、侧栏执行器列表对 API 真值）。
  *
  * 用法（仓库根目录）：node apps/desktop/renderer/scripts/smoke-offline.mjs
+ * 状态（D17）：跨平台，进 CI 的 smoke 步骤；没装浏览器时浏览器校验明确 SKIP。
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -16,11 +17,23 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  domCheck,
+  findBrowser,
+  harnessPanelCheck,
+  headlessBrowserArgs,
+  killTree,
+  processGroupOptions,
+  saveDomDump,
+  spawnVite,
+  vitePortFromEnv,
+} from "./_e2e-helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const SERVER_ENTRY = path.join(ROOT, "apps", "server", "dist", "main.js");
-const VITE_URL = "http://localhost:5173";
-const WS_URL = "ws://localhost:5173";
+const VITE_PORT = vitePortFromEnv();
+const VITE_URL = `http://127.0.0.1:${VITE_PORT}`;
+const WS_URL = `ws://127.0.0.1:${VITE_PORT}`;
 const HOME_NEXUSCORE = path.join(os.homedir(), ".nexuscore");
 const START_PORT = Number(process.env["NEXUSCORE_SMOKE_PORT"] ?? "43128");
 
@@ -42,10 +55,6 @@ function section(title) {
   console.log(`\n== ${title} ==`);
 }
 
-function killTree(child) {
-  if (!child || child.exitCode !== null || child.pid === undefined) return;
-  spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-}
 
 async function isPortFree(port) {
   return new Promise((resolve) => {
@@ -67,6 +76,7 @@ function startBackend(dataDir, port) {
     cwd: ROOT,
     env: { ...process.env, NEXUSCORE_DATA_DIR: dataDir, NEXUSCORE_PORT: String(port) },
     stdio: ["ignore", "pipe", "pipe"],
+    ...processGroupOptions(),
   });
   child.stdout.resume();
   child.stderr.resume();
@@ -79,6 +89,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
   while (Date.now() < deadline) {
     try {
       const runtime = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
+      if (!runtime.token && runtime.token_file) runtime.token = fs.readFileSync(path.join(path.dirname(runtimeFile), runtime.token_file), "utf8").trim(); // C5：令牌单独放
       const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
         headers: { Authorization: `Bearer ${runtime.token}` },
       });
@@ -92,11 +103,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
 }
 
 function startVite(dataDir) {
-  const child = spawn("cmd", ["/c", "pnpm", "--filter", "@nexuscore/renderer", "dev"], {
-    cwd: ROOT,
-    env: { ...process.env, NEXUSCORE_DATA_DIR: dataDir },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawnVite(ROOT, dataDir, VITE_PORT);
   child.stdout.resume();
   child.stderr.resume();
   return child;
@@ -197,20 +204,6 @@ function openWs(url) {
   });
 }
 
-function findBrowser() {
-  const override = process.env["NEXUSCORE_SMOKE_BROWSER"];
-  const candidates = [
-    override,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-  ].filter((item) => typeof item === "string" && item.length > 0);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
 
 function dumpDom(browserPath) {
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "nexuscore-headless-"));
@@ -219,6 +212,7 @@ function dumpDom(browserPath) {
       browserPath,
       [
         "--headless=new",
+        ...headlessBrowserArgs(),
         "--disable-gpu",
         "--no-first-run",
         "--no-default-browser-check",
@@ -253,7 +247,7 @@ async function main() {
   let port = null;
 
   try {
-    if (!(await isPortFree(5173))) throw new Error("端口 5173 已被占用");
+    if (!(await isPortFree(VITE_PORT))) throw new Error("Vite 端口已被占用（可用 NEXUSCORE_VITE_PORT 换一个）");
     port = await findFreePort(START_PORT);
 
     vite = startVite(dataDir);
@@ -279,9 +273,14 @@ async function main() {
 
     const browserPath = findBrowser();
     if (browserPath === null) {
-      console.log("  [SKIP] 未找到 Edge / Chrome，跳过无头浏览器离线页校验");
+      // 本地没浏览器可以跳，CI 不行：runner 预装 Chrome，找不到说明
+      // findBrowser 或环境坏了。第一阶段浏览器校验一直 SKIP，才让过期
+      // 断言和离线真 bug 一起躲到第一次 CI 真跑。
+      if (process.env["CI"]) check("CI 上必须真跑浏览器校验（没找到 Edge / Chrome）", false);
+      else console.log("  [SKIP] 未找到 Edge / Chrome，跳过无头浏览器离线页校验");
     } else {
       const domOffline = dumpDom(browserPath);
+      saveDomDump("smoke-offline.html", domOffline);
       check("离线兜底页渲染（不白屏）：app-shell 骨架存在", domOffline.includes("app-shell") && domOffline.includes("class=\"sidebar\""), `DOM ${domOffline.length} 字符`);
       check(
         "离线页显示「未连接到本地服务」+ 每 2 秒自动重试文案 + 立即重试按钮",
@@ -290,11 +289,18 @@ async function main() {
           domOffline.includes("重试中") &&
           domOffline.includes("立即重试"),
       );
+      // 这条在第一次 CI 真跑时红的是真 bug，不是断言过期：useNexus 离线时
+      // 明明记了 harnessesError，Sidebar 却没收到这个 prop，空列表一律说
+      // 「暂无已注册执行器」——列表没加载成功和没注册是两回事。产品修了，
+      // 这里再钉死不许退回去。
+      const offlineSidebar = domCheck(domOffline, {
+        includes: ["本地服务 · 未连接", "还没有会话", "执行器列表加载失败"],
+        excludes: ["暂无已注册执行器"],
+      });
       check(
-        "离线时侧栏状态：本地服务 · 未连接 / 还没有会话 / 执行器列表加载失败",
-        domOffline.includes("本地服务 · 未连接") &&
-          domOffline.includes("还没有会话") &&
-          domOffline.includes("执行器列表加载失败"),
+        "离线时侧栏状态：本地服务 · 未连接 / 还没有会话 / 执行器列表加载失败（不是暂无已注册）",
+        offlineSidebar.ok,
+        offlineSidebar.detail,
       );
     }
 
@@ -319,14 +325,25 @@ async function main() {
 
     if (browserPath !== null) {
       const domOnline = dumpDom(browserPath);
-      check(
-        "重新加载页面后进入正常界面（不再显示离线兜底）",
-        domOnline.includes("本地服务 · 已连接") &&
-          domOnline.includes("模拟执行器 (Mock)") &&
-          domOnline.includes("就绪") &&
-          domOnline.includes("把多个 AI 编程执行器，收进一个工作台") &&
-          !domOnline.includes("界面每 2 秒自动重试，无需刷新页面"),
-      );
+      saveDomDump("smoke-offline-recovered.html", domOnline);
+      // 旧断言过期：D12（bc246a8）后冷启动默认进入工作台总览（#desk/overview），
+      // 欢迎页「今天，想从哪里开始？」仅在切到 #sessions 且无选中会话时显示。
+      // 执行器那半边继续对 API 真值对账，不写死 runner 装了什么。
+      const recovered = domCheck(domOnline, {
+        includes: [
+          "本地服务 · 已连接",
+          'data-testid="desk-workspace"',
+          'data-desk-panel="overview"',
+          "现在在跑",
+          "等你处理",
+          "执行器健康",
+        ],
+        excludes: ["界面每 2 秒自动重试，无需刷新页面", "执行器列表加载失败", "模拟执行器 (Mock)", "这一块崩了", "读取失败"],
+      });
+      check("重新加载页面后进入正常界面（不再显示离线兜底）", recovered.ok, recovered.detail);
+      const harnessList = await call("GET", "/api/v1/harnesses");
+      const panel = harnessPanelCheck(domOnline, harnessList.json?.harnesses);
+      check("恢复后侧栏执行器列表对 API 真值：正式列表不含模拟执行器、未真测不写就绪", panel.ok, panel.detail);
     }
   } finally {
     if (backend) killTree(backend);
@@ -342,14 +359,14 @@ async function main() {
   section("3. 清理检查");
   const homeAfter = fs.existsSync(HOME_NEXUSCORE);
   check("未创建 ~/.nexuscore", homeAfter === homeExistedBefore, `before=${homeExistedBefore} after=${homeAfter}`);
-  let free5173 = false;
+  let vitePortFree = false;
   let freePort = false;
-  for (let i = 0; i < 30 && !(free5173 && freePort); i += 1) {
-    free5173 = await isPortFree(5173);
+  for (let i = 0; i < 30 && !(vitePortFree && freePort); i += 1) {
+    vitePortFree = await isPortFree(VITE_PORT);
     freePort = port === null ? true : await isPortFree(port);
-    if (!(free5173 && freePort)) await sleep(200);
+    if (!(vitePortFree && freePort)) await sleep(200);
   }
-  check("后台进程已清理（5173 与后端端口均已释放）", free5173 && freePort);
+  check("后台进程已清理（Vite 与后端端口均已释放）", vitePortFree && freePort);
 
   console.log(`\n===== 离线兜底冒烟结果：通过 ${passed} 项，失败 ${failures.length} 项 =====`);
   if (failures.length > 0) {

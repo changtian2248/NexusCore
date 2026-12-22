@@ -2,10 +2,10 @@
 # 产出：未签名的 NSIS 安装器、便携 zip 与 build-info.txt。
 #
 # 说明：
-#   - windows-latest runner 预装 NSIS 于 C:\Program Files (x86)\NSIS。
+#   - NSIS 由 Chocolatey 现装（windows-latest 不预装，首跑验证过）。
 #   - scripts/package/build-windows.ps1 默认以 cargo --offline 构建（依赖开发机预热缓存）；
 #     GitHub runner 没有该缓存，因此这里先用在线 cargo build 产出 .dispatch\cargo-target\release\nexuscore-desktop.exe，
-#     再以 -SkipBuild 复用已构建产物调用打包脚本。本机/主控真实打包仍使用不带 -SkipBuild 的离线流程。
+#     盖构建章，再以 -SkipBuild 复用（打包脚本会验章）。脚本默认已允许联网，离线是 -Offline 显式开关。
 on:
   workflow_dispatch:
 
@@ -33,15 +33,27 @@ jobs:
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Check NSIS
+      # windows-latest 早就不预装 NSIS 了（注释里那句「预装于 Program Files」
+      # 从没被真跑验证过，2026-12-21 首跑当场拆穿）。用 Chocolatey 装官方包，
+      # 而且放在门禁前面：工具缺了就几分钟内红，别等十五分钟测试跑完才发现。
+      - name: Install NSIS
         shell: pwsh
         run: |
           $makensis = 'C:\Program Files (x86)\NSIS\makensis.exe'
-          if (-not (Test-Path -LiteralPath $makensis)) { throw "NSIS not found: $makensis" }
+          if (-not (Test-Path -LiteralPath $makensis)) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install nsis exited $LASTEXITCODE" }
+          }
+          if (-not (Test-Path -LiteralPath $makensis)) { throw "NSIS still not found: $makensis" }
           & $makensis /VERSION
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      # D17：红代码不许打成安装包。门禁和 ci.yml / 本地 pnpm check 同一入口。
+      - name: CI 门禁（typecheck + 全部测试 + 构建）
+        run: pnpm check
+
 
       # CI runner 无本机离线 cargo 缓存：用在线 cargo 构建 Tauri 壳，写入与打包脚本相同的 target 目录。
       - name: Build workspace packages and Tauri shell (online cargo for CI)
@@ -50,7 +62,9 @@ jobs:
           pnpm --filter @nexuscore/contracts build
           pnpm --filter @nexuscore/server build
           pnpm --filter @nexuscore/renderer build
-          cargo build --release --manifest-path apps\desktop\src-tauri\Cargo.toml --target-dir .dispatch\cargo-target
+          cargo build --release --locked --manifest-path apps\desktop\src-tauri\Cargo.toml --target-dir .dispatch\cargo-target
+          # D19：真构建完盖章，下一步 -SkipBuild 会验章，旧产物混不进来。
+          node scripts/package/build-info.mjs stamp .dispatch/cargo-target/release
 
       # setup-node 的 Node 24 位于 hostedtoolcache，不在默认 C:\Program Files\nodejs；
       # 用当前 PATH 上的 node 路径覆盖 -NodeExe，确保随包 node.exe 为 24+。
@@ -65,6 +79,85 @@ jobs:
         shell: pwsh
         run: ./scripts/package/build-windows.ps1 -SkipBuild -NodeExe "$env:NODE_EXE"
 
+      # 装完桌面，新终端里 nexuscore 必须直接能用。静默装到临时目录，验三件事：
+      # 安装器把 bin\ 写进了当前用户 PATH（不是安装根目录，根目录里 NexusCore.exe
+      # 会靠 PATHEXT 把 CLI 盖住）；只用注册表里的新 PATH 起进程，CLI 真能建会话；
+      # 静默卸载后 PATH 里那一段干净了。
+      - name: Install silently and verify the CLI on the user PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Get-ChildItem dist-package -Filter 'NexusCore-Setup-*-win-x64.exe' | Select-Object -First 1).FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'NexusCoreInstall'
+          $before = (Get-ItemProperty HKCU:\Environment -Name Path -ErrorAction SilentlyContinue).Path
+          # NSIS 的 /D= 必须是最后一个参数，而且不能加引号。
+          $p = Start-Process $installer -ArgumentList '/S', "/D=$dest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dest 'bin\nexuscore.cmd'))) { throw 'bin\nexuscore.cmd missing after install' }
+          $after = (Get-ItemProperty HKCU:\Environment -Name Path).Path
+          $segments = $after -split ';' | Where-Object { $_ }
+          if ($segments -notcontains (Join-Path $dest 'bin')) { throw "user PATH has no $dest\bin : $after" }
+          if ($segments -contains $dest) { throw 'install root must not be on PATH (NexusCore.exe would shadow the CLI)' }
+          # 像新终端那样组 PATH：机器 + 用户，都现读注册表，不继承这个 job 的。
+          $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          $env:Path = "$machine;$after"
+          $found = (Get-Command nexuscore).Source
+          Write-Output "nexuscore resolves to $found"
+          if ($found -ne (Join-Path $dest 'bin\nexuscore.cmd')) { throw "nexuscore resolves to $found" }
+          node scripts/package/verify-cli-install.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'clean-home CLI verification failed' }
+          $u = Start-Process (Join-Path $dest 'Uninstall.exe') -ArgumentList '/S', "_?=$dest" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "uninstaller exited $($u.ExitCode)" }
+          Start-Sleep -Seconds 3
+          $final = (Get-ItemProperty HKCU:\Environment -Name Path -ErrorAction SilentlyContinue).Path
+          if (($final -split ';') -contains (Join-Path $dest 'bin')) { throw "PATH still carries $dest\bin after uninstall" }
+          Write-Output "PATH before=[$before] after uninstall=[$final]"
+
+      - name: Optional Windows Authenticode signing (requires commercial certificate secret)
+        shell: pwsh
+        env:
+          NEXUSCORE_WIN_CERT_PFX_BASE64: ${{ secrets.NEXUSCORE_WIN_CERT_PFX_BASE64 }}
+          NEXUSCORE_WIN_CERT_PASSWORD: ${{ secrets.NEXUSCORE_WIN_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:NEXUSCORE_WIN_CERT_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:NEXUSCORE_WIN_CERT_PASSWORD)) {
+            Write-Output "::notice::Windows Authenticode certificate not configured (BLOCKED: EV/OV certificate or Azure Trusted Signing required). Artifacts remain Authenticode-unsigned."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'nxc-codesign.pfx'
+          try {
+            [System.IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:NEXUSCORE_WIN_CERT_PFX_BASE64))
+            $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter 'signtool.exe' -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*\x64\signtool.exe' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) { throw 'signtool.exe not found on runner' }
+            $installer = (Get-ChildItem dist-package -Filter 'NexusCore-Setup-*-win-x64.exe' | Select-Object -First 1).FullName
+            & $signtool sign /f $pfxPath /p $env:NEXUSCORE_WIN_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $installer
+            if ($LASTEXITCODE -ne 0) { throw "signtool exited $LASTEXITCODE" }
+            & $signtool verify /pa /all $installer
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify exited $LASTEXITCODE" }
+          } finally {
+            if (Test-Path -LiteralPath $pfxPath) { Remove-Item -LiteralPath $pfxPath -Force }
+          }
+
+      - name: Sign and verify Windows release artifacts (Ed25519)
+        shell: pwsh
+        env:
+          NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY)) {
+            Write-Output "::notice::NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY not configured; Ed25519 release signatures skipped."
+            exit 0
+          }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $commit = (git rev-parse --short HEAD).Trim()
+          node scripts/package/sign-release.mjs sign-release --dir dist-package --version $version --platform win-x64 --commit $commit --private-key-env NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY
+          if ($LASTEXITCODE -ne 0) { throw 'Ed25519 sign-release failed' }
+          node scripts/package/sign-release.mjs verify-release --dir dist-package --public-key packaging/signing/release-ed25519.pub
+          if ($LASTEXITCODE -ne 0) { throw 'Ed25519 verify-release failed' }
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -73,4 +166,7 @@ jobs:
           path: |
             dist-package/*.exe
             dist-package/*.zip
+            dist-package/*.sig.json
+            dist-package/update-manifest.json
+            dist-package/SHA256SUMS
             dist-package/build-info.txt

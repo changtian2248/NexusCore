@@ -11,7 +11,11 @@ export interface TestApp extends AppHandle {
   dir: string;
 }
 
-export async function boot(adapters?: HarnessAdapter[], port?: number): Promise<TestApp> {
+export async function boot(
+  adapters?: HarnessAdapter[],
+  port?: number,
+  options: { strictTakeover?: boolean } = {},
+): Promise<TestApp> {
   const dir = mkdtempSync(join(tmpdir(), "nexuscore-test-"));
   const app = await createApp(
     {
@@ -22,6 +26,10 @@ export async function boot(adapters?: HarnessAdapter[], port?: number): Promise<
     },
     adapters,
   );
+  // C10：产品默认严格，没证明的真执行器不启动。这些测试用假进程冒充
+  // 真执行器测的是别的事，所以像用户逐家放宽那样显式切兼容——不是把
+  // 闸拆了。闸本身由 c10-takeover.test.ts 用 strictTakeover 真测。
+  if (options.strictTakeover !== true) app.memoryTakeover.patchSettings({ default_mode: "compat" });
   const address = app.server.app.server.address();
   if (address === null || typeof address === "string") throw new Error("没绑上端口");
   return { ...app, token: "test-token", base: `http://127.0.0.1:${address.port}`, dir };
@@ -87,3 +95,18 @@ export function nextEvents(ws: WebSocket, count: number): Promise<NexusEvent[]> 
     ws.on("error", reject);
   });
 }
+
+/**
+ * 假 cc-haha sidecar 必须长得像宿主本机的。A13 之后 sidecarNameOk
+ * 会拒掉别家平台的三元组，POSIX 分支又真查可执行位——Windows
+ * 文件系统上那个位恒为零。写死 linux-gnu 在 Linux 上全绿，到
+ * Windows CI 就整片探不到入口（主线 f7499e0 修过同款，第五阶段
+ * 的新名字规则把坑带了回来）。平台和架构都跟宿主走。
+ */
+const HOST_ARCH_WORD = process.arch === "arm64" ? "aarch64" : "x86_64";
+export const HOST_SIDECAR =
+  process.platform === "win32"
+    ? `claude-sidecar-${HOST_ARCH_WORD}-pc-windows-msvc.exe`
+    : process.platform === "darwin"
+      ? `claude-sidecar-${HOST_ARCH_WORD}-apple-darwin`
+      : `claude-sidecar-${HOST_ARCH_WORD}-unknown-linux-gnu`;

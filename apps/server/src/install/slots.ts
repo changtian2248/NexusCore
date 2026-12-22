@@ -13,6 +13,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { ERROR_CODES, type SlotInfo, type SlotSource } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
 
 export const SLOT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,48}$/;
 /** harness id 只允许小写字母、数字与连字符，且以字母或数字开头。 */
@@ -39,13 +40,17 @@ export interface SlotRecord {
   version: string;
   source?: SlotSource;
   installedAt?: string;
+  /** A11 版本锁定：不参与更新提醒，不能直接删。 */
+  locked?: boolean;
+  /** 用户显式同意 home 指回真实目录（S1A-6）。 */
+  allowExternalHome?: boolean;
 }
 
 const SIZE_ENTRY_LIMIT = 20_000;
 
 function assertHarnessId(harness: string): void {
   if (!HARNESS_ID_RE.test(harness)) {
-    throw new HttpError(ERROR_CODES.SLOT_INVALID, `harness id 不合法: ${harness}`, "只能用小写字母、数字与 -，且以字母或数字开头");
+    throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`harness id 不合法: ${harness}`, `Invalid harness id: ${harness}`), loc("只能用小写字母、数字与 -，且以字母或数字开头", "Only lowercase letters, digits, and -, starting with a letter or digit"));
   }
 }
 
@@ -131,6 +136,8 @@ export function readSlots(dataDir: string, harness: string): SlotRecord[] {
     const source = readSource(item["source"]);
     if (source) record.source = source;
     if (typeof item["installed_at"] === "string") record.installedAt = item["installed_at"];
+    if (item["locked"] === true) record.locked = true;
+    if (item["allow_external_home"] === true) record.allowExternalHome = true;
     records.push(record);
   }
   return records;
@@ -143,6 +150,8 @@ function slotJsonFor(harness: string, record: SlotRecord): Record<string, unknow
   json["version"] = record.version;
   if (record.source !== undefined) json["source"] = record.source;
   if (record.installedAt !== undefined) json["installed_at"] = record.installedAt;
+  if (record.locked) json["locked"] = true;
+  if (record.allowExternalHome) json["allow_external_home"] = true;
   return json;
 }
 
@@ -223,24 +232,24 @@ function sanitizeVersion(version: string): string {
 export function allocateSlotIdFor(harness: string, existing: string[], version: string, requested?: string): string {
   if (requested !== undefined) {
     if (!SLOT_ID_RE.test(requested)) {
-      throw new HttpError(ERROR_CODES.SLOT_INVALID, `槽位 id 不合法: ${requested}`, "只能用小写字母、数字、.、_、-，且以字母或数字开头");
+      throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`槽位 id 不合法: ${requested}`, `Invalid slot id: ${requested}`), loc("只能用小写字母、数字、.、_、-，且以字母或数字开头", "Only lowercase letters, digits, ., _, and -, starting with a letter or digit"));
     }
     if (existing.includes(requested)) {
-      throw new HttpError(ERROR_CODES.SLOT_INVALID, `槽位 id 已存在: ${requested}`, "换一个 slot_id");
+      throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`槽位 id 已存在: ${requested}`, `That slot id already exists: ${requested}`), loc("换一个 slot_id", "Pick another slot_id"));
     }
     return requested;
   }
   const cleaned = sanitizeVersion(version);
   const base = `${harness}-${cleaned}`;
   if (cleaned === "" || !SLOT_ID_RE.test(base)) {
-    throw new HttpError(ERROR_CODES.SLOT_INVALID, `版本号无法生成槽位 id: ${version}`, "改用显式 slot_id");
+    throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`版本号无法生成槽位 id: ${version}`, `That version can't produce a slot id: ${version}`), loc("改用显式 slot_id", "Use an explicit slot_id"));
   }
   if (!existing.includes(base)) return base;
   for (let n = 2; n <= 50; n += 1) {
     const candidate = `${base}-${n}`;
     if (SLOT_ID_RE.test(candidate) && !existing.includes(candidate)) return candidate;
   }
-  throw new HttpError(ERROR_CODES.SLOT_INVALID, `槽位 id 冲突过多: ${base}`, "改用显式 slot_id");
+  throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`槽位 id 冲突过多: ${base}`, `Too many slot id collisions: ${base}`), loc("改用显式 slot_id", "Use an explicit slot_id"));
 }
 
 export function allocateSlotId(existing: string[], version: string, requested?: string): string {
@@ -253,7 +262,7 @@ export function assertManagedPath(dataDir: string, target: string): void {
   const resolved = resolve(target);
   const rel = relative(base, resolved);
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    throw new HttpError(ERROR_CODES.SLOT_INVALID, `路径不在托管目录内: ${target}`, "只能操作 <data_dir>/harness 下的子目录");
+    throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`路径不在托管目录内: ${target}`, `That path isn't inside the managed directory: ${target}`), loc("只能操作 <data_dir>/harness 下的子目录", "Only subdirectories under <data_dir>/harness can be touched"));
   }
 }
 
@@ -427,6 +436,7 @@ export function inspectSlotFor(dataDir: string, harness: string, record: SlotRec
     size_bytes: managed ? dirSize(record.root) : null,
     installed_at: record.installedAt ?? null,
     source: record.source ?? null,
+    locked: record.locked === true,
   };
 }
 

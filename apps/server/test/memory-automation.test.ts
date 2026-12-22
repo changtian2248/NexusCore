@@ -94,6 +94,8 @@ async function boot(options: {
   roots.push(dir);
   const now = options.now ?? (() => "2026-02-01T00:00:00.000Z");
   const nxmAutomation: AutomationOptions = {
+    // A1 后没有默认执行器，测试演练要显式指定 mock。
+    defaultHarness: "mock",
     startWorker: false,
     now,
     leaseMs: options.leaseMs ?? 1000,
@@ -271,6 +273,8 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
         dream_model: null,
         extract_reserve_tokens: 50000,
         dream_reserve_tokens: 200000,
+        extract_min_chars: 4000,
+        extract_raw_retention_hours: 0,
       });
 
       const patched = await api(b, "PATCH", "/api/v1/memory/automation/settings", {
@@ -318,7 +322,9 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       );
       assert.equal(automation.shouldExtract(LONG_KEYWORD_TEXT, LONG_ASSISTANT_TEXT), true);
       assert.equal(automation.shouldExtract("今天天气不错。".repeat(15), "嗯"), false);
-      assert.equal(automation.shouldExtract("今天天气不错。".repeat(120), "嗯"), true);
+      // C13：800 字不再触发真实调用；没关键词要攒够可配门槛（默认 4000）。
+      assert.equal(automation.shouldExtract("今天天气不错。".repeat(120), "嗯"), false);
+      assert.equal(automation.shouldExtract("今天天气不错。".repeat(600), "嗯"), true);
 
       const patched = await api(b, "PATCH", "/api/v1/memory/automation/settings", {
         body: { extract_enabled: false },
@@ -390,7 +396,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
     }
   });
 
-  it("4. 跳过规则：短消息 / 审查员会话 / NexusMemory 会话 / 使命主控会话 / 失败轮次均不产生 job", async () => {
+  it("4. 跳过规则看字段不看标题：内部/审查/真主控跳过，起名 NexusMemory 的普通会话照常提取", async () => {
     const suite = makeRunner(() => ({
       text: '{"candidates":[]}',
       usageTokens: 1,
@@ -406,17 +412,26 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
 
       // 审查员会话（Fresh-Eyes 零记忆审查）。
       const missionId = await createMission(b, "使命跳过规则");
-      const review = await b.app.freshEyes.prepareReview(missionId, { harness_id: "mock" });
+      const review = await b.app.freshEyes.prepareReview(missionId, { harness_id: "mock", allow_downgrade: true, prepare_only: true });
       const reviewTurn = await postMessage(b, review.reviewer_session_id, LONG_KEYWORD_TEXT);
       assert.equal((await waitForTurn(b.app, reviewTurn)).status, "succeeded");
 
-      // 标题以 "NexusMemory " 开头的会话。
-      const autoSession = await createSession(b, { title: "NexusMemory 手工测试" });
-      const autoTurn = await postMessage(b, autoSession, LONG_KEYWORD_TEXT);
-      assert.equal((await waitForTurn(b.app, autoTurn)).status, "succeeded");
+      // C7/S3-11：真正的内部会话靠 kind=internal 跳过。
+      const internal = await b.app.runtime.createSession(
+        { harness: "mock", title: "随便起什么名" },
+        { kind: "internal" },
+      );
+      const internalTurn = await postMessage(b, internal.id, LONG_KEYWORD_TEXT);
+      assert.equal((await waitForTurn(b.app, internalTurn)).status, "succeeded");
 
-      // 标题以 "使命主控 " 开头的使命会话（直接调用入队判定）。
-      const leadSessionId = await createMissionSession(b, missionId, "使命主控 · 跳过");
+      // 用户把普通会话起名「NexusMemory 笔记」：以前会被静默关记忆，现在照常。
+      const titled = await createSession(b, { title: "NexusMemory 笔记" });
+      const titledTurn = await postMessage(b, titled, LONG_KEYWORD_TEXT);
+      assert.equal((await waitForTurn(b.app, titledTurn)).status, "succeeded");
+
+      // 真使命主控（agent binding 角色是 lead），不是标题像主控。
+      const mission = b.app.store.getMission(missionId)!;
+      const leadSessionId = (await b.app.agents.ensureLeadBinding(mission)).session.id;
       const leadJob = b.app.memoryAutomation.enqueueExtractForTurn({
         sessionId: leadSessionId,
         turnId: "turn-lead-skip",
@@ -440,7 +455,10 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       });
       assert.equal(missing, null);
 
-      assert.equal(b.app.memoryAutomation.listJobs({ kind: "extract" }).length, 0);
+      // 只有起名 NexusMemory 的普通会话产生了一个 job，其余全跳过。
+      const jobs = b.app.memoryAutomation.listJobs({ kind: "extract" });
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0]!.scope_id, "scope_user_default");
       assert.equal(suite.calls.length, 0);
     } finally {
       await b.app.close();
@@ -760,7 +778,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
     }
   });
 
-  it("8. 预算不足不调用（T13）：hard_limit 100 → job failed budget_exceeded、mission budget_blocked、budget.exhausted", async () => {
+  it("8. 预算不足不调用（T13）：hard_limit 100 → job 留 pending 等窗口重置（B3）、mission budget_blocked、budget.exhausted", async () => {
     const suite = makeRunner(() => ({
       text: '{"candidates":[]}',
       usageTokens: 10,
@@ -792,12 +810,12 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
 
       assert.equal(suite.calls.length, 0);
       const done = b.app.memoryAutomation.listJobs({ kind: "extract" })[0]!;
-      assert.equal(done.status, "failed");
+      // B3：预算不够是排队不是失败，窗口重置后同一 job 继续。
+      assert.equal(done.status, "pending");
       assert.ok(String(done.error).includes("budget_exceeded"));
       assert.equal(done.budget_entry_id, null);
-      // 预算预留在 attempts 递增之前失败：不消耗重试次数。
       assert.equal(done.attempts, 0);
-      assert.ok(done.ended_at !== null);
+      assert.equal(done.ended_at, null);
       assert.equal(b.app.store.getMission(missionId)?.status, "budget_blocked");
       const events = await missionEvents(b, missionId);
       assert.ok(
@@ -1005,7 +1023,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
     }
   });
 
-  it("11. 默认 RuntimeMemoryModelRunner + mock 标记集成：自动提取与 AutoDream 走 mock 解析空结果完成", async () => {
+  it("11. RuntimeMemoryModelRunner + 显式 mock 标记集成：自动提取与 AutoDream 走 mock 解析空结果完成", async () => {
     const b = await boot();
     try {
       const sessionId = await createSession(b);
@@ -1022,7 +1040,7 @@ describe("CT4-BE-04 NM3 自动提取 + 记忆自动化", () => {
       const done = jobs[0]!;
       assert.equal(done.status, "completed");
       assert.equal(done.error, null);
-      assert.deepEqual(done.result, { created: 0, updated: 0, skipped: 0, entry_ids: [] });
+      assert.deepEqual(done.result, { created: 0, updated: 0, skipped: 0, tombstoned: 0, entry_ids: [] });
       const sessions = b.app.store.listAllSessions();
       const autoSession = sessions.find(
         (row) => row.title === `NexusMemory 自动提取 ${done.id}`,

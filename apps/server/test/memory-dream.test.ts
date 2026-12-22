@@ -77,6 +77,8 @@ async function boot(options: { runner?: MemoryModelRunner; now?: () => string } 
       missions: { startWorker: false },
       nxm: { memory: { now } },
       nxmAutomation: {
+        // A1 后没有默认执行器，测试演练要显式指定 mock。
+        defaultHarness: "mock",
         startWorker: false,
         now,
         leaseMs: 1000,
@@ -306,16 +308,11 @@ describe("CT4-BE-04 NM3 AutoDream 周期整理", () => {
     try {
       await patchSettings(b, { dream_min_interval_hours: 0, dream_min_sessions: 2 });
       clock.advance(60 * 60 * 1000);
-      // scope_user_default 为 shared 策略：显式授予 session 读权限后再 index（记录 session 访问审计）。
-      for (const sessionId of ["sess-threshold-1", "sess-threshold-2"]) {
-        b.app.memory.grantScope({ kind: "owner" }, SCOPE, {
-          principal_kind: "session",
-          principal_id: sessionId,
-          can_read: true,
-          can_write: true,
-          can_forget: false,
-        });
-        b.app.memory.index({ kind: "session", id: sessionId }, SCOPE);
+      // C7：真普通会话零手工授权就能 index 用户作用域（以前这里靠手工
+      // 授权假会话 id，零作用域 P0 就这么从测试里溜过去了）。
+      for (const title of ["阈值一", "阈值二"]) {
+        const session = await b.app.runtime.createSession({ harness: "mock", title });
+        b.app.memory.index({ kind: "session", id: session.id }, SCOPE);
       }
       clock.advance(60 * 60 * 1000);
       await b.app.memoryAutomation.tick();
@@ -354,28 +351,16 @@ describe("CT4-BE-04 NM3 AutoDream 周期整理", () => {
     try {
       await patchSettings(b, { dream_min_interval_hours: 0, dream_min_sessions: 2 });
       clock.advance(60 * 60 * 1000);
-      b.app.memory.grantScope({ kind: "owner" }, SCOPE, {
-        principal_kind: "session",
-        principal_id: "sess-only-1",
-        can_read: true,
-        can_write: true,
-        can_forget: false,
-      });
-      b.app.memory.index({ kind: "session", id: "sess-only-1" }, SCOPE);
+      const only1 = await b.app.runtime.createSession({ harness: "mock", title: "阈值负例 1" });
+      b.app.memory.index({ kind: "session", id: only1.id }, SCOPE);
       clock.advance(60 * 1000);
       await b.app.memoryAutomation.tick();
       assert.equal(suite.calls.length, 0);
       assert.equal(b.app.memoryAutomation.listJobs({ kind: "dream" }).length, 0);
 
       // 第二个 session 访问，但 dream_enabled=false。
-      b.app.memory.grantScope({ kind: "owner" }, SCOPE, {
-        principal_kind: "session",
-        principal_id: "sess-only-2",
-        can_read: true,
-        can_write: true,
-        can_forget: false,
-      });
-      b.app.memory.index({ kind: "session", id: "sess-only-2" }, SCOPE);
+      const only2 = await b.app.runtime.createSession({ harness: "mock", title: "阈值负例 2" });
+      b.app.memory.index({ kind: "session", id: only2.id }, SCOPE);
       await patchSettings(b, { dream_enabled: false });
       clock.advance(60 * 1000);
       await b.app.memoryAutomation.tick();
@@ -720,13 +705,13 @@ describe("CT4-BE-04 NM3 AutoDream 周期整理", () => {
       await b.app.memoryAutomation.tick();
       assert.equal(suite.calls.length, 0);
       const poorFinished = await getDream(b, poorRun.id);
-      assert.equal(poorFinished.status, "failed");
+      // B3：后台预算不足排队等重置，不再直接 failed 把整理丢掉。
+      assert.equal(poorFinished.status, "pending");
       assert.equal(poorFinished.report, null);
-      assert.ok(poorFinished.ended_at !== null);
       const poorJob = b.app.memoryAutomation
         .listJobs({ kind: "dream" })
         .find((job) => job.id === poorRun.job_id);
-      assert.equal(poorJob?.status, "failed");
+      assert.equal(poorJob?.status, "pending");
       assert.equal(poorJob?.error, "budget_exceeded");
       assert.equal(poorJob?.budget_entry_id, null);
       assert.equal(b.app.store.getMission(poorId)?.status, "budget_blocked");

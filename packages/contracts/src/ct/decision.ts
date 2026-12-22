@@ -53,7 +53,8 @@ export const decisionOptionSchema = z
     id: z.string().min(1),
     label: z.string().min(1),
     description: z.string().default(""),
-    estimated_impact: z.string().nullable(),
+    // 模型常漏这个字段（第六阶段真测：lead 周期因此整轮作废），缺省 null。
+    estimated_impact: z.string().nullable().default(null),
   })
   .strict();
 
@@ -108,6 +109,8 @@ export const decisionRespondBodySchema = z
     option_id: z.string().nullable().optional(),
     conditions: z.string().nullable().optional(),
     base_version: z.number().int().min(1).optional(),
+    /** B3 部分批准：预算增额只批这么多（不许超过申请额，服务端夹紧）。缺省 = 全额。 */
+    approved_amount_tokens: z.number().int().positive().optional(),
   })
   .strict();
 
@@ -127,6 +130,10 @@ export const createDecisionBodySchema = z
     cost_impact_tokens: z.number().int().min(0).nullable().optional(),
     requested_by_agent_id: z.string().nullable().optional(),
     expires_at: z.string().nullable().optional(),
+    /** B10：被拒绝过的事复议必须附新证据，无新信息不许反复催促。 */
+    new_evidence: z.string().max(2000).nullable().optional(),
+    /** 这条决策拦着哪些任务；等待期间无关工作继续。 */
+    dependent_task_ids: z.array(z.string()).max(50).optional(),
   })
   .strict();
 

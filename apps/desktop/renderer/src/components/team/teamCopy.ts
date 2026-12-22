@@ -1,6 +1,6 @@
-import { sessionCopy } from "../sessionCopy.js";
+import { localized } from "../../i18n/locale.js";
 
-export const teamCopy = {
+export const teamCopy = localized("team.copy", {
   overview: "团队概览",
   members: "成员与执行器",
   tasks: "任务队列",
@@ -20,5 +20,26 @@ export const teamCopy = {
   paused: "已暂停",
   archived: "已归档",
   empty: "暂无数据",
-  keyboard: `工作空间标签：${sessionCopy.enter} 选择，方向键切换`,
-} as const;
+  keyboard: "工作空间标签：Enter 选择，方向键切换",
+} as const, {
+  overview: "Team overview",
+  members: "Members & executors",
+  tasks: "Task queue",
+  messages: "Team messages",
+  events: "Events",
+  dispatch: "Dispatch policy",
+  profiles: "Capability profiles",
+  budget: "Budget & usage",
+  loading: "Reading the workspace…",
+  noMembers: "No team members yet.",
+  noTasks: "No tasks yet. Create one and track it here.",
+  noMessages: "No team messages yet.",
+  noEvents: "No events yet.",
+  retry: "Reload",
+  archive: "Archive team",
+  active: "Running",
+  paused: "Paused",
+  archived: "Archived",
+  empty: "No data yet",
+  keyboard: "Workspace tabs: Enter to choose, arrow keys to move",
+});

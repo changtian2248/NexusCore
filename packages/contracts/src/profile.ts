@@ -42,6 +42,9 @@ export const profileObservedSchema = z
     avg_duration_ms: z.number().min(0).nullable(),
     avg_tool_calls: z.number().min(0).nullable(),
     retries: z.number().int().min(0),
+    // B7：验收没过的 attempt 数与返工率（B8 消费；没样本给 null 不造数）。
+    acceptance_failures: z.number().int().min(0).optional(),
+    rework_rate: z.number().min(0).max(1).nullable().optional(),
     last_used_at: z.string().nullable(),
     versions: z.array(z.string()),
     updated_at: z.string(),

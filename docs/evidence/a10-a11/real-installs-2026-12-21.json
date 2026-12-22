@@ -1,0 +1,271 @@
+{
+  "detection": [
+    {
+      "id": "claude-code",
+      "installed": true,
+      "version": "2.1.353",
+      "source": "path",
+      "path": "<WORK>/bin/claude",
+      "version_source": "<A2>/installs/claude-code/node_modules/@anthropic-ai/claude-code/package.json",
+      "reason": "在 PATH 上找到可执行的 claude"
+    },
+    {
+      "id": "codex",
+      "installed": true,
+      "version": "0.179.0",
+      "source": "path",
+      "path": "<WORK>/bin/codex",
+      "version_source": "<A2>/installs/codex/node_modules/@openai/codex/package.json",
+      "reason": "在 PATH 上找到可执行的 codex"
+    },
+    {
+      "id": "mcode",
+      "installed": true,
+      "version": "0.8.9",
+      "source": "path",
+      "path": "<A2>/installs/mcode-full/node_modules/@minimax-ai/code/cli.js",
+      "version_source": "<A2>/installs/mcode-full/node_modules/@minimax-ai/code/package.json",
+      "reason": "在 PATH 上找到 mcode，入口从它的包里取"
+    },
+    {
+      "id": "antigravity",
+      "installed": true,
+      "version": null,
+      "source": "default_location",
+      "path": "<WORK>/home/.local/bin/agy",
+      "version_source": null,
+      "reason": "在官方默认位置 <WORK>/home/.local/bin 找到 agy；单二进制没有版本文件，版本未知"
+    },
+    {
+      "id": "hermes",
+      "installed": true,
+      "version": "1.0.6",
+      "source": "default_location",
+      "path": "<WORK>/home/.local/bin/hermes",
+      "version_source": "<A2>/installs/hermes-agent/pyproject.toml",
+      "reason": "在官方默认位置 ~/.local/bin 找到 hermes"
+    },
+    {
+      "id": "cc-haha",
+      "installed": true,
+      "version": null,
+      "source": "default_location",
+      "path": "<A2>/installs/cc-haha/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries/claude-sidecar-x86_64-unknown-linux-gnu",
+      "version_source": null,
+      "reason": "在官方安装位置 <A2>/installs/cc-haha/opt/Claude Code Haha/resources/app.asar.unpacked/src-tauri/binaries 找到 sidecar；版本未知（不读它的文件，也不执行 --version）"
+    },
+    {
+      "id": "dsh",
+      "installed": false,
+      "version": null,
+      "source": "global_npm",
+      "path": "<A2>/installs/dsh-0.2.2-rc.5/node_modules/@deepseek-ai/dsh",
+      "version_source": "<A2>/installs/dsh-0.2.2-rc.5/node_modules/@deepseek-ai/dsh/package.json",
+      "reason": "在 npm 全局找到 @deepseek-ai/dsh@0.2.2-rc.5，但 DSH 要按槽位跑（每槽独立 home）。在安装中心手选这个目录就能登记成槽位，或者一键装一个新槽位"
+    }
+  ],
+  "structure": [
+    {
+      "label": "claude-code",
+      "version": "2.1.353",
+      "ok": true,
+      "checks": [
+        {
+          "name": "package",
+          "ok": true
+        },
+        {
+          "name": "entry",
+          "ok": true
+        },
+        {
+          "name": "native_binary",
+          "ok": true
+        },
+        {
+          "name": "executable",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "label": "codex",
+      "version": "0.179.0",
+      "ok": true,
+      "checks": [
+        {
+          "name": "package",
+          "ok": true
+        },
+        {
+          "name": "entry",
+          "ok": true
+        },
+        {
+          "name": "native_binary",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "label": "mcode",
+      "version": "0.8.9",
+      "ok": true,
+      "checks": [
+        {
+          "name": "package",
+          "ok": true
+        },
+        {
+          "name": "entry",
+          "ok": true
+        },
+        {
+          "name": "native_binding",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "label": "mcode-ignore-scripts",
+      "version": "0.8.9",
+      "ok": false,
+      "checks": [
+        {
+          "name": "package",
+          "ok": true
+        },
+        {
+          "name": "entry",
+          "ok": true
+        },
+        {
+          "name": "native_binding",
+          "ok": false
+        }
+      ]
+    },
+    {
+      "label": "dsh",
+      "version": "0.2.2-rc.5",
+      "ok": true,
+      "checks": [
+        {
+          "name": "package",
+          "ok": true
+        },
+        {
+          "name": "entry",
+          "ok": true
+        },
+        {
+          "name": "headless",
+          "ok": true
+        }
+      ]
+    },
+    {
+      "label": "dsh",
+      "version": "0.3.0-rc.4",
+      "ok": true,
+      "checks": [
+        {
+          "name": "package",
+          "ok": true
+        },
+        {
+          "name": "entry",
+          "ok": true
+        },
+        {
+          "name": "headless",
+          "ok": true
+        }
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "label": "codex",
+      "version": "0.179.0",
+      "ok": true,
+      "detail": "codex --version 退 0：codex-cli 0.179.0"
+    },
+    {
+      "label": "mcode",
+      "version": "0.8.9",
+      "ok": true,
+      "detail": "mcode --version 退 0：0.8.9"
+    },
+    {
+      "label": "dsh",
+      "version": "0.2.2-rc.5",
+      "ok": true,
+      "detail": "dsh --version 退 0：0.2.2-rc.5"
+    },
+    {
+      "label": "dsh",
+      "version": "0.3.0-rc.4",
+      "ok": true,
+      "detail": "dsh --version 退 0：0.3.0-rc.4"
+    },
+    {
+      "label": "claude-code",
+      "version": "2.1.353",
+      "ok": true,
+      "detail": "claude-code --version 退 0：2.1.353 (Claude Code)"
+    }
+  ],
+  "diagnostics": [
+    {
+      "id": "os",
+      "status": "ok",
+      "detail": "linux x64，内核 7.0.0-58-generic，内存 7.8 GB（可用 1.5 GB）"
+    },
+    {
+      "id": "bundled_node",
+      "status": "error",
+      "detail": "v24.22.1（/usr/bin/node）。dsh ✗，mcode ✓，claude-code ✓，codex ✓，nexuscore ✓"
+    },
+    {
+      "id": "bundled_npm",
+      "status": "error",
+      "detail": "随包 Node 旁边没有 npm，一键安装会直接失败"
+    },
+    {
+      "id": "system_node",
+      "status": "ok",
+      "detail": "v24.22.1（/usr/bin/node）"
+    },
+    {
+      "id": "python",
+      "status": "ok",
+      "detail": "Python 3.12.3（/usr/bin/python3）"
+    },
+    {
+      "id": "path",
+      "status": "warn",
+      "detail": "9 个目录；~/.local/bin 不在 PATH 里，官方脚本装的 agy/hermes 会靠默认位置兜底找到"
+    },
+    {
+      "id": "proxy",
+      "status": "ok",
+      "detail": "配了代理（主机已从证据里抹掉，界面上只显示协议和主机）"
+    },
+    {
+      "id": "webview",
+      "status": "unknown",
+      "detail": "桌面壳用 WebKitGTK，服务端测不到。窗口起不来先看 libwebkit2gtk 装没装"
+    },
+    {
+      "id": "disk",
+      "status": "ok",
+      "detail": "数据目录所在盘可用 143.5 GB。DSH 单槽约 1.2 GB，多槽位加 npm 缓存涨得很快"
+    },
+    {
+      "id": "data_dir",
+      "status": "ok",
+      "detail": "<WORK>/data，可写（真写过探针文件）"
+    }
+  ]
+}

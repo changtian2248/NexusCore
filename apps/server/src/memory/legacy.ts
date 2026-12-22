@@ -7,8 +7,9 @@
  * - `importLegacy` 采用**整批预检 + 统一写入**：任一项含敏感内容或命中墓碑 → 整批拒绝，不写入任何项。
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, extname, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, join, resolve } from "node:path";
+import type { Store } from "../db.js";
 import {
   ERROR_CODES,
   legacyImportBodySchema,
@@ -22,6 +23,10 @@ import {
 } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
 import { containsSensitiveContent, type MemoryService } from "./service.js";
+import { isRuleLike } from "./content.js";
+import type { LegacyCandidateKind } from "@nexuscore/contracts";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 /** 扫描上限选项（默认值：200 文件 / 1MB / 每文件 10 块）。 */
 export interface LegacyScanOptions {
@@ -118,6 +123,35 @@ function suggestScopeKind(
   return { kind: "project", matched: false };
 }
 
+/**
+ * 规则文件：这些文件里的强制约束是规则，不是可被整理合并掉的记忆。
+ * 分隔符两边都认：Windows 上 sourcePath 是 C:\...\AGENTS.md，只认
+ * 正斜杠会把规则文件整类判成「待判断」（CI run 50686205996 实测）。
+ */
+const RULE_FILE = /(?:^|[/\\])(?:AGENTS|CLAUDE|GEMINI|CONVENTIONS|RULES)\.md$|\.cursorrules$|\.mdc$|muse-instructions\.md$/i;
+
+/**
+ * C15 规则还是记忆。判据就两条：出自规则文件吗、措辞是强制约束吗。
+ * 两条都中才是规则；只中一条老实标「待你判断」，不靠置信度公式
+ * 替用户拍板——AGENTS.md 里也有项目事实，笔记里也有用户定的规矩。
+ */
+export function classifyLegacyBlock(
+  sourcePath: string,
+  text: string,
+): { kind: LegacyCandidateKind; reason: string } {
+  const ruleFile = RULE_FILE.test(sourcePath);
+  const imperative = isRuleLike(text);
+  const markers = (text.match(/(?:必须|务必|禁止|不许|一律|always|never|must|do not)/gi) ?? []).length;
+  if (ruleFile && imperative) {
+    return { kind: "rule", reason: localized(loc("出自规则文件，措辞是强制约束", "From a rules file, and the wording is a hard constraint")) };
+  }
+  if (ruleFile) return { kind: "unsure", reason: localized(loc("出自规则文件，但这块像事实陈述，不像约束", "From a rules file, but this block reads like a statement of fact, not a constraint")) };
+  if (imperative && markers >= 2) {
+    return { kind: "unsure", reason: localized(loc("强制措辞不少，但不在规则文件里，可能是你定的规矩也可能只是笔记", "Plenty of imperative wording, but it is not in a rules file — it could be a rule you set, or just notes")) };
+  }
+  return { kind: "memory", reason: localized(loc("事实陈述", "A statement of fact")) };
+}
+
 /** 置信度：0.5 基础 + 类型命中 0.2 + 范围命中 0.1，clamp 到 [0.4, 0.8]，两位小数。 */
 function confidenceOf(typeMatched: boolean, scopeMatched: boolean): number {
   const raw = 0.5 + (typeMatched ? 0.2 : 0) + (scopeMatched ? 0.1 : 0);
@@ -183,6 +217,7 @@ export function scanLegacy(paths: string[], options?: LegacyScanOptions): Legacy
       const title = block.heading ?? (firstLine.length > 0 ? firstLine.slice(0, 80) : basename(absolute));
       const { type, matched: typeMatched } = suggestType(`${title}\n${excerpt}`);
       const { kind, matched: scopeMatched } = suggestScopeKind(absolute);
+      const classified = classifyLegacyBlock(absolute, block.text);
       candidates.push({
         candidate_id: `legacy:${sha1Hex(`${absolute}|${block.index}`).slice(0, 12)}`,
         source_path: absolute,
@@ -190,6 +225,10 @@ export function scanLegacy(paths: string[], options?: LegacyScanOptions): Legacy
         suggested_type: type,
         suggested_scope_kind: kind,
         confidence: confidenceOf(typeMatched, scopeMatched),
+        kind: classified.kind,
+        kind_reason: classified.reason,
+        body_md: block.text,
+        title: title.slice(0, 200),
       });
     }
   };
@@ -263,7 +302,7 @@ export function importLegacy(
   const parsed = legacyImportBodySchema.parse(body);
   const scope = memory.store.getMemoryScope(scopeId);
   if (scope === undefined) {
-    throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, `记忆作用域不存在: ${scopeId}`);
+    throw new HttpError(ERROR_CODES.MEMORY_SCOPE_NOT_FOUND, loc(`记忆作用域不存在: ${scopeId}`, `Memory scope doesn't exist: ${scopeId}`));
   }
 
   // ---------- 整批预检（任一失败则不写入任何项） ----------
@@ -284,8 +323,8 @@ export function importLegacy(
     if (containsSensitiveContent(upsert.title) || containsSensitiveContent(upsert.summary) || containsSensitiveContent(upsert.body_md)) {
       throw new HttpError(
         ERROR_CODES.MEMORY_SENSITIVE_CONTENT,
-        "导入内容含疑似凭据/敏感内容，已拒绝整批导入",
-        "移除敏感内容后重试",
+        loc("导入内容含疑似凭据/敏感内容，已拒绝整批导入", "The import contains suspected credentials or sensitive content, so the whole batch was refused"),
+        loc("移除敏感内容后重试", "Remove the sensitive content and try again"),
       );
     }
   }
@@ -293,20 +332,113 @@ export function importLegacy(
   for (const upsert of upsertBodies) {
     const tomb = memory.store.findTombstoneByIdempotency(scopeId, upsert.idempotency_key);
     if (tomb !== undefined) {
-      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, "导入项对应的记忆已被遗忘，不可复活", null);
+      throw new HttpError(ERROR_CODES.MEMORY_CONFLICT, loc("导入项对应的记忆已被遗忘，不可复活", "The memory an imported item points at has been forgotten and can't come back"), null);
     }
   }
 
   // ---------- 统一写入 ----------
+  // C15：规则走规则审批，不进记忆库。以前 AGENTS.md 的强制约束被切块
+  // 打成普通记忆，等 AutoDream 哪天把它们合并归档掉。
   let created = 0;
   let updated = 0;
   const entries: NxmEntry[] = [];
-  for (const upsert of upsertBodies) {
-    const result = memory.upsertEntry({ kind: "owner" }, upsert);
+  const ruleProposalIds: string[] = [];
+  for (const [index, upsert] of upsertBodies.entries()) {
+    if (parsed.items[index]?.kind === "rule") {
+      const proposal = memory.proposeRule({ kind: "owner" }, {
+        scope_id: scopeId,
+        title: upsert.title,
+        rationale: `从旧规则文件 ${upsert.source_refs[0] ?? ""} 导入的强制约束。批准之前它既不是规则也不是记忆。`,
+        proposed_rule: upsert.body_md.slice(0, 2000),
+        source_entry_ids: [],
+      });
+      ruleProposalIds.push(proposal.id);
+      continue;
+    }
+    const result = memory.upsertEntry({ kind: "owner" }, upsert, { trust: "import" });
     if (result.created) created += 1;
     else updated += 1;
     entries.push(result.entry);
   }
 
-  return legacyImportResultSchema.parse({ created, updated, entries });
+  return legacyImportResultSchema.parse({ created, updated, entries, rule_proposal_ids: ruleProposalIds });
+}
+
+/**
+ * C15 旧表退役：主库 CT0 的 memory_entries/memory_sources 迁进记忆库
+ * 后删表。「没人再写旧表」不是结构保证，表没了才是。删之前把存量行
+ * 整份快照到 memory/legacy-main-tables-snapshot.json（0600），迁错了
+ * 还能对账；迁移按 legacy-main:<id> 幂等，中途崩了重跑不重复。
+ * 敏感内容命中的行不进记忆库，但快照里留着，用户自己处置。
+ */
+export function migrateLegacyMainMemory(
+  store: Store,
+  memory: MemoryService,
+  dataDir: string,
+): { migrated: number; skipped: number; dropped: boolean } {
+  const tables = store.db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('memory_entries', 'memory_sources')")
+    .all() as unknown as { name: string }[];
+  if (tables.length === 0) return { migrated: 0, skipped: 0, dropped: false };
+  const has = (name: string): boolean => tables.some((t) => t.name === name);
+  const entries = has("memory_entries")
+    ? (store.db.prepare("SELECT * FROM memory_entries").all() as unknown as Record<string, unknown>[])
+    : [];
+  const sources = has("memory_sources")
+    ? (store.db.prepare("SELECT * FROM memory_sources").all() as unknown as Record<string, unknown>[])
+    : [];
+  if (entries.length > 0 || sources.length > 0) {
+    const dir = join(dataDir, "memory");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "legacy-main-tables-snapshot.json"),
+      JSON.stringify({ exported_at: new Date().toISOString(), memory_entries: entries, memory_sources: sources }, null, 2),
+      { encoding: "utf8", mode: 0o600 },
+    );
+  }
+  let migrated = 0;
+  let skipped = 0;
+  for (const row of entries) {
+    const id = String(row["id"] ?? "");
+    const missionId = typeof row["mission_id"] === "string" ? row["mission_id"] : null;
+    const scopeId = missionId ? `scope_mission_${missionId}` : "scope_user_default";
+    if (missionId) {
+      memory.ensureScopeById(scopeId, {
+        kind: "mission", owner: "owner",
+        name: `使命：${missionId}`.slice(0, 120), access_policy: "granted",
+      });
+    }
+    const layer = String(row["layer"] ?? "");
+    const type = (["user", "feedback", "project", "reference"].includes(layer) ? layer : "project") as
+      "user" | "feedback" | "project" | "reference";
+    const refs = sources
+      .filter((source) => source["memory_id"] === id)
+      .map((source) => String(source["ref"] ?? ""))
+      .filter(Boolean);
+    try {
+      const result = memory.upsertEntry({ kind: "owner" }, {
+        scope_id: scopeId,
+        type,
+        title: String(row["title"] ?? "旧记忆").slice(0, 200) || "旧记忆",
+        summary: "",
+        body_md: String(row["content"] ?? "") || "（旧条目正文为空）",
+        tags: ["legacy-main"],
+        source_refs: refs,
+        confidence: typeof row["confidence"] === "number" ? Math.min(1, Math.max(0, row["confidence"])) : null,
+        expires_at: typeof row["expires_at"] === "string" ? row["expires_at"] : null,
+        idempotency_key: `legacy-main:${id}`.slice(0, 120),
+        change_reason: "主库旧表退役迁移",
+      }, { trust: "import" });
+      if (row["status"] !== "active" && result.entry.status === "active") {
+        memory.forget({ kind: "owner" }, scopeId, result.entry.id, {
+          reason: "旧表里就不是活跃状态", mode: "archive",
+        });
+      }
+      migrated += 1;
+    } catch {
+      skipped += 1; // 敏感/墓碑：快照里留着，不硬塞进记忆库。
+    }
+  }
+  store.db.exec("DROP TABLE IF EXISTS memory_sources; DROP TABLE IF EXISTS memory_entries;");
+  return { migrated, skipped, dropped: true };
 }

@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
 import { formatRelativeTime } from "../../lib/format.js";
-import { shortId, teamStatusLabel, teamStatusTone } from "../../lib/teamFormat.js";
+import { memberRoleLabel, taskStatusLabel, shortId, teamStatusLabel, teamStatusTone } from "../../lib/teamFormat.js";
 import { useTeamWorkspace } from "../../lib/useTeamWorkspace.js";
 import type { NexusHook } from "../../lib/useNexus.js";
 import { TeamBudgetPanel } from "./TeamBudgetPanel.js";
@@ -12,14 +12,17 @@ import { TeamMembersPanel } from "./TeamMembersPanel.js";
 import { TeamMessagesPanel } from "./TeamMessagesPanel.js";
 import { TeamProfilesPanel } from "./TeamProfilesPanel.js";
 import { TeamTasksPanel } from "./TeamTasksPanel.js";
+import { TeamControlPanel } from "./TeamControlPanel.js";
+import { commonText } from "../../i18n/common.js";
+import { deskText } from "../../features/desk/strings.js";
 
 /**
- * 团队工作区外壳（M3-FE-02a）：头部（名称 / 状态 / 负责人 / 摘要 / 团队级操作）+ 标签页。
- * 任务 / 消息 / 事件三个标签页目前是占位面板，
- * **M3-FE-02b 会把这里的占位面板替换成真实面板**（标签页按钮与 testid 保持不变）。
+ * 团队工作区外壳：头部 + 成员与手上任务的同屏条 + 标签页。
+ * D12 之前八个标签互斥，「谁在干什么」要来回切；现在条常驻，
+ * 标签只管细节。
  */
 
-type TabKey = "members" | "tasks" | "messages" | "events" | "dispatch" | "profiles" | "budget";
+type TabKey = "members" | "tasks" | "messages" | "events" | "dispatch" | "profiles" | "budget" | "control";
 
 const TABS: readonly TabKey[] = [
   "members",
@@ -29,6 +32,7 @@ const TABS: readonly TabKey[] = [
   "dispatch",
   "profiles",
   "budget",
+  "control",
 ];
 
 export interface TeamWorkspaceProps {
@@ -52,7 +56,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
           <div className="center-state" role="status">
             <div className="center-card">
               <span className="spinner" aria-hidden="true" />
-              <p className="center-hint">{zhCN.team.workspace.loading}</p>
+              <p className="center-hint">{copy.team.workspace.loading}</p>
             </div>
           </div>
         </div>
@@ -63,7 +67,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
         <div className="team-workspace" data-testid="team-error">
           <div className="center-state" role="alert">
             <div className="center-card">
-              <p className="center-title">{zhCN.team.workspace.loadFailedTitle}</p>
+              <p className="center-title">{copy.team.workspace.loadFailedTitle}</p>
               <p className="center-hint">{error}</p>
               <div className="center-retry-row">
                 <button
@@ -72,7 +76,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
                   onClick={() => void reload()}
                   data-testid="team-retry"
                 >
-                  {zhCN.team.workspace.retry}
+                  {copy.team.workspace.retry}
                 </button>
               </div>
             </div>
@@ -82,7 +86,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
     }
     return (
       <div className="team-workspace" data-testid="team-empty">
-        <p className="team-empty">{zhCN.team.workspace.empty}</p>
+        <p className="team-empty">{copy.team.workspace.empty}</p>
       </div>
     );
   }
@@ -93,7 +97,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
   const readOnly = team.status === "archived" || team.status === "completed";
 
   const handleArchiveConfirm = async (): Promise<void> => {
-    const result = await applyAction(() => api.archiveTeam(teamId), zhCN.team.toasts.archived);
+    const result = await applyAction(() => api.archiveTeam(teamId), copy.team.toasts.archived);
     setConfirmingArchive(false);
     if (result !== null) onTeamArchived();
   };
@@ -111,11 +115,11 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
             </span>
           </div>
           <p className="team-summary">
-            {zhCN.team.workspace.leadLabel}：{lead?.name ?? zhCN.usage.empty} ·{" "}
-            {fmt(zhCN.team.workspace.summary, { members: members.length, tasks: tasks.length })}
+            {copy.team.workspace.leadLabel}{commonText.colon}{lead?.name ?? copy.usage.empty} ·{" "}
+            {fmt(copy.team.workspace.summary, { members: members.length, tasks: tasks.length })}
           </p>
           <p className="team-meta">
-            {zhCN.team.workspace.idLabel} {shortId(team.id)} · {zhCN.team.workspace.createdAtLabel}{" "}
+            {copy.team.workspace.idLabel} {shortId(team.id)} · {copy.team.workspace.createdAtLabel}{" "}
             {formatRelativeTime(team.created_at)}
           </p>
         </div>
@@ -126,9 +130,9 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
               type="button"
               className="btn btn-secondary btn-sm"
               data-testid="team-pause"
-              onClick={() => void applyAction(() => api.pauseTeam(teamId), zhCN.team.toasts.paused)}
+              onClick={() => void applyAction(() => api.pauseTeam(teamId), copy.team.toasts.paused)}
             >
-              {zhCN.team.workspace.pauseTeam}
+              {copy.team.workspace.pauseTeam}
             </button>
           )}
           {team.status === "paused" && (
@@ -136,9 +140,9 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
               type="button"
               className="btn btn-secondary btn-sm"
               data-testid="team-resume"
-              onClick={() => void applyAction(() => api.resumeTeam(teamId), zhCN.team.toasts.resumed)}
+              onClick={() => void applyAction(() => api.resumeTeam(teamId), copy.team.toasts.resumed)}
             >
-              {zhCN.team.workspace.resumeTeam}
+              {copy.team.workspace.resumeTeam}
             </button>
           )}
           {!readOnly && !confirmingArchive && (
@@ -148,7 +152,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
               data-testid="team-archive"
               onClick={() => setConfirmingArchive(true)}
             >
-              {zhCN.team.workspace.archiveTeam}
+              {copy.team.workspace.archiveTeam}
             </button>
           )}
         </div>
@@ -156,7 +160,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
 
       {confirmingArchive && !readOnly && (
         <div className="team-confirm" role="alert" data-testid="team-archive-confirm-box">
-          <p className="team-confirm-text">{zhCN.team.workspace.archiveConfirmText}</p>
+          <p className="team-confirm-text">{copy.team.workspace.archiveConfirmText}</p>
           <div className="team-confirm-actions">
             <button
               type="button"
@@ -164,7 +168,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
               data-testid="team-archive-cancel"
               onClick={() => setConfirmingArchive(false)}
             >
-              {zhCN.team.workspace.cancel}
+              {copy.team.workspace.cancel}
             </button>
             <button
               type="button"
@@ -172,7 +176,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
               data-testid="team-archive-confirm"
               onClick={() => void handleArchiveConfirm()}
             >
-              {zhCN.team.workspace.confirmArchive}
+              {copy.team.workspace.confirmArchive}
             </button>
           </div>
         </div>
@@ -180,21 +184,50 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
 
       {team.status === "paused" && (
         <p className="team-hint" data-testid="team-paused-hint">
-          {zhCN.team.workspace.pausedHint}
+          {copy.team.workspace.pausedHint}
         </p>
       )}
       {team.status === "archived" && (
         <p className="team-hint" data-testid="team-archived-hint">
-          {zhCN.team.workspace.archivedHint}
+          {copy.team.workspace.archivedHint}
         </p>
       )}
       {team.status === "completed" && (
         <p className="team-hint" data-testid="team-completed-hint">
-          {zhCN.team.workspace.completedHint}
+          {copy.team.workspace.completedHint}
         </p>
       )}
 
-      <div className="team-tabs" role="tablist" aria-label={zhCN.team.sidebar.title}>
+      <section className="team-board" aria-label={deskText.split.board} data-testid="team-board">
+        {members.map((member) => {
+          const mine = tasks.filter((task) => task.assignee_member_id === member.id);
+          const active = mine.find((task) => ["running", "review", "waiting"].includes(task.status))
+            ?? mine.find((task) => !["succeeded", "cancelled", "failed"].includes(task.status));
+          const blocked = mine.filter((task) => task.status === "blocked");
+          return (
+            <button key={member.id} type="button" className="team-board-card"
+              onClick={() => setTab(active ? "tasks" : "members")}>
+              <span className="desk-row-head">
+                <span className={member.status === "running" ? "desk-dot is-live" : member.status === "failed" || member.status === "unavailable" ? "desk-dot is-bad" : "desk-dot is-idle"} aria-hidden="true" />
+                <b>{member.name}</b>
+                <span className="desk-meta">{memberRoleLabel(member.role)} · {member.harness_id}</span>
+              </span>
+              <span className="desk-meta">
+                {active
+                  ? `${deskText.split.workingOn} · ${active.title} (${taskStatusLabel(active.status)})`
+                  : deskText.split.idle}
+              </span>
+              {blocked.map((task) => (
+                <span key={task.id} className="desk-meta tone-bad">
+                  {deskText.split.blockedTask(task.title, task.status_reason ?? "")}
+                </span>
+              ))}
+            </button>
+          );
+        })}
+      </section>
+
+      <div className="team-tabs" role="tablist" aria-label={copy.team.sidebar.title}>
         {TABS.map((key) => (
           <button
             key={key}
@@ -205,7 +238,7 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
             data-testid={`team-tab-${key}`}
             onClick={() => setTab(key)}
           >
-            {zhCN.team.tabs[key]}
+            {copy.team.tabs[key]}
           </button>
         ))}
       </div>
@@ -251,6 +284,8 @@ export function TeamWorkspace({ teamId, nexus, onOpenSession, onTeamArchived }: 
           detail={detail}
           notify={(input) => nexus.pushToast(input)}
         />
+      ) : tab === "control" ? (
+        <TeamControlPanel teamId={teamId} detail={detail} applyAction={applyAction} />
       ) : (
         <TeamEventsPanel events={workspace.events} onRefresh={workspace.refresh} />
       )}

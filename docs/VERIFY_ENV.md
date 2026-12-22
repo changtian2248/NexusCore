@@ -1,4 +1,12 @@
-# VERIFY_ENV —— NexusCore 第三路：隔离验证环境
+# VERIFY_ENV
+
+> **本项目的验证守卫在 `scripts/probes/`**（A2，2026-12-20）：脱敏录制器
+> `recorder.mjs`、受保护路径快照守卫 `snapshot-guard.mjs`（`snapshot` /
+> `check` 两个子命令，有变化退出码 2 并作废这次验证）、零成本探针驱动
+> `run-a2-probes.mjs`，证据在 `docs/evidence/a2-probes/`。下面整篇是旧
+> 项目的原文，入口指向旧工作区、`snapshot_guard.py` 在本仓库不存在，只留
+> 作历史，别按它跑。
+
 
 用**真实 HTTP**（curl）实测前两路刚落地的后端代码，而不是只看单测：
 在一个完全隔离的临时 `HERMES_HOME` 里把 web 后端起起来，探活、打四个端点、
@@ -13,7 +21,7 @@
 ## 1. 一条命令跑完
 
 ```bash
-cd /c/chang_tian_/Hermes改进
+cd <开发机工作区>/Hermes改进
 bash scripts/verify-env/run_verify.sh
 ```
 
@@ -48,7 +56,7 @@ bash scripts/verify-env/run_verify.sh
    `APPDATA` / `LOCALAPPDATA` → `hermes-home/fake-user-home/`，`PATH` 收窄为
    `fake-user-home/bin` + `C:\Windows\system32` + `C:\Windows`。
    **起因是一次误判（2026-12-17 主控更正）**：第一次试跑（未重定向主目录）期间，
-   `C:\Users\Administrator\.claude\cc-haha\external-token-usage.json` 的 mtime 被改写（16:50:05），
+   `%USERPROFILE%\.claude\cc-haha\external-token-usage.json` 的 mtime 被改写（16:50:05），
    当时被归因为「`coding_agents.detect_agent()` 跑 `<exe> --version` 时真实 cc-haha sidecar 写了 usage 文件」。
    **该归因不成立**：主控在**没有任何后端进程**的情况下复测，该文件 mtime 从 `17:00:05` 跳到 `17:05:05`，
    正好 5 分钟一个节拍 —— 写它的是本机既有的计划任务 `cc-haha Token Collector`（每 5 分钟扫描一次），
@@ -142,7 +150,7 @@ bash scripts/verify-env/run_verify.sh
 
 `changed=[]`；未变更：`%APPDATA%\cn.org.hermesagent.desktop.teams`、
 `%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.minimax`、
-`C:\Users\Administrator\grok-proxy\mihomo.yaml`；本机不存在：`~/.dsh`、`~/.hermes`。
+`%USERPROFILE%\grok-proxy\mihomo.yaml`；本机不存在：`~/.dsh`、`~/.hermes`。
 
 ## 6. 已知限制 / 没验证的部分（如实）
 
@@ -172,7 +180,7 @@ bash scripts/verify-env/run_verify.sh
 前端补丁入口与清单见 `scripts/frontend/README.md`（只改 `unpacked/installer/hermes-ui/`）。
 
 ```bash
-cd /c/chang_tian_/Hermes改进
+cd <开发机工作区>/Hermes改进
 
 # 1) 幂等重放补丁（第二次执行应为 0 改动）
 unpacked/runtime/python/python.exe scripts/frontend/apply_harness_workbench.py --verify

@@ -1,6 +1,8 @@
-import { mkdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { nestedTransaction, openGuardedDatabase } from "../db-guard.js";
+import { matchesTombstoneFingerprint, type TombstoneFingerprint } from "./content.js";
 
 /** SQLite 可写入的标量类型。 */
 type SqlValue = string | number | bigint | Uint8Array | null;
@@ -35,6 +37,14 @@ export interface MemoryEntryRow {
   idempotency_key: string | null;
   created_at: string;
   updated_at: string;
+  /** C13 v6：内容哈希与事实键，去重真查它们，不再算了就扔。 */
+  content_hash?: string | null;
+  fact_key?: string | null;
+  body_key?: string | null;
+  /** C12 v6：来源可信度、程序侧标记、冲突对面。 */
+  source_trust?: string;
+  flags_json?: string;
+  conflict_with_json?: string;
 }
 
 /** 记忆修订行（memory_revisions）。 */
@@ -46,6 +56,8 @@ export interface MemoryRevisionRow {
   changed_by: string;
   content_hash: string;
   created_at: string;
+  /** C15 v6：这一版的完整快照，条目级回滚靠它。旧版本为 null。 */
+  snapshot_json?: string | null;
 }
 
 /** 作用域授权行（memory_scope_grants）。 */
@@ -57,7 +69,20 @@ export interface MemoryScopeGrantRow {
   can_read: number;
   can_write: number;
   can_forget: number;
+  /** C7：auto（绑定器对账）/ explicit（用户亲手发）。旧代码路径不给时按 explicit。 */
+  origin?: string;
   created_at: string;
+}
+
+/** C7 工作区→项目映射行（memory_project_workspaces）。项目身份是稳定 UUID，路径只是入口。 */
+export interface MemoryProjectWorkspaceRow {
+  workspace_key: string;
+  project_id: string;
+  scope_id: string;
+  workspace_path: string;
+  origin: string;
+  created_at: string;
+  updated_at: string;
 }
 
 /** 访问审计行（memory_access_events）。 */
@@ -71,6 +96,8 @@ export interface MemoryAccessEventRow {
   result: string;
   detail: string | null;
   created_at: string;
+  /** C16 v6：检索类调用的服务端耗时，经济账的延迟样本。 */
+  duration_ms?: number | null;
 }
 
 /** 遗忘墓碑行（memory_tombstones）；idempotency_key 为内部防复活列。 */
@@ -82,6 +109,15 @@ export interface MemoryTombstoneRow {
   reason: string;
   idempotency_key: string | null;
   created_at: string;
+  /** C13 v6 内容级墓碑：只有哈希和策略，不留被删正文（S3 §7）。 */
+  content_hash?: string | null;
+  fact_key?: string | null;
+  body_key?: string | null;
+  policy?: string;
+  /** C13 v7 无明文 keyed simhash/minhash 指纹（拦改写标题/正文的复活副本）。 */
+  simhash_hex?: string | null;
+  minhash_sig?: string | null;
+  fp_version?: number | null;
 }
 
 /** 规则提案行（memory_rules_proposals）。 */
@@ -118,6 +154,21 @@ export interface MemoryJobRow {
   updated_at: string;
   started_at: string | null;
   ended_at: string | null;
+  /** C14 v6：模型已经答完的那份结果。重试复用它，不重复付已完成的调用。 */
+  model_result_json?: string | null;
+  /** 这次调用的输入水位（提示词哈希），结果和输入对得上才复用。 */
+  input_watermark?: string | null;
+  /** 排队到什么时候再领（预算不足/模型未配置），别每 5 秒空转。 */
+  available_at?: string | null;
+}
+
+/** C15 视图文件账：我们上次写下去的哈希。文件和它对不上 = 用户手改了。 */
+export interface MemoryViewFileRow {
+  scope_id: string;
+  entry_id: string;
+  path: string;
+  written_hash: string;
+  updated_at: string;
 }
 
 /** AutoDream 运行行（memory_dream_runs）；CT4 §3。 */
@@ -139,11 +190,13 @@ export interface SessionMemorySettingsRow {
   session_id: string;
   mode: string;
   extract_enabled: number;
+  /** C9 私有会话标记（v4）；旧代码路径不给时按 0 处理。 */
+  private?: number;
   updated_at: string;
 }
 
 /** 迁移脚本：CT3 v1 建 7 张表；CT4 v2 增加 experience 列与 jobs/dreams/settings 表；CT5 v3 增加会话记忆设置表。 */
-const MIGRATIONS: { version: number; sql: string }[] = [
+const MIGRATIONS: { version: number; sql: string; apply?: (db: DatabaseSync) => void }[] = [
   {
     version: 1,
     sql: `
@@ -294,6 +347,89 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    // C9：私有会话标记。mode 是 TEXT 无 CHECK，新增 no_read 不用改表。
+    version: 4,
+    sql: `
+      ALTER TABLE session_memory_settings ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    // C7：授权来源（auto 对账 vs explicit 亲手发）、工作区→项目映射，
+    // 顺手把没有授权语义的 shared 一次性收成 granted。
+    // 旧 grant 一律标 explicit：它们要么是用户发的，要么是旧 provisioning
+    // 发的——标 auto 的话绑定器第一次对账就可能把用户亲手发的跨 scope
+    // 共享当过期自动授权删掉，宁可让旧的团队授权多活一会儿（成员关系
+    // 变化时新的 auto 行会接管新会话，旧行只影响旧会话）。
+    version: 5,
+    sql: `
+      CREATE TABLE IF NOT EXISTS memory_scope_grants (
+        id TEXT PRIMARY KEY, scope_id TEXT NOT NULL, principal_kind TEXT NOT NULL,
+        principal_id TEXT NOT NULL, can_read INTEGER NOT NULL, can_write INTEGER NOT NULL,
+        can_forget INTEGER NOT NULL, created_at TEXT NOT NULL,
+        UNIQUE(scope_id, principal_kind, principal_id)
+      );
+      ALTER TABLE memory_scope_grants ADD COLUMN origin TEXT NOT NULL DEFAULT 'explicit';
+      UPDATE memory_scopes SET access_policy = 'granted' WHERE access_policy = 'shared';
+      CREATE TABLE memory_project_workspaces (
+        workspace_key TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        workspace_path TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX memory_project_workspaces_project_idx
+        ON memory_project_workspaces(project_id);
+    `,
+  },
+  {
+    // C12-C16：去重/墓碑要查的哈希、来源可信度与标记、修订快照、
+    // 模型结果缓存（重试不重复付钱）、任务排队时间、视图手改账、
+    // 检索耗时。哈希回填在服务层做（SQL 算不了 sha256），迁移只加列。
+    version: 6,
+    sql: "",
+    // 老库可能缺表（手工拼的 v2 库）：缺哪张就跳过哪张的 ALTER，
+    // 不让一次升级把整个记忆库打不开。
+    apply: (db) => {
+      const tables = new Set(
+        (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as unknown as { name: string }[]).map((r) => r.name),
+      );
+      const statements: string[] = ["ALTER TABLE memory_entries ADD COLUMN content_hash TEXT", "ALTER TABLE memory_entries ADD COLUMN fact_key TEXT", "ALTER TABLE memory_entries ADD COLUMN body_key TEXT", "ALTER TABLE memory_entries ADD COLUMN source_trust TEXT NOT NULL DEFAULT 'model'", "ALTER TABLE memory_entries ADD COLUMN flags_json TEXT NOT NULL DEFAULT '[]'", "ALTER TABLE memory_entries ADD COLUMN conflict_with_json TEXT NOT NULL DEFAULT '[]'", "CREATE INDEX memory_entries_content_hash_idx ON memory_entries(scope_id, content_hash)", "CREATE INDEX memory_entries_fact_key_idx ON memory_entries(scope_id, fact_key)", "ALTER TABLE memory_revisions ADD COLUMN snapshot_json TEXT", "ALTER TABLE memory_tombstones ADD COLUMN content_hash TEXT", "ALTER TABLE memory_tombstones ADD COLUMN fact_key TEXT", "ALTER TABLE memory_tombstones ADD COLUMN body_key TEXT", "ALTER TABLE memory_tombstones ADD COLUMN policy TEXT NOT NULL DEFAULT 'block_auto'", "CREATE INDEX memory_tombstones_fact_idx ON memory_tombstones(scope_id, fact_key)", "ALTER TABLE memory_jobs ADD COLUMN model_result_json TEXT", "ALTER TABLE memory_jobs ADD COLUMN input_watermark TEXT", "ALTER TABLE memory_jobs ADD COLUMN available_at TEXT", "ALTER TABLE memory_access_events ADD COLUMN duration_ms REAL", "CREATE TABLE memory_view_files (\n        scope_id TEXT NOT NULL,\n        entry_id TEXT NOT NULL,\n        path TEXT NOT NULL,\n        written_hash TEXT NOT NULL,\n        updated_at TEXT NOT NULL,\n        PRIMARY KEY (scope_id, entry_id)\n      )"];
+      for (const statement of statements) {
+        const alter = /^ALTER TABLE (\w+)/.exec(statement)?.[1];
+        const index = /ON (\w+)\(/.exec(statement)?.[1];
+        if (alter && !tables.has(alter)) continue;
+        if (!alter && index && !tables.has(index) && statement.startsWith("CREATE INDEX")) continue;
+        db.exec(statement);
+      }
+    },
+  },
+  {
+    version: 7,
+    sql: "",
+    apply: (db) => {
+      const tables = new Set(
+        (db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as unknown as { name: string }[]).map((r) => r.name),
+      );
+      if (tables.has("memory_tombstones")) {
+        const cols = new Set(
+          (db.prepare("PRAGMA table_info(memory_tombstones)").all() as unknown as { name: string }[]).map((r) => r.name),
+        );
+        if (!cols.has("simhash_hex")) db.exec("ALTER TABLE memory_tombstones ADD COLUMN simhash_hex TEXT");
+        if (!cols.has("minhash_sig")) db.exec("ALTER TABLE memory_tombstones ADD COLUMN minhash_sig TEXT");
+        if (!cols.has("fp_version")) db.exec("ALTER TABLE memory_tombstones ADD COLUMN fp_version INTEGER");
+      }
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS memory_internal_secrets (
+          name TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 const SCOPE_COLUMNS = ["id", "kind", "owner", "name", "access_policy", "created_at", "updated_at"] as const;
@@ -315,6 +451,12 @@ const ENTRY_COLUMNS = [
   "idempotency_key",
   "created_at",
   "updated_at",
+  "content_hash",
+  "fact_key",
+  "body_key",
+  "source_trust",
+  "flags_json",
+  "conflict_with_json",
 ] as const;
 const JOB_COLUMNS = [
   "id",
@@ -337,6 +479,9 @@ const JOB_COLUMNS = [
   "updated_at",
   "started_at",
   "ended_at",
+  "model_result_json",
+  "input_watermark",
+  "available_at",
 ] as const;
 const DREAM_RUN_COLUMNS = [
   "id",
@@ -358,6 +503,7 @@ const REVISION_COLUMNS = [
   "changed_by",
   "content_hash",
   "created_at",
+  "snapshot_json",
 ] as const;
 const GRANT_COLUMNS = [
   "id",
@@ -367,6 +513,7 @@ const GRANT_COLUMNS = [
   "can_read",
   "can_write",
   "can_forget",
+  "origin",
   "created_at",
 ] as const;
 const ACCESS_EVENT_COLUMNS = [
@@ -379,6 +526,7 @@ const ACCESS_EVENT_COLUMNS = [
   "result",
   "detail",
   "created_at",
+  "duration_ms",
 ] as const;
 const TOMBSTONE_COLUMNS = [
   "id",
@@ -388,6 +536,13 @@ const TOMBSTONE_COLUMNS = [
   "reason",
   "idempotency_key",
   "created_at",
+  "content_hash",
+  "fact_key",
+  "body_key",
+  "policy",
+  "simhash_hex",
+  "minhash_sig",
+  "fp_version",
 ] as const;
 const PROPOSAL_COLUMNS = [
   "id",
@@ -403,11 +558,10 @@ const PROPOSAL_COLUMNS = [
 /** 按固定列名白名单插入整行（逐列显式）。 */
 function insertRow(db: DatabaseSync, table: string, columns: readonly string[], row: object): void {
   const record = row as Record<string, unknown>;
-  const sql = `INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`;
-  const values = columns.map((column) => {
-    const value = record[column];
-    return (value === undefined ? null : value) as SqlValue;
-  });
+  // undefined 的列不进 INSERT，让表默认值生效（v6 的 trust/flags/policy）。
+  const present = columns.filter((column) => record[column] !== undefined);
+  const sql = `INSERT INTO ${table} (${present.join(", ")}) VALUES (${present.map(() => "?").join(", ")})`;
+  const values = present.map((column) => record[column] as SqlValue);
   db.prepare(sql).run(...values);
 }
 
@@ -449,6 +603,12 @@ const ENTRY_PATCH_COLUMNS = new Set([
   "experience_json",
   "idempotency_key",
   "updated_at",
+  "content_hash",
+  "fact_key",
+  "body_key",
+  "source_trust",
+  "flags_json",
+  "conflict_with_json",
 ]);
 const JOB_PATCH_COLUMNS = new Set([
   "status",
@@ -463,6 +623,9 @@ const JOB_PATCH_COLUMNS = new Set([
   "updated_at",
   "started_at",
   "ended_at",
+  "model_result_json",
+  "input_watermark",
+  "available_at",
 ]);
 const DREAM_RUN_PATCH_COLUMNS = new Set([
   "status",
@@ -482,12 +645,16 @@ export class MemoryStore {
 
   constructor(dataDir: string, options?: { file?: string }) {
     const file = options?.file ?? join(dataDir, "memory", "memory.sqlite3");
-    mkdirSync(dirname(file), { recursive: true });
-    this.db = new DatabaseSync(file);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA foreign_keys = ON");
-    this.db.exec("PRAGMA busy_timeout = 5000");
-    this.migrate();
+    // D10：记忆库和主库同一道开门防护（快照/完整性/新版拒绝）。
+    // 记忆丢了比会话丢了还难补，没道理它反而裸奔。
+    this.db = openGuardedDatabase({
+      file,
+      migrationsTable: "memory_migrations",
+      migrations: MIGRATIONS.map((m) => ({
+        version: m.version,
+        apply: (db) => { if (m.sql) db.exec(m.sql); m.apply?.(db); },
+      })),
+    }).db;
   }
 
   private closed = false;
@@ -496,32 +663,6 @@ export class MemoryStore {
     if (this.closed) return;
     this.closed = true;
     this.db.close();
-  }
-
-  private migrate(): void {
-    this.db.exec(
-      "CREATE TABLE IF NOT EXISTS memory_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)",
-    );
-    const applied = new Set(
-      this.db
-        .prepare("SELECT version FROM memory_migrations")
-        .all()
-        .map((row) => Number((row as { version: number }).version)),
-    );
-    for (const migration of MIGRATIONS) {
-      if (applied.has(migration.version)) continue;
-      this.db.exec("BEGIN");
-      try {
-        this.db.exec(migration.sql);
-        this.db
-          .prepare("INSERT INTO memory_migrations (version, applied_at) VALUES (?, ?)")
-          .run(migration.version, new Date().toISOString());
-        this.db.exec("COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        throw error;
-      }
-    }
   }
 
   // ---------- scopes ----------
@@ -555,6 +696,7 @@ export class MemoryStore {
 
   /** 插入或按 (scope_id, principal_kind, principal_id) 更新权限位；不改 id/created_at。 */
   upsertScopeGrant(row: MemoryScopeGrantRow): void {
+    const full = { origin: "explicit", ...row };
     this.db
       .prepare(
         `INSERT INTO memory_scope_grants (${GRANT_COLUMNS.join(", ")})
@@ -562,9 +704,70 @@ export class MemoryStore {
          ON CONFLICT(scope_id, principal_kind, principal_id) DO UPDATE SET
            can_read = excluded.can_read,
            can_write = excluded.can_write,
-           can_forget = excluded.can_forget`,
+           can_forget = excluded.can_forget,
+           origin = excluded.origin`,
       )
-      .run(...GRANT_COLUMNS.map((column) => (row as unknown as Record<string, unknown>)[column] as SqlValue));
+      .run(...GRANT_COLUMNS.map((column) => (full as unknown as Record<string, unknown>)[column] as SqlValue));
+  }
+
+  /** C7：对账删过期自动授权用。调用方必须先确认这行是 auto——这里不替它判断。 */
+  deleteScopeGrant(scopeId: string, principalKind: string, principalId: string): void {
+    this.db
+      .prepare(
+        "DELETE FROM memory_scope_grants WHERE scope_id = ? AND principal_kind = ? AND principal_id = ?",
+      )
+      .run(scopeId, principalKind, principalId);
+  }
+
+  // ---------- C7 项目工作区 ----------
+
+  getProjectWorkspace(workspaceKey: string): MemoryProjectWorkspaceRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_project_workspaces WHERE workspace_key = ?")
+      .get(workspaceKey) as unknown as MemoryProjectWorkspaceRow | undefined;
+  }
+
+  listProjectWorkspaces(projectId?: string): MemoryProjectWorkspaceRow[] {
+    if (projectId === undefined) {
+      return this.db
+        .prepare("SELECT * FROM memory_project_workspaces ORDER BY created_at ASC, workspace_key ASC")
+        .all() as unknown as MemoryProjectWorkspaceRow[];
+    }
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_project_workspaces WHERE project_id = ? ORDER BY created_at ASC, workspace_key ASC",
+      )
+      .all(projectId) as unknown as MemoryProjectWorkspaceRow[];
+  }
+
+  findProjectByScope(scopeId: string): MemoryProjectWorkspaceRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_project_workspaces WHERE scope_id = ? LIMIT 1")
+      .get(scopeId) as unknown as MemoryProjectWorkspaceRow | undefined;
+  }
+
+  upsertProjectWorkspace(row: MemoryProjectWorkspaceRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_project_workspaces
+           (workspace_key, project_id, scope_id, workspace_path, origin, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_key) DO UPDATE SET
+           project_id = excluded.project_id,
+           scope_id = excluded.scope_id,
+           workspace_path = excluded.workspace_path,
+           origin = excluded.origin,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        row.workspace_key,
+        row.project_id,
+        row.scope_id,
+        row.workspace_path,
+        row.origin,
+        row.created_at,
+        row.updated_at,
+      );
   }
 
   getScopeGrant(scopeId: string, principalKind: string, principalId: string): MemoryScopeGrantRow | undefined {
@@ -660,6 +863,32 @@ export class MemoryStore {
 
   updateMemoryEntry(id: string, patch: Partial<MemoryEntryRow>): void {
     updateRow(this.db, "memory_entries", id, patch, ENTRY_PATCH_COLUMNS);
+  }
+
+  /**
+   * C8/T08 真 compare-and-swap：只有 revision 还等于 expected 时才写。
+   * 同进程里查-改之间没有 await 本来就不会插队，但双进程（或以后多实例）
+   * 靠应用层检查挡不住，条件必须进 UPDATE 本身。返回是否写中了。
+   */
+  updateMemoryEntryCas(
+    id: string,
+    expectedRevision: number,
+    patch: Partial<MemoryEntryRow>,
+  ): boolean {
+    const entries = Object.entries(patch as Record<string, unknown>).filter(
+      ([, value]) => value !== undefined,
+    );
+    for (const [key] of entries) {
+      if (!ENTRY_PATCH_COLUMNS.has(key)) throw new Error(`非法列：${key}`);
+    }
+    if (entries.length === 0) return false;
+    const result = this.db
+      .prepare(
+        `UPDATE memory_entries SET ${entries.map(([key]) => `${key} = ?`).join(", ")}
+         WHERE id = ? AND revision = ?`,
+      )
+      .run(...entries.map(([, value]) => value as SqlValue), id, expectedRevision);
+    return Number(result.changes) === 1;
   }
 
   /** 仅删除 entries 行；revisions/tombstones 由 service 管理。 */
@@ -793,6 +1022,9 @@ export class MemoryStore {
         | "updated_at"
         | "started_at"
         | "ended_at"
+        | "model_result_json"
+        | "input_watermark"
+        | "available_at"
       >
     >,
   ): void {
@@ -840,17 +1072,24 @@ export class MemoryStore {
    * 同步事务原子领取最旧可执行任务：pending，或 running 但租约已过期/缺失。
    * 领取后置 running、写租约并保留首次 started_at；无可领取任务返回 null。
    */
-  claimNextMemoryJob(leaseOwner: string, leaseMs: number, nowIso: string): MemoryJobRow | null {
+  claimNextMemoryJob(
+    leaseOwner: string,
+    leaseMs: number,
+    nowIso: string,
+    /** 本 tick 已处理过的 job。预算排队/失败回 pending 的队头不能饿死后面的任务。 */
+    excludeIds: readonly string[] = [],
+  ): MemoryJobRow | null {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const candidate = this.db
         .prepare(
           `SELECT * FROM memory_jobs
-           WHERE status = 'pending'
-              OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?))
+           WHERE ((status = 'pending' AND (available_at IS NULL OR available_at <= ?))
+              OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))
+             ${excludeIds.length > 0 ? `AND id NOT IN (${excludeIds.map(() => "?").join(",")})` : ""}
            ORDER BY created_at ASC, id ASC LIMIT 1`,
         )
-        .get(nowIso) as unknown as MemoryJobRow | undefined;
+        .get(nowIso, nowIso, ...excludeIds) as unknown as MemoryJobRow | undefined;
       if (candidate === undefined) {
         this.db.exec("COMMIT");
         return null;
@@ -983,13 +1222,209 @@ export class MemoryStore {
   upsertSessionMemorySettings(row: SessionMemorySettingsRow): void {
     this.db
       .prepare(
-        `INSERT INTO session_memory_settings (session_id, mode, extract_enabled, updated_at)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO session_memory_settings (session_id, mode, extract_enabled, private, updated_at)
+         VALUES (?, ?, ?, ?, ?)
          ON CONFLICT(session_id) DO UPDATE SET
            mode = excluded.mode,
            extract_enabled = excluded.extract_enabled,
+           private = excluded.private,
            updated_at = excluded.updated_at`,
       )
-      .run(row.session_id, row.mode, row.extract_enabled, row.updated_at);
+      .run(row.session_id, row.mode, row.extract_enabled, row.private ?? 0, row.updated_at);
+  }
+
+  /** 全部会话记忆设置行（备份过滤私有/关记忆会话时用；没行的会话就是 default+非私有）。 */
+  listSessionMemorySettings(): SessionMemorySettingsRow[] {
+    return this.db
+      .prepare("SELECT * FROM session_memory_settings ORDER BY session_id ASC")
+      .all() as unknown as SessionMemorySettingsRow[];
+  }
+
+  deleteSessionMemorySettings(sessionId: string): void {
+    this.db.prepare("DELETE FROM session_memory_settings WHERE session_id = ?").run(sessionId);
+  }
+
+  // ---------- C9 会话删除连带清理（扫描在 service，落库在这里） ----------
+
+  listAllMemoryEntries(): MemoryEntryRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_entries ORDER BY scope_id ASC, id ASC")
+      .all() as unknown as MemoryEntryRow[];
+  }
+
+  listAllMemoryJobs(): MemoryJobRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_jobs ORDER BY created_at ASC, id ASC")
+      .all() as unknown as MemoryJobRow[];
+  }
+
+  listAllDreamRuns(): MemoryDreamRunRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_dream_runs ORDER BY created_at ASC, id ASC")
+      .all() as unknown as MemoryDreamRunRow[];
+  }
+
+  /** 整条删后台任务，连它名下的 dream run 一起——payload/snapshot 里可能有会话原文。 */
+  deleteMemoryJob(id: string): void {
+    this.db.prepare("DELETE FROM memory_dream_runs WHERE job_id = ?").run(id);
+    this.db.prepare("DELETE FROM memory_jobs WHERE id = ?").run(id);
+  }
+
+  updateDreamRunText(id: string, reportJson: string | null, snapshotJson: string | null): void {
+    this.db
+      .prepare("UPDATE memory_dream_runs SET report_json = ?, snapshot_json = ? WHERE id = ?")
+      .run(reportJson, snapshotJson, id);
+  }
+
+  listGrantsForPrincipal(principalKind: string, principalId: string): MemoryScopeGrantRow[] {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_scope_grants WHERE principal_kind = ? AND principal_id = ? ORDER BY scope_id ASC",
+      )
+      .all(principalKind, principalId) as unknown as MemoryScopeGrantRow[];
+  }
+
+  deleteGrantsForPrincipal(principalKind: string, principalId: string): void {
+    this.db
+      .prepare("DELETE FROM memory_scope_grants WHERE principal_kind = ? AND principal_id = ?")
+      .run(principalKind, principalId);
+  }
+
+  // ---------- C12-C16：去重/墓碑/视图账/租约心跳 ----------
+
+  findEntryByContentHash(scopeId: string, hash: string): MemoryEntryRow | undefined {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_entries WHERE scope_id = ? AND content_hash = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 1",
+      )
+      .get(scopeId, hash) as unknown as MemoryEntryRow | undefined;
+  }
+
+  findEntryByFactKey(scopeId: string, factKey: string): MemoryEntryRow | undefined {
+    return this.db
+      .prepare(
+        "SELECT * FROM memory_entries WHERE scope_id = ? AND fact_key = ? AND status = 'active' ORDER BY updated_at DESC LIMIT 1",
+      )
+      .get(scopeId, factKey) as unknown as MemoryEntryRow | undefined;
+  }
+
+  /** 实例内部密钥（绝不经 API/视图对外暴露），供 keyed 墓碑指纹使用。 */
+  getOrCreateInternalSecret(name: string, now: string): string {
+    const existing = this.db
+      .prepare("SELECT value FROM memory_internal_secrets WHERE name = ?")
+      .get(name) as unknown as { value: string } | undefined;
+    if (existing !== undefined) return existing.value;
+    const generated = randomBytes(32).toString("hex");
+    this.db
+      .prepare("INSERT OR IGNORE INTO memory_internal_secrets (name, value, created_at) VALUES (?, ?, ?)")
+      .run(name, generated, now);
+    const row = this.db
+      .prepare("SELECT value FROM memory_internal_secrets WHERE name = ?")
+      .get(name) as unknown as { value: string };
+    return row.value;
+  }
+
+  /** 内容级墓碑：先走索引精确匹配，未命中再做无明文 keyed SimHash/MinHash 指纹比对。 */
+  findContentTombstone(
+    scopeId: string,
+    keys: {
+      contentHash?: string | null;
+      factKey?: string | null;
+      bodyKey?: string | null;
+      fingerprint?: TombstoneFingerprint | null;
+    },
+  ): MemoryTombstoneRow | undefined {
+    const clauses: string[] = [];
+    const params: SqlValue[] = [scopeId];
+    if (keys.contentHash) { clauses.push("content_hash = ?"); params.push(keys.contentHash); }
+    if (keys.factKey) { clauses.push("fact_key = ?"); params.push(keys.factKey); }
+    if (keys.bodyKey) { clauses.push("body_key = ?"); params.push(keys.bodyKey); }
+    if (clauses.length > 0) {
+      const exact = this.db
+        .prepare(
+          `SELECT * FROM memory_tombstones WHERE scope_id = ? AND (${clauses.join(" OR ")}) ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(...params) as unknown as MemoryTombstoneRow | undefined;
+      if (exact !== undefined) return exact;
+    }
+    if (keys.fingerprint) {
+      const rows = this.db
+        .prepare(
+          "SELECT * FROM memory_tombstones WHERE scope_id = ? AND simhash_hex IS NOT NULL AND minhash_sig IS NOT NULL ORDER BY created_at DESC LIMIT 500",
+        )
+        .all(scopeId) as unknown as MemoryTombstoneRow[];
+      for (const row of rows) {
+        if (matchesTombstoneFingerprint(keys.fingerprint, row).matched) return row;
+      }
+    }
+    return undefined;
+  }
+
+  deleteMemoryRevisions(entryId: string): number {
+    const result = this.db.prepare("DELETE FROM memory_revisions WHERE entry_id = ?").run(entryId);
+    return Number(result.changes);
+  }
+
+  getMemoryRevision(entryId: string, revision: number): MemoryRevisionRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM memory_revisions WHERE entry_id = ? AND revision = ?")
+      .get(entryId, revision) as unknown as MemoryRevisionRow | undefined;
+  }
+
+  setRevisionSnapshot(entryId: string, revision: number, snapshotJson: string): void {
+    this.db
+      .prepare("UPDATE memory_revisions SET snapshot_json = ? WHERE entry_id = ? AND revision = ? AND snapshot_json IS NULL")
+      .run(snapshotJson, entryId, revision);
+  }
+
+  listViewFiles(scopeId: string): MemoryViewFileRow[] {
+    return this.db
+      .prepare("SELECT * FROM memory_view_files WHERE scope_id = ? ORDER BY entry_id ASC")
+      .all(scopeId) as unknown as MemoryViewFileRow[];
+  }
+
+  upsertViewFile(row: MemoryViewFileRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO memory_view_files (scope_id, entry_id, path, written_hash, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(scope_id, entry_id) DO UPDATE SET path = excluded.path,
+           written_hash = excluded.written_hash, updated_at = excluded.updated_at`,
+      )
+      .run(row.scope_id, row.entry_id, row.path, row.written_hash, row.updated_at);
+  }
+
+  deleteViewFile(scopeId: string, entryId: string): void {
+    this.db.prepare("DELETE FROM memory_view_files WHERE scope_id = ? AND entry_id = ?").run(scopeId, entryId);
+  }
+
+  /**
+   * C14 租约心跳：只有还握着租约的那个 owner 能续。模型轮次能跑
+   * 600 秒、租约 30 秒，没心跳时双进程必重复执行重复付钱。
+   */
+  renewMemoryJobLease(jobId: string, leaseOwner: string, leaseExpiresAt: string, nowIso: string): boolean {
+    const result = this.db
+      .prepare(
+        "UPDATE memory_jobs SET lease_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'running' AND lease_owner = ?",
+      )
+      .run(leaseExpiresAt, nowIso, jobId, leaseOwner);
+    return Number(result.changes) === 1;
+  }
+
+  /** 经济账要的访问事件（不限 500 条；本地库，窗口由调用方给）。 */
+  listAccessEventsSince(sinceIso: string | null): MemoryAccessEventRow[] {
+    return (sinceIso === null
+      ? this.db.prepare("SELECT * FROM memory_access_events ORDER BY created_at ASC").all()
+      : this.db
+          .prepare("SELECT * FROM memory_access_events WHERE created_at >= ? ORDER BY created_at ASC")
+          .all(sinceIso)) as unknown as MemoryAccessEventRow[];
+  }
+
+  private tx: ReturnType<typeof nestedTransaction> | null = null;
+
+  /** 可嵌套事务，见 db-guard 的 nestedTransaction。 */
+  transaction<T>(fn: () => T): T {
+    this.tx ??= nestedTransaction(this.db);
+    return this.tx(fn);
   }
 }

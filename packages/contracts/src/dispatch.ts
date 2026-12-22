@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CAPABILITY_KEYS } from "./harness.js";
 import { ISOLATION_MODES } from "./isolation.js";
 
 /** 派单策略。 */
@@ -73,6 +74,13 @@ export const dispatchCandidateSchema = z
     feasible: z.boolean(),
     reasons: z.array(z.string()),
     blockers: z.array(dispatchBlockerSchema),
+    /**
+     * A1：不阻塞派单、但必须给用户看的警告（模拟执行器、未验证、显式放行的未验证能力）。
+     * 可选只是为了不破坏 v1 旧夹具，服务端恒提供。
+     */
+    warnings: z.array(z.string()).optional(),
+    /** B8：这个成员当前队列深度（已派未完 + 在跑），评分含负载。 */
+    queue_depth: z.number().int().min(0).optional(),
     estimated: dispatchEstimateSchema,
   })
   .strict();
@@ -95,6 +103,97 @@ export const dispatchBudgetSummarySchema = z
 
 export type DispatchBudgetSummary = z.infer<typeof dispatchBudgetSummarySchema>;
 
+/** 9.2：可编辑分工规则（按任务类型或文件路径路由到指定 harness/model/成员）。 */
+export const dispatchRuleSchema = z
+  .object({
+    id: z.string(),
+    name: z.string().min(1).max(120),
+    enabled: z.boolean(),
+    priority: z.number().int().min(-1000).max(10000),
+    task_kind: z.string().min(1).max(80).nullable(),
+    path_globs: z.array(z.string().min(1).max(300)).max(64),
+    target_harness_id: z.string().min(1).max(80).nullable(),
+    target_model: z.string().min(1).max(120).nullable(),
+    target_member_name: z.string().min(1).max(80).nullable(),
+    reason: z.string().max(400).nullable(),
+    created_at: z.string(),
+    updated_at: z.string(),
+  })
+  .strict();
+export type DispatchRule = z.infer<typeof dispatchRuleSchema>;
+
+export const createDispatchRuleBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    enabled: z.boolean().default(true),
+    priority: z.number().int().min(-1000).max(10000).default(100),
+    task_kind: z.string().trim().min(1).max(80).nullable().optional(),
+    path_globs: z.array(z.string().trim().min(1).max(300)).max(64).default([]),
+    target_harness_id: z.string().trim().min(1).max(80).nullable().optional(),
+    target_model: z.string().trim().min(1).max(120).nullable().optional(),
+    target_member_name: z.string().trim().min(1).max(80).nullable().optional(),
+    reason: z.string().trim().max(400).nullable().optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const hasSelector = (v.task_kind !== undefined && v.task_kind !== null) || v.path_globs.length > 0;
+    if (!hasSelector) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["task_kind"],
+        message: "至少指定 task_kind 或 path_globs 之一",
+      });
+    }
+    const hasTarget = Boolean(v.target_harness_id || v.target_model || v.target_member_name);
+    if (!hasTarget) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["target_harness_id"],
+        message: "至少指定 target_harness_id、target_model 或 target_member_name 之一",
+      });
+    }
+  });
+export type CreateDispatchRuleBody = z.infer<typeof createDispatchRuleBodySchema>;
+
+export const patchDispatchRuleBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    enabled: z.boolean().optional(),
+    priority: z.number().int().min(-1000).max(10000).optional(),
+    task_kind: z.string().trim().min(1).max(80).nullable().optional(),
+    path_globs: z.array(z.string().trim().min(1).max(300)).max(64).optional(),
+    target_harness_id: z.string().trim().min(1).max(80).nullable().optional(),
+    target_model: z.string().trim().min(1).max(120).nullable().optional(),
+    target_member_name: z.string().trim().min(1).max(80).nullable().optional(),
+    reason: z.string().trim().max(400).nullable().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });
+export type PatchDispatchRuleBody = z.infer<typeof patchDispatchRuleBodySchema>;
+
+export const dispatchRuleMatchSchema = z
+  .object({
+    rule_id: z.string(),
+    rule_name: z.string(),
+    priority: z.number().int(),
+    matched_by: z.array(z.enum(["task_kind", "path_glob"])),
+    matched_paths: z.array(z.string()),
+    target_harness_id: z.string().nullable(),
+    target_model: z.string().nullable(),
+    target_member_name: z.string().nullable(),
+    reason: z.string().nullable(),
+  })
+  .strict();
+export type DispatchRuleMatch = z.infer<typeof dispatchRuleMatchSchema>;
+
+export const matchDispatchRuleBodySchema = z
+  .object({
+    task_kind: z.string().trim().min(1).max(80).nullable().optional(),
+    paths: z.array(z.string().trim().min(1).max(500)).max(64).default([]),
+  })
+  .strict();
+export type MatchDispatchRuleBody = z.infer<typeof matchDispatchRuleBodySchema>;
+
 /** 派单决策（纯计算，不落库）。 */
 export const dispatchDecisionSchema = z
   .object({
@@ -105,6 +204,7 @@ export const dispatchDecisionSchema = z
     decided_at: z.string(),
     locked_member_id: z.string().nullable(),
     recommended_member_id: z.string().nullable(),
+    matched_rule: dispatchRuleMatchSchema.nullable().optional(),
     candidates: z.array(dispatchCandidateSchema),
     excluded: z.array(dispatchCandidateSchema),
     budget: dispatchBudgetSummarySchema,
@@ -120,7 +220,14 @@ export const dispatchRecommendBodySchema = z
     task_id: z.string().min(1).nullable().optional(),
     strategy: z.enum(DISPATCH_STRATEGIES).optional(),
     task_kind: z.string().min(1).max(80).optional(),
+    paths: z.array(z.string().min(1).max(500)).max(64).optional(),
     exclude_member_ids: z.array(z.string().min(1)).max(64).optional(),
+    /**
+     * A1：这个任务必须具备的能力。默认只有 verified 算满足；用户显式
+     * `allow_unverified_capabilities: true` 才能放行未验证能力，放行了也带警告。
+     */
+    required_capabilities: z.array(z.enum(CAPABILITY_KEYS)).max(10).optional(),
+    allow_unverified_capabilities: z.boolean().optional(),
   })
   .strict();
 
@@ -192,6 +299,8 @@ export const patchTeamPolicyBodySchema = z
     default_auto_dispatch: z.boolean().optional(),
     isolation_mode: z.enum(ISOLATION_MODES).optional(),
     auto_merge: z.boolean().optional(),
+    // B6：shared 是「所有人直接写主工作区」，选它必须明着确认无隔离。
+    no_isolation_ack: z.boolean().optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, { message: "至少提供一个要修改的字段" });

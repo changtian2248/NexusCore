@@ -1,0 +1,38 @@
+/** SecurityPanel 的双语文案。 */
+import { localized } from "../../../i18n/locale.js";
+
+export const securityText = localized("m5.security", {
+  title: "安全与紧急停止",
+  hint: "紧急停止会取消全部在跑的模型轮次，停掉后台派单和唤醒；重启后闸还在，直到你手动解除。已经发到上游的请求没法保证上游没计费。",
+  engaged: "紧急停止中：新的模型调用、派单和唤醒全停着。",
+  clear: "没有紧急停止，一切照常跑。",
+  engage: "按下紧急停止",
+  release: "解除紧急停止",
+  confirmEngage: "确定按下紧急停止？全部在跑的模型轮次会被取消，后台派单和唤醒停到你手动解除。",
+  running: "此刻在跑",
+  nothingRunning: "现在没有在跑的轮次。",
+  audit: "统一安全审计（最近 50 条）",
+  auditHint: "审批决定、身份拒绝、策略判定、秘密扫描和紧急停止都在这里。记忆访问记录在独立记忆库，不在这份结果里。",
+  allowlist: "秘密扫描误报名单",
+  allowlistEmpty: "名单是空的。名单里只有指纹，没有原文。",
+  remove: "移出名单",
+  failed: (e: string) => `操作失败：${e}`,
+  refresh: "刷新",
+}, {
+  title: "Security and emergency stop",
+  hint: "The emergency stop cancels every running model turn and halts dispatch and wake-ups. The gate survives restarts until you release it yourself. A request already sent upstream may still be billed there.",
+  engaged: "Emergency stop engaged: new model calls, dispatch and wake-ups are all halted.",
+  clear: "No emergency stop. Everything runs as usual.",
+  engage: "Engage the emergency stop",
+  release: "Release the emergency stop",
+  confirmEngage: "Engage the emergency stop? Every running model turn gets cancelled, and dispatch and wake-ups stay halted until you release it.",
+  running: "Running right now",
+  nothingRunning: "No turns are running right now.",
+  audit: "Unified security audit (latest 50)",
+  auditHint: "Approval decisions, identity denials, policy calls, secret scans and emergency stops all land here. Memory access records live in the separate memory store.",
+  allowlist: "Secret-scan false-alarm list",
+  allowlistEmpty: "The list is empty. It only ever holds fingerprints, never originals.",
+  remove: "Remove",
+  failed: (e: string) => `That didn't work: ${e}`,
+  refresh: "Refresh",
+});

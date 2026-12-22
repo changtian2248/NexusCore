@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-21T14:18:58.057Z",
+  "agy_version": "1.6.1",
+  "home_reused": true,
+  "relogged_in": false,
+  "proxy_stripped": "http://hatch-egress-proxy:3128",
+  "proxy_credential_set": true,
+  "mcp_config_restored_verbatim": true,
+  "turn1": {
+    "turn_id": "997e2679-e033-4aba-b966-d89a5af0969e",
+    "duration_ms": 17205,
+    "status": "succeeded",
+    "error": null,
+    "harness_session_id": "da0834aa-c12f-46c7-bdbe-f63efef64031",
+    "tool_calls": [
+      "read_file",
+      "read_file",
+      "read_file",
+      "call_mcp_tool",
+      "call_mcp_tool"
+    ],
+    "reply": ""
+  },
+  "turn2": {
+    "turn_id": "eef267ec-40e3-4e91-99c4-104d87966412",
+    "duration_ms": 6077,
+    "status": "succeeded",
+    "error": null,
+    "harness_session_id": "da0834aa-c12f-46c7-bdbe-f63efef64031",
+    "same_native_session": true,
+    "codeword_recalled": true,
+    "reply": "AGY_ECHO_7419\n"
+  },
+  "receipts": [
+    {
+      "id": "c0a1421b-c6db-4d3a-a4df-faa01b5a7dd6",
+      "turn_id": "997e2679-e033-4aba-b966-d89a5af0969e",
+      "status": "settled",
+      "harness": "antigravity",
+      "instance_id": "inst_399a3dd2-e1e1-499d-8328-6becddf6a0f1",
+      "reserved_tokens": 200000,
+      "settled_tokens": 17454,
+      "input_tokens": 16360,
+      "output_tokens": 1094,
+      "total_tokens": 17454,
+      "usage_source": "provider",
+      "total_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "10437896-9a0a-478a-9061-21e9e2bb7db9",
+      "turn_id": "eef267ec-40e3-4e91-99c4-104d87966412",
+      "status": "settled",
+      "harness": "antigravity",
+      "instance_id": "inst_399a3dd2-e1e1-499d-8328-6becddf6a0f1",
+      "reserved_tokens": 200000,
+      "settled_tokens": 17086,
+      "input_tokens": 17009,
+      "output_tokens": 77,
+      "total_tokens": 17086,
+      "usage_source": "provider",
+      "total_source": "provider",
+      "outcome": "succeeded"
+    }
+  ],
+  "tool_bridge_audit": [],
+  "security_audit": [],
+  "recorded_fixture_lines": 22,
+  "leak_checks": {
+    "sqlite_db": false,
+    "raw_fixture": false
+  }
+}

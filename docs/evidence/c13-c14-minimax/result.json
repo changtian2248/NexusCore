@@ -1,0 +1,183 @@
+{
+  "date": "2026-12-21T14:28:08.260Z",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "harness": "claude-code",
+  "c14_unconfigured_refused": {
+    "status": 409,
+    "code": "NXC-MEMORY-CONFLICT",
+    "message": "整理模型还没配置，AutoDream 不运行"
+  },
+  "c13": {
+    "zero_budget_blocked": true,
+    "zero_budget_model_spawns": 0,
+    "entries_before": 0,
+    "entries_after_first_extract": 2,
+    "first_job_status": "completed",
+    "first_job_error": null,
+    "first_job_result": {
+      "created": 2,
+      "updated": 0,
+      "skipped": 0,
+      "tombstoned": 0,
+      "entry_ids": [
+        "8c0c6931-3c76-4d53-9e35-be9d4beb06a5",
+        "0305a915-9d62-4903-bfc6-9a3810619b17"
+      ]
+    },
+    "first_job_payload_has_raw_fact": false,
+    "first_job_payload_redacted": true,
+    "entries_after_duplicate_fact": 2,
+    "orbit_entries_count_before_forget": 2,
+    "forget_status": 200,
+    "orbit_entries_after_forget": 0,
+    "resurrect_job_status": "completed",
+    "resurrect_job_result": {
+      "created": 2,
+      "updated": 0,
+      "skipped": 0,
+      "tombstoned": 0,
+      "entry_ids": [
+        "2295c489-f146-4e31-b88d-6a0cdf4e916b",
+        "68125695-a829-41df-bb34-d93d4aced82c"
+      ]
+    },
+    "orbit_entries_after_resurrect_attempt": 1
+  },
+  "c14": {
+    "dream_id": "eb7ae942-db34-40fe-8f51-48c11ebe3c96",
+    "dream_req_keys": [
+      "dream_run"
+    ],
+    "dream_status": "completed",
+    "dream_error": null,
+    "report_evidence": {
+      "entries_considered": 5,
+      "stale_entry_ids": [],
+      "conflict_entry_ids": [],
+      "recent_session_ids": [],
+      "unused_entry_ids": []
+    },
+    "report_summary": "本次共处理 5 条记忆条目：将两条描述同一规则（测试临时文件必须使用仓库外临时目录）的 feedback 条目合并为一条；ORBIT-2026 项目代号与 SHA256 校验、青柠称呼与中文输出两条项目/用户偏好规则各自保持独立条目并补全适用条件与出处时间；2026-01-10 的临时调试端口 19999 条目标记为过时、需核实后归档。无相互冲突且证据不足的说法，conflicts 为空。",
+    "created_count": 3,
+    "archived_count": 3,
+    "conflicts_count": 0,
+    "rollback_status": 200,
+    "internal_spawn_permissions": [
+      {
+        "cmd": "claude",
+        "has_disallowed_tools": true,
+        "disallowed_tools": "Write,Edit,MultiEdit,NotebookEdit,Bash",
+        "permission_mode": "plan",
+        "has_secret_in_argv": false
+      },
+      {
+        "cmd": "claude",
+        "has_disallowed_tools": true,
+        "disallowed_tools": "Write,Edit,MultiEdit,NotebookEdit,Bash",
+        "permission_mode": "plan",
+        "has_secret_in_argv": false
+      },
+      {
+        "cmd": "claude",
+        "has_disallowed_tools": true,
+        "disallowed_tools": "Write,Edit,MultiEdit,NotebookEdit,Bash",
+        "permission_mode": "plan",
+        "has_secret_in_argv": false
+      },
+      {
+        "cmd": "claude",
+        "has_disallowed_tools": true,
+        "disallowed_tools": "Write,Edit,MultiEdit,NotebookEdit,Bash",
+        "permission_mode": "plan",
+        "has_secret_in_argv": false
+      }
+    ]
+  },
+  "accounting": {
+    "receipt_count": 4,
+    "totals": {
+      "input_tokens": 47001,
+      "output_tokens": 4875,
+      "cache_read_tokens": 442,
+      "total_tokens": 52318
+    },
+    "output_under_500k": true,
+    "receipts": [
+      {
+        "id": "5b668ee8-6ab9-4046-b0c3-bb929b968489",
+        "entry": "background_memory",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "reserved_tokens": 1000,
+        "settled_tokens": 12289,
+        "input_tokens": 11588,
+        "output_tokens": 573,
+        "cache_read_tokens": 128,
+        "total_tokens": 12289,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "8e76269b-3b20-4e97-8d90-eb309472cf66",
+        "entry": "background_memory",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "reserved_tokens": 1000,
+        "settled_tokens": 12790,
+        "input_tokens": 11605,
+        "output_tokens": 1057,
+        "cache_read_tokens": 128,
+        "total_tokens": 12790,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "b0b06ecf-335f-4ee5-b1f0-763c4c1acafb",
+        "entry": "background_memory",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "reserved_tokens": 1000,
+        "settled_tokens": 12559,
+        "input_tokens": 11514,
+        "output_tokens": 859,
+        "cache_read_tokens": 186,
+        "total_tokens": 12559,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      },
+      {
+        "id": "3f3ae1be-2eed-42f4-aa1c-df6958dca8b2",
+        "entry": "background_memory",
+        "status": "settled",
+        "harness": "claude-code",
+        "model_requested": "MiniMax-M3.1-Flash",
+        "model_actual": null,
+        "reserved_tokens": 2000,
+        "settled_tokens": 14680,
+        "input_tokens": 12294,
+        "output_tokens": 2386,
+        "cache_read_tokens": 0,
+        "total_tokens": 14680,
+        "usage_source": "provider",
+        "total_source": "provider",
+        "outcome": "succeeded"
+      }
+    ]
+  },
+  "leak_checks": {
+    "main_db": false,
+    "main_wal": false,
+    "memory_db": false,
+    "memory_wal": false
+  }
+}

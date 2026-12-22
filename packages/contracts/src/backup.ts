@@ -9,6 +9,7 @@ export const BACKUP_CATEGORIES = [
   "secrets",
   "app_settings",
   "sessions",
+  "database",
 ] as const;
 
 export type BackupCategory = (typeof BACKUP_CATEGORIES)[number];
@@ -126,6 +127,26 @@ export const restorePreviewSchema = z.object({
     }),
   ),
   warnings: z.array(z.string()),
+  /** C17/C18/C19。旧客户端不认识也无妨，服务端总是给。 */
+  signature: z.object({
+    status: z.enum(["own", "trusted", "unknown", "invalid", "legacy"]),
+    fingerprint: z.string().nullable(),
+    algorithm: z.string().nullable(),
+    reason: z.string().nullable(),
+  }).optional(),
+  contains_credentials: z.boolean().optional(),
+  relogin_required: z.array(z.object({ harness_id: z.string(), path: z.string(), reason: z.string() })).optional(),
+  redacted_secrets: z.array(z.object({ path: z.string(), locator: z.string(), kind: z.string() })).optional(),
+  missing_harnesses: z.array(z.string()).optional(),
+  database: z.array(z.object({ kind: z.string(), tables: z.number().int(), rows: z.number().int() })).optional(),
+  restore_plan: z.object({
+    files_new: z.number().int(),
+    files_overwrite: z.number().int(),
+    files_skipped: z.array(z.object({ path: z.string(), reason: z.string() })),
+    credentials: z.number().int(),
+    strategy_default: z.enum(["replace", "merge"]),
+  }).optional(),
+  migration_note: z.string().optional(),
 });
 
 export type RestorePreview = z.infer<typeof restorePreviewSchema>;
@@ -145,6 +166,8 @@ export const createBackupBodySchema = z
     custom_categories: z.array(z.enum(BACKUP_CATEGORIES)).optional(),
     user_preset_id: z.string().optional(),
     include_sessions: z.boolean().optional(),
+    /** C9：私有/关了记忆的会话默认不进备份；只有用户显式勾选才进。 */
+    include_private_sessions: z.boolean().optional(),
     password: z.string().optional(),
   })
   .strict();
@@ -165,7 +188,13 @@ export const importBackupBodySchema = z.object({ path: z.string().min(1) }).stri
 
 export type ImportBackupBody = z.infer<typeof importBackupBodySchema>;
 
-export const restorePreviewBodySchema = z.object({ password: z.string().optional() }).strict();
+export const restorePreviewBodySchema = z.object({
+  password: z.string().optional(),
+  /** 陌生签名者：用户核对过的指纹。给了且对得上才记住（首次信任）。 */
+  trust_signer_fingerprint: z.string().optional(),
+  /** 未验签包只许隔离预览，用户显式说「我知道风险」才给看。 */
+  acknowledge_unverified: z.boolean().optional(),
+}).strict();
 
 export type RestorePreviewBody = z.infer<typeof restorePreviewBodySchema>;
 
@@ -173,6 +202,10 @@ export const createRestoreBodySchema = z
   .object({
     password: z.string().optional(),
     confirm: z.boolean(),
+    strategy: z.enum(["replace", "merge"]).optional(),
+    trust_signer_fingerprint: z.string().optional(),
+    /** 只有旧 .nxcbackup 用得上：显式确认后恢复，且可执行指向全剥掉。 */
+    acknowledge_unverified: z.boolean().optional(),
   })
   .strict();
 

@@ -1,0 +1,30 @@
+{
+  "recorded_at": "2026-12-21T15:24:41.223Z",
+  "executor_version": "1.6.1",
+  "nonce": "AGY_MEM_3428",
+  "turn_status": "succeeded",
+  "reply": "DONE AGY_MEM_3428\n",
+  "memory_entry_written": true,
+  "tool_bridge_audit": [
+    {
+      "harness": "antigravity",
+      "tool": "nexus_memory.upsert",
+      "result": "ok",
+      "transport": "mcp_stdio"
+    }
+  ],
+  "usage_receipts": [
+    {
+      "harness": "antigravity",
+      "status": "settled",
+      "input_tokens": 18401,
+      "cache_read_tokens": 23903,
+      "output_tokens": 579,
+      "reasoning_tokens": 389,
+      "total_tokens": 18980,
+      "usage_source": "provider"
+    }
+  ],
+  "settings_json_unchanged": true,
+  "proxy_pass_leaked": false
+}

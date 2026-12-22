@@ -3,10 +3,13 @@
  *
  * 默认实现 `RuntimeMemoryModelRunner`：临时新建 `NexusMemory ...` 内部会话 → 发送提示词 →
  * 等待轮次终态 → 分页收集 `item.text.delta` → 从 `turn.usage_json` 解析用量。
- * 会话标题前缀 `NexusMemory ` 供 runtime 注入 provider 识别为自动化内部会话（不注入记忆模板，避免递归）。
+ * 会话 kind=internal（C7），注入和提取都看字段不看标题——标题只是给人看的。
  */
+import { usageFromJson } from "../budget/usage.js";
 import type { Store, TurnRow } from "../db.js";
+import { executorNotConfiguredError } from "../errors.js";
 import type { SessionRuntime } from "../runtime.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 记忆模型请求（自动提取 / AutoDream 整理共用）。 */
 export interface MemoryModelRequest {
@@ -18,8 +21,13 @@ export interface MemoryModelRequest {
   cycleId: string | null;
   harnessId: string | null;
   model: string | null;
+  /** 可选执行器实例 ID：绑定后子进程自动拿到供应商 Base URL / 凭据 / 代理。 */
+  instanceId?: string | null;
   jobId: string;
   scopeId: string;
+  /** B3：自动化先向闸预留的收据；runtime 认领它，不再预留第二遍。 */
+  budgetReceiptId?: string | null;
+  reserveTokens?: number;
 }
 
 /** 记忆模型结果。 */
@@ -40,19 +48,13 @@ export interface RuntimeMemoryModelRunnerOptions {
   runtime: SessionRuntime;
   store: Store;
   defaultHarness?: string;
+  bindInstance?: (sessionId: string, instanceId: string) => void;
   turnTimeoutMs?: number;
   pollIntervalMs?: number;
 }
 
 const DEFAULT_TURN_TIMEOUT_MS = 600_000;
 const DEFAULT_POLL_INTERVAL_MS = 20;
-const USAGE_COMPONENT_KEYS = [
-  "input_tokens",
-  "output_tokens",
-  "cache_read_tokens",
-  "cache_write_tokens",
-  "reasoning_tokens",
-] as const;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -60,46 +62,32 @@ function sleep(ms: number): Promise<void> {
   });
 }
 
-function finiteInt(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
-}
-
-/** 解析 turn.usage_json：total_tokens 优先，否则已知分量求和；全未知 → null/unknown。 */
+/** 统一口径（B2-4）。旧版分量求和把推理重复加、还把推导数字标 provider。 */
 export function parseTurnUsage(raw: string | null): {
   usageTokens: number | null;
   usageSource: "provider" | "estimate" | "unknown";
 } {
-  if (raw === null || raw === "") return { usageTokens: null, usageSource: "unknown" };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+  const parsed = usageFromJson(raw);
+  if (parsed === null || parsed.total_tokens === null) {
     return { usageTokens: null, usageSource: "unknown" };
   }
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { usageTokens: null, usageSource: "unknown" };
-  }
-  const usage = parsed as Record<string, unknown>;
-  const total = finiteInt(usage["total_tokens"]);
-  if (total !== null) return { usageTokens: total, usageSource: "provider" };
-  let sum = 0;
-  let known = false;
-  for (const key of USAGE_COMPONENT_KEYS) {
-    const value = finiteInt(usage[key]);
-    if (value !== null) {
-      sum += value;
-      known = true;
-    }
-  }
-  if (known) return { usageTokens: sum, usageSource: "provider" };
-  return { usageTokens: null, usageSource: "unknown" };
+  return {
+    usageTokens: parsed.total_tokens,
+    // simulated 在记忆任务的窄类型里没位置，降 unknown 也不许冒充 provider；
+    // 账本收据里保留的是真来源。
+    usageSource:
+      parsed.usage_source === "provider" || parsed.usage_source === "estimate"
+        ? parsed.usage_source
+        : "unknown",
+  };
 }
 
-/** 基于 SessionRuntime 的默认记忆模型运行器（默认 harness 为 mock，不会误调真实 harness）。 */
+/** 基于 SessionRuntime 的默认记忆模型运行器（没有默认执行器：没配置就老实报错，不静默跑 mock）。 */
 export class RuntimeMemoryModelRunner implements MemoryModelRunner {
   private readonly runtime: SessionRuntime;
   private readonly store: Store;
   private readonly defaultHarness: string | undefined;
+  private readonly bindInstance: ((sessionId: string, instanceId: string) => void) | undefined;
   private readonly turnTimeoutMs: number;
   private readonly pollIntervalMs: number;
 
@@ -107,20 +95,50 @@ export class RuntimeMemoryModelRunner implements MemoryModelRunner {
     this.runtime = options.runtime;
     this.store = options.store;
     this.defaultHarness = options.defaultHarness;
+    this.bindInstance = options.bindInstance;
     this.turnTimeoutMs = options.turnTimeoutMs ?? DEFAULT_TURN_TIMEOUT_MS;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   }
 
   async run(req: MemoryModelRequest): Promise<MemoryModelResult> {
-    const harness = req.harnessId ?? this.defaultHarness ?? "mock";
+    const harness = req.harnessId || this.defaultHarness || null;
+    if (harness === null) throw executorNotConfiguredError(loc("记忆自动化", "Memory automation"));
     const label = req.kind === "extract" ? "自动提取" : "AutoDream 整理";
     const session = await this.runtime.createSession(
-      { harness, title: `NexusMemory ${label} ${req.jobId}`, model: req.model },
-      req.missionId !== null ? { missionId: req.missionId } : undefined,
+      {
+        harness,
+        title: `NexusMemory ${label} ${req.jobId}`,
+        model: req.model,
+        // C14 整理/提取 Agent 收权：只读预设、不给工作区。内部会话在
+        // 工具桥上本来就拿不到任何 NexusCore 工具（清单里根本没有），
+        // 它唯一能做的就是读服务端给的提示词、吐 JSON；写记忆是
+        // 服务端拿着计划做 CAS 校验之后的事。表达不了只读的家会在
+        // 运行前被权限层拒绝，不降级成能写文件的会话。
+        permission_mode: "read_only",
+        workspace_path: null,
+      },
+      {
+        kind: "internal",
+        ...(req.missionId !== null ? { missionId: req.missionId } : {}),
+        ...(req.instanceId ? { allowNotConfigured: true } : {}),
+      },
     );
+    if (req.instanceId && this.bindInstance) {
+      this.bindInstance(session.id, req.instanceId);
+    }
     const posted = await this.runtime.postMessage(
       session.id,
       `${req.systemPrompt}\n\n${req.userPrompt}`,
+      {
+        entry: "background_memory",
+        missionId: req.missionId,
+        agentId: req.agentId,
+        cycleId: req.cycleId,
+        memoryJobId: req.jobId,
+        memoryScopeId: req.scopeId,
+        ...(req.budgetReceiptId ? { receiptId: req.budgetReceiptId } : {}),
+        ...(req.reserveTokens !== undefined ? { estimatedTokens: req.reserveTokens } : {}),
+      },
     );
     const turnId = posted.turn_id;
 

@@ -139,11 +139,11 @@ describe("CT1 wake policy interval_seconds", () => {
 });
 
 describe("CT1 mission event types", () => {
-  it("includes cycle.cancelled and policy.denied, freezes 32 unique types", () => {
+  it("includes cycle.cancelled and policy.denied, freezes 36 unique types (B11/B12 +feedback.received +agent.created)", () => {
     assert.ok((MISSION_EVENT_TYPES as readonly string[]).includes("cycle.cancelled"));
     assert.ok((MISSION_EVENT_TYPES as readonly string[]).includes("policy.denied"));
-    assert.equal(MISSION_EVENT_TYPES.length, 32);
-    assert.equal(new Set(MISSION_EVENT_TYPES).size, 32);
+    assert.equal(MISSION_EVENT_TYPES.length, 36);
+    assert.equal(new Set(MISSION_EVENT_TYPES).size, 36);
   });
 });
 

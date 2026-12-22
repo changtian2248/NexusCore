@@ -1,0 +1,240 @@
+{
+  "recorded_at": "2026-12-20T12:05:27.228Z",
+  "method": "真实付费调用（青柠授权，输出硬上限 8000 万 token）：全新数据目录，A4 供应商+凭据库导入+Claude 实例，C7 自动作用域，A8 MCP 桥，B 账本。钥匙只在轮次子进程环境里出现，脚本环境里没有 ANTHROPIC_*，结束后全目录扫过。",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "steps": [
+    {
+      "step": "create_provider",
+      "base_url": "https://api.minimaxi.com/anthropic",
+      "credential_set": false
+    },
+    {
+      "step": "import_credential",
+      "set": true,
+      "backend": "passphrase_vault",
+      "warnings": []
+    },
+    {
+      "step": "create_instance",
+      "harness": "claude-code",
+      "home_mode": "managed",
+      "quota_pool": "MiniMax 真测池"
+    },
+    {
+      "step": "bind_session",
+      "kind": "user_chat",
+      "scopes": [
+        {
+          "scope_id": "scope_user_default",
+          "kind": "user",
+          "reason": "user_default"
+        },
+        {
+          "scope_id": "scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc",
+          "kind": "project",
+          "reason": "workspace_project"
+        }
+      ],
+      "manual_grants": 0
+    }
+  ],
+  "turn": {
+    "status": "succeeded",
+    "duration_ms": 38126,
+    "error": null,
+    "usage": {
+      "input_tokens": 18503,
+      "cache_read_tokens": 69632,
+      "cache_write_tokens": 0,
+      "output_tokens": 1703,
+      "reasoning_tokens": null,
+      "total_tokens": 89838,
+      "source": "provider",
+      "final": true
+    }
+  },
+  "prompt": "这是 NexusCore 第二阶段的缝合验证。请依次做，不要用 Bash 或文件工具：1) 调用 nexus_status_session，echo 填 stage2-seam；2) 调用 nexus_memory_upsert，把「第二阶段缝合已验证」记进 scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc（type=project，标题就用这句，正文写清这是真实模型经供应商实例、MCP 工具桥和自动作用域绑定写入的验证条目，idempotency_key 填 stage2-seam-1）；3) 再用 nexus_memory_search 在同一个作用域搜「缝合」，确认条目查得到；4) 用一句话报告回显、写入结果和搜到的标题。",
+  "assistant_text": "四步全部完成：\n\n- **回显**：`nexus_status_session` 返回 `bridge: ok`，`echo` 原样回显 `stage2-seam`（session `e8621ee1…`，turn `eaecca96…`）。\n- **写入**：`upsert` 成功（`created: true`，`revision: 1`），条目 id `b20183b5-3257-4fdc-beb7-32db036734be`，落在 `scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc`、type=project。\n- **搜索**：同一作用域搜「缝合」命中 1 条，标题为「**第二阶段缝合已验证**」。\n\n一个偏差需要说明：作用域参数必须用裸 id `scope_project_d184b2ad-…`；按模板写法 `project:scope_project_…` 会被服务端拒绝（ACCESS_DENIED），所以首次搜索和写入都先用了裸 id 才通过。另外我在写入前先做了一次同作用域检索确认无重复项。",
+  "memory_entries_after": [
+    {
+      "id": "b20183b5-3257-4fdc-beb7-32db036734be",
+      "scope_id": "scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc",
+      "type": "project",
+      "title": "第二阶段缝合已验证",
+      "status": "active",
+      "revision": 1,
+      "source_refs": [
+        "session:e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+        "turn:eaecca96-b92e-4d4f-a24f-aaff1aacfb2c"
+      ]
+    }
+  ],
+  "bridge_audit": [
+    {
+      "id": "930c4512-a5a1-447f-9771-25329918d001",
+      "ts": "2026-12-20T12:05:05.825Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_status.session",
+      "args_summary": "{\"echo\":\"stage2-seam\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 1,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "64b5ff74-9a31-44a3-940d-124c9d4b3edb",
+      "ts": "2026-12-20T12:05:06.053Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.search",
+      "args_summary": "{\"scope_id\":\"project:scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc\",\"query\":\"缝合\"}",
+      "result": "denied",
+      "error_code": "NXC-MEMORY-ACCESS_DENIED",
+      "duration_ms": 3,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "0de380f6-c12b-4405-8397-14e7a7012b30",
+      "ts": "2026-12-20T12:05:10.530Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.search",
+      "args_summary": "{\"query\":\"缝合\",\"scope_id\":\"scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 2,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "a68c7189-d083-4b58-9f3b-e7212c63c2f3",
+      "ts": "2026-12-20T12:05:11.631Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.search",
+      "args_summary": "{\"query\":\"缝合\",\"scope_id\":\"workspace\"}",
+      "result": "denied",
+      "error_code": "NXC-MEMORY-ACCESS_DENIED",
+      "duration_ms": 1,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "350cc27d-f112-4f89-a496-146bab55c7fb",
+      "ts": "2026-12-20T12:05:13.230Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.search",
+      "args_summary": "{\"query\":\"缝合\",\"scope_id\":\"project:d184b2ad-2c52-4b94-847a-0563e73706fc\"}",
+      "result": "denied",
+      "error_code": "NXC-MEMORY-ACCESS_DENIED",
+      "duration_ms": 1,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "a6bd01a0-13e9-44b0-b386-c6171ee80a8e",
+      "ts": "2026-12-20T12:05:18.390Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.upsert",
+      "args_summary": "{\"body_md\":\"<text:294 chars>\",\"idempotency_key\":\"stage2-seam-1\",\"scope_id\":\"scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc\",\"summary\":\"第二阶段缝合验证条目：由真实模型经供应商实例、MCP 工具桥与自动作用域绑定写入的项目记忆。\",\"tags\":[\"stage2-seam\",\"verification\"],\"title\":\"第二阶段缝合已验证\",\"type\":\"project\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 4,
+      "transport": "mcp_stdio"
+    },
+    {
+      "id": "8db6b84d-47ed-4648-84e1-1ca756b7e7e3",
+      "ts": "2026-12-20T12:05:21.725Z",
+      "credential_id": "dd05bd66-41a5-4f79-ac4b-d2e13b90d613",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "affiliation": "normal",
+      "harness": "claude-code",
+      "tool": "nexus_memory.search",
+      "args_summary": "{\"query\":\"缝合\",\"scope_id\":\"scope_project_d184b2ad-2c52-4b94-847a-0563e73706fc\"}",
+      "result": "ok",
+      "error_code": null,
+      "duration_ms": 2,
+      "transport": "mcp_stdio"
+    }
+  ],
+  "ledger_receipts": [
+    {
+      "id": "75b9f72e-0662-4233-bbd8-f7d830d6a9ae",
+      "entry": "interactive",
+      "lane": "interactive",
+      "status": "settled",
+      "session_id": "e8621ee1-fc2e-4a49-9f6b-064acb73b4c1",
+      "turn_id": "eaecca96-b92e-4d4f-a24f-aaff1aacfb2c",
+      "team_id": null,
+      "member_id": null,
+      "task_id": null,
+      "attempt_id": null,
+      "mission_id": null,
+      "mission_period_id": null,
+      "agent_id": null,
+      "cycle_id": null,
+      "memory_job_id": null,
+      "actor_kind": "user_session",
+      "harness": "claude-code",
+      "harness_slot": null,
+      "harness_profile": null,
+      "model_requested": "MiniMax-M3.1-Flash",
+      "model_actual": null,
+      "instance_id": "inst_4b048611-5116-42cc-96f6-38d5011003dd",
+      "provider_id": "prov_3be17610-f55b-44f8-b481-ea3bf83d2904",
+      "config_snapshot_json": "{\"harness\":\"claude-code\",\"harness_slot\":null,\"harness_profile\":null,\"model\":\"MiniMax-M3.1-Flash\",\"effort\":null,\"permission_mode\":null,\"workspace_path\":\"/tmp/nexuscore-stage2-seam-Pn5zIM/workspace\",\"instance_id\":\"inst_4b048611-5116-42cc-96f6-38d5011003dd\",\"provider_id\":\"prov_3be17610-f55b-44f8-b481-ea3bf83d2904\",\"taken_at\":\"2026-12-20T12:04:49.107Z\"}",
+      "reserved_tokens": 200000,
+      "settled_tokens": 89838,
+      "input_tokens": 18503,
+      "cache_read_tokens": 69632,
+      "cache_write_tokens": 0,
+      "output_tokens": 1703,
+      "reasoning_tokens": null,
+      "total_tokens": 89838,
+      "total_source": "derived",
+      "usage_source": "provider",
+      "partial": 0,
+      "cost_micros": null,
+      "cost_currency": null,
+      "pricing_version": null,
+      "tool_calls": 8,
+      "outcome": "succeeded",
+      "denial_json": null,
+      "created_at": "2026-12-20T12:04:49.107Z",
+      "updated_at": "2026-12-20T12:05:27.086Z",
+      "settled_at": "2026-12-20T12:05:27.086Z",
+      "memory_scope_id": null
+    }
+  ],
+  "ledger_receipt_pools": [
+    {
+      "receipt_id": "75b9f72e-0662-4233-bbd8-f7d830d6a9ae",
+      "pool_id": "pool_70fac5c9-091a-42d4-b585-89a2b1518a2b",
+      "window_kind": "none",
+      "window_start": "1970-01-01T00:00:00.000Z",
+      "window_end": "9999-12-31T00:00:00.000Z"
+    }
+  ],
+  "key_scan_hits": [],
+  "verdict": "stage2_seam_verified"
+}

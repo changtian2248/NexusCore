@@ -79,6 +79,8 @@ export const changeAgentBindingBodySchema = z
     harness_profile: z.string().nullable().optional(),
     workspace_path: z.string().nullable().optional(),
     reason: z.string().min(1).max(500).optional(),
+    /** B11：按实例换绑（凭据从库里取）；给了实例 harness_id 仍要对齐。 */
+    instance_id: z.string().min(1).optional(),
   })
   .strict();
 

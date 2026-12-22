@@ -1,0 +1,28 @@
+.theme-picker { min-width: 0; container: themes / inline-size; }
+.theme-options { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:var(--gap); margin-block: 9px 4px; }
+.theme-option {
+  display: grid; gap: 6px; text-align: left; align-content: start;
+  border: 1px solid var(--border-default); padding: 8px; border-radius: var(--radius-lg);
+  background: var(--surface-1); color: var(--text-primary); min-width: 0;
+}
+.theme-option:hover { background: var(--surface-hover); }
+.theme-option[aria-pressed="true"] { outline: 1px solid var(--accent); border-color: var(--accent); }
+.theme-option:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 3px; }
+.theme-option-title { display:flex; justify-content:space-between; align-items:center; margin: 3px 4px 0; font-weight:650; }
+.theme-check { color: var(--accent-strong); line-height: 1; }
+.theme-hint { font-size:var(--fs-sm); margin: 0 4px 3px; color:var(--text-secondary); }
+.theme-palette { height:72px; border:1px solid var(--border-subtle); border-radius:var(--radius-sm); display:flex; overflow:hidden; }
+.theme-palette-nav { display:flex; flex-direction:column; gap:6px; width:28%; padding:12px 6%; background:color-mix(in srgb,currentColor 5%,transparent); border-right:1px solid color-mix(in srgb,currentColor 12%,transparent); }
+.theme-palette i { display:block; border-radius:2px; background:currentColor; height:4px; }
+.theme-palette i + i { opacity:.25; }
+.theme-palette-content { flex:1; padding:12px 8%; }
+.theme-palette-content > i { width:54%; margin-bottom:5px; }
+.theme-palette-content > i:nth-child(2) { width:100%; }
+.theme-palette-content > i:nth-child(3) { width:80%; }
+.theme-palette-content > span { display:flex; gap:4px; margin-top:9px; }
+.theme-palette-content b { display:block; border-radius:50%; width:11px; height:11px; border:1px solid color-mix(in srgb,currentColor 32%,transparent); }
+@container themes (max-width: 480px) {
+  .theme-options { grid-template-columns: 1fr; }
+  .theme-option { grid-template-columns: 30% 1fr; }
+  .theme-palette { grid-row: span 2; height: 64px; }
+}

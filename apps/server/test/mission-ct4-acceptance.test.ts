@@ -219,6 +219,7 @@ function missionContract(
     title,
     purpose: "验证 CT4 验收场景",
     objective: "跑通 T11/T12/T13/T16/T17/T18 验收",
+    metrics: [{ name: "完成数", baseline: "0", target: "1", unit: null }],
     deadline: null,
     review_interval: null,
     wake_policy: INTERVAL_WAKE,
@@ -354,6 +355,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
                 description: "由主 Agent 执行的持久任务",
                 priority: "high",
                 depends_on: [],
+                evidence_sources: ["契约目标"],
               },
             ],
             memory_updates: [
@@ -466,6 +468,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     const missionScopeId = `scope_mission_${id}`;
     const reviewRes = await api(b, "POST", `/api/v1/missions/${id}/fresh-eyes/run`, {
       harness_id: "beta",
+    prepare_only: true, allow_downgrade: true,
     });
     assert.equal(reviewRes.status, 201, JSON.stringify(reviewRes.json));
     const review = freshEyesRunResponseSchema.parse(reviewRes.json);
@@ -603,8 +606,9 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.equal(agents.length, 1);
     assert.equal(agents[0]!.id, leadAgentId);
     const missionSessions = b.app.store.listMissionSessions(id);
+    // B5：lead 就是主控本人，不再另开成员会话；旧主控+新主控。
     assert.equal(missionSessions.length, 2);
-    assert.deepEqual(missionSessions.map((session) => session.id).sort(), [oldSessionId, newSessionId].sort());
+    assert.ok([oldSessionId, newSessionId].every((sid) => missionSessions.some((s) => s.id === sid)));
     assert.ok(missionSessions.every((session) => session.mission_id === id));
     const cycles = b.app.store.listMissionCycles(id);
     assert.equal(cycles.length, 2);
@@ -636,7 +640,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
       completion_policy: { on_target: "complete", on_behind: "replan", on_deadline: "report" },
     });
     await startMission(b, id1);
-    plans.push(planText({ summary: "目标提前达成", complete: true }));
+    plans.push(planText({ summary: "目标提前达成", complete: true, assessment: { status: "achieved", progress_note: "达成", metric_updates: [{ name: "完成数", current: "1" }] } }));
     await b.app.missionWorker.tick();
     const m1 = b.app.store.getMission(id1)!;
     assert.equal(m1.status, "completed");
@@ -654,7 +658,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     plans.push(
       planText({
         summary: "达标后进入维护",
-        assessment: { status: "achieved", progress_note: "已达成", metric_updates: [] },
+        assessment: { status: "achieved", progress_note: "已达成", metric_updates: [{ name: "完成数", current: "1" }] },
       }),
     );
     await b.app.missionWorker.tick();
@@ -719,12 +723,12 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     plans.push(
       planText({
         summary: "目标达成等待扩展决定",
-        assessment: { status: "achieved", progress_note: "达成", metric_updates: [] },
+        assessment: { status: "achieved", progress_note: "达成", metric_updates: [{ name: "完成数", current: "1" }] },
       }),
     );
     await b.app.missionWorker.tick();
     const m5 = b.app.store.getMission(id5)!;
-    assert.equal(m5.status, "sleeping");
+    assert.equal(m5.status, "waiting_approval");
     const pending5 = b.app.store.listDecisions(id5, { status: "pending" });
     assert.equal(pending5.length, 1);
     assert.equal(pending5[0]!.kind, "approval");
@@ -743,6 +747,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
           description: "并发周期唯一任务",
           priority: "high",
           depends_on: [],
+          evidence_sources: ["契约目标"],
         },
       ],
       decisions: [
@@ -902,6 +907,9 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.equal(b.app.store.getMission(idA)!.status, "budget_blocked");
 
     // (b) 成功回合但不 yield usage：仍按预留额保守结算，source 保持 unknown。
+    // A9：(a) 的 BLOCKED 已经把 alpha 的断路器断开了，同一执行器在冷却
+    // 里会被停派。模拟用户修好账号后手动闭合，再跑 (b)。
+    for (const breaker of b.app.runtime.breakers.list()) b.app.runtime.breakers.reset(breaker.key);
     mode = "unknown";
     const idB = await createMission(b, "T17 未知用量保守预算");
     await startMission(b, idB);
@@ -994,7 +1002,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.equal(alpha.calls.length, 5);
     assert.equal(cycleIndex, 5);
 
-    // 无孤儿会话 / 绑定 / 团队膨胀。
+    // 无孤儿会话：lead 就是主控本人，跑五周期也只有一个。
     assert.equal(b.app.store.listMissionSessions(id).length, 1);
     assert.equal(b.app.store.listAgentBindings(leadId).length, 1);
     assert.equal(b.app.store.listTeams().length, 1);
@@ -1034,7 +1042,7 @@ describe("CT4 验收测试集（T11/T12/T13/T16/T17/T18）", () => {
     assert.ok(ledger.every((row) => row.kind === "reserve" && row.status === "settled"));
 
     // stop 归档后 advance + tick 不再新增周期或调用 adapter。
-    const stopped = b.app.missions.stop(id, { reason: "长期运行验收结束" });
+    const stopped = await b.app.missions.stop(id, { reason: "长期运行验收结束" });
     assert.equal(stopped.mission.status, "archived");
     assert.equal(activeWakeSchedules(b, id).length, 0);
     b.advance(60_000);

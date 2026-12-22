@@ -136,10 +136,7 @@ describe("mcode describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.equal(
-      descriptor.unavailable_reason,
-      `未找到 @minimax-ai/code；可在 ${join(dir.data, "harness", "mcode", "config.json")} 配置 root`,
-    );
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 MiniMax Code/);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.slots, true);
     assert.deepEqual(descriptor.capabilities.permission_modes, ["smart", "full", "off"]);
@@ -159,21 +156,24 @@ describe("mcode describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "0.8.8");
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
     assert.equal(JSON.stringify(descriptor).includes(SECRET), false);
   });
 
-  it("treats an apiKey key in config.yaml as logged in without leaking the value", async () => {
+  it("BUG-A4-1: minimax_api / custom_provider 真形状才算登录，值不外泄", async () => {
     const dir = scratch();
     const root = plantPackage(dir.root, "direct");
     const mcodeData = join(dir.home, ".minimax");
     mkdirSync(mcodeData, { recursive: true });
-    writeFileSync(join(mcodeData, "config.yaml"), `model: x\napiKey: ${SECRET}\n`);
+    writeFileSync(
+      join(mcodeData, "config.yaml"),
+      `defaultModel: minimax/x\nminimax_api:\n  apiKey: ${SECRET}\n`,
+    );
     writeConfig(dir.data, { root });
 
     const descriptor = await new McodeAdapter({ dataDir: dir.data, homeDir: dir.home }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.auth_state, "configured");
     assert.equal(JSON.stringify(descriptor).includes(SECRET), false);
   });
@@ -238,6 +238,7 @@ describe("mcode run", () => {
       "stream-json",
       "--permission",
       "smart",
+      "--no-ptc",
       "--session",
       "session-abc",
       "--effort",
@@ -300,13 +301,14 @@ describe("mcode run", () => {
         "item.text.delta",
         "item.tool_call",
         "item.tool_result",
+        "item.text.delta",
         "usage",
       ],
     );
     assert.deepEqual(events[0]!.data, { harness_session_id: "session-abc" });
-    assert.deepEqual(events[1]!.data, { item_id: "turn-1:reasoning:0", delta: "先看目录" });
-    assert.deepEqual(events[2]!.data, { item_id: "turn-1:text:0", delta: "我来查。" });
-    assert.equal(JSON.stringify(events).includes("查完了"), false);
+    assert.deepEqual(events[1]!.data, { item_id: "turn-1:reasoning:m1:reasoning", delta: "先看目录" });
+    assert.deepEqual(events[2]!.data, { item_id: "turn-1:text:m1:message", delta: "我来查。" });
+    assert.deepEqual(events[5]!.data, { item_id: "turn-1:text:m1:message", delta: "查完了。" }, "completed 全文只补没流到的尾巴");
     const call = events[3]!.data as { call_id: string; tool: string; input: unknown };
     assert.equal(call.call_id, "call-1");
     assert.equal(call.tool, "bash");
@@ -315,7 +317,7 @@ describe("mcode run", () => {
     assert.equal(result.call_id, "call-1");
     assert.equal(result.status, "ok");
     assert.equal(result.output, "a.txt");
-    const usage = (events[5]!.data as { usage: Usage }).usage;
+    const usage = (events[6]!.data as { usage: Usage }).usage;
     assert.equal(usage.input_tokens, 12);
     assert.equal(usage.output_tokens, 6);
     assert.equal(usage.cache_read_tokens, 1);
@@ -334,7 +336,7 @@ describe("mcode run", () => {
     const events = await collect(adapter.run(input()).events);
     assert.deepEqual(
       events.map((event) => event.type),
-      ["harness.session", "usage"],
+      ["harness.session", "usage", "adapter.warning"],
     );
     const usage = (events[1]!.data as { usage: Usage }).usage;
     assert.equal(usage.input_tokens, 7);
@@ -357,7 +359,7 @@ describe("mcode run", () => {
         })(),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_QUOTA_EXHAUSTED);
         assert.match(error.message, /额度不足/);
         return true;
       },
@@ -406,7 +408,7 @@ describe("mcode run", () => {
 
     await assert.rejects(
       () => collect(adapter.run(input({ workspace_path: join(dir.root, "missing") })).events),
-      (error: unknown) => error instanceof NxcError && error.code === ERROR_CODES.HARNESS_EXEC_FAILED,
+      (error: unknown) => error instanceof NxcError && error.code === ERROR_CODES.HARNESS_BAD_WORKSPACE,
     );
     assert.equal(recorded.calls.length, 0);
   });
@@ -479,7 +481,7 @@ describe("mcode integration", () => {
     assert.ok(events.some((event) => event.type === "item.text.delta"));
     const completed = events.find((event) => event.type === "turn.completed");
     assert.equal(completed!.data.status, "failed");
-    assert.equal(completed!.data.error!.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+    assert.equal(completed!.data.error!.code, ERROR_CODES.HARNESS_QUOTA_EXHAUSTED);
     assert.equal((await api(app, "GET", "/api/v1/health")).status, 200);
   });
 
@@ -496,7 +498,7 @@ describe("mcode integration", () => {
     );
     const mcode = harnesses.find((item) => item.id === "mcode")!;
     assert.equal(mcode.availability, "not_installed");
-    assert.match(mcode.unavailable_reason ?? "", /config\.json/);
+    assert.match(mcode.unavailable_reason ?? "", /MiniMax/);
   });
 });
 
@@ -523,7 +525,7 @@ describe("mcode managed slots", () => {
     const descriptor = await new McodeAdapter({ dataDir: dir.data, homeDir: dir.home, platform: "linux" }).describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "0.9.1");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.slots, true);
   });
 

@@ -3,22 +3,20 @@
 //
 // 职责：
 //  1. 对 WebView 提供同源静态界面（renderer dist）与 /api/*、/ws 反向代理；
-//  2. 本地模式：每次请求现读 <dataDir>/runtime/server.json，向上游注入 Authorization: Bearer <token>
-//     与 WS 的 token=<token>；浏览器 / WebView 永远拿不到本地 runtime token
-//     （与 apps/desktop/renderer/vite.config.ts 的代理口径一致）；
-//     远程模式：按 <dataDir>/remote.json 或 NEXUSCORE_REMOTE_URL / NEXUSCORE_REMOTE_TOKEN
-//     直连远程 Runtime（HTTPS/WSS 或 HTTP/WS），同样由网关注入远程 token，且不启动 runtime 子进程；
-//  3. 本地模式可选拉起并看护本地 runtime 子进程，退出时只终止自己启动的子进程。
+//  2. C1 鉴权：网关不再替来访者补令牌。每个 HTTP 请求和 WS 连接都得先过三道——
+//     Host 必须是 127.0.0.1:<自己的端口>（挡 DNS 重绑定）、Origin 有就必须是自己、
+//     还得带着桌面凭据 cookie。凭据由桌面壳用一次性引导令牌换，换完令牌作废；
+//     过了闸才现读 <dataDir>/runtime/server.json 向上游注入 runtime token，
+//     WebView 本身永远拿不到那个 token。远程模式已删：单个静态 token 全权的做法不再支持；
+//  3. 可选拉起并看护本地 runtime 子进程，退出时只终止自己启动的子进程。
 
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import tls from "node:tls";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HOST = "127.0.0.1";
@@ -26,24 +24,94 @@ const LOCAL_UNAVAILABLE_CODE = "NXC-CLIENT-LOCAL_SERVICE_UNAVAILABLE";
 const UNAVAILABLE_MESSAGE = "未连接到本地服务";
 const UNAVAILABLE_HINT =
   "请确认 NexusCore 本地运行时已启动（runtime/server.json 存在）；界面会自动重试。";
-const REMOTE_UNAVAILABLE_HINT =
-  "无法连接远程 NexusCore 服务，请检查远程地址、网络与 TLS 证书配置（remote.json / NEXUSCORE_REMOTE_URL）；界面会自动重试。";
-// 远程模式连接超时（仅约束建立连接阶段，不截断已建立的长连接/流式响应）。
-const REMOTE_CONNECT_TIMEOUT_MS = 15000;
 
-/** 静态资源 MIME 表（与工单口径一致；未知扩展名回退 application/octet-stream）。 */
+/** 静态资源 MIME 表（与 UI 包口径一致，覆盖常见图片/字体/音视频；未知扩展名回退 application/octet-stream）。 */
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".mjs": "text/javascript; charset=utf-8",
+  ".cjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
+  ".map": "application/json",
   ".svg": "image/svg+xml",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
   ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".eot": "application/vnd.ms-fontobject",
   ".wasm": "application/wasm",
-  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+  ".webmanifest": "application/manifest+json",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".opus": "audio/ogg",
+  ".ogg": "audio/ogg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
 };
+
+function buildStrongEtag(stat) {
+  const digest = createHash("sha256")
+    .update(`${stat.size}:${Math.trunc(stat.mtimeMs)}:${stat.ino}`, "utf8")
+    .digest("hex")
+    .slice(0, 16);
+  return `"${digest}"`;
+}
+
+function isIfRangeSatisfied(ifRangeHeader, etag, lastModified) {
+  if (ifRangeHeader === undefined) return true;
+  const value = String(ifRangeHeader).trim();
+  if (value.length === 0) return true;
+  if (value.startsWith("W/") || value.startsWith("w/")) return false;
+  if (value.startsWith('"')) return value === etag;
+  const candidateMs = Date.parse(value);
+  const lastModMs = Date.parse(lastModified);
+  if (!Number.isFinite(candidateMs) || !Number.isFinite(lastModMs)) return false;
+  return candidateMs === Math.floor(lastModMs / 1000) * 1000;
+}
+
+function parseSingleByteRange(rangeHeader, size) {
+  if (rangeHeader === undefined) return { kind: "none" };
+  const raw = String(rangeHeader).trim();
+  if (raw.length === 0) return { kind: "none" };
+  const match = /^bytes=(.+)$/i.exec(raw);
+  if (match === null) return { kind: "ignore" };
+  const spec = match[1].trim();
+  if (spec.length === 0 || spec.includes(",")) return { kind: "ignore" };
+  const parts = /^(\d*)-(\d*)$/.exec(spec);
+  if (parts === null) return { kind: "ignore" };
+  const [, startStr, endStr] = parts;
+  if (startStr.length === 0 && endStr.length === 0) return { kind: "ignore" };
+  if (startStr.length === 0) {
+    const suffix = Number(endStr);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0 || size <= 0) return { kind: "unsatisfiable" };
+    return { kind: "range", start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(startStr);
+  if (!Number.isSafeInteger(start) || start < 0) return { kind: "ignore" };
+  if (endStr.length === 0) {
+    if (size <= 0 || start >= size) return { kind: "unsatisfiable" };
+    return { kind: "range", start, end: size - 1 };
+  }
+  const rawEnd = Number(endStr);
+  if (!Number.isSafeInteger(rawEnd) || rawEnd < 0) return { kind: "ignore" };
+  if (size <= 0 || start >= size || start > rawEnd) return { kind: "unsatisfiable" };
+  return { kind: "range", start, end: Math.min(rawEnd, size - 1) };
+}
 
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
@@ -117,23 +185,18 @@ function sendText(res, status, text, extraHeaders = {}) {
   else res.end(body);
 }
 
-/**
- * 上游不可用时的 502 错误信封（与 renderer/vite.config.ts 同码同文案）。
- * 本地模式保持原有 message/hint/details 不变；远程模式沿用同一 code 以便前端兼容，
- * 仅把 hint 指向远程排查并把 details 标为 { upstream: "remote" }。
- */
-function sendUnavailable(res, upstreamKind = "local") {
+/** 上游不可用时的 502 错误信封。 */
+function sendUnavailable(res) {
   if (res.headersSent || res.writableEnded) {
     res.destroy();
     return;
   }
-  const remote = upstreamKind === "remote";
   const body = JSON.stringify({
     error: {
       code: LOCAL_UNAVAILABLE_CODE,
       message: UNAVAILABLE_MESSAGE,
-      hint: remote ? REMOTE_UNAVAILABLE_HINT : UNAVAILABLE_HINT,
-      details: remote ? { upstream: "remote" } : {},
+      hint: UNAVAILABLE_HINT,
+      details: {},
     },
   });
   res.writeHead(502, {
@@ -170,181 +233,38 @@ function rewriteWsPath(pathname, search, token) {
 }
 
 /**
- * 解析并校验远程上游 URL：只允许 http:/https:，规整为 origin + 可选路径前缀（去掉末尾 `/`）。
- * 出错信息不回显原始 URL / token，避免把误填进 URL 的凭据写进日志。
+ * C1：远程模式已经删了，但旧配置不能被静默忽略——用户以为连的是远程，
+ * 实际却在改本地数据，那比报错糟糕得多。见到任何远程信号就明确拒绝启动。
  */
-function parseRemoteUrl(raw, sourceLabel) {
-  if (typeof raw !== "string" || raw.trim() === "") {
-    throw new Error(`${sourceLabel} 非法：必须是非空字符串`);
-  }
-  let parsed;
-  try {
-    parsed = new URL(raw.trim());
-  } catch {
-    throw new Error(`${sourceLabel} 非法：无法解析为 URL（仅支持 http:// 或 https:// 地址）`);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(
-      `${sourceLabel} 非法：协议仅支持 http: 或 https:（实际为 ${parsed.protocol}）`,
-    );
-  }
-  if (parsed.username !== "" || parsed.password !== "") {
-    throw new Error(`${sourceLabel} 非法：URL 中不得包含用户名或密码`);
-  }
-  if (parsed.search !== "" || parsed.hash !== "") {
-    throw new Error(`${sourceLabel} 非法：URL 中不得包含查询串或片段`);
-  }
-  if (parsed.hostname === "") {
-    throw new Error(`${sourceLabel} 非法：缺少主机名`);
-  }
-  const secure = parsed.protocol === "https:";
-  const host = parsed.hostname.replace(/^\[|\]$/g, "");
-  const port = parsed.port !== "" ? Number(parsed.port) : secure ? 443 : 80;
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error(`${sourceLabel} 非法：端口无效`);
-  }
-  // URL.pathname 对根路径为 "/"，去掉末尾所有 "/" 后得到空串或 "/prefix" 形式的前缀。
-  const pathPrefix = parsed.pathname.replace(/\/+$/, "");
-  return {
-    protocol: parsed.protocol,
-    host,
-    port,
-    // Host 头使用 hostname[:port]（URL.host：默认端口省略、IPv6 带方括号）。
-    hostHeader: parsed.host,
-    origin: parsed.origin,
-    pathPrefix,
-    url: `${parsed.origin}${pathPrefix}`,
-  };
+function assertRemoteDisabled({ options, env, dataDir }) {
+  const signals = [];
+  if (options.remoteUrl || options.remoteToken) signals.push("options.remoteUrl/remoteToken");
+  if ((env.NEXUSCORE_REMOTE_URL ?? "").trim() !== "") signals.push("NEXUSCORE_REMOTE_URL");
+  if ((env.NEXUSCORE_REMOTE_TOKEN ?? "").trim() !== "") signals.push("NEXUSCORE_REMOTE_TOKEN");
+  if (fs.existsSync(path.join(dataDir, "remote.json"))) signals.push("<dataDir>/remote.json");
+  if (signals.length === 0) return;
+  throw new Error(
+    `远程模式已禁用（检测到 ${signals.join("、")}）：单个静态令牌暴露全部 API 的做法不再支持。` +
+      "请删掉远程配置后本地运行；远程访问等设备配对、每设备凭据和权限分级做好再开。",
+  );
 }
 
-/**
- * 解析远程配置。优先级：options > 环境变量 > <dataDir>/remote.json。
- * - forceLocal 为 true 时完全忽略远程配置（测试用）；
- * - remote.json 存在但读取 / JSON / 字段非法 → 抛错（不静默回退本地模式）；
- * - 有远程地址但 token 为空，或有 token 但缺地址 → 抛错。
- */
-function resolveRemoteConfig({ options, env, dataDir, log }) {
-  if (options.forceLocal === true) return null;
+const DESKTOP_COOKIE = "nexus_desktop";
 
-  const remoteFile = path.join(dataDir, "remote.json");
-  let fileConfig = null;
-  let fileRaw;
-  try {
-    fileRaw = fs.readFileSync(remoteFile, "utf8");
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
-      fileRaw = null;
-    } else {
-      throw new Error(
-        `读取 remote.json 失败（${remoteFile}）：${err?.message ?? String(err)}`,
-      );
-    }
-  }
-  if (fileRaw !== null) {
-    let parsed;
-    try {
-      parsed = JSON.parse(fileRaw);
-    } catch {
-      throw new Error(`remote.json 不是合法 JSON（${remoteFile}）`);
-    }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      throw new Error(`remote.json 顶层必须是 JSON 对象（${remoteFile}）`);
-    }
-    if (typeof parsed.url !== "string" || parsed.url.trim() === "") {
-      throw new Error(`remote.json 缺少合法的 url 字段（${remoteFile}）`);
-    }
-    if (typeof parsed.token !== "string" || parsed.token.trim() === "") {
-      throw new Error(`remote.json 缺少合法的 token 字段（${remoteFile}）`);
-    }
-    if (parsed.insecure !== undefined && typeof parsed.insecure !== "boolean") {
-      throw new Error(`remote.json 的 insecure 字段必须是布尔值（${remoteFile}）`);
-    }
-    // 先校验 url 形态：remote.json 存在即严格校验，无论是否被环境变量覆盖。
-    parseRemoteUrl(parsed.url, "remote.json 的 url");
-    fileConfig = {
-      url: parsed.url.trim(),
-      token: parsed.token.trim(),
-      insecure: parsed.insecure === true,
-    };
-  }
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a ?? ""), "utf8");
+  const right = Buffer.from(String(b ?? ""), "utf8");
+  return left.length > 0 && left.length === right.length && timingSafeEqual(left, right);
+}
 
-  if (options.remoteUrl !== undefined && options.remoteUrl !== null) {
-    if (typeof options.remoteUrl !== "string") {
-      throw new Error("options.remoteUrl 必须是字符串");
-    }
+function cookieValue(header, name) {
+  if (typeof header !== "string") return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
   }
-  if (options.remoteToken !== undefined && options.remoteToken !== null) {
-    if (typeof options.remoteToken !== "string") {
-      throw new Error("options.remoteToken 必须是字符串");
-    }
-  }
-  const optionUrl = typeof options.remoteUrl === "string" ? options.remoteUrl.trim() : "";
-  const optionToken =
-    typeof options.remoteToken === "string" ? options.remoteToken.trim() : "";
-  const envUrl =
-    typeof env.NEXUSCORE_REMOTE_URL === "string" ? env.NEXUSCORE_REMOTE_URL.trim() : "";
-  const envToken =
-    typeof env.NEXUSCORE_REMOTE_TOKEN === "string" ? env.NEXUSCORE_REMOTE_TOKEN.trim() : "";
-
-  const anySignal =
-    fileConfig !== null ||
-    optionUrl !== "" ||
-    optionToken !== "" ||
-    envUrl !== "" ||
-    envToken !== "";
-  if (!anySignal) return null;
-
-  const urlRaw =
-    optionUrl || envUrl || (fileConfig !== null ? fileConfig.url : "");
-  const tokenRaw =
-    optionToken || envToken || (fileConfig !== null ? fileConfig.token : "");
-
-  if (urlRaw === "") {
-    throw new Error(
-      "已配置远程 token 但缺少远程地址：请设置 NEXUSCORE_REMOTE_URL（或在 remote.json 中提供 url）",
-    );
-  }
-  if (tokenRaw === "") {
-    throw new Error(
-      "已设置远程地址但缺少远程 token：请设置 NEXUSCORE_REMOTE_TOKEN（或在 remote.json 中提供 token）",
-    );
-  }
-  const sourceLabel = optionUrl
-    ? "options.remoteUrl"
-    : envUrl
-      ? "NEXUSCORE_REMOTE_URL"
-      : "remote.json 的 url";
-  const target = parseRemoteUrl(urlRaw, sourceLabel);
-
-  // insecure：options.remoteInsecure > 环境变量（"1" | "true"）> remote.json。
-  let insecure = fileConfig !== null ? fileConfig.insecure : false;
-  const envInsecure =
-    typeof env.NEXUSCORE_REMOTE_INSECURE === "string"
-      ? env.NEXUSCORE_REMOTE_INSECURE.trim().toLowerCase()
-      : "";
-  if (envInsecure !== "") {
-    insecure = envInsecure === "1" || envInsecure === "true";
-  }
-  if (options.remoteInsecure !== undefined && options.remoteInsecure !== null) {
-    insecure = Boolean(options.remoteInsecure);
-  }
-  if (insecure) {
-    log(
-      "[gateway] 警告：已启用 NEXUSCORE_REMOTE_INSECURE，将跳过远程 TLS 证书校验（仅限可信内网自签场景）",
-    );
-  }
-
-  return {
-    url: target.url,
-    origin: target.origin,
-    protocol: target.protocol,
-    host: target.host,
-    port: target.port,
-    hostHeader: target.hostHeader,
-    pathPrefix: target.pathPrefix,
-    token: tokenRaw,
-    insecure,
-  };
+  return null;
 }
 
 /** 解析配置：options 优先，其次环境变量（options.env 可覆盖 process.env，便于测试）。 */
@@ -389,24 +309,9 @@ function resolveOptions(options = {}) {
   const nodeExeRaw = pick(options.nodeExe, baseEnv.NEXUSCORE_NODE_EXE, process.execPath);
   const dataDir = path.resolve(dataDirRaw);
 
-  // 远程模式：存在合法远程配置时直连远程上游，不 spawn 本地 runtime 子进程（忽略 runtimeDir）。
-  const remote = resolveRemoteConfig({ options, env: baseEnv, dataDir, log });
-  const remoteMode = remote !== null;
-  if (remoteMode) {
-    log(
-      `[gateway] remote mode：上游 ${remote.origin}${remote.pathPrefix}（不启动本地 runtime 子进程）`,
-    );
-    if (runtimeDirRaw !== undefined || options.spawnRuntime === true) {
-      log(
-        "[gateway] remote mode：已忽略 NEXUSCORE_RUNTIME_DIR / NEXUSCORE_RUNTIME_ENTRY / spawnRuntime",
-      );
-    }
-  }
-  const spawnRuntime = remoteMode
-    ? false
-    : options.spawnRuntime !== undefined
-      ? Boolean(options.spawnRuntime)
-      : runtimeDirRaw !== undefined;
+  assertRemoteDisabled({ options, env: baseEnv, dataDir });
+  const spawnRuntime =
+    options.spawnRuntime !== undefined ? Boolean(options.spawnRuntime) : runtimeDirRaw !== undefined;
 
   return {
     baseEnv,
@@ -418,8 +323,7 @@ function resolveOptions(options = {}) {
     spawnRuntime,
     nodeExe: nodeExeRaw,
     log,
-    remote,
-    mode: remoteMode ? "remote" : "local",
+    mode: "local",
     gatewayFile: path.join(dataDir, "runtime", "gateway.json"),
     serverFile: path.join(dataDir, "runtime", "server.json"),
   };
@@ -440,6 +344,59 @@ export function createGateway(options = {}) {
   let url = null;
   let closePromise = null;
 
+  // C1 桌面凭据：进程内随机生成，重启就换。bootstrapToken 只用一次——
+  // 桌面壳从 0600 的 gateway.json 读它，让 WebView 来换 HttpOnly cookie，换完作废并擦文件。
+  const desktopCredential = randomBytes(32).toString("hex");
+  let bootstrapToken = randomBytes(32).toString("hex");
+
+  /**
+   * 三道闸，顺序有讲究：
+   * 1. Host 必须是 127.0.0.1:<自己的端口>——DNS 重绑定的网页 Host 是它自己的域名，这里就死了；
+   * 2. Origin 有就必须是自己，跨站请求直接拒；
+   * 3. 桌面凭据 cookie 对不上就是 401，随机端口不算鉴权。
+   * 返回 null = 放行，否则是 { status, message }。
+   */
+  function checkDesktopRequest(req, { requireCredential = true } = {}) {
+    if (actualPort === null) return { status: 503, message: "Gateway Not Ready" };
+    if (req.headers.host !== `${HOST}:${actualPort}`) {
+      return { status: 403, message: "Forbidden Host" };
+    }
+    const origin = req.headers.origin;
+    if (origin !== undefined && origin !== `http://${HOST}:${actualPort}`) {
+      return { status: 403, message: "Forbidden Origin" };
+    }
+    if (req.headers["sec-fetch-site"] === "cross-site") {
+      return { status: 403, message: "Forbidden Origin" };
+    }
+    if (!requireCredential) return null;
+    if (!safeEqual(cookieValue(req.headers.cookie, DESKTOP_COOKIE), desktopCredential)) {
+      return { status: 401, message: "Unauthorized" };
+    }
+    return null;
+  }
+
+  function sendAuthFailure(res, failure, pathname) {
+    if (pathname === "/api" || pathname.startsWith("/api/")) {
+      const body = JSON.stringify({
+        error: {
+          code: failure.status === 401 ? "NXC-AUTH-UNAUTHORIZED" : "NXC-AUTH-FORBIDDEN",
+          message: failure.status === 401 ? "没有桌面凭据" : "请求来源不被允许",
+          hint: "请从 NexusCore 桌面应用打开；直接访问网关端口不再放行。",
+          details: {},
+        },
+      });
+      res.writeHead(failure.status, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(body),
+        "Cache-Control": "no-store",
+        ...SECURITY_HEADERS,
+      });
+      res.end(body);
+      return;
+    }
+    sendText(res, failure.status, failure.message);
+  }
+
   /** 当前活动的 WS 隧道（网关 close 时统一断开）。 */
   const tunnels = new Set();
 
@@ -450,7 +407,12 @@ export function createGateway(options = {}) {
       const parsed = JSON.parse(raw);
       if (typeof parsed !== "object" || parsed === null) return null;
       const port = parsed.port;
-      const token = parsed.token;
+      // C5：令牌单独放在同目录 owner-token（0600），server.json 只有指针。
+      // 旧字段还认，升级期旧服务端可能还活着。
+      let token = typeof parsed.token === "string" ? parsed.token : "";
+      if (token === "" && typeof parsed.token_file === "string" && /^[A-Za-z0-9._-]+$/.test(parsed.token_file)) {
+        token = fs.readFileSync(path.join(path.dirname(cfg.serverFile), parsed.token_file), "utf8").trim();
+      }
       if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
         return null;
       }
@@ -461,25 +423,8 @@ export function createGateway(options = {}) {
     }
   }
 
-  /**
-   * 解析当前上游目标：
-   *  - 远程模式：{ kind: "remote", protocol, host, port, hostHeader, pathPrefix, token, insecure }；
-   *  - 本地模式：{ kind: "local", host, port, hostHeader, pathPrefix, token }（现读 server.json）；
-   *  - 本地 server.json 不可用时返回 null。
-   */
+  /** 解析本地上游（现读 server.json）；不可用时返回 null。 */
   function resolveUpstream() {
-    if (cfg.remote !== null) {
-      return {
-        kind: "remote",
-        protocol: cfg.remote.protocol,
-        host: cfg.remote.host,
-        port: cfg.remote.port,
-        hostHeader: cfg.remote.hostHeader,
-        pathPrefix: cfg.remote.pathPrefix,
-        token: cfg.remote.token,
-        insecure: cfg.remote.insecure,
-      };
-    }
     const runtime = readRuntime();
     if (runtime === null) return null;
     return {
@@ -489,7 +434,6 @@ export function createGateway(options = {}) {
       hostHeader: `${HOST}:${runtime.port}`,
       pathPrefix: "",
       token: runtime.token,
-      insecure: false,
     };
   }
 
@@ -517,8 +461,7 @@ export function createGateway(options = {}) {
   }
 
   function startRuntime() {
-    // 远程模式不启动 runtime 子进程（resolveOptions 已强制 spawnRuntime=false，这里再兜底一次）。
-    if (!cfg.spawnRuntime || cfg.remote !== null) return;
+    if (!cfg.spawnRuntime) return;
     if (!cfg.runtimeEntry) {
       throw new Error("启动本地 runtime 需要 runtimeDir 或 runtimeEntry");
     }
@@ -685,19 +628,55 @@ export function createGateway(options = {}) {
     const contentType = MIME_TYPES[ext] ?? "application/octet-stream";
     const cacheControl =
       ext === ".html" ? "no-store" : isAsset ? "public, max-age=31536000, immutable" : "no-store";
-    const headers = {
+    const etag = buildStrongEtag(stat);
+    const lastModified = new Date(stat.mtimeMs).toUTCString();
+    const baseHeaders = {
       "Content-Type": contentType,
-      "Content-Length": stat.size,
+      "Accept-Ranges": "bytes",
+      ETag: etag,
+      "Last-Modified": lastModified,
       "Cache-Control": cacheControl,
       ...SECURITY_HEADERS,
     };
     if (req.method === "HEAD") {
-      res.writeHead(200, headers);
+      res.writeHead(200, { ...baseHeaders, "Content-Length": stat.size });
       res.end();
       return;
     }
-    res.writeHead(200, headers);
-    const stream = fs.createReadStream(real);
+    const rawRange = req.headers["range"];
+    const rawIfRange = req.headers["if-range"];
+    const shouldApplyRange =
+      rawRange !== undefined && isIfRangeSatisfied(rawIfRange, etag, lastModified);
+    const parsedRange = shouldApplyRange
+      ? parseSingleByteRange(rawRange, stat.size)
+      : { kind: "none" };
+    if (parsedRange.kind === "unsatisfiable") {
+      res.writeHead(416, {
+        ...baseHeaders,
+        "Content-Range": `bytes */${stat.size}`,
+        "Content-Length": 0,
+      });
+      res.end();
+      return;
+    }
+    const status = parsedRange.kind === "range" ? 206 : 200;
+    const responseHeaders =
+      parsedRange.kind === "range"
+        ? {
+            ...baseHeaders,
+            "Content-Range": `bytes ${parsedRange.start}-${parsedRange.end}/${stat.size}`,
+            "Content-Length": parsedRange.end - parsedRange.start + 1,
+          }
+        : {
+            ...baseHeaders,
+            "Content-Length": stat.size,
+          };
+    const streamOptions =
+      parsedRange.kind === "range"
+        ? { start: parsedRange.start, end: parsedRange.end }
+        : undefined;
+    res.writeHead(status, responseHeaders);
+    const stream = fs.createReadStream(real, streamOptions);
     stream.on("error", () => {
       res.destroy();
     });
@@ -710,17 +689,16 @@ export function createGateway(options = {}) {
   // ---------- HTTP /api/* 反向代理 ----------
 
   function proxyHttp(req, res, forwardPath) {
-    // 本地模式现读 server.json（跟随 runtime 重启/换端口/换 token）；远程模式用固定远程配置。
+    // 现读 server.json，跟随 runtime 重启/换端口/换 token。
     const upstream = resolveUpstream();
     if (upstream === null) {
-      sendUnavailable(res, cfg.remote !== null ? "remote" : "local");
+      sendUnavailable(res);
       return;
     }
-    const upstreamKind = upstream.kind;
-
     const headers = { ...req.headers };
-    // 删除客户端伪造的凭据与逐跳头，由网关重建。
+    // 删除客户端凭据与逐跳头，由网关重建。桌面 cookie 也不往上游传，它只对网关有意义。
     delete headers["authorization"];
+    delete headers["cookie"];
     delete headers["host"];
     delete headers["connection"];
     delete headers["keep-alive"];
@@ -728,67 +706,23 @@ export function createGateway(options = {}) {
     delete headers["transfer-encoding"];
     delete headers["upgrade"];
     headers["authorization"] = `Bearer ${upstream.token}`;
-    // 本地保持 Host: 127.0.0.1:<port>；远程为远程主机 hostname[:port]。
+    // Host 重建为上游自己的 127.0.0.1:<port>。
     headers["host"] = upstream.hostHeader;
 
     let proxyReq;
     try {
-      if (upstreamKind === "remote") {
-        const requestOptions = {
-          host: upstream.host,
-          port: upstream.port,
-          method: req.method,
-          path: `${upstream.pathPrefix}${forwardPath}`,
-          headers,
-          // 每次新建短连接，退出时不留 keep-alive 句柄。
-          agent: false,
-        };
-        if (upstream.protocol === "https:") {
-          requestOptions.rejectUnauthorized = !upstream.insecure;
-          proxyReq = https.request(requestOptions);
-        } else {
-          proxyReq = http.request(requestOptions);
-        }
-      } else {
-        proxyReq = http.request({
-          host: HOST,
-          port: upstream.port,
-          method: req.method,
-          path: forwardPath,
-          headers,
-          // 每次新建短连接：runtime 换端口不会复用旧 socket，退出时也不留 keep-alive 句柄。
-          agent: false,
-        });
-      }
-    } catch {
-      sendUnavailable(res, upstreamKind);
-      return;
-    }
-
-    // 远程模式：仅对“建立连接”阶段加 15s 超时（避免长连接/流式响应被空闲超时截断）。
-    let connectTimer = null;
-    if (upstreamKind === "remote") {
-      const clearConnectTimer = () => {
-        if (connectTimer !== null) {
-          clearTimeout(connectTimer);
-          connectTimer = null;
-        }
-      };
-      connectTimer = setTimeout(() => {
-        proxyReq.destroy(new Error("remote upstream connect timeout"));
-      }, REMOTE_CONNECT_TIMEOUT_MS);
-      connectTimer.unref?.();
-      proxyReq.on("socket", (sock) => {
-        if (!sock.connecting) {
-          clearConnectTimer();
-          return;
-        }
-        sock.once("connect", clearConnectTimer);
-        sock.once("secureConnect", clearConnectTimer);
-        sock.once("close", clearConnectTimer);
+      proxyReq = http.request({
+        host: HOST,
+        port: upstream.port,
+        method: req.method,
+        path: forwardPath,
+        headers,
+        // 每次新建短连接：runtime 换端口不会复用旧 socket，退出时也不留 keep-alive 句柄。
+        agent: false,
       });
-      proxyReq.on("response", clearConnectTimer);
-      proxyReq.on("error", clearConnectTimer);
+    } catch {
+      sendUnavailable(res);
+      return;
     }
 
     proxyReq.on("response", (proxyRes) => {
@@ -815,7 +749,7 @@ export function createGateway(options = {}) {
     });
 
     proxyReq.on("error", () => {
-      if (!res.headersSent) sendUnavailable(res, upstreamKind);
+      if (!res.headersSent) sendUnavailable(res);
       else res.destroy();
     });
     req.on("error", () => {
@@ -845,47 +779,39 @@ export function createGateway(options = {}) {
       socket.destroy();
       return;
     }
+    const failure = checkDesktopRequest(req);
+    if (failure !== null) {
+      socket.write(
+        `HTTP/1.1 ${failure.status} ${failure.message}\r\nConnection: close\r\n\r\n`,
+      );
+      socket.destroy();
+      return;
+    }
     const upstreamTarget = resolveUpstream();
     if (upstreamTarget === null) {
       socket.destroy();
       return;
     }
 
-    // 目标 path 仍由 rewriteWsPath 保留 after_seq 并只补一份 token；远程模式可带路径前缀。
+    // 目标 path 由 rewriteWsPath 保留 after_seq 并只补一份 runtime token。
     const targetPath = `${upstreamTarget.pathPrefix}${rewriteWsPath(
       parsed.pathname,
       parsed.search,
       upstreamTarget.token,
     )}`;
     // 重写请求行与 Host，保留其余升级头（Connection/Upgrade/Sec-WebSocket-* 等）。
-    // 本地保持 Host: 127.0.0.1:<port>；远程为远程主机 hostname[:port]。
+    // Host 重建为上游自己的 127.0.0.1:<port>。
     const lines = [`GET ${targetPath} HTTP/1.1`, `Host: ${upstreamTarget.hostHeader}`];
     const rawHeaders = req.rawHeaders;
     for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
       const name = rawHeaders[i];
       const lower = name.toLowerCase();
-      if (lower === "host" || lower === "proxy-connection") continue;
+      if (lower === "host" || lower === "proxy-connection" || lower === "cookie") continue;
       lines.push(`${name}: ${rawHeaders[i + 1]}`);
     }
     const requestHead = `${lines.join("\r\n")}\r\n\r\n`;
 
-    const isTls = upstreamTarget.kind === "remote" && upstreamTarget.protocol === "https:";
-    let upstream;
-    if (isTls) {
-      // wss: 直接 TLS 到远程主机；insecure=true 时跳过证书校验（默认严格校验）。
-      const tlsOptions = {
-        host: upstreamTarget.host,
-        port: upstreamTarget.port || 443,
-        rejectUnauthorized: !upstreamTarget.insecure,
-      };
-      // SNI 只对域名设置（IP 地址不允许作为 servername，避免 Node 弃用告警）。
-      if (net.isIP(upstreamTarget.host) === 0) tlsOptions.servername = upstreamTarget.host;
-      upstream = tls.connect(tlsOptions);
-    } else if (upstreamTarget.kind === "remote") {
-      upstream = net.connect({ host: upstreamTarget.host, port: upstreamTarget.port });
-    } else {
-      upstream = net.connect({ host: HOST, port: upstreamTarget.port });
-    }
+    const upstream = net.connect({ host: HOST, port: upstreamTarget.port });
     const tunnel = { client: socket, upstream };
     tunnels.add(tunnel);
     let closed = false;
@@ -906,9 +832,7 @@ export function createGateway(options = {}) {
       upstream.pipe(socket);
       socket.pipe(upstream);
     };
-    // TLS 必须等握手完成（secureConnect）再写升级请求；明文 TCP 用 connect。
-    if (isTls) upstream.once("secureConnect", startTunnel);
-    else upstream.once("connect", startTunnel);
+    upstream.once("connect", startTunnel);
 
     upstream.on("error", abortBoth);
     socket.on("error", abortBoth);
@@ -945,6 +869,36 @@ export function createGateway(options = {}) {
         return;
       }
       const pathname = parsed.pathname;
+
+      // 一次性引导：桌面壳把 WebView 送到这里换 cookie。令牌对一次就作废，
+      // 之后谁拿着旧链接来都只会吃 401。
+      if (pathname === "/__desktop/bootstrap") {
+        const hostFailure = checkDesktopRequest(req, { requireCredential: false });
+        if (hostFailure !== null) {
+          sendAuthFailure(res, hostFailure, pathname);
+          return;
+        }
+        if (bootstrapToken === null || !safeEqual(parsed.searchParams.get("token"), bootstrapToken)) {
+          sendAuthFailure(res, { status: 401, message: "Unauthorized" }, pathname);
+          return;
+        }
+        bootstrapToken = null;
+        writeGatewayFile();
+        res.writeHead(302, {
+          Location: "/host.html",
+          "Set-Cookie": `${DESKTOP_COOKIE}=${desktopCredential}; HttpOnly; SameSite=Strict; Path=/`,
+          "Cache-Control": "no-store",
+          ...SECURITY_HEADERS,
+        });
+        res.end();
+        return;
+      }
+
+      const failure = checkDesktopRequest(req);
+      if (failure !== null) {
+        sendAuthFailure(res, failure, pathname);
+        return;
+      }
       if (pathname === "/api" || pathname.startsWith("/api/")) {
         // /api/* 支持所有方法，始终代理，不回落静态文件。
         proxyHttp(req, res, `${pathname}${parsed.search}`);
@@ -980,10 +934,10 @@ export function createGateway(options = {}) {
       pid: process.pid,
       runtime_pid: runtimePid,
       started_at: new Date().toISOString(),
-      // 本地模式写 mode: "local"（原有字段不变）；远程模式额外写 remote_url，绝不写 token。
       mode: cfg.mode,
     };
-    if (cfg.remote !== null) info.remote_url = cfg.remote.origin;
+    // 一次性引导令牌：桌面壳读它换 cookie，换完这里立刻擦掉。文件是 0600。
+    if (bootstrapToken !== null) info.bootstrap_token = bootstrapToken;
     writeJsonAtomic(cfg.gatewayFile, info);
   }
 
@@ -1065,6 +1019,10 @@ export function createGateway(options = {}) {
     get mode() {
       return cfg.mode;
     },
+    /** 一次性引导令牌（用过就是 null）。同进程调用方用；桌面壳读 gateway.json。 */
+    get bootstrapToken() {
+      return bootstrapToken;
+    },
     listen,
     close,
   };
@@ -1078,6 +1036,7 @@ export async function startGateway(options = {}) {
     url: gateway.url,
     port: gateway.port,
     mode: gateway.mode,
+    bootstrapToken: gateway.bootstrapToken,
     close: () => gateway.close(),
   };
 }

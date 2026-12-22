@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SlotInfo } from "@nexuscore/contracts";
 import { m5Api, m5ErrorMessage } from "../api.js";
-import { SLOT_ISOLATION_NOTE, describeSlot, formatDateTime } from "../logic.js";
+import { describeSlot, formatDateTime, m5Notes } from "../logic.js";
 import type { M5ToastFn } from "../strings.js";
 import { ErrorLine, Notice, type UiNotice } from "../ui.js";
+import { slotsText } from "./SlotsPanel.strings.js";
 
 export interface SlotsPanelProps {
   readonly refreshNonce?: number | undefined;
@@ -106,34 +107,34 @@ export function SlotsPanel({ refreshNonce = 0, onToast }: SlotsPanelProps) {
   const handleDelete = async (slot: SlotInfo): Promise<void> => {
     const key = slotKey(slot);
     if (busyKey !== null) return;
-    if (!window.confirm(`确认删除槽位 ${slot.harness_id}/${slot.id}？`)) return;
-    const purge = window.confirm("同时清除槽位文件？取消=仅移除登记");
+    if (!window.confirm(slotsText.deleteSlot(slot.harness_id, slot.id))) return;
+    const purge = window.confirm(slotsText.clearTheSlotSFiles);
     setBusyKey(key);
     try {
       const result = await m5Api.deleteSlot(slot.harness_id, slot.id, { purge });
       if (!mountedRef.current) return;
       report(
         "success",
-        `已删除槽位 ${slot.harness_id}/${slot.id}（${result.purged ? "已清除槽位文件" : "仅移除登记"}）`,
+        slotsText.deletedSlot(slot.harness_id, slot.id, result.purged ? slotsText.slotFilesCleared : slotsText.registrationRemovedOnly),
       );
       reload();
     } catch (cause) {
       if (!mountedRef.current) return;
-      report("error", `删除槽位失败：${m5ErrorMessage(cause)}`);
+      report("error", slotsText.deletingTheSlotFailed(m5ErrorMessage(cause)));
     } finally {
       if (mountedRef.current) setBusyKey(null);
     }
   };
 
   return (
-    <section className="m5-panel" aria-label="槽位管理">
+    <section className="m5-panel" aria-label={slotsText.slotManagement}>
       <div className="m5-panel-head">
         <div>
-          <h3 className="m5-panel-title">槽位管理</h3>
-          <p className="m5-policy-note">{SLOT_ISOLATION_NOTE}</p>
+          <h3 className="m5-panel-title">{slotsText.slotManagement}</h3>
+          <p className="m5-policy-note">{m5Notes.slotIsolation}</p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={reload} disabled={loading}>
-          刷新
+          {slotsText.refresh}
         </button>
       </div>
 
@@ -141,14 +142,14 @@ export function SlotsPanel({ refreshNonce = 0, onToast }: SlotsPanelProps) {
 
       <div className="m5-form-row">
         <label className="m5-field m5-field-inline">
-          <span className="m5-field-label">执行器过滤</span>
+          <span className="m5-field-label">{slotsText.filterByExecutor}</span>
           <select
             className="m5-select"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            aria-label="执行器过滤"
+            aria-label={slotsText.filterByExecutor}
           >
-            <option value="all">全部执行器</option>
+            <option value="all">{slotsText.allExecutors}</option>
             {harnesses.map((harnessId) => (
               <option key={harnessId} value={harnessId}>
                 {harnessId}
@@ -156,41 +157,41 @@ export function SlotsPanel({ refreshNonce = 0, onToast }: SlotsPanelProps) {
             ))}
           </select>
         </label>
-        <span className="m5-muted">共 {slots.length} 个槽位</span>
+        <span className="m5-muted">{slotsText.total}{slots.length}{slotsText.slots}</span>
       </div>
 
       {harnessesError !== null && (
-        <ErrorLine message={`加载执行器列表失败（无法确定过滤项）：${harnessesError}`} />
+        <ErrorLine message={slotsText.loadingTheExecutorListFailed(harnessesError)} />
       )}
       {error !== null && (
         <div className="m5-error-block" role="alert">
-          <p>加载槽位失败：{error}</p>
+          <p>{slotsText.loadingSlotsFailed}{error}</p>
           <button type="button" className="btn btn-secondary btn-sm" onClick={reload}>
-            重试
+            {slotsText.retry}
           </button>
         </div>
       )}
 
       {loading ? (
-        <p className="m5-muted">正在加载槽位…</p>
+        <p className="m5-muted">{slotsText.loadingSlots}</p>
       ) : slots.length === 0 ? (
         <p className="m5-empty">
-          {error !== null ? "槽位加载失败，见上方错误。" : "当前范围内没有托管槽位。"}
+          {error !== null ? slotsText.slotsFailedToLoadSee : slotsText.noManagedSlotsInThe}
         </p>
       ) : (
         <div className="m5-table-wrap">
           <table className="m5-table">
             <thead>
               <tr>
-                <th>执行器</th>
-                <th>槽位 ID</th>
-                <th>版本</th>
-                <th>标签</th>
-                <th>状态</th>
-                <th>大小</th>
-                <th>安装时间</th>
-                <th>来源</th>
-                <th>操作</th>
+                <th>{slotsText.executor}</th>
+                <th>{slotsText.slotId}</th>
+                <th>{slotsText.version}</th>
+                <th>{slotsText.tags}</th>
+                <th>{slotsText.status}</th>
+                <th>{slotsText.size}</th>
+                <th>{slotsText.installedAt}</th>
+                <th>{slotsText.source}</th>
+                <th>{slotsText.actions}</th>
               </tr>
             </thead>
             <tbody>
@@ -218,7 +219,7 @@ export function SlotsPanel({ refreshNonce = 0, onToast }: SlotsPanelProps) {
                         onClick={() => void handleDelete(slot)}
                         disabled={busyKey === key}
                       >
-                        {busyKey === key ? "删除中…" : "删除槽位"}
+                        {busyKey === key ? slotsText.deleting : slotsText.deleteSlot2}
                       </button>
                     </td>
                   </tr>

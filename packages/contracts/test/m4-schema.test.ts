@@ -224,7 +224,7 @@ describe("M4 team policy", () => {
 describe("M4 budget", () => {
   it("freezes budget defaults", () => {
     assert.equal(DEFAULT_TEAM_HARD_CAP_TOKENS, 400_000_000);
-    assert.equal(DEFAULT_UNKNOWN_RESERVE_TOKENS, 10_000_000);
+    assert.equal(DEFAULT_UNKNOWN_RESERVE_TOKENS, 1_000_000); // 第七阶段：别让估算比整个使命预算还大
     assert.equal(DEFAULT_SOFT_RATIO, 0.8);
   });
 

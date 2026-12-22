@@ -1,7 +1,7 @@
 // CT3-BE-06：NM2 真实 harness 受管注入 + 关闭原生记忆 + 注入 manifest + D-042 运行时隔离。
 // 只用假进程 / 假 app-server / 临时目录，绝不调用真实 cc-haha、codex、模型或网络。
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -18,7 +18,7 @@ import {
 } from "@nexuscore/contracts";
 import { createApp, type AppHandle } from "../src/app.js";
 import { CcHahaAdapter, fakeProcess, type SpawnImpl } from "../src/adapters/cc-haha.js";
-import { CodexAdapter, fakeAppServer, type CodexSpawnImpl } from "../src/adapters/codex.js";
+import { CodexAdapter, CODEX_MEMORY_OFF_FLAGS, fakeAppServer, type CodexSpawnImpl } from "../src/adapters/codex.js";
 import { defaultAdapters } from "../src/adapters/index.js";
 import { Store, type ReviewRunRow } from "../src/db.js";
 import {
@@ -30,6 +30,7 @@ import {
 } from "../src/memory/harness-control.js";
 import { AdapterRegistry } from "../src/registry.js";
 import { SessionRuntime } from "../src/runtime.js";
+import { HOST_SIDECAR } from "./support.js";
 
 const TOKEN = "test-token";
 const USER_SCOPE = "scope_user_default";
@@ -69,6 +70,7 @@ function scratch(): { root: string; home: string; data: string; bin: string; wor
 function touch(path: string, body = "x"): void {
   mkdirSync(join(path, ".."), { recursive: true });
   writeFileSync(path, body);
+  chmodSync(path, 0o755); // A10：Linux 探测认可执行位
 }
 
 function input(over: Partial<AdapterRunInput> = {}): AdapterRunInput {
@@ -139,12 +141,14 @@ describe("harness-control 纯函数", () => {
 
   it("2. manifest 读写：不存在回退空、两次追加保留字段、损坏回退空", () => {
     const dir = scratch();
-    assert.deepEqual(readInjectionManifest(dir.data), { version: 1, entries: [] });
+    assert.deepEqual(readInjectionManifest(dir.data), { version: 2, entries: [] });
 
     const entry: InjectionManifestEntry = {
+      id: "",
       adapter: "cc-haha",
       adapter_version: null,
       profile: null,
+      session_id: "sess-1",
       method: "managed_temp_settings",
       target_paths: [],
       original_hash: null,
@@ -155,22 +159,23 @@ describe("harness-control 纯函数", () => {
       disabled_switches: [],
       isolation: { mechanism: "none", path: null, user_global_config_untouched: true },
       global_config_touched: false,
-      restore_action: "ephemeral",
+      restore_action: { kind: "ephemeral", note: "测试" },
       applied_at: "2026-01-07T12:00:00.000Z",
     };
     const file = appendInjectionManifest(dir.data, { ...entry, adapter: "codex" });
     appendInjectionManifest(dir.data, entry);
-    assert.equal(file, join(dir.data, "memory", "injection-manifest.json"));
+    assert.equal(file, join(dir.data, "memory", "injection-manifest.jsonl"));
     assert.ok(existsSync(file));
     const read = readInjectionManifest(dir.data);
-    assert.equal(read.version, 1);
+    assert.equal(read.version, 2);
     assert.equal(read.entries.length, 2);
     assert.equal(read.entries[0]!.adapter, "codex");
     assert.equal(read.entries[1]!.adapter, "cc-haha");
     assert.equal(read.entries[1]!.generated_hash, entry.generated_hash);
 
-    writeFileSync(file, "{ not json", "utf8");
-    assert.deepEqual(readInjectionManifest(dir.data), { version: 1, entries: [] });
+    // C10：JSONL 坏一行只跳那一行，不让整个回滚能力消失。
+    writeFileSync(file, "{ not json\n", "utf8");
+    assert.deepEqual(readInjectionManifest(dir.data), { version: 2, entries: [] });
   });
 });
 
@@ -181,27 +186,29 @@ interface CcCall {
   env: NodeJS.ProcessEnv | undefined;
   settings: Record<string, unknown> | null;
   settingsPath: string;
+  proc: ReturnType<typeof fakeProcess>;
 }
 
 function ccAdapter(
   dir: ReturnType<typeof scratch>,
   over: { isolatedConfigDir?: string } = {},
 ): { adapter: CcHahaAdapter; calls: CcCall[] } {
-  touch(join(dir.ccHome, "claude-sidecar-x86_64-pc-windows-msvc.exe"));
+  touch(join(dir.ccHome, HOST_SIDECAR));
   touch(join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
   const calls: CcCall[] = [];
   const spawn: SpawnImpl = (_command, args, options) => {
     const index = args.indexOf("--settings");
-    const settingsPath = args[index + 1]!;
-    const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
-    calls.push({ args: [...args], env: options.env as NodeJS.ProcessEnv | undefined, settings, settingsPath });
-    return fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
+    // A13：不管记忆也不选供应商的轮次不带 --settings。
+    const settingsPath = index >= 0 ? args[index + 1]! : "";
+    const settings = index >= 0 ? JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown> : null;
+    const proc = fakeProcess({ stdout: ['{"type":"result","is_error":false}\n'] });
+    calls.push({ args: [...args], env: options.env as NodeJS.ProcessEnv | undefined, settings, settingsPath, proc });
+    return proc;
   };
   const adapter = new CcHahaAdapter({
     homeDir: dir.home,
     ccHome: dir.ccHome,
     dataDir: dir.data,
-    platform: "linux",
     spawnImpl: spawn,
     ...over,
   });
@@ -221,12 +228,12 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(settings["autoMemoryEnabled"], false);
     assert.equal(settings["autoDreamEnabled"], false);
     assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], "1");
-    assert.equal(settings["providerEnvOwner"], "grok-official");
-    assert.equal(settings["model"], "grok-4.7");
-    assert.equal(env["CC_HAHA_GROK_OAUTH_PROVIDER"], "1");
-    assert.equal(env["GROK_OAUTH_FILE"], join(dir.home, ".claude", "cc-haha", "grok-oauth.json"));
+    // A13：记忆开关的临时 settings 不许顺带把供应商切成 Grok。
+    assert.equal(settings["providerEnvOwner"], undefined);
+    assert.equal(settings["model"], undefined);
+    assert.equal(env["CC_HAHA_GROK_OAUTH_PROVIDER"], undefined);
 
-    const prompt = call.args[call.args.indexOf("-p") + 1]!;
+    const prompt = call.proc.stdinText;
     assert.ok(prompt.startsWith(inj.instruction_template.trim()));
     assert.ok(prompt.includes(inj.index_text.trim()));
     assert.ok(prompt.includes("你好"));
@@ -252,7 +259,7 @@ describe("cc-haha 受管注入与隔离", () => {
     await collect(adapter.run(input({ workspace_path: dir.data, memory_injection: inj })).events);
 
     const call = calls[0]!;
-    const prompt = call.args[call.args.indexOf("-p") + 1]!;
+    const prompt = call.proc.stdinText;
     assert.equal(prompt, "你好");
     const settings = call.settings!;
     const env = settings["env"] as Record<string, string>;
@@ -271,15 +278,14 @@ describe("cc-haha 受管注入与隔离", () => {
     await collect(adapter.run(input({ workspace_path: dir.data })).events);
 
     const call = calls[0]!;
-    const settings = call.settings!;
-    const env = settings["env"] as Record<string, string>;
-    assert.equal(settings["autoMemoryEnabled"], undefined);
-    assert.equal(settings["autoDreamEnabled"], undefined);
-    assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);
-    assert.equal(call.env, process.env);
-    assert.equal(call.env?.["CLAUDE_CONFIG_DIR"], process.env["CLAUDE_CONFIG_DIR"]);
-    assert.equal(call.args[call.args.indexOf("-p") + 1], "你好");
-    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.json")), false);
+    assert.equal(call.settings, null, "A13：不管记忆的轮次不带 --settings，供应商原样留给 cc-haha");
+    // A4：env 不再是 process.env 本身。旧断言保的是「服务端令牌递给模型」这个 bug。
+    assert.notEqual(call.env, process.env);
+    assert.equal(call.env?.["CLAUDE_CONFIG_DIR"], undefined);
+    assert.equal(call.env?.["NEXUSCORE_AUTH_TOKEN"], undefined);
+    assert.equal(call.env?.["PATH"], process.env["PATH"]);
+    assert.equal(call.proc.stdinText, "你好");
+    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.jsonl")), false);
   });
 
   it("13. isolatedConfigDir（无注入）：spawn env 隔离 + manifest 记录隔离", async () => {
@@ -293,12 +299,8 @@ describe("cc-haha 受管注入与隔离", () => {
     assert.equal(call.env?.["PATH"], process.env["PATH"]);
     assert.equal(statSync(isolated).isDirectory(), true);
 
-    const settings = call.settings!;
-    const env = settings["env"] as Record<string, string>;
-    assert.equal(settings["autoMemoryEnabled"], undefined);
-    assert.equal(env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"], undefined);
-    assert.equal(env["CLAUDE_CONFIG_DIR"], undefined);
-    assert.equal(call.args[call.args.indexOf("-p") + 1], "你好");
+    assert.equal(call.settings, null);
+    assert.equal(call.proc.stdinText, "你好");
 
     const entry = readInjectionManifest(dir.data).entries[0]!;
     assert.equal(entry.adapter, "cc-haha");
@@ -339,7 +341,6 @@ function codexAdapter(
     exePath: exe,
     envPath: "",
     env: {},
-    platform: "linux",
     spawnImpl: spawn,
     ...over,
   });
@@ -360,13 +361,8 @@ describe("codex 受管注入与隔离", () => {
     const inj = injection();
     await collect(adapter.run(input({ workspace_path: dir.work, memory_injection: inj })).events);
 
-    assert.deepEqual(calls[0]!.args, [
-      "app-server",
-      "--disable",
-      "memories",
-      "-c",
-      "features.memories=false",
-    ]);
+    // C10：完整旗表（共享常量，少一面旗这里就红）。
+    assert.deepEqual(calls[0]!.args, ["app-server", ...CODEX_MEMORY_OFF_FLAGS]);
     const requests = sentRequests(proc);
     const start = requests.find((item) => item.method === "thread/start")!;
     const developer = start.params["developerInstructions"];
@@ -380,7 +376,7 @@ describe("codex 受管注入与隔离", () => {
 
     const entry = readInjectionManifest(dir.data).entries[0]!;
     assert.equal(entry.adapter, "codex");
-    assert.equal(entry.disabled_switches.length, 2);
+    assert.equal(entry.disabled_switches.length, 5);
     assert.equal(entry.global_config_touched, false);
     assert.match(entry.generated_hash, HEX64);
     assert.equal(entry.isolation.mechanism, "none");
@@ -408,7 +404,7 @@ describe("codex 受管注入与隔离", () => {
     assert.deepEqual(calls[0]!.args, ["app-server"]);
     const start = sentRequests(proc).find((item) => item.method === "thread/start")!;
     assert.equal(start.params["developerInstructions"], undefined);
-    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.json")), false);
+    assert.equal(existsSync(join(dir.data, "memory", "injection-manifest.jsonl")), false);
   });
 
   it("14. isolatedHome（无注入）：忽略用户 ~/.codex 登录态 + CODEX_HOME 隔离 + manifest", async () => {
@@ -421,8 +417,9 @@ describe("codex 受管注入与隔离", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.auth_state, "missing");
-    assert.ok((descriptor.unavailable_reason ?? "").includes("CODEX_HOME="));
-    assert.ok((descriptor.unavailable_reason ?? "").includes(isolated));
+    // A6：不再让人自己去终端拼 CODEX_HOME=… codex login，设置里一键官方登录是主路径。
+    assert.ok((descriptor.unavailable_reason ?? "").includes("官方登录"));
+    assert.equal((descriptor.unavailable_reason ?? "").includes("CODEX_HOME="), false);
 
     await collect(adapter.run(input({ workspace_path: dir.work })).events);
     assert.equal(calls[0]!.env?.["CODEX_HOME"], isolated);
@@ -447,17 +444,17 @@ describe("codex 受管注入与隔离", () => {
 
     assert.equal(calls[0]!.env?.["CODEX_HOME"], isolated);
     const args = [...calls[0]!.args];
-    assert.deepEqual(args.slice(-4), ["--disable", "memories", "-c", "features.memories=false"]);
+    assert.deepEqual(args.slice(-CODEX_MEMORY_OFF_FLAGS.length), [...CODEX_MEMORY_OFF_FLAGS]);
 
     const entry = readInjectionManifest(dir.data).entries[0]!;
     assert.equal(entry.method, "managed_launch_flags+developer_instructions");
-    assert.equal(entry.disabled_switches.length, 2);
+    assert.equal(entry.disabled_switches.length, 5);
     assert.equal(entry.isolation.path, isolated);
     assert.equal(entry.injection_sha256, sha256Hex(composeMemoryInjectionText(inj)));
 
     touch(join(isolated, "auth.json"), '{"token":"managed"}');
     const descriptor = await adapter.describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.auth_state, "configured");
   });
 });
@@ -596,7 +593,7 @@ describe("运行时注入接线", () => {
     assert.equal(created.status, 201);
     const missionId = ((await created.json()) as { mission: { id: string } }).mission.id;
 
-    const run = await app.freshEyes.prepareReview(missionId, { harness_id: "capture" });
+    const run = await app.freshEyes.prepareReview(missionId, { harness_id: "capture", allow_downgrade: true, prepare_only: true });
     await app.runtime.postMessage(run.reviewer_session_id, "审查");
     assert.equal(await waitTurn(app.runtime, run.reviewer_session_id), "succeeded");
 
@@ -626,7 +623,8 @@ describe("运行时注入接线", () => {
       const captured = capture.inputs[0]!.memory_injection;
       assert.ok(captured);
       assert.equal(captured!.memory_enabled, false);
-      assert.equal(captured!.instruction_template, "");
+      // C10：降级说人话，模板明说长期记忆暂不可用、不许建后备记忆。
+      assert.ok(captured!.instruction_template.includes("长期记忆暂不可用"));
       assert.ok(captured!.degradation_labels.includes("memory_unavailable"));
     } finally {
       store.close();

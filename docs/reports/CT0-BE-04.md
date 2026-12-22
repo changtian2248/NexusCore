@@ -15,27 +15,27 @@
 - tool
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; git status --short)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; git status --short)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\docs\\CT0_SPEC.md')
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\docs\\CT0_SPEC.md')
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; echo "=== errors.t)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; echo "=== errors.t)
 - tool [failed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; echo "=== API_v1 h)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; echo "=== API_v1 h)
 - tool [completed]
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Get-ChildItem pack)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Get-ChildItem pack)
 - tool [failed]
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\co)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\src\\co)
 - tool [completed]
 - tool
 - tool
@@ -67,9 +67,9 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm --filter @nex, run_in_background=True)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm --filter @nex, run_in_background=True)
 - tool [completed]
-- 🔧 read_file(limit=45, path='C:\\chang_tian_\\NexusCore\\docs\\CT_ADAPTER_CAPA)
+- 🔧 read_file(limit=45, path='<开发机工作区>\\NexusCore\\docs\\CT_ADAPTER_CAPA)
 - tool [completed]
 - tool
 - tool
@@ -93,11 +93,11 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , run_in_background=True)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , run_in_background=True)
 - tool [completed]
 - tool
 - tool
-- 🔧 execute_code(code='p = r"C:\\chang_tian_\\NexusCore\\docs\\contracts)
+- 🔧 execute_code(code='p = r"<开发机工作区>\\NexusCore\\docs\\contracts)
 - tool [failed]
 - tool
 - tool
@@ -109,15 +109,15 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; $a=[IO.File]::Read)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; $a=[IO.File]::Read)
 - tool [failed]
 - 🔧 bash_output(bash_id='7fd7150f', wait_for='completion')
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; pnpm.cmd --filter , run_in_background=True)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; pnpm.cmd --filter , run_in_background=True)
 - tool [completed]
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; node -e "const fs=)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; node -e "const fs=)
 - tool [completed]
 - tool
 - tool
@@ -135,28 +135,28 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 write_file(content='\n## CT0：持续思考模式规格与 Runtime 抽离（2026-12-19）\n\nCT0 , path='C:\\chang_tian_\\NexusCore\\README_ct0_append.tmp)
+- 🔧 write_file(content='\n## CT0：持续思考模式规格与 Runtime 抽离（2026-12-19）\n\nCT0 , path='<开发机工作区>\\NexusCore\\README_ct0_append.tmp)
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; node -e "const fs=)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; node -e "const fs=)
 - tool [completed]
 - tool
 - tool
 - 🔧 read_file(limit=18, offset=258)
 - tool [completed]
-- 🔧 search_files(limit=30, path='C:\\chang_tian_\\NexusCore')
+- 🔧 search_files(limit=30, path='<开发机工作区>\\NexusCore')
 - tool
 - tool [completed]
 - tool
 - tool
-- 🔧 search_files(limit=50, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
-- 🔧 search_files(limit=60, path='C:\\chang_tian_\\NexusCore\\apps\\server\\test')
+- 🔧 search_files(limit=50, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
+- 🔧 search_files(limit=60, path='<开发机工作区>\\NexusCore\\apps\\server\\test')
 - tool [completed]
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore; Remove-Item docs\\)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore; Remove-Item docs\\)
 - tool [completed]
 - tool
 - tool

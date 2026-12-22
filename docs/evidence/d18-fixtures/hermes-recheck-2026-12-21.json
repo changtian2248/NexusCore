@@ -1,0 +1,195 @@
+{
+  "recorded_at": "2026-12-21T15:24:28.511Z",
+  "nexuscore_commit": "140af7a",
+  "peer_type": "real_model",
+  "budget_output_tokens_approved": 15000,
+  "fuse_tripped": false,
+  "skipped": [
+    "codex（按约定跳过，额度留给 Ember）"
+  ],
+  "versions": {
+    "hermes": "1.0.6"
+  },
+  "endpoint_anthropic": "https://api.minimaxi.com/anthropic",
+  "endpoint_openai": "https://api.minimaxi.com/v1",
+  "model": "MiniMax-M3.1-Flash",
+  "steps": [
+    {
+      "step": "hermes_first",
+      "harness": "hermes",
+      "executor_version": "1.0.6",
+      "turn_id": "8846986f-1f89-454a-935e-bdc79d6d9cc4",
+      "status": "succeeded",
+      "duration_ms": 59524,
+      "native_session_id": "local-9e53b3265fc706c4433cbe5c40d6b51a4f135df8f6fc179bb33465329480e7b3",
+      "usage": {
+        "input_tokens": 39135,
+        "cache_read_tokens": 30400,
+        "cache_write_tokens": 0,
+        "output_tokens": 849,
+        "reasoning_tokens": null,
+        "total_tokens": 39984,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [
+        "read_file",
+        "terminal",
+        "write_file",
+        "read_file"
+      ],
+      "tool_results": [
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        },
+        {
+          "status": "ok",
+          "error": null
+        }
+      ],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "reply": "\n\nDone.\n\n- 读取 input.txt：内容为「暗号是 D18_HERMES_6766，数字是 41。」——注意文件里的数字是 41，与你要求的 42 不一致；我按你明确指定的字面值写了 42。\n- 写入 output.txt（<DATA_DIR>/ws-hermes/output.txt）：一行 `D18_HERMES_6766 42`，已回读校验。\n- 本轮无 NexusMemory 记忆工具接入，未做任何记忆写入。",
+      "output_file": "D18_HERMES_6766 42",
+      "secret_written": true
+    },
+    {
+      "step": "hermes_resume",
+      "harness": "hermes",
+      "executor_version": "1.0.6",
+      "turn_id": "694d7154-1ec9-4b5c-acd6-1d79fbc62857",
+      "status": "succeeded",
+      "duration_ms": 8460,
+      "native_session_id": "local-9e53b3265fc706c4433cbe5c40d6b51a4f135df8f6fc179bb33465329480e7b3",
+      "usage": {
+        "input_tokens": 11346,
+        "cache_read_tokens": 10240,
+        "cache_write_tokens": 0,
+        "output_tokens": 10,
+        "reasoning_tokens": null,
+        "total_tokens": 11356,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "reply": "D18_HERMES_6766",
+      "secret_in_reply": true,
+      "native_stable": true
+    },
+    {
+      "step": "restart_hermes",
+      "harness": "hermes",
+      "executor_version": "1.0.6",
+      "turn_id": "7acdc420-b1a2-42fa-861a-2645013b88e6",
+      "status": "succeeded",
+      "duration_ms": 5297,
+      "native_session_id": "local-9e53b3265fc706c4433cbe5c40d6b51a4f135df8f6fc179bb33465329480e7b3",
+      "usage": {
+        "input_tokens": 23658,
+        "cache_read_tokens": 21568,
+        "cache_write_tokens": 0,
+        "output_tokens": 20,
+        "reasoning_tokens": null,
+        "total_tokens": 23678,
+        "source": "provider",
+        "final": true
+      },
+      "error": null,
+      "tool_calls": [],
+      "tool_results": [],
+      "warnings": [
+        {
+          "code": "MEMORY_TAKEOVER_COMPAT",
+          "message": "兼容模式运行：hermes 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+        },
+        {
+          "code": "PERMISSION_LIMITED",
+          "message": "Hermes 没有权限模式也没有审批通道：工作区预设对它只是标签，它实际能写能跑命令、不会问你"
+        }
+      ],
+      "reply": "D18_HERMES_6766",
+      "secret_in_reply": true
+    }
+  ],
+  "receipts": [
+    {
+      "harness": "hermes",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 39135,
+      "cache_read_tokens": 30400,
+      "cache_write_tokens": 0,
+      "output_tokens": 849,
+      "reasoning_tokens": null,
+      "total_tokens": 39984,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "hermes",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 11346,
+      "cache_read_tokens": 10240,
+      "cache_write_tokens": 0,
+      "output_tokens": 10,
+      "reasoning_tokens": null,
+      "total_tokens": 11356,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    },
+    {
+      "harness": "hermes",
+      "entry": "interactive",
+      "status": "settled",
+      "input_tokens": 23658,
+      "cache_read_tokens": 21568,
+      "cache_write_tokens": 0,
+      "output_tokens": 20,
+      "reasoning_tokens": null,
+      "total_tokens": 23678,
+      "usage_source": "provider",
+      "outcome": "succeeded"
+    }
+  ],
+  "bridge_audit": [],
+  "fixtures": {
+    "hermes": {
+      "path": "docs/evidence/d18-fixtures/hermes-1.0.6-conformance.ndjson",
+      "lines": 19
+    }
+  },
+  "total_output_tokens_minimax": 879,
+  "total_output_tokens_antigravity": 0,
+  "key_scan_hits": []
+}

@@ -7,7 +7,7 @@
  *
  * 流程：
  *  1. 在系统临时目录建独立数据目录（绝不触碰 ~/.nexuscore），用非默认端口启动后端；
- *  2. 用同一个 NEXUSCORE_DATA_DIR 启动 Vite dev（5173，strictPort）；
+ *  2. 用同一个 NEXUSCORE_DATA_DIR 启动 Vite dev（默认 5173，NEXUSCORE_VITE_PORT 可换，strictPort）；
  *  3. 校验：/ 返回 HTML、/src/main.tsx 可被 Vite 转换、经代理 /api/v1/health 无鉴权头返回 200
  *     （说明代理按请求现读 server.json 注入了 Bearer token 与动态端口）；
  *  4. 用 Node 26 内置 WebSocket 经代理连 /ws?after_seq=0，必须收到 {"type":"ready"}；
@@ -17,6 +17,8 @@
  *  6. 杀掉后端：代理返回 502 + 错误信封、WS 升级被拒绝；重启后端（新 token）后代理自动恢复 200、
  *     新 WS 带 after_seq 重连成功并能收到新事件；
  *  7. 清理全部子进程、删除临时数据目录，确认 ~/.nexuscore 未被创建。
+ * 状态（D17）：跨平台（平台差异在 _e2e-helpers.mjs），进 CI 的 smoke 步骤；没装浏览器时
+ *  浏览器渲染校验会明确打印 SKIP，其余校验照跑。
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -25,11 +27,23 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  domCheck,
+  findBrowser,
+  harnessPanelCheck,
+  headlessBrowserArgs,
+  killTree,
+  processGroupOptions,
+  saveDomDump,
+  spawnVite,
+  vitePortFromEnv,
+} from "./_e2e-helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const SERVER_ENTRY = path.join(ROOT, "apps", "server", "dist", "main.js");
-const VITE_URL = "http://localhost:5173";
-const WS_URL = "ws://localhost:5173";
+const VITE_PORT = vitePortFromEnv();
+const VITE_URL = `http://127.0.0.1:${VITE_PORT}`;
+const WS_URL = `ws://127.0.0.1:${VITE_PORT}`;
 const HOME_NEXUSCORE = path.join(os.homedir(), ".nexuscore");
 const START_PORT = Number(process.env["NEXUSCORE_SMOKE_PORT"] ?? "43127");
 
@@ -52,10 +66,6 @@ function section(title) {
   console.log(`\n== ${title} ==`);
 }
 
-function killTree(child) {
-  if (!child || child.exitCode !== null || child.pid === undefined) return;
-  spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-}
 
 async function isPortFree(port) {
   return new Promise((resolve) => {
@@ -84,6 +94,7 @@ function startBackend(dataDir, port) {
       NEXUSCORE_PORT: String(port),
     },
     stdio: ["ignore", "pipe", "pipe"],
+    ...processGroupOptions(),
   });
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
@@ -98,6 +109,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
   while (Date.now() < deadline) {
     try {
       const runtime = JSON.parse(fs.readFileSync(runtimeFile, "utf8"));
+      if (!runtime.token && runtime.token_file) runtime.token = fs.readFileSync(path.join(path.dirname(runtimeFile), runtime.token_file), "utf8").trim(); // C5：令牌单独放
       const res = await fetch(`http://127.0.0.1:${port}/api/v1/health`, {
         headers: { Authorization: `Bearer ${runtime.token}` },
       });
@@ -112,11 +124,7 @@ async function waitForBackend(port, dataDir, timeoutMs = 20000) {
 
 function startVite(dataDir) {
   const logs = [];
-  const child = spawn("cmd", ["/c", "pnpm", "--filter", "@nexuscore/renderer", "dev"], {
-    cwd: ROOT,
-    env: { ...process.env, NEXUSCORE_DATA_DIR: dataDir },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawnVite(ROOT, dataDir, VITE_PORT);
   child.stdout.setEncoding("utf8");
   child.stderr.setEncoding("utf8");
   child.stdout.on("data", (chunk) => logs.push(String(chunk).trimEnd()));
@@ -265,30 +273,16 @@ function typesOf(events) {
   return events.map((event) => event.type);
 }
 
-function findBrowser() {
-  const override = process.env["NEXUSCORE_SMOKE_BROWSER"];
-  const candidates = [
-    override,
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    path.join(process.env["LOCALAPPDATA"] ?? "", "Google", "Chrome", "Application", "chrome.exe"),
-  ].filter((item) => typeof item === "string" && item.length > 0);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
 
 /** 用无头浏览器加载真实页面并 dump DOM（验证 React 实际渲染结果）。 */
-function dumpDomWithHeadlessBrowser(browserPath) {
+function dumpDomWithHeadlessBrowser(browserPath, hash = "") {
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "nexuscore-headless-"));
   try {
     const result = spawnSync(
       browserPath,
       [
         "--headless=new",
+        ...headlessBrowserArgs(),
         "--disable-gpu",
         "--no-first-run",
         "--no-default-browser-check",
@@ -300,7 +294,7 @@ function dumpDomWithHeadlessBrowser(browserPath) {
         `--user-data-dir=${profileDir}`,
         "--virtual-time-budget=9000",
         "--dump-dom",
-        `${VITE_URL}/`,
+        `${VITE_URL}/${hash}`,
       ],
       { encoding: "utf8", timeout: 120000, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
     );
@@ -342,8 +336,8 @@ async function main() {
     if (!fs.existsSync(SERVER_ENTRY)) {
       throw new Error(`找不到后端构建产物：${SERVER_ENTRY}（先构建 apps/server）`);
     }
-    if (!(await isPortFree(5173))) {
-      throw new Error("端口 5173 已被占用，无法启动 Vite dev（strictPort）");
+    if (!(await isPortFree(VITE_PORT))) {
+      throw new Error("Vite 端口已被占用，无法启动 Vite dev（strictPort；可用 NEXUSCORE_VITE_PORT 换一个）");
     }
     port = await findFreePort(START_PORT);
     console.log(`后端端口（非默认，用于验证代理动态读取 server.json）：${port}`);
@@ -404,7 +398,8 @@ async function main() {
 
     const seqBeforeTurn1 = Math.max(0, ...wsClient.events().map((e) => e.seq));
     const msg1 = await call("POST", `/api/v1/sessions/${sid}/messages`, { text: "请回显这段文字" });
-    check("POST messages（首轮）→ 202 {turn_id, user_item_id, session}", msg1.status === 202 && typeof msg1.json?.turn_id === "string" && msg1.json?.user_item_id === `${msg1.json?.turn_id}:user:0` && msg1.json?.session?.status === "running" && msg1.json?.session?.harness_locked === true);
+    // BUG-A3-4：发送不锁，202 快照是 running + 未锁定；拿到原生 ID / 轮次成功才锁，下面 idle 那条验锁定。
+    check("POST messages（首轮）→ 202 {turn_id, user_item_id, session}，发送那一刻还没锁定", msg1.status === 202 && typeof msg1.json?.turn_id === "string" && msg1.json?.user_item_id === `${msg1.json?.turn_id}:user:0` && msg1.json?.session?.status === "running" && msg1.json?.session?.harness_locked === false);
     const turn1 = msg1.json.turn_id;
     const completed1 = await wsClient.waitForEvent((e) => e.session_id === sid && e.type === "turn.completed" && e.data.turn_id === turn1, "turn1 completed");
     check("WS 收到 turn.completed(succeeded)", completed1.data.status === "succeeded" && completed1.data.error === null);
@@ -434,8 +429,9 @@ async function main() {
     );
     const usageEvent = turn1Events.find((e) => e.type === "usage");
     check(
-      "usage 事件字段齐全（含 null 语义）",
-      usageEvent?.data.usage.input_tokens > 0 && usageEvent?.data.usage.output_tokens > 0 && usageEvent?.data.usage.source === "provider" && usageEvent?.data.usage.final === true,
+      // A1 后 mock 的用量来源必须是 simulated——模拟数字不许冒充供应商回的。
+      "usage 事件字段齐全，用量来源老实标 simulated",
+      usageEvent?.data.usage.input_tokens > 0 && usageEvent?.data.usage.output_tokens > 0 && usageEvent?.data.usage.source === "simulated" && usageEvent?.data.usage.final === true,
       JSON.stringify(usageEvent?.data.usage),
     );
 
@@ -489,23 +485,72 @@ async function main() {
     section("5. 真实浏览器（无头 Edge/Chrome）渲染校验");
     const browserPath = findBrowser();
     if (browserPath === null) {
-      console.log("  [SKIP] 未找到 Edge / Chrome，可执行文件；跳过无头浏览器渲染校验");
+      // 本地没浏览器可以跳，CI 不行：runner 预装 Chrome，找不到说明
+      // findBrowser 或环境坏了。第一阶段浏览器校验一直 SKIP，才让过期
+      // 断言和离线真 bug 一起躲到第一次 CI 真跑。
+      if (process.env["CI"]) check("CI 上必须真跑浏览器校验（没找到 Edge / Chrome）", false);
+      else console.log("  [SKIP] 未找到 Edge / Chrome，可执行文件；跳过无头浏览器渲染校验");
     } else {
       console.log(`  使用浏览器：${browserPath}`);
-      const dump = dumpDomWithHeadlessBrowser(browserPath);
+      // D12：冷启动第一屏是工作台总览。先验它，再深链去会话验时间线，
+      // 最后八个页签逐个深链打开——页签渲染出自己的面板、没有面板崩溃条。
+      const deskDump = dumpDomWithHeadlessBrowser(browserPath);
+      const deskDom = deskDump.dom;
+      saveDomDump("smoke-desk.html", deskDom);
+      // de59941 将执行器健康副文案改为「安装与验证分开显示。展开状态可查看原因。」
+      // （绿点诚实逻辑仍在 Overview.tsx / desk.test.tsx）；154d616 接入 desktop.presenceOverlay()
+      // 后关窗警告改为「关闭窗口…」（三分支均含「关闭窗口」）。
+      const deskCheck = domCheck(deskDom, {
+        includes: ['data-testid="desk-workspace"', 'data-desk-panel="overview"',
+          "现在在跑", "等你处理", "过去 24 小时消耗", "下一次唤醒", "执行器健康",
+          "安装与验证分开显示。展开状态可查看原因。", "关闭窗口", 'data-desk="inbox"', 'data-desk="audit"'],
+        excludes: ["这一块崩了", "读取失败"],
+      });
+      check("冷启动第一屏是工作台总览（在跑/花了/等批/健康，关窗警告在）", deskCheck.ok, deskCheck.detail);
+      // A21：全新数据目录会弹向导，四步都在（后两步是供应商/默认实例和首个会话）。
+      // mock 只证明接线，向导末步真会话归线四剧本，这里不点创建。
+      const wizardCheck = domCheck(deskDom, {
+        includes: ['data-testid="m5-onboarding"', 'data-testid="wizard-tab-3"', 'data-testid="wizard-tab-4"',
+          "供应商与默认实例", "第一个会话"],
+      });
+      check("上手向导四步齐全", wizardCheck.ok, wizardCheck.detail);
+      for (const tab of ["inbox", "running", "wakes", "budget", "extensions", "dispatch", "audit"]) {
+        const tabDom = dumpDomWithHeadlessBrowser(browserPath, `#desk/${tab}`).dom;
+        saveDomDump(`smoke-desk-${tab}.html`, tabDom);
+        const tabCheck = domCheck(tabDom, {
+          includes: [`data-desk-panel="${tab}"`, 'data-testid="desk-workspace"'],
+          excludes: ["这一块崩了", "读取失败"],
+        });
+        check(`工作台页签 ${tab} 真渲染（数据来自真后端，没崩没断线）`, tabCheck.ok, tabCheck.detail);
+        if (tab === "running") {
+          const stops = (tabDom.match(/data-testid="emergency-stop"/g) ?? []).length;
+          check("紧急停止在页面上只有一个开关", stops === 1, `找到 ${stops} 个`);
+        }
+      }
+      const dump = dumpDomWithHeadlessBrowser(browserPath, "#sessions");
       const dom = dump.dom;
+      saveDomDump("smoke-online.html", dom);
       check("无头浏览器成功加载页面并输出 DOM", dom.length > 5000 && dom.includes("app-shell"), `DOM ${dom.length} 字符${dump.error ? `，error=${String(dump.error)}` : ""}`);
       check("侧栏渲染：品牌名 + 会话列表项（标题 / harness 徽标 / 模型）", dom.includes("枢核工作台") && dom.includes("冒烟 · 重命名") && dom.includes("harness-badge tone-amber") && dom.includes("mock-fast"));
-      check("执行器状态条渲染：模拟执行器 (Mock) + 就绪", dom.includes("模拟执行器 (Mock)") && dom.includes("state-ready") && dom.includes("就绪"));
-      check("草稿锁定后顶栏：锁图标提示「首轮后已锁定执行器」+ 状态徽章", dom.includes("首轮后已锁定执行器") && dom.includes("status-badge"));
+      // A1 之后 mock 退出正式列表、未验证不许写就绪，旧断言「模拟执行器 (Mock) + 就绪」
+      // 验的正是被拆掉的假象。现在拿同一时刻的 API 真值对账侧栏（见 harnessPanelCheck），
+      // 不写死这台机器装没装谁。mock 本身只该出现在它自己的会话里，带运行警告。
+      const harnessList = await call("GET", "/api/v1/harnesses");
+      const panel = harnessPanelCheck(dom, harnessList.json?.harnesses);
+      check("侧栏执行器列表对 API 真值：正式列表不含模拟执行器、未真测不写就绪", panel.ok, panel.detail);
+      const mockWarning = domCheck(dom, {
+        includes: ['data-testid="composer-run-warning"', "模拟执行器：不调用任何真实模型", 'aria-label="执行器：模拟执行器 (Mock)"'],
+      });
+      check("已锁定的 mock 会话仍认得自己的执行器，且输入框上方挂模拟警告", mockWarning.ok, mockWarning.detail);
+      check("草稿锁定后顶栏：锁图标提示「已建立原生上下文，执行器已锁定」+ 状态徽章", dom.includes("已建立原生上下文，执行器已锁定") && dom.includes("status-badge"));
       check("时间线渲染四轮用户消息 + 助手 Markdown 文本", dom.includes("请回显这段文字") && dom.includes("收到：请回显这段文字。") && dom.includes("模拟执行完成。") && dom.includes("慢一点 [slow]"));
       check("工具卡片渲染：mock_echo + 成功徽标", dom.includes("mock_echo") && dom.includes("tool-status-ok") && dom.includes("成功"));
       check("思考过程默认折叠渲染（只渲染标题按钮，不展开推理正文）", dom.includes("思考过程") && dom.includes("reasoning-toggle") && dom.includes("字") && !dom.includes("先看用户要什么"));
-      check("用量行渲染（null 语义用的 mock 真实数值）", dom.includes("输入 7 · 输出 19 · 缓存读 0 · 缓存写 0 · 总计 26 · 来源 provider"));
+      check("用量行渲染（mock 数值老实标模拟数字）", dom.includes("输入 7 · 输出 19 · 缓存读 0 · 缓存写 0 · 总计 26 · 来源 模拟数字"));
       check("失败错误卡片渲染（message / hint / code）", dom.includes("本轮执行失败") && dom.includes("模拟执行失败（按指令触发）") && dom.includes("可重试或更换执行器") && dom.includes("NXC-HARNESS-EXEC_FAILED"));
       check("取消状态条渲染 + 输入区 mock 指令 chips", dom.includes("本轮已取消") && dom.includes("[slow]") && dom.includes("[fail]") && dom.includes("[notool]") && dom.includes("composer-btn-send"));
       check(
-        "未出现离线/启动中兜底页（说明初始化、历史回放与 WS 实时更新均已完成）",
+        "未出现离线/启动中兜底页（说明初始化、按会话历史加载与 WS 实时更新均已完成）",
         dom.includes("本地服务 · 已连接") &&
           !dom.includes("请确认 NexusCore 后端已启动。界面每 2 秒自动重试") &&
           !dom.includes("正在读取会话与执行器状态") &&
@@ -579,8 +624,8 @@ async function main() {
   await sleep(300);
   const homeExistsAfter = fs.existsSync(HOME_NEXUSCORE);
   check("未创建 ~/.nexuscore（与运行前状态一致）", homeExistsAfter === homeExistedBefore, `before=${homeExistedBefore} after=${homeExistsAfter}`);
-  const port5173Free = await isPortFree(5173);
-  check("后台 Vite 进程已清理（5173 已释放）", port5173Free);
+  const vitePortIsFree = await isPortFree(VITE_PORT);
+  check("后台 Vite 进程已清理（Vite 端口已释放）", vitePortIsFree);
   let portFree = false;
   for (let i = 0; i < 20 && !portFree; i += 1) {
     portFree = port !== null ? await isPortFree(port) : true;

@@ -102,7 +102,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     touch(exe, "exe");
     const isolatedDir = join(dir.data, "harness", "claude-code", "home");
 
-    const isolated = recordingSpawn({ stdout: [] });
+    const isolated = recordingSpawn({ stdout: ['{"type":"result","is_error":false,"result":"好"}\n'] });
     const isolatedAdapter = new ClaudeCodeAdapter({
       dataDir: dir.data,
       homeDir: dir.home,
@@ -113,7 +113,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     });
     await collect(isolatedAdapter.run(input({ workspace_path: dir.work })).events);
 
-    const plain = recordingSpawn({ stdout: [] });
+    const plain = recordingSpawn({ stdout: ['{"type":"result","is_error":false,"result":"好"}\n'] });
     const plainAdapter = new ClaudeCodeAdapter({
       dataDir: dir.data,
       homeDir: dir.home,
@@ -132,11 +132,11 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     assert.equal(isolated.calls[0]!.command, plain.calls[0]!.command);
   });
 
-  it("未传 isolatedConfigDir：spawn env 仍是 process.env 本身，describe 仍看 ~/.claude", async () => {
+  it("未传 isolatedConfigDir：env 走白名单（A4，不再是 process.env 本身），describe 仍看 ~/.claude", async () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe, "exe");
-    const recorded = recordingSpawn({ stdout: [] });
+    const recorded = recordingSpawn({ stdout: ['{"type":"result","is_error":false,"result":"好"}\n'] });
     const adapter = new ClaudeCodeAdapter({
       dataDir: dir.data,
       homeDir: dir.home,
@@ -151,7 +151,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
   });
 
@@ -183,7 +183,7 @@ describe("claude-code 受管隔离（CT3-BE-08）", () => {
     touch(join(isolatedDir, ".credentials.json"), "{}");
     const ready = await adapter.describe();
     assert.equal(ready.auth_state, "configured");
-    assert.equal(ready.availability, "ready");
+    assert.equal(ready.availability, "unverified");
     assert.equal(ready.unavailable_reason, null);
   });
 });
@@ -270,7 +270,7 @@ describe("mcode 受管隔离（CT3-BE-08）", () => {
     touch(join(isolatedDir, "auth.json"), JSON.stringify({ token: "sk-fixture" }));
     const ready = await adapter.describe();
     assert.equal(ready.auth_state, "configured");
-    assert.equal(ready.availability, "ready");
+    assert.equal(ready.availability, "unverified");
     assert.equal(ready.unavailable_reason, null);
   });
 });

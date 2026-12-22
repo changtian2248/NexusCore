@@ -1,0 +1,29 @@
+{
+  "schema_version": 2,
+  "id": "nexus-theme-plain",
+  "name": "Plain",
+  "version": "1.0.0",
+  "author": "NexusCore",
+  "entry": "index.html",
+  "icon": "icon.png",
+  "ui_protocol": 1,
+  "theme_role": "theme",
+  "theme": {
+    "tokens": {
+      "--bg-app": "#FAFAFA",
+      "--accent": "#2563EB",
+      "--accent-end": "#2563EB",
+      "--text-primary": "#18181B"
+    }
+  },
+  "audio": {
+    "assets": {
+      "notify": "sounds/notify.wav",
+      "error": "sounds/error.wav"
+    },
+    "bindings": {
+      "notify": "notify",
+      "error": "error"
+    }
+  }
+}

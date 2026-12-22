@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import type { Mission, SessionView, Team } from "@nexuscore/contracts";
 import { ct5Api } from "../../features/ct5/api.js";
 import { missionStatusLabel } from "../../features/ct5/logic.js";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { lazy, fmt, copy  } from "../../i18n/index.js";
 import { teamStatusLabel } from "../../lib/teamFormat.js";
 import {
   ChevronRightIcon, MessageSquareIcon, PlusIcon, ServerIcon, ShellMissionIcon,
@@ -10,7 +10,7 @@ import {
 } from "../Icons.js";
 import { pages, type Workspace } from "./WorkspaceBar.js";
 
-const t = zhCN.shell;
+const t = lazy(() => copy.shell); // 模块级抄会冻住语言
 interface Command {
   key: string;
   label: string;
@@ -29,7 +29,7 @@ interface CommandsProps {
   onNewSession: () => void;
   onNewTeam: () => void;
   onNewMission: () => void;
-  onTheme: () => void;
+  onTheme: (() => void) | undefined;
   onPacks: () => void;
   onManager: () => void;
   onClose: () => void;
@@ -58,19 +58,19 @@ export function CommandPalette(props: CommandsProps) {
       run: () => props.onNavigate(id),
     })) },
     { name: t.actions, commands: [
-      { key: "new-session", Icon: PlusIcon, label: zhCN.sidebar.newSession, run: props.onNewSession },
-      { key: "new-team", Icon: ShellTeamIcon, label: zhCN.team.sidebar.newTeam, run: props.onNewTeam },
+      { key: "new-session", Icon: PlusIcon, label: copy.sidebar.newSession, run: props.onNewSession },
+      { key: "new-team", Icon: ShellTeamIcon, label: copy.team.sidebar.newTeam, run: props.onNewTeam },
       { key: "new-mission", Icon: ShellMissionIcon, label: t.newMission, run: props.onNewMission },
-      { key: "theme", Icon: SunIcon, label: t.cycleTheme, run: props.onTheme },
+      ...(props.onTheme ? [{ key: "theme", Icon: SunIcon, label: t.cycleTheme, run: props.onTheme }] : []),
       { key: "preferences", Icon: ShellSettingsIcon, label: t.openSettings, run: () => props.onNavigate("settings") },
       { key: "packs", Icon: ShellPackIcon, label: t.openPacks, run: props.onPacks },
       { key: "manager", Icon: ServerIcon, label: t.openManager, run: props.onManager },
     ] },
     { name: t.pages.sessions, commands: props.sessions.map((session) => ({
-      key: `session:${session.id}`, Icon: MessageSquareIcon, label: session.title || zhCN.header.untitled,
+      key: `session:${session.id}`, Icon: MessageSquareIcon, label: session.title || copy.header.untitled,
       hint: [session.harness, session.model].filter(Boolean).join(" · "), run: () => props.onSession(session.id),
     })) },
-    { name: zhCN.team.sidebar.title, commands: props.teams.map((team) => ({
+    { name: copy.team.sidebar.title, commands: props.teams.map((team) => ({
       key: `team:${team.id}`, Icon: ShellTeamIcon, label: team.name,
       hint: teamStatusLabel(team.status), run: () => props.onTeam(team.id),
     })) },

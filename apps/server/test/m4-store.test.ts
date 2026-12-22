@@ -141,7 +141,7 @@ describe("M4 store：迁移 v4", () => {
     const count = (reopened.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations").get() as {
       c: number;
     }).c;
-    assert.equal(count, 6);
+    assert.equal(count, 22); // … + v19 线一项目/队列/交接 + v20 8.6团队身份审计 + v21 9.1额度中心 + v22 9.2分工规则
     assert.ok(reopened.getCapabilityProfile("cap-rollback") === undefined);
   });
 });

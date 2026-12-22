@@ -2,8 +2,11 @@
  * 轻量、安全的 Markdown 解析器（无 HTML 直出）：
  * 解析成 AST 后由 React 渲染为文本节点 / 元素，天然转义 HTML，防 XSS。
  *
- * 支持：段落、标题（# ~ ######）、有序 / 无序列表、围栏代码块（带语言标签，容忍流式
- * 未闭合）、引用块、分隔线；行内代码、加粗、斜体（* 与 _）、http(s) 链接、换行。
+ * 支持：段落、标题（# ~ ######）、GFM 表格（对齐、转义竖线、行内代码里的竖线）、
+ * 嵌套有序 / 无序列表（含任务清单）、围栏代码块（容忍流式未闭合）、引用块、分隔线；
+ * 行内代码、加粗、斜体、删除线、http(s) 链接、图片占位（默认不联网）、换行。
+ * 安全性质不变：AST → React 文本节点，全仓无 dangerouslySetInnerHTML，链接和图片
+ * 只放行 http(s)；图片默认不自动加载，用户点了才联网（D4）。
  */
 
 export type InlineNode =
@@ -12,7 +15,23 @@ export type InlineNode =
   | { readonly type: "strong"; readonly children: readonly InlineNode[] }
   | { readonly type: "em"; readonly children: readonly InlineNode[] }
   | { readonly type: "link"; readonly href: string; readonly children: readonly InlineNode[] }
+  | { readonly type: "strike"; readonly children: readonly InlineNode[] }
+  /** 图片：src 只可能是 http(s)。渲染默认出占位，不自动联网。 */
+  | { readonly type: "image"; readonly alt: string; readonly src: string }
   | { readonly type: "br" };
+
+export interface ListItem {
+  readonly text: string;
+  /** 任务清单：true 已完成 / false 未完成 / null 不是任务项。 */
+  readonly checked: boolean | null;
+  readonly sublist: MarkdownList | null;
+}
+export interface MarkdownList {
+  readonly ordered: boolean;
+  readonly start: number;
+  readonly items: readonly ListItem[];
+}
+export type TableAlign = "left" | "center" | "right" | null;
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -25,11 +44,12 @@ export type MarkdownBlock =
       readonly code: string;
       readonly closed: boolean;
     }
+  | ({ readonly type: "list" } & MarkdownList)
   | {
-      readonly type: "list";
-      readonly ordered: boolean;
-      readonly start: number;
-      readonly items: readonly string[];
+      readonly type: "table";
+      readonly header: readonly string[];
+      readonly align: readonly TableAlign[];
+      readonly rows: readonly (readonly string[])[];
     }
   | { readonly type: "blockquote"; readonly text: string }
   | { readonly type: "hr" };
@@ -208,6 +228,34 @@ function parseInlineInternal(src: string, depth: number): InlineNode[] {
       continue;
     }
 
+    // 图片 ![alt](https://...)：只认 http(s)，渲染层默认不加载。
+    if (ch === "!" && src.charAt(i + 1) === "[") {
+      const link = matchLink(src, i + 1);
+      if (link !== null) {
+        flush();
+        nodes.push({ type: "image", alt: link.label, src: link.href });
+        i = link.end;
+        continue;
+      }
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+
+    // 删除线 ~~text~~
+    if (ch === "~" && src.charAt(i + 1) === "~" && depth < 6) {
+      const end = src.indexOf("~~", i + 2);
+      if (end > i + 2 && !/\n/.test(src.slice(i + 2, end))) {
+        flush();
+        nodes.push({ type: "strike", children: parseInlineInternal(src.slice(i + 2, end), depth + 1) });
+        i = end + 2;
+        continue;
+      }
+      buffer += "~~";
+      i += 2;
+      continue;
+    }
+
     // 链接 [label](https://...)
     if (ch === "[") {
       const link = matchLink(src, i);
@@ -250,6 +298,100 @@ function mergeAdjacentText(nodes: readonly InlineNode[]): InlineNode[] {
 /** 行内解析：返回 InlineNode 列表（嵌套深度受限，不会无限递归）。 */
 export function parseInline(source: string): InlineNode[] {
   return parseInlineInternal(source, 0);
+}
+
+
+/* ------------------------------------------------------------------ 表格 */
+
+/** 切一行表格：认 \| 转义，行内代码里的竖线不切。头尾的竖线可选。 */
+export function splitTableRow(line: string): string[] {
+  let src = line.trim();
+  if (src.startsWith("|")) src = src.slice(1);
+  if (src.endsWith("|") && !src.endsWith("\\|")) src = src.slice(0, -1);
+  const cells: string[] = [];
+  let current = "";
+  let inCode = false;
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src.charAt(i);
+    if (ch === "\\" && src.charAt(i + 1) === "|") { current += "|"; i += 1; continue; }
+    if (ch === "`") { inCode = !inCode; current += ch; continue; }
+    if (ch === "|" && !inCode) { cells.push(current.trim()); current = ""; continue; }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+/** 分隔行 → 对齐数组；不是分隔行给 null。至少一格，且每格都是 --- 形态。 */
+export function parseTableDelimiter(line: string): TableAlign[] | null {
+  if (!line.includes("-")) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0 || cells.some((c) => !/^:?-{1,}:?$/.test(c))) return null;
+  return cells.map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : c.startsWith(":") ? "left" : null));
+}
+
+function looksLikeTable(lines: readonly string[], i: number): boolean {
+  const head = lines[i] ?? "";
+  const next = lines[i + 1];
+  if (next === undefined || !head.includes("|")) return false;
+  const align = parseTableDelimiter(next);
+  // 表头格数要和分隔行对上，不然普通段落带竖线加一条 --- 就被误吞成表格。
+  return align !== null && splitTableRow(head).length === align.length;
+}
+
+/* ------------------------------------------------------------------ 列表 */
+
+interface RawListLine { indent: number; ordered: boolean; start: number; text: string }
+
+function matchListLine(line: string): RawListLine | null {
+  const m = /^([ \t]*)(?:([-+*])|(\d{1,9})[.)])[ \t]+(.*)$/.exec(line);
+  if (m === null) return null;
+  // 制表符按 2 列算，和两空格缩进的常见写法对齐。
+  const indent = (m[1] ?? "").replace(/\t/g, "  ").length;
+  const ordered = m[3] !== undefined;
+  const start = ordered ? Number.parseInt(m[3] ?? "1", 10) : 1;
+  return { indent, ordered, start: Number.isFinite(start) && start >= 1 ? start : 1, text: m[4] ?? "" };
+}
+
+/**
+ * 按缩进把一串列表行折成嵌套结构。缩进比上一项深 = 上一项的子列表；
+ * 深浅对不齐（模型写得随意）时就近归层，不丢项、不死循环。深度封顶 6。
+ */
+function buildList(rows: readonly RawListLine[], from: number, indent: number, depth: number): { list: MarkdownList; next: number } {
+  const first = rows[from]!;
+  const items: ListItem[] = [];
+  let i = from;
+  while (i < rows.length) {
+    const row = rows[i]!;
+    if (row.indent < indent) break;
+    if (row.indent > indent) {
+      // 理论上子列表在下面就地消费了；走到这说明开头就缩进，按本层收。
+      if (items.length === 0) { /* fallthrough */ } else break;
+    }
+    if (items.length > 0 && row.ordered !== first.ordered && row.indent === indent) break;
+    const task = /^\[([ xX])\][ \t]+(.*)$/.exec(row.text);
+    let item: ListItem = {
+      text: task ? (task[2] ?? "") : row.text,
+      checked: task ? (task[1] ?? " ").toLowerCase() === "x" : null,
+      sublist: null,
+    };
+    i += 1;
+    // 紧跟的更深缩进 = 这一项的子列表（同层可能混有序无序，只收第一组，剩下的归外层循环再收）。
+    while (i < rows.length && rows[i]!.indent > indent && depth < 6) {
+      const sub = buildList(rows, i, rows[i]!.indent, depth + 1);
+      item = item.sublist === null
+        ? { ...item, sublist: sub.list }
+        : { ...item, sublist: { ...item.sublist, items: [...item.sublist.items, ...sub.list.items] } };
+      i = sub.next;
+    }
+    // 深度到顶还剩的深缩进行并进文本，别丢。
+    while (i < rows.length && rows[i]!.indent > indent) {
+      item = { ...item, text: `${item.text}\n${rows[i]!.text}` };
+      i += 1;
+    }
+    items.push(item);
+  }
+  return { list: { ordered: first.ordered, start: first.start, items }, next: i };
 }
 
 /** 块级解析：输入 Markdown 文本，输出块列表；对未闭合的代码围栏宽容（流式输出）。 */
@@ -312,32 +454,52 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       continue;
     }
 
-    // 列表（有序 / 无序）
-    const ul = UL_RE.exec(line);
-    const ol = OL_RE.exec(line);
-    if (ul !== null || ol !== null) {
-      const ordered = ol !== null;
-      const parsedStart = ordered ? Number.parseInt(ol?.[1] ?? "1", 10) : 1;
-      const start = Number.isFinite(parsedStart) && parsedStart >= 1 ? parsedStart : 1;
-      const items: string[] = [];
+    // 表格（表头 + 分隔行；流式输出里分隔行没到之前先按段落走，到了就成表）
+    if (looksLikeTable(lines, i)) {
+      const header = splitTableRow(line);
+      const align = parseTableDelimiter(lines[i + 1] ?? "") ?? [];
+      const rows: string[][] = [];
+      i += 2;
       while (i < lines.length) {
         const current = lines[i] ?? "";
-        const match = ordered ? OL_RE.exec(current) : UL_RE.exec(current);
-        if (match !== null) {
-          items.push((ordered ? match[2] : match[1]) ?? "");
-          i += 1;
-          continue;
+        if (current.trim() === "" || !current.includes("|") || FENCE_OPEN_RE.test(current)) break;
+        const cells = splitTableRow(current);
+        // 格数对不齐：少的补空、多的截断（GFM 规矩），不让整张表散架。
+        rows.push(header.map((_, c) => cells[c] ?? ""));
+        i += 1;
+      }
+      blocks.push({ type: "table", header, align, rows });
+      continue;
+    }
+
+    // 列表（嵌套有序 / 无序 / 任务清单；缩进续行并入上一项）
+    if (UL_RE.test(line) || OL_RE.test(line)) {
+      const rows: RawListLine[] = [];
+      while (i < lines.length) {
+        const current = lines[i] ?? "";
+        if (current.trim() === "") {
+          // 空行后还是列表行就继续（松散列表），不是就收。
+          const ahead = lines[i + 1] ?? "";
+          if (rows.length > 0 && matchListLine(ahead) !== null && !HR_RE.test(ahead)) { i += 1; continue; }
+          break;
         }
-        // 缩进的续行并入上一项
-        if (items.length > 0 && /^[ \t]+\S/.test(current) && !HR_RE.test(current)) {
-          const lastIndex = items.length - 1;
-          items[lastIndex] = `${items[lastIndex] ?? ""}\n${current.trim()}`;
+        if (HR_RE.test(current)) break;
+        const row = matchListLine(current);
+        if (row !== null) { rows.push(row); i += 1; continue; }
+        if (rows.length > 0 && /^[ \t]+\S/.test(current)) {
+          const last = rows[rows.length - 1]!;
+          rows[rows.length - 1] = { ...last, text: `${last.text}\n${current.trim()}` };
           i += 1;
           continue;
         }
         break;
       }
-      blocks.push({ type: "list", ordered, start, items });
+      let at = 0;
+      while (at < rows.length) {
+        const built = buildList(rows, at, rows[at]!.indent, 0);
+        blocks.push({ type: "list", ...built.list });
+        at = built.next > at ? built.next : at + 1;
+      }
       continue;
     }
 
@@ -362,6 +524,7 @@ export function parseMarkdown(source: string): MarkdownBlock[] {
       const current = lines[i] ?? "";
       if (current.trim() === "") break;
       if (isBlockStart(current)) break;
+      if (looksLikeTable(lines, i)) break;
       paragraph.push(current.trim());
       i += 1;
     }

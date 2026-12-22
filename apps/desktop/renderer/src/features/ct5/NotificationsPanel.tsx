@@ -1,3 +1,5 @@
+import { useInterfaceSound } from "../../lib/interfaceSounds.js";
+import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationView } from "@nexuscore/contracts";
 import { AlertTriangleIcon, CheckIcon, GaugeIcon, LayersIcon, MessageSquareIcon, ShieldIcon, SparklesIcon } from "../../components/Icons.js";
@@ -64,13 +66,13 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
         <span className="ct5-notif-kind-icon"><NotificationKindIcon kind={item.kind} /></span>
         <span className="ct5-tag ct5-tag-accent">{notificationKindLabel(item.kind)}</span>
         <RelativeTime value={item.created_at} />
-        {unread && <span className="ct5-dot" aria-label="未读" />}
+        {unread && <span className="ct5-dot" aria-label={inline.notifications.unread} />}
       </div>
       <p className="ct5-notif-digest">{notificationDigest(item.payload)}</p>
       <div className="ct5-notif-item-meta">
-        <span className="ct5-muted ct5-small">状态：{notificationStatusLabel(item.status)}</span>
+        <span className="ct5-muted ct5-small">{inline.notifications.status(notificationStatusLabel(item.status))}</span>
         {missionId !== null && (
-          <span className="ct5-muted ct5-small">· 使命 {missionId}</span>
+          <span className="ct5-muted ct5-small">{inline.notifications.mission(missionId)}</span>
         )}
       </div>
       <div className="ct5-notif-item-actions">
@@ -81,7 +83,7 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
             disabled={busy}
             onClick={() => onMarkRead(item)}
           >
-            标记已读
+            {inline.notifications.markRead}
           </button>
         )}
         {missionId !== null && onOpenMission !== undefined && (
@@ -90,7 +92,7 @@ function NotificationRow({ item, busy, onMarkRead, onOpenMission }: Notification
             className="btn btn-ghost btn-sm"
             onClick={() => onOpenMission(missionId)}
           >
-            查看使命
+            {inline.notifications.openMission}
           </button>
         )}
       </div>
@@ -115,6 +117,16 @@ export function NotificationsPanel({
 
   const [notifications, setNotifications] = useState<readonly NotificationView[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const lastUnread = useRef<number | undefined>(undefined);
+  const playSound = useInterfaceSound();
+  const receiveCount = useCallback((count: number) => {
+    if (lastUnread.current !== undefined && count > lastUnread.current) playSound("notify");
+    lastUnread.current = count;
+    setUnreadCount(count);
+  }, [playSound]);
+  useEffect(() => {
+    if (lastUnread.current !== undefined) lastUnread.current = unreadCount;
+  }, [unreadCount]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -134,20 +146,27 @@ export function NotificationsPanel({
     const poll = async (): Promise<void> => {
       try {
         const res = await ct5Api.listNotifications({ limit: 1 });
-        if (alive) setUnreadCount(res.unread_count);
+        if (alive) receiveCount(res.unread_count);
       } catch {
         /* 未读轮询失败静默；打开面板时再显示错误 */
       }
     };
     void poll();
+    // D13：通知没有推送通道（服务端缺口），轮询只能当兜底——
+    // 窗口藏着就不拉，回来时立刻拉一次。
     const timer = setInterval(() => {
-      void poll();
+      if (!document.hidden) void poll();
     }, UNREAD_POLL_INTERVAL_MS);
+    const onVisible = () => { if (!document.hidden) void poll(); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
     return () => {
       alive = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
     };
-  }, []);
+  }, [receiveCount]);
 
   const loadList = useCallback(async (): Promise<void> => {
     setLoading(true);
@@ -156,14 +175,14 @@ export function NotificationsPanel({
       const res = await ct5Api.listNotifications({ limit: LIST_LIMIT });
       if (!mountedRef.current) return;
       setNotifications(res.notifications);
-      setUnreadCount(res.unread_count);
+      receiveCount(res.unread_count);
     } catch (cause) {
       if (!mountedRef.current) return;
       setError(ct5ErrorMessage(cause));
     } finally {
       if (mountedRef.current) setLoading(false);
     }
-  }, []);
+  }, [receiveCount]);
 
   useEffect(() => {
     if (open) void loadList();
@@ -217,7 +236,7 @@ export function NotificationsPanel({
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={nt.label(unreadCount)}
-        title="通知中心"
+        title={inline.notifications.title}
         onClick={() => changeOpen(!open)}
       >
         <BellIcon />

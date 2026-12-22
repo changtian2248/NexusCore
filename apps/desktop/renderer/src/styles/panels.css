@@ -89,7 +89,7 @@
 .harness-option-id { overflow: hidden; color: var(--text-tertiary); font: var(--fs-xs)/1.3 var(--font-mono); text-overflow: ellipsis; }
 .harness-option-state { margin-left: auto; font-size: var(--fs-xs); }
 .state-ready { color: var(--success); }
-.state-unknown, .state-not_configured, .state-not-installed { color: var(--warning); }
+.state-unknown, .state-not_configured, .state-not-installed, .state-not_installed, .state-unverified, .state-probe_passed, .state-simulated { color: var(--warning); }
 .state-blocked, .state-unsupported { color: var(--danger); }
 .harness-option-desc, .harness-option-reason { color: var(--text-secondary); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .harness-option-reason { color: var(--warning); }
@@ -185,3 +185,10 @@
   .composer-chips-label { display: none; }
   .user-bubble { max-width: 92%; }
 }
+
+.m5-volume, .m5-appearance-check {
+  display: flex; gap: 10px; align-items: center; color: var(--text-secondary);
+  font-size: var(--fs-base); margin-top: var(--gap); accent-color: var(--accent);
+}
+.m5-volume input { flex: 1; min-width: 60px; }
+.m5-volume output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }

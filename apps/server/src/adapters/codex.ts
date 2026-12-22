@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
-import { spawn as nodeSpawn, type SpawnOptions } from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
   ADAPTER_PROTOCOL_VERSION,
@@ -16,24 +16,78 @@ import {
   type Usage,
 } from "@nexuscore/contracts";
 import {
-  appendInjectionManifest,
   composeMemoryInjectionText,
+  manifestBase,
+  manifestWarningEvent,
+  recordInjection,
   sha256Hex,
   type InjectionManifestEntry,
 } from "../memory/harness-control.js";
-import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
 
-const RAW_TAIL = 20;
-const RAW_LINE_LIMIT = 500;
+/**
+ * C10：受管关闭原生记忆的完整旗表。0.179.0 实测过三件事：memories 默认
+ * 就是 false；external_agent_memory_import 默认 true（以前没关，外部记忆
+ * 导入一直开着）；memories.use_memories/generate_memories 是真键
+ * （未知键 -c 会直接报错，这两个不报）。默认关也要显式带——版本一升
+ * 默认可能翻过来，显式旗才是保证。
+ */
+export const CODEX_MEMORY_OFF_FLAGS = [
+  "--disable", "memories",
+  "--disable", "external_agent_memory_import",
+  "-c", "features.memories=false",
+  "-c", "memories.use_memories=false",
+  "-c", "memories.generate_memories=false",
+] as const;
+import { assembleChildEnv } from "./child-env.js";
+import {
+  RpcChannel,
+  RunDiagnostics,
+  abortError,
+  childSpawnOptions,
+  isAbort,
+  isCmdShim,
+  killTree,
+  quoteCmdLine,
+  realSpawn,
+  resolveWorkspace,
+  finalizeRun,
+  spawnFailureFor,
+  trackRpcChild,
+  type RpcMessage,
+} from "./common/process.js";
+import { classifiedError, clip, redact } from "./common/errors.js";
+import { CumulativeUsage, mapUsage } from "./common/usage.js";
+import { checkNpmPackage, readSlots, type SlotRecord } from "../install/slots.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
+import {
+  detectionEnv,
+  executableNames,
+  findNpmGlobalPackage,
+  findOnPath,
+  isExecutableFile,
+  packageVersion,
+  versionNearExecutable,
+} from "./common/detect.js";
+import type { HarnessDetection } from "@nexuscore/contracts";
+
 const MESSAGE_LIMIT = 300;
-const STDERR_LIMIT = 300;
 const RPC_TIMEOUT_MS = 30_000;
 const RUN_TIMEOUT_MS = 30 * 60_000;
 
-const EFFORTS = ["low", "medium", "high"] as const;
+// A5：补 max——2026-12-18 历史真测用的就是 max，界面里却选不到。
+// 0.179.0 的 model/list 逐模型给了 xhigh；ultra/persistent 语义特殊，先不广告。
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-/** codex 的 sandbox 模式；审批策略固定 never（NexusCore 没有审批交互界面）。 */
+/** codex 的 sandbox 模式。审批策略由 A7 预设决定，不再写死 never。 */
 const PERMISSION_MODES = ["read-only", "workspace-write", "danger-full-access"] as const;
+
+/** app-server 向宿主发起的审批 RPC（v2）。其余服务端请求回 -32601。 */
+const APPROVAL_METHODS = new Set([
+  "item/commandExecution/requestApproval",
+  "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
+]);
 
 const VENDOR_EXE: Partial<Record<NodeJS.Platform, { dir: string; exe: string }>> = {
   win32: { dir: "@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin", exe: "codex.exe" },
@@ -79,6 +133,16 @@ export interface CodexOptions {
   /** 仅测试用：向指定 pid（含负 pid=进程组）发信号。默认走 process.kill。 */
   killProcess?: (pid: number, signal: NodeJS.Signals | number) => void;
   /**
+   * 仅测试用：win32 上终止进程树时 spawn taskkill 的实现。默认走 node:child_process spawn。
+   * 测试注入假 spawn 并断言参数，绝不在 Linux 上真 spawn taskkill（异步 ENOENT 会变成
+   * uncaughtException 拖垮整个测试文件），也不在 Windows 上真杀假 pid。
+   */
+  taskkillSpawn?: (
+    command: string,
+    args: readonly string[],
+    options: SpawnOptions,
+  ) => { on(event: "error", listener: (error: Error) => void): unknown };
+  /**
    * D-042：codex 受管 CODEX_HOME。设置后 spawn env 强制 `CODEX_HOME=<isolatedHome>`，
    * threads/sessions/rollout/索引/历史全部落在该目录，不写用户 `~/.codex`。未传 = 旧行为。
    */
@@ -94,6 +158,9 @@ interface ResolvedEntry {
   version: string | null;
   /** 读版本用的包目录。没有则为 null。 */
   packageDir: string | null;
+  /** 受管槽位自己的 home；非槽位来源为 null。 */
+  home: string | null;
+  detection: HarnessDetection;
 }
 
 interface RunState {
@@ -114,36 +181,15 @@ const CAPABILITIES: HarnessDescriptor["capabilities"] = {
   streaming: true,
   resume: true,
   cancel: true,
-  models: false,
+  models: true, // A5：turn/start 吃 model；目录空是登录问题，手填要能用
+
   slots: true,
   profiles: false,
-  // codex sandbox 模式；审批策略固定 never。
+  // codex sandbox 模式（原生档；界面优先给 NexusCore 预设）。
   permission_modes: [...PERMISSION_MODES],
   // codex model_reasoning_effort 的可用取值【待真测】，先给这三档。
   efforts: [...EFFORTS],
 };
-
-function abortError(): Error {
-  const error = new Error("aborted");
-  error.name = "AbortError";
-  return error;
-}
-
-function isAbort(error: unknown): boolean {
-  return error instanceof Error && (error.name === "AbortError" || error.message === "aborted");
-}
-
-function redact(text: string): string {
-  return text
-    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "***")
-    .replace(/Bearer\s+\S+/gi, "***")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "***");
-}
-
-function clip(text: string, limit: number): string {
-  const trimmed = text.trim();
-  return trimmed.length <= limit ? trimmed : trimmed.slice(0, limit);
-}
 
 function fileStat(path: string): Stats | null {
   try {
@@ -163,205 +209,14 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : null;
 }
 
-function isCmdShim(exePath: string): boolean {
-  return /\.(cmd|bat)$/i.test(exePath);
-}
 
-function quoteCmdArg(value: string): string {
-  const escaped = value.replace(/[\r\n]/g, " ").replace(/([()%!^"<>&|])/g, "^$1");
-  if (escaped === "") return '""';
-  if (/[\s^&|<>()%!"]/.test(escaped)) return `"${escaped}"`;
-  return escaped;
-}
 
-function quoteCmdLine(args: readonly string[]): string {
-  return args.map(quoteCmdArg).join(" ");
-}
-
-/** 目录里找严格文件名。codex-haha.cmd 不是它。 */
-function findNamed(dir: string, names: readonly string[]): string | null {
-  let entries: string[];
-  try {
-    entries = readdirSync(dir);
-  } catch {
-    return null;
-  }
-  const wanted = new Set(names.map((name) => name.toLowerCase()));
-  for (const entry of entries) {
-    if (!wanted.has(entry.toLowerCase())) continue;
-    const full = join(dir, entry);
-    if (fileStat(full)?.isFile() === true) return full;
-  }
-  return null;
-}
-
-class Gate {
-  private pending = false;
-  private resolve: (() => void) | null = null;
-
-  open(): void {
-    this.pending = true;
-    this.resolve?.();
-    this.resolve = null;
-  }
-
-  wait(): Promise<void> {
-    if (this.pending) {
-      this.pending = false;
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.resolve = () => {
-        this.pending = false;
-        resolve();
-      };
-    });
-  }
-}
-
-class LineBuffer {
-  private pending = "";
-
-  push(chunk: string): string[] {
-    this.pending += chunk;
-    const lines = this.pending.split(/\r?\n/);
-    this.pending = lines.pop() ?? "";
-    return lines;
-  }
-
-  flush(): string[] {
-    if (this.pending === "") return [];
-    const line = this.pending;
-    this.pending = "";
-    return [line];
-  }
-}
-
-interface RpcMessage {
-  id?: unknown;
-  method?: string;
-  params?: Record<string, unknown>;
-  result?: unknown;
-  error?: { code?: number; message?: string };
-}
-
-/** 换行分隔 JSON-RPC 2.0。与旧客户端一致：一行一个对象，不带 Content-Length。 */
-class RpcChannel {
-  private readonly lines = new LineBuffer();
-  private readonly queue: RpcMessage[] = [];
-  private readonly gate = new Gate();
-  private closed = false;
-
-  constructor(stdout: Readable) {
-    stdout.setEncoding("utf8");
-    stdout.on("data", (chunk: string) => {
-      for (const line of this.lines.push(chunk)) this.accept(line);
-      this.gate.open();
-    });
-    stdout.on("end", () => {
-      for (const line of this.lines.flush()) this.accept(line);
-      this.closed = true;
-      this.gate.open();
-    });
-  }
-
-  markClosed(): void {
-    this.closed = true;
-    this.gate.open();
-  }
-
-  /** stdout 已结束或被标记关闭：主循环据此区分「静默」与「轮次结束」。 */
-  get isClosed(): boolean {
-    return this.closed;
-  }
-
-  private accept(line: string): void {
-    const trimmed = line.trim();
-    if (trimmed === "") return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      this.queue.push({ method: "non-json", params: { raw: clip(trimmed, RAW_LINE_LIMIT) } });
-      return;
-    }
-    const record = asRecord(parsed);
-    if (!record) return;
-    const message: RpcMessage = {};
-    if ("id" in record) message.id = record["id"];
-    if (typeof record["method"] === "string") message.method = record["method"];
-    const params = asRecord(record["params"]);
-    if (params) message.params = params;
-    if ("result" in record) message.result = record["result"];
-    const error = asRecord(record["error"]);
-    if (error) {
-      const code = numberOrNull(error["code"]);
-      message.error = {
-        ...(code === null ? {} : { code }),
-        message: String(error["message"] ?? ""),
-      };
-    }
-    this.queue.push(message);
-  }
-
-  async next(timeoutMs: number, aborted: () => boolean): Promise<RpcMessage | null> {
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      if (aborted()) throw abortError();
-      const message = this.queue.shift();
-      if (message) return message;
-      if (this.closed) return null;
-      const left = deadline - Date.now();
-      if (left <= 0) return null;
-      await Promise.race([
-        this.gate.wait(),
-        new Promise((resolve) => setTimeout(resolve, Math.min(left, 250))),
-      ]);
-    }
-  }
-}
-
-function killTree(
-  child: CodexSpawned,
-  platform: NodeJS.Platform,
-  killProcess: (pid: number, signal: NodeJS.Signals | number) => void,
-): void {
-  const pid = child.pid;
-  if (pid === undefined) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-    return;
-  }
-  if (platform === "win32") {
-    try {
-      nodeSpawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    } catch {
-      try {
-        child.kill();
-      } catch {
-        // 进程可能已经退出
-      }
-    }
-    return;
-  }
-  try {
-    // POSIX：子进程是独立进程组组长（pgid=pid），向负 pid 发信号可连带杀掉 app-server 派生的命令进程。
-    killProcess(-pid, "SIGKILL");
-  } catch {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 进程可能已经退出
-    }
-  }
-}
 
 export class CodexAdapter implements HarnessAdapter {
   readonly id = "codex";
   readonly protocol_version = ADAPTER_PROTOCOL_VERSION;
+  // -c mcp_servers 握手和工具列举已真验；真模型调用等账号登录。
+  readonly tool_channel = "mcp_stdio" as const;
 
   private readonly homeDir: string;
   private readonly platform: NodeJS.Platform;
@@ -371,28 +226,28 @@ export class CodexAdapter implements HarnessAdapter {
   private readonly envPath: string | undefined;
   private readonly injectedHome: string | undefined;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly detectEnv: NodeJS.ProcessEnv;
   private readonly dataDirOf: () => string;
   private readonly rpcTimeoutMs: number;
-  private readonly killProcess: (pid: number, signal: NodeJS.Signals | number) => void;
+  private readonly killProcess: ((pid: number, signal: NodeJS.Signals | number) => void) | undefined;
+  private readonly taskkillSpawn: CodexOptions["taskkillSpawn"];
   private readonly isolatedHome: string | undefined;
 
   constructor(options: CodexOptions = {}) {
     this.rpcTimeoutMs = options.rpcTimeoutMs ?? RPC_TIMEOUT_MS;
-    this.killProcess =
-      options.killProcess ??
-      ((pid, signal) => {
-        process.kill(pid, signal);
-      });
+    this.killProcess = options.killProcess;
+    this.taskkillSpawn = options.taskkillSpawn;
     this.homeDir = options.homeDir ?? homedir();
     this.platform = options.platform ?? osPlatform();
     this.spawnImpl =
-      options.spawnImpl ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions) as unknown as CodexSpawned);
+      options.spawnImpl ?? ((command, args, spawnOptions) => realSpawn(command, args, spawnOptions) as CodexSpawned);
     this.nodePath = options.nodePath ?? process.execPath;
     this.exePath = options.exePath;
     this.envPath = options.envPath;
     this.injectedHome = options.codexHome;
     this.isolatedHome = options.isolatedHome;
     this.env = options.env ?? process.env;
+    this.detectEnv = detectionEnv(options.env, options.envPath);
     const injected = options.dataDir;
     this.dataDirOf =
       injected !== undefined ? () => injected : () => process.env["NEXUSCORE_DATA_DIR"] || join(homedir(), ".nexuscore");
@@ -406,34 +261,48 @@ export class CodexAdapter implements HarnessAdapter {
     const authStat = installed ? fileStat(auth) : null;
     const configured = authStat?.isFile() === true && authStat.size > 0;
 
-    let availability: HarnessDescriptor["availability"] = "ready";
+    // A1：装好又登录了也只是「已配置」，没真测过就是 unverified，ready 由注册表按矩阵推导。
+    let availability: HarnessDescriptor["availability"] = "unverified";
     let reason: string | null = null;
     // D-042：只看受管 home 的登录文件；用户个人 ~/.codex 的登录态不算 NexusCore 隔离目录可用。
     const isolatedHint =
       this.isolatedHome !== undefined && !configured
-        ? `在 NexusCore 隔离目录完成一次官方登录（CODEX_HOME=${this.isolatedHome} codex login），不会影响 ~/.codex`
+        ? localized(loc("在设置里给这个 Codex 实例点「官方登录」，NexusCore 会带受管 CODEX_HOME 拉起官方流程，不会影响 ~/.codex；手动方式在登录页的高级选项里", "Use “official login” for this Codex instance in Settings and NexusCore launches the official flow with the managed CODEX_HOME, leaving ~/.codex untouched; the manual route lives in the login page's advanced options"))
         : null;
     if (!installed) {
       availability = "not_installed";
-      reason = `未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`;
+      reason = this.notFoundReason();
     } else if (!configured) {
       availability = "not_configured";
-      reason = "未发现 codex auth.json（只检查文件是否存在且非空，不读取内容）";
+      reason = localized(loc("未发现 codex auth.json（只检查文件是否存在且非空，不读取内容）", "No codex auth.json was found (only existence and non-emptiness are checked, never contents)"));
     }
-    if (isolatedHint !== null && reason !== null) reason = `${reason}；${isolatedHint}`;
+    if (isolatedHint !== null && reason !== null) reason = localized(loc(`${reason}；${isolatedHint}`, `${reason}. ${isolatedHint}`));
 
     return {
       id: "codex",
       name: "codex",
-      description: "OpenAI codex app-server（JSON-RPC）驱动；只读探测入口与登录文件，绝不执行 --version。模型目录留到 M5。",
+      description: localized(loc("OpenAI codex app-server（JSON-RPC）驱动；只读探测入口与登录文件。模型目录未接入，当前代码路径未真测。", "OpenAI codex app-server (JSON-RPC) driver; it only probes the entry point and login files. The model catalog isn't connected, and the current code path hasn't been run for real.")),
       installed,
       version: entry?.version ?? null,
       auth_state: installed && configured ? "configured" : "missing",
+      install_state: !installed ? "not_installed" : !configured ? "installed_unconfigured" : "configured",
       availability,
       unavailable_reason: reason,
       capabilities: CAPABILITIES,
       models: [],
+      detection: entry?.detection ?? {
+        source: "none",
+        path: null,
+        version_source: null,
+        reason: this.notFoundReason(),
+        executable: null,
+      },
     };
+  }
+
+  private notFoundReason(): string {
+    const names = executableNames("codex", this.platform).join(" / ");
+    return localized(loc(`没找到 Codex（PATH 上没有可执行的 ${names}，npm 全局里也没有 @openai/codex）。在安装中心一键装一个槽位，或者手选已有的可执行文件`, `Codex wasn't found (no executable ${names} on PATH, and no @openai/codex in the npm global install). One-click install a slot in the install center, or pick an existing executable by hand`));
   }
 
   run(input: AdapterRunInput): AdapterRun {
@@ -455,7 +324,7 @@ export class CodexAdapter implements HarnessAdapter {
         return;
       }
       state.aborted = true;
-      if (state.child) killTree(state.child, this.platform, this.killProcess);
+      if (state.child) killTree(state.child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
       state.finishAbort?.();
     };
 
@@ -466,30 +335,50 @@ export class CodexAdapter implements HarnessAdapter {
     return { events: this.produce(input, state), cancel };
   }
 
-  /** config.exe → 全局 npm 包（原生 exe，否则 node + codex.js）→ PATH。只 stat，不执行。 */
+  private foundExe(exe: string, source: HarnessDetection["source"], reason: string): ResolvedEntry {
+    const near = versionNearExecutable(exe, "@openai/codex");
+    return {
+      command: exe,
+      prefix: [],
+      version: near?.version ?? null,
+      packageDir: null,
+      home: null,
+      detection: {
+        source,
+        path: exe,
+        version_source: near?.source ?? null,
+        reason: near ? reason : localized(loc(`${reason}；附近没有 package.json，版本未知（探测不执行程序）`, `${reason}; there's no package.json nearby, so the version is unknown (detection doesn't run programs)`)),
+        executable: isExecutableFile(exe, this.platform),
+      },
+    };
+  }
+
+  /**
+   * A10：显式配置 → 受管槽位 → PATH → npm 全局包（原生入口优先，否则
+   * node + codex.js）。只 stat，不执行。以前 PATH 只认 .exe/.cmd，npm
+   * 前缀还拼的是 Windows 布局（POSIX 缺 lib/），Ubuntu 上两条路全灭。
+   */
   private resolveEntry(): ResolvedEntry | null {
     if (this.exePath !== undefined) {
       return fileStat(this.exePath)?.isFile() === true
-        ? { command: this.exePath, prefix: [], version: null, packageDir: null }
+        ? this.foundExe(this.exePath, "config", localized(loc("用显式指定的入口", "Using the explicitly configured entry point")))
         : null;
     }
     const configured = this.readConfigExe();
     if (configured !== null) {
       return fileStat(configured)?.isFile() === true
-        ? { command: configured, prefix: [], version: this.versionNear(configured), packageDir: null }
+        ? this.foundExe(configured, "config", localized(loc("用你在安装中心选的路径", "Using the path you picked in the install center")))
         : null;
     }
     for (const record of readSlots(this.dataDirOf(), "codex")) {
       const entry = this.slotEntry(record);
       if (entry) return entry;
     }
-    const pkg = this.findNpmPackage();
-    if (pkg) return this.entryFromPackage(pkg);
-    const pathValue = this.envPath ?? this.env["PATH"] ?? "";
-    for (const dir of pathValue.split(delimiter)) {
-      if (dir.trim() === "") continue;
-      const found = findNamed(dir, ["codex.exe", "codex.cmd"]);
-      if (found) return { command: found, prefix: [], version: null, packageDir: null };
+    const onPath = findOnPath(["codex"], this.detectEnv["PATH"] ?? "", this.platform);
+    if (onPath) return this.foundExe(onPath, "path", localized(loc("在 PATH 上找到可执行的 codex", "Found an executable codex on PATH")));
+    const pkg = findNpmGlobalPackage("@openai/codex", this.detectEnv, this.platform);
+    if (pkg) {
+      return this.entryFromPackage(pkg, null, "global_npm", localized(loc("在 npm 全局安装里找到 @openai/codex（PATH 上没有 codex，多半是全局 bin 没进 PATH）", "Found @openai/codex in the npm global install (codex isn't on PATH, probably because the global bin never made it there)")));
     }
     return null;
   }
@@ -498,7 +387,12 @@ export class CodexAdapter implements HarnessAdapter {
   private slotEntry(record: SlotRecord): ResolvedEntry | null {
     const pkg = checkNpmPackage(record.root, "@openai/codex");
     if (!pkg) return null;
-    return this.entryFromPackage(join(record.root, "node_modules", "@openai", "codex"));
+    return this.entryFromPackage(
+      join(record.root, "node_modules", "@openai", "codex"),
+      record.home,
+      "slot",
+      localized(loc(`用受管槽位 ${record.id}（${pkg.version}）`, `Using managed slot ${record.id} (${pkg.version})`)),
+    );
   }
 
   /** 会话指定 harness_slot 时只用该槽位；否则沿用默认解析顺序。 */
@@ -508,16 +402,16 @@ export class CodexAdapter implements HarnessAdapter {
     if (!record) {
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        `codex 槽位不存在: ${slotId}`,
-        "检查会话的 harness_slot 或 slots.json",
+        localized(loc(`codex 槽位不存在: ${slotId}`, `codex slot doesn't exist: ${slotId}`)),
+        localized(loc("检查会话的 harness_slot 或 slots.json", "Check the session's harness_slot or slots.json")),
       );
     }
     const entry = this.slotEntry(record);
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `codex 槽位 ${slotId} 的包不完整`,
-        "重新安装该槽位，或在会话里换一个槽位",
+        localized(loc(`codex 槽位 ${slotId} 的包不完整`, `The codex slot ${slotId} package is incomplete`)),
+        localized(loc("重新安装该槽位，或在会话里换一个槽位", "Reinstall that slot, or pick another slot in the session")),
       );
     }
     return entry;
@@ -550,53 +444,81 @@ export class CodexAdapter implements HarnessAdapter {
     return this.isolatedHome ?? this.injectedHome ?? this.readConfig().codexHome ?? join(this.homeDir, ".codex");
   }
 
-  private findNpmPackage(): string | null {
-    const candidates: string[] = [];
-    const prefix = this.env["NPM_CONFIG_PREFIX"];
-    if (typeof prefix === "string" && prefix.trim() !== "") {
-      candidates.push(join(prefix, "node_modules", "@openai", "codex"));
+  /**
+   * 包里的入口：先找平台原生二进制，找不到才用 node 跑 codex.js。
+   * A2 实测布局：原生包是兄弟目录 `@openai/codex-linux-x64/vendor/<triple>/bin/codex`
+   * （npm 把可选依赖提升了），旧代码只找包内 node_modules，永远落空。
+   * 这里按目录名扫，不写死架构，arm64 也不用猜三元组。
+   */
+  private vendorExe(pkg: string): string | null {
+    const known = VENDOR_EXE[this.platform];
+    const scopes = [join(pkg, ".."), join(pkg, "node_modules", "@openai")];
+    if (known) {
+      for (const scope of scopes) {
+        const exe = join(scope, known.dir.replace(/^@openai\//, ""), known.exe);
+        if (fileStat(exe)?.isFile() === true) return exe;
+      }
     }
-    const appData = this.env["APPDATA"];
-    if (typeof appData === "string" && appData.trim() !== "") {
-      candidates.push(join(appData, "npm", "node_modules", "@openai", "codex"));
-    }
-    for (const dir of candidates) {
-      if (fileStat(join(dir, "package.json"))?.isFile() === true) return dir;
+    const prefix = this.platform === "win32" ? "codex-win32-" : this.platform === "darwin" ? "codex-darwin-" : "codex-linux-";
+    const exeName = this.platform === "win32" ? "codex.exe" : "codex";
+    for (const scope of scopes) {
+      let entries: string[] = [];
+      try {
+        entries = readdirSync(scope);
+      } catch {
+        continue;
+      }
+      for (const entry of entries.filter((name) => name.startsWith(prefix))) {
+        const vendor = join(scope, entry, "vendor");
+        let triples: string[] = [];
+        try {
+          triples = readdirSync(vendor);
+        } catch {
+          continue;
+        }
+        for (const triple of triples) {
+          const exe = join(vendor, triple, "bin", exeName);
+          if (fileStat(exe)?.isFile() === true) return exe;
+        }
+      }
     }
     return null;
   }
 
-  private entryFromPackage(pkg: string): ResolvedEntry {
-    const version = this.readVersion(join(pkg, "package.json"));
-    const vendor = VENDOR_EXE[this.platform];
-    if (vendor) {
-      const exe = join(pkg, "node_modules", vendor.dir, vendor.exe);
-      if (fileStat(exe)?.isFile() === true) {
-        return { command: exe, prefix: [], version, packageDir: pkg };
-      }
+  private entryFromPackage(
+    pkg: string,
+    home: string | null,
+    source: HarnessDetection["source"],
+    reason: string,
+  ): ResolvedEntry {
+    const version = packageVersion(pkg, "@openai/codex");
+    const detection = (path: string, executable: boolean | null, note: string): HarnessDetection => ({
+      source,
+      path,
+      version_source: version?.source ?? null,
+      reason: `${reason}；${note}`,
+      executable,
+    });
+    const native = this.vendorExe(pkg);
+    if (native) {
+      return {
+        command: native,
+        prefix: [],
+        version: version?.version ?? null,
+        packageDir: pkg,
+        home,
+        detection: detection(native, isExecutableFile(native, this.platform), localized(loc("用平台原生二进制", "Using the platform native binary"))),
+      };
     }
     const script = join(pkg, "bin", "codex.js");
-    if (fileStat(script)?.isFile() === true) {
-      return { command: this.nodePath, prefix: [script], version, packageDir: pkg };
-    }
-    return { command: join(pkg, "bin", "codex.js"), prefix: [], version, packageDir: pkg };
-  }
-
-  private readVersion(packageJson: string): string | null {
-    if (fileStat(packageJson)?.isFile() !== true) return null;
-    try {
-      const parsed = asRecord(JSON.parse(readFileSync(packageJson, "utf8")));
-      const version = parsed?.["version"];
-      return typeof version === "string" && version.trim() !== "" ? version : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** config.exe 指到包内文件时，顺带读同包的版本。 */
-  private versionNear(exe: string): string | null {
-    const direct = this.readVersion(join(exe, "..", "..", "package.json"));
-    return direct;
+    return {
+      command: this.nodePath,
+      prefix: [script],
+      version: version?.version ?? null,
+      packageDir: pkg,
+      home,
+      detection: detection(script, null, localized(loc("没找到平台原生包，用 Node 跑 codex.js（它自己会再找原生入口，缺了会在运行时报错）", "No platform native package, so Node runs codex.js (it looks for the native entry point itself and will error at runtime if it's missing)"))),
+    };
   }
 
   private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
@@ -606,28 +528,34 @@ export class CodexAdapter implements HarnessAdapter {
     if (!entry) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_INSTALLED,
-        `未找到 codex；可在 ${join(this.dataDirOf(), "harness", "codex", "config.json")} 配置 exe`,
-        "安装 @openai/codex、在配置里填写 exe 路径，或一键安装 codex 槽位",
+        this.notFoundReason(),
+        localized(loc("在安装中心一键安装 codex 槽位，或手选已有的可执行文件", "One-click install a codex slot in the install center, or pick an existing executable by hand")),
       );
     }
-    // 沙箱/审批映射：默认 workspace-write（成员/会话未指定权限时也要能在会话工作目录里写文件、跑命令）。
-    const requested = input.permission_mode;
-    let mode: (typeof PERMISSION_MODES)[number] = "workspace-write";
+    // A7（BUG-A7-1）：沙箱和审批策略只认 runtime 解析好的预设。
+    // 以前这里「没指定就 workspace-write + approvalPolicy never」，
+    // 用户以为没给权限，实际上它能写能跑且永不询问——那是用安全换
+    // 能跑通。裸调用没给 permission 时按最严处理：显式原生档照校验，
+    // 没指定就只读+不问，绝不默认放行。
+    const permission = input.permission ?? null;
+    const requested = permission ? permission.native_mode : input.permission_mode;
+    let mode: (typeof PERMISSION_MODES)[number] = "read-only";
     if (requested !== null && requested !== "") {
       if (!(PERMISSION_MODES as readonly string[]).includes(requested)) {
         throw new NxcError(
           ERROR_CODES.HARNESS_NOT_SUPPORTED,
-          `codex 适配器不支持权限模式「${requested}」`,
-          "可选值：read-only / workspace-write / danger-full-access",
+          localized(loc(`codex 适配器不支持权限模式「${requested}」`, `The codex adapter doesn't support permission mode “${requested}”`)),
+          localized(loc("改用权限预设（read_only / workspace / ask / full_access），或原生档 read-only / workspace-write / danger-full-access", "Use a permission preset (read_only / workspace / ask / full_access), or a native mode: read-only / workspace-write / danger-full-access")),
         );
       }
       mode = requested as (typeof PERMISSION_MODES)[number];
     }
+    const approvalPolicy = permission?.approval_policy ?? "never";
 
     const cwd = this.resolveCwd(input);
     const memoryText = input.memory_injection ? composeMemoryInjectionText(input.memory_injection) : "";
     const memoryControl = input.memory_injection !== null && input.memory_injection !== undefined;
-    const launched = this.launchSpec(entry, cwd, memoryControl);
+    const launched = this.launchSpec(entry, cwd, memoryControl, input);
 
     let child: CodexSpawned;
     try {
@@ -637,49 +565,31 @@ export class CodexAdapter implements HarnessAdapter {
     }
     state.child = child;
 
-    // manifest 只在 spawn 成功之后写；写失败不拖垮本轮。
+    // manifest 只在 spawn 成功之后写。写失败不杀轮次，但必须让用户看见
+    // （C10 已知 Bug：以前 catch 里什么都不做）。
     if (memoryControl || this.isolatedHome !== undefined) {
-      try {
-        appendInjectionManifest(this.dataDirOf(), this.manifestEntry(input, entry, memoryText, memoryControl));
-      } catch {
-        // 审计清单写失败不影响轮次。
-      }
+      const { warning } = recordInjection(
+        this.dataDirOf(),
+        this.manifestEntry(input, entry, memoryText, memoryControl),
+      );
+      if (warning !== null) yield manifestWarningEvent(warning);
     }
 
-    const rawTail: string[] = [];
-    let stderr = "";
-    let exitCode: number | null = null;
-    let exitSignal: NodeJS.Signals | null = null;
-    let spawnError: Error | null = null;
-    let exited = false;
+    const diagnostics = new RunDiagnostics();
+    const tracked = trackRpcChild(child, diagnostics);
+    const channel = tracked.channel;
+    const usage = new CumulativeUsage(input.turn_id);
+    let sawText = false;
+    let lastNoticeAt = Date.now();
 
-    const stdout = child.stdout ?? Readable.from([]);
-    const stderrStream = child.stderr ?? Readable.from([]);
-    const channel = new RpcChannel(stdout);
-    stderrStream.setEncoding("utf8");
-    stderrStream.on("data", (chunk: string) => {
-      stderr += chunk;
-      if (stderr.length > STDERR_LIMIT * 8) stderr = stderr.slice(-STDERR_LIMIT * 4);
-    });
-    child.once("error", (error) => {
-      spawnError = error;
-      exited = true;
-      channel.markClosed();
-    });
-    child.once("exit", (code, signal) => {
-      exitCode = code;
-      exitSignal = signal;
-      exited = true;
-      channel.markClosed();
-    });
-
-    let abortWait: Promise<never> = new Promise(() => undefined);
-    abortWait = new Promise<never>((_, reject) => {
+    const abortWait = new Promise<never>((_, reject) => {
       state.finishAbort = () => reject(abortError());
       if (state.aborted) reject(abortError());
     });
+    void abortWait.catch(() => undefined);
 
-    const deadline = Date.now() + RUN_TIMEOUT_MS;
+    // A7：等审批的时间不算轮次超时——人走开十分钟，轮次不该被判死。
+    let deadline = Date.now() + (input.instance_run?.run_timeout_ms ?? RUN_TIMEOUT_MS);
     let nextId = 1;
     let sawSuccess = false;
     let failure: NxcError | null = null;
@@ -695,6 +605,76 @@ export class CodexAdapter implements HarnessAdapter {
       }
     };
 
+    /**
+     * A7：服务端发起的请求（审批 RPC）。有审批回调就翻成统一条目、
+     * 真等收件箱的决定、再真回给原生进程；没回调一律拒绝。
+     * 等待期间只阻塞这个轮次，状态由 runtime 写 waiting_approval。
+     */
+    const handleServerRequest = async (message: RpcMessage): Promise<AdapterEvent[]> => {
+      const method = message.method ?? "";
+      if (!APPROVAL_METHODS.has(method) || !input.approval) {
+        this.declineApproval(message, send);
+        return APPROVAL_METHODS.has(method)
+          ? [{
+              type: "adapter.warning",
+              data: {
+                code: "NXC-HARNESS-APPROVAL_DENIED",
+                message: "codex 请求审批，但这一轮没有审批通道在场，已拒绝（不会自动同意）",
+              },
+            }]
+          : [];
+      }
+      const params = message.params ?? {};
+      const command = Array.isArray(params["command"])
+        ? (params["command"] as unknown[]).map(String).join(" ")
+        : typeof params["command"] === "string"
+          ? params["command"]
+          : null;
+      const target =
+        command ??
+        (typeof params["grantRoot"] === "string" ? params["grantRoot"] : null) ??
+        (typeof params["cwd"] === "string" && method.includes("fileChange") ? params["cwd"] : null);
+      const reason = typeof params["reason"] === "string" ? params["reason"] : null;
+      const startedWaiting = Date.now();
+      const outcome = await input.approval({
+        channel: "native_rpc",
+        action_kind: method.includes("commandExecution")
+          ? "command"
+          : method.includes("fileChange")
+            ? "file_write"
+            : "other",
+        tool_name: method,
+        summary:
+          command !== null
+            ? `运行命令：${command}`
+            : method.includes("fileChange")
+              ? `写文件${target ? `：${target}` : ""}${reason ? `（${reason}）` : ""}`
+              : `申请额外权限${reason ? `：${reason}` : ""}`,
+        params,
+        target,
+        // Codex RPC 只认批/拒，改条件得拒绝后让模型重发，如实标。
+        supports_modify: false,
+      });
+      deadline += Date.now() - startedWaiting;
+      // 应答形状按 v2 协议：{ decision: accept | acceptForSession | decline }。
+      // 本会话批准在 NexusCore 侧也有授权记录，两边对得上；批准一次
+      // 绝不发 acceptForSession，同类动作下次还会再问。
+      send({
+        id: message.id,
+        result: {
+          decision:
+            outcome.decision === "deny"
+              ? "decline"
+              : outcome.decision === "allow_session"
+                ? "acceptForSession"
+                : "accept",
+        },
+      });
+      return [];
+    };
+    const isServerRequest = (message: RpcMessage): boolean =>
+      message.id !== undefined && !!message.method && message.result === undefined && !message.error;
+
     const early: AdapterEvent[] = [];
     const request = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
       const id = nextId;
@@ -704,41 +684,38 @@ export class CodexAdapter implements HarnessAdapter {
       for (;;) {
         if (state.aborted) throw abortError();
         if (Date.now() > deadline) {
-          throw new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "codex 轮次超时", "检查 codex 登录态与配置");
+          throw classifiedError({ harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true }, "codex 轮次超时（总时限到点）");
         }
         const left = waitUntil - Date.now();
         if (left <= 0) {
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            `codex ${method} 超时`,
-            "检查 codex 登录态与配置",
+          throw classifiedError(
+            { harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), timed_out: true },
+            `codex ${method} 超时（握手阶段，${this.rpcTimeoutMs}ms 没响应）`,
           );
         }
         const message = await Promise.race([channel.next(left, () => state.aborted), abortWait]);
         if (message === null) {
-          if (spawnError) throw this.spawnFailure(spawnError);
-          throw new NxcError(
-            ERROR_CODES.HARNESS_EXEC_FAILED,
-            `codex ${method} 未返回响应`,
-            "检查 codex 登录态与配置",
+          if (tracked.spawnError()) throw this.spawnFailure(tracked.spawnError());
+          throw classifiedError(
+            { harness: "codex", exit_code: tracked.exitCode(), signal: tracked.signal(), stdout: diagnostics.rawTail.join("\n"), stderr: tracked.stderr() },
+            `codex ${method} 未返回响应：${redact(clip(tracked.stderr(), MESSAGE_LIMIT))}`,
           );
         }
-        if (message.method === "non-json") {
-          rawTail.push(String(message.params?.["raw"] ?? ""));
-          if (rawTail.length > RAW_TAIL) rawTail.shift();
-          continue;
-        }
+        if (message.method === "non-json") continue; // 已进诊断
         if (message.id === id && (message.result !== undefined || message.error)) {
           if (message.error) {
-            throw new NxcError(
-              ERROR_CODES.HARNESS_EXEC_FAILED,
+            throw classifiedError(
+              { harness: "codex", exit_code: null, stdout: "", stderr: tracked.stderr(), message: message.error.message ?? "" },
               redact(clip(message.error.message || `codex ${method} 失败`, MESSAGE_LIMIT)),
-              "检查 codex 登录态与配置",
             );
           }
           return message.result;
         }
-        const produced = this.consume(message, input.turn_id, state, seenTools, send);
+        if (isServerRequest(message)) {
+          early.push(...(await handleServerRequest(message)));
+          continue;
+        }
+        const produced = this.consume(message, input.turn_id, state, seenTools, send, diagnostics, usage);
         early.push(...produced.events);
         if (produced.fatal) throw produced.fatal;
       }
@@ -753,8 +730,8 @@ export class CodexAdapter implements HarnessAdapter {
 
       const resume = input.harness_session_id !== null && input.harness_session_id !== "";
       const threadParams: Record<string, unknown> = resume
-        ? { threadId: input.harness_session_id, sandbox: mode, approvalPolicy: "never" }
-        : { cwd, sandbox: mode, approvalPolicy: "never" };
+        ? { threadId: input.harness_session_id, sandbox: mode, approvalPolicy }
+        : { cwd, sandbox: mode, approvalPolicy };
       // 受管注入只走 developerInstructions，绝不设置 baseInstructions（不替换系统提示词）。
       if (memoryText !== "") threadParams["developerInstructions"] = memoryText;
       const started = asRecord(await request(resume ? "thread/resume" : "thread/start", threadParams));
@@ -768,8 +745,8 @@ export class CodexAdapter implements HarnessAdapter {
       if (threadId === "") {
         throw new NxcError(
           ERROR_CODES.HARNESS_EXEC_FAILED,
-          "codex thread/start 未返回 thread id",
-          "检查 codex 登录态与配置",
+          localized(loc("codex thread/start 未返回 thread id", "codex thread/start didn't return a thread id")),
+          localized(loc("检查 codex 登录态与配置", "Check the codex login state and configuration")),
         );
       }
       state.threadId = threadId;
@@ -800,16 +777,26 @@ export class CodexAdapter implements HarnessAdapter {
         ]);
         if (message === null) {
           // 单次等待超时 ≠ 轮次结束：子进程还活着就继续等（真实 codex 传输回退可能静默 2 分钟以上）。
-          if (channel.isClosed || exited) break;
+          if (channel.isClosed || tracked.exited()) break;
+          if (Date.now() - lastNoticeAt >= 60_000) {
+            lastNoticeAt = Date.now();
+            yield { type: "adapter.warning", data: { code: "HARNESS_STILL_RUNNING", message: "codex 长时间没输出，进程还活着，继续等（传输回退静默两分钟以上都见过）" } };
+          }
           continue;
         }
-        if (message.method === "non-json") {
-          rawTail.push(String(message.params?.["raw"] ?? ""));
-          if (rawTail.length > RAW_TAIL) rawTail.shift();
+        if (message.method === "non-json") continue; // 已进诊断
+        // A7：服务端请求（审批）先于普通事件消费——审批 RPC 不是未知事件，
+        // 不能进诊断更不能没人应答；等审批的时间在 handleServerRequest
+        // 里加回 deadline，不算轮次超时。
+        if (isServerRequest(message)) {
+          for (const event of await handleServerRequest(message)) yield event;
           continue;
         }
-        const produced = this.consume(message, input.turn_id, state, seenTools, send);
-        for (const event of produced.events) yield event;
+        const produced = this.consume(message, input.turn_id, state, seenTools, send, diagnostics, usage);
+        for (const event of produced.events) {
+          if (event.type === "item.text.delta") sawText = true;
+          yield event;
+        }
         if (produced.fatal) {
           failure = produced.fatal;
           break;
@@ -819,26 +806,28 @@ export class CodexAdapter implements HarnessAdapter {
           break;
         }
       }
-      if (!sawSuccess && !failure && Date.now() >= deadline) {
-        failure = new NxcError(ERROR_CODES.HARNESS_EXEC_FAILED, "codex 轮次超时", "检查 codex 登录态与配置");
-      }
-
-      if (failure) throw failure;
+      const timedOut = !sawSuccess && !failure && Date.now() >= deadline;
+      if (usage.degradedNote) diagnostics.degraded(usage.degradedNote);
+      const finalUsage = usage.final();
+      if (finalUsage && sawSuccess) yield { type: "usage", data: { usage: finalUsage } };
+      for (const unknownEvent of diagnostics.unknownEventItems()) yield unknownEvent;
+      const warning = diagnostics.warning("codex");
+      if (warning) yield warning;
       if (state.aborted) throw abortError();
-      if (spawnError) throw this.spawnFailure(spawnError);
-      if (!sawSuccess && exited) {
-        const tail = redact(clip(stderr || rawTail.join("\n"), STDERR_LIMIT));
-        const codeText = exitSignal !== null ? `信号 ${exitSignal}` : `退出码 ${exitCode ?? "null"}`;
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          tail === "" ? `codex ${codeText}` : `codex ${codeText}：${tail}`,
-          "检查 codex 登录态与配置",
-        );
-      }
+      // 以前 stdout 关了但进程没退会直接落到成功（!sawSuccess && exited
+      // 才报错）。现在走公共判定：没终局就是没终局。
+      const failed = finalizeRun({
+        harness: "codex",
+        outcome: tracked.outcome({ fatal: failure, timedOut, sawText }),
+        diagnostics,
+        sawTerminal: sawSuccess,
+        spawnFailure: (e) => this.spawnFailure(e),
+      });
+      if (failed) throw failed;
     } catch (error) {
       if (isAbort(error) || state.aborted) {
         this.interrupt(state, send);
-        if (state.child) killTree(state.child, this.platform, this.killProcess);
+        if (state.child) killTree(state.child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
         throw abortError();
       }
       throw error;
@@ -850,6 +839,8 @@ export class CodexAdapter implements HarnessAdapter {
       } catch {
         // 管道可能已经断了
       }
+      // app-server 是常驻进程，轮次结束不杀就会一轮漏一个。
+      if (!tracked.exited()) killTree(child, this.platform, { killProcess: this.killProcess, taskkillSpawn: this.taskkillSpawn });
     }
   }
 
@@ -867,7 +858,7 @@ export class CodexAdapter implements HarnessAdapter {
    * 一条服务端消息 → 事件。
    * 通知名按旧客户端核实：item/agentMessage/delta、item/reasoning/delta、
    * item/started、item/completed、thread/tokenUsage/updated、turn/completed。
-   * 审批请求一律拒绝：M2 没有审批交互界面。
+   * 审批请求在调用方先被 handleServerRequest 截走；这里只剩兜底拒绝。
    */
   private consume(
     message: RpcMessage,
@@ -875,6 +866,8 @@ export class CodexAdapter implements HarnessAdapter {
     state: RunState,
     seenTools: Set<string>,
     send: (payload: Record<string, unknown>) => void,
+    diagnostics: RunDiagnostics,
+    cumulative: CumulativeUsage,
   ): { events: AdapterEvent[]; fatal: NxcError | null; done: boolean; success: boolean } {
     const events: AdapterEvent[] = [];
     const method = message.method;
@@ -886,7 +879,7 @@ export class CodexAdapter implements HarnessAdapter {
         type: "adapter.warning",
         data: {
           code: "NXC-HARNESS-APPROVAL_DENIED",
-          message: "codex 请求审批，已默认拒绝（审批交互待后续接入）",
+          message: "codex 请求审批，但这一轮没有审批通道在场，已拒绝",
         },
       });
       return { events, fatal: null, done: false, success: false };
@@ -960,9 +953,35 @@ export class CodexAdapter implements HarnessAdapter {
       return { events, fatal: null, done: false, success: false };
     }
 
+    if (method === "error") {
+      // A2 实测：无凭据时握手全成功，然后 error 通知 willRetry:true
+      // （Reconnecting...）。会重试的记降级继续等，不重试的直接分类失败，
+      // 不许把「握手成功」当健康信号。
+      const err = asRecord(params["error"]) ?? params;
+      const message = String(err["message"] ?? params["message"] ?? "codex 报错");
+      if (params["willRetry"] === true || err["willRetry"] === true) {
+        diagnostics.degraded(`codex 上游重试中：${clip(message, 120)}`);
+        return { events, fatal: null, done: false, success: false };
+      }
+      return {
+        events,
+        fatal: classifiedError(
+          { harness: "codex", exit_code: null, stdout: JSON.stringify(params).slice(0, 800), stderr: "", message },
+          redact(clip(message, MESSAGE_LIMIT)),
+        ),
+        done: true,
+        success: false,
+      };
+    }
+
     if (method === "thread/tokenUsage/updated") {
-      const usage = usageFrom(params);
-      if (usage) events.push({ type: "usage", data: { usage } });
+      const tokenUsage = asRecord(params["tokenUsage"]);
+      const total = usageFrom(asRecord(tokenUsage?.["total"]));
+      const last = usageFrom(asRecord(tokenUsage?.["last"]));
+      // BUG-A9-4：total 是线程累计，记本轮差值；只取 last 会让工具
+      // 调用越多的轮次少记得越厉害。没有 total 才退回 last 增量。
+      const snapshot = total ? cumulative.push(total, last) : last;
+      if (snapshot) events.push({ type: "usage", data: { usage: snapshot } });
       return { events, fatal: null, done: false, success: false };
     }
 
@@ -974,62 +993,139 @@ export class CodexAdapter implements HarnessAdapter {
       const errText = typeof errObj?.["message"] === "string" ? errObj["message"] : `codex 轮次状态 ${status}`;
       return {
         events,
-        fatal: new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
+        fatal: classifiedError(
+          { harness: "codex", exit_code: null, stdout: JSON.stringify(params).slice(0, 800), stderr: "", message: errText },
           redact(clip(errText, MESSAGE_LIMIT)),
-          "检查 codex 登录态与配置",
         ),
         done: true,
         success: false,
       };
     }
 
+    const benign = [
+      "thread/started", "turn/started", "thread/status/changed", "remoteControl/status/changed",
+      "item/started", "thread/name/updated", "mcpServer/startupStatus/updated", "account/rateLimits/updated",
+      "item/commandExecution/outputDelta", "turn/diff/updated", "turn/plan/updated",
+    ];
+    if (!benign.includes(method)) diagnostics.unknown(method);
     return { events, fatal: null, done: false, success: false };
   }
 
   /**
-   * M2 没有审批交互界面，服务端发起的审批请求一律拒绝。
+   * 没有审批回调时的兜底：拒绝，绝不自动同意。
    * 应答形状按旧客户端核实：{ id, result: { decision: "decline" } }。
    * 未知请求同样回一个 JSON-RPC 错误，避免 codex 一直等。
    */
   private declineApproval(message: RpcMessage, send: (payload: Record<string, unknown>) => void): void {
     const method = message.method ?? "";
-    if (
-      method === "item/commandExecution/requestApproval" ||
-      method === "item/fileChange/requestApproval" ||
-      method === "item/permissions/requestApproval"
-    ) {
+    if (APPROVAL_METHODS.has(method)) {
       send({ id: message.id, result: { decision: "decline" } });
       return;
     }
     send({ id: message.id, error: { code: -32601, message: `Unsupported method: ${method}` } });
   }
 
+
+  /**
+   * 官方目录没登录也能拉（0.179.0 实测，旧说法错了）。短命
+   * app-server：initialize → model/list → 杀掉。目录在不等于能跑，
+   * 真链路仍等账号；拉不到就回空加原因，设置页继续允许手填。
+   */
+  async official_model_catalog(): Promise<{ entries: import("@nexuscore/contracts").ModelCatalogEntry[]; unavailable_reason: string | null }> {
+    const entry = this.resolveEntry();
+    if (!entry) return { entries: [], unavailable_reason: localized(loc("没装 Codex，官方目录拉不到；手填模型 ID 仍能用。", "Codex isn't installed, so the official catalog can't be fetched; hand-entered model IDs still work.")) };
+    const home = this.isolatedHome ?? join(this.dataDirOf(), "harness", "codex", "catalog-home");
+    mkdirSync(home, { recursive: true });
+    const launched = this.launchSpec(entry, home, false);
+    let child: CodexSpawned;
+    try { child = this.spawnImpl(launched.command, launched.args, { ...launched.options, env: { ...launched.options.env, CODEX_HOME: home } }); }
+    catch { return { entries: [], unavailable_reason: localized(loc("Codex app-server 没起来，官方目录这回没拉到。", "The Codex app-server didn't start, so the official catalog wasn't fetched this time.")) }; }
+    try {
+      const tracked = trackRpcChild(child, new RunDiagnostics());
+      const send = (o: Record<string, unknown>) => { try { child.stdin?.write(`${JSON.stringify(o)}\n`); } catch { /* 关了 */ } };
+      const wait = async (id: number): Promise<RpcMessage | null> => {
+        const deadline = Date.now() + 15000;
+        while (Date.now() < deadline) {
+          const msg = await tracked.channel.next(Math.max(1, deadline - Date.now()), () => false);
+          if (!msg) return null;
+          if (msg.id === id) return msg;
+        }
+        return null;
+      };
+      send({ id: 1, method: "initialize", params: { clientInfo: { name: "nexuscore", title: "NexusCore", version: "0.1" }, capabilities: {} } });
+      if (!(await wait(1))) throw new Error("initialize");
+      send({ method: "initialized", params: {} });
+      send({ id: 2, method: "model/list", params: {} });
+      const reply = await wait(2);
+      const data = asRecord(reply?.result)?.["data"];
+      if (!Array.isArray(data)) throw new Error(reply?.error?.message ?? "model/list");
+      const entries = data.flatMap((raw) => {
+        const m = asRecord(raw);
+        const id = typeof m?.["id"] === "string" ? m["id"] : typeof m?.["model"] === "string" ? m["model"] : null;
+        if (!m || !id || m["hidden"] === true) return [];
+        const efforts = Array.isArray(m["supportedReasoningEfforts"])
+          ? m["supportedReasoningEfforts"].flatMap((e) => { const v = typeof e === "string" ? e : asRecord(e)?.["reasoningEffort"]; return typeof v === "string" && (EFFORTS as readonly string[]).includes(v) ? [v] : []; })
+          : [...EFFORTS];
+        return [{
+          id,
+          label: typeof m["displayName"] === "string" ? m["displayName"] : id,
+          source: "official_api" as const,
+          context_tokens: numberOrNull(m["contextWindow"]),
+          max_output_tokens: null,
+          multimodal: Array.isArray(m["inputModalities"]) ? m["inputModalities"].includes("image") : null,
+          efforts,
+          ...(m["isDefault"] === true ? { is_default: true } : {}),
+        }];
+      });
+      return { entries, unavailable_reason: entries.length ? null : localized(loc("官方目录回了空清单；手填仍能用。", "The official catalog came back empty; hand-entry still works.")) };
+    } catch (error) {
+      return { entries: [], unavailable_reason: localized(loc(`官方目录这回没拉到（${error instanceof Error ? error.message : "未知"}）；手填模型 ID 仍能用。`, `The official catalog wasn't fetched this time (${error instanceof Error ? error.message : "unknown"}); hand-entered model IDs still work.`)) };
+    } finally {
+      try { child.kill("SIGKILL"); } catch { /* 已退 */ }
+    }
+  }
+
   private launchSpec(
     entry: ResolvedEntry,
     cwd: string,
     memoryControl: boolean,
+    input?: AdapterRunInput,
   ): { command: string; args: string[]; options: SpawnOptions } {
     const logical = [...entry.prefix, "app-server"];
     // 受管关闭原生记忆：只在临时启动参数里加开关，绝不修改 ~/.codex/config.toml。
-    if (memoryControl) logical.push("--disable", "memories", "-c", "features.memories=false");
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    if (this.isolatedHome !== undefined) {
-      // D-042：受管 home 优先于 injectedHome / config.codexHome。
-      mkdirSync(this.isolatedHome, { recursive: true });
-      env["CODEX_HOME"] = this.isolatedHome;
-    } else {
-      const home = this.injectedHome ?? this.readConfig().codexHome;
-      if (home) env["CODEX_HOME"] = home;
+    if (memoryControl) logical.push(...CODEX_MEMORY_OFF_FLAGS);
+    const channel = input?.tool_channel ?? null;
+    if (channel) {
+      // 工具桥只进启动参数，不污染 CODEX_HOME 的 config.toml。TOML
+      // 基本字符串和 JSON 字符串同形（路径里的反斜杠/引号都转义）。
+      // capability 不进 argv：env 里只有 0600 桥配置文件的路径。
+      const name = channel.server_name;
+      logical.push(
+        "-c", `mcp_servers.${name}.command=${JSON.stringify(channel.node_path)}`,
+        "-c", `mcp_servers.${name}.args=[${JSON.stringify(channel.shim_path)}]`,
+        "-c", `mcp_servers.${name}.env={NEXUSCORE_TOOL_BRIDGE_CONFIG=${JSON.stringify(channel.bridge_config_file)}}`,
+      );
     }
-    const base: SpawnOptions = {
-      cwd,
-      env,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: true,
-      // POSIX 下让 app-server 成为新进程组组长，取消时才能整组终止；win32 保持现状（走 taskkill /T）。
-      detached: this.platform !== "win32",
-    };
+    // A4：白名单组装。实例 home 优先，其次 D-042 的受管 home，最后旧配置。
+    // CODEX_HOME 必须预先存在（A2 实测），mkdir 是必需不是保险。
+    const instanceHome = input?.instance_run?.home_path ?? null;
+    // A11：指名槽位又没实例 home 时用槽位自己的 home，换版本不串数据。
+    const slotHome = input?.harness_slot ? entry.home : null;
+    const home =
+      instanceHome ??
+      this.injectedHome ??
+      slotHome ??
+      this.isolatedHome ??
+      this.readConfig().codexHome ??
+      undefined;
+    if (instanceHome !== null || slotHome !== null || this.isolatedHome !== undefined) {
+      mkdirSync(home!, { recursive: true });
+    }
+    const env = assembleChildEnv({
+      base: this.env,
+      injected: { ...(input?.instance_run?.env ?? {}), ...(home ? { CODEX_HOME: home } : {}) },
+    });
+    const base: SpawnOptions = childSpawnOptions(this.platform, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
     if (!isCmdShim(entry.command)) {
       return { command: entry.command, args: logical, options: base };
     }
@@ -1049,74 +1145,58 @@ export class CodexAdapter implements HarnessAdapter {
     memoryText: string,
     memoryControl: boolean,
   ): InjectionManifestEntry {
-    const injection = input.memory_injection ?? null;
-    const isolated = this.isolatedHome;
+    const isolated = input.instance_run?.home_path ?? this.isolatedHome;
     return {
-      adapter: "codex",
-      adapter_version: entry.version ?? null,
-      profile: input.harness_profile ?? null,
-      method: memoryControl
-        ? memoryText === ""
-          ? "managed_launch_flags"
-          : "managed_launch_flags+developer_instructions"
-        : "managed_home",
+      ...manifestBase({
+        adapter: "codex",
+        adapterVersion: entry.version ?? null,
+        profile: input.harness_profile ?? null,
+        sessionId: input.session_id,
+        method: memoryControl
+          ? memoryText === ""
+            ? "managed_launch_flags"
+            : "managed_launch_flags+developer_instructions"
+          : "managed_home",
+        injection: input.memory_injection ?? null,
+        injectionText: memoryText,
+        disabledSwitches: memoryControl
+          ? [
+              "--disable memories",
+              "--disable external_agent_memory_import",
+              "-c features.memories=false",
+              "-c memories.use_memories=false",
+              "-c memories.generate_memories=false",
+            ]
+          : [],
+        isolation: isolated
+          ? { mechanism: "managed_home", path: isolated, user_global_config_untouched: true }
+          : { mechanism: "none", path: null, user_global_config_untouched: true },
+      }),
       target_paths: memoryControl ? ["argv:codex app-server（临时启动参数）"] : [],
       original_hash: null,
       generated_hash: memoryControl
-        ? sha256Hex("--disable memories -c features.memories=false")
+        ? sha256Hex(CODEX_MEMORY_OFF_FLAGS.join(" "))
         : sha256Hex(isolated ?? ""),
-      injection_sha256: memoryText === "" ? null : sha256Hex(memoryText),
-      template_sha256:
-        injection === null || injection.instruction_template === ""
-          ? null
-          : sha256Hex(injection.instruction_template),
-      index_sha256: injection === null || injection.index_text === "" ? null : sha256Hex(injection.index_text),
-      disabled_switches: memoryControl ? ["--disable memories", "-c features.memories=false"] : [],
-      isolation:
-        isolated !== undefined
-          ? { mechanism: "managed_home", path: isolated, user_global_config_untouched: true }
-          : { mechanism: "none", path: null, user_global_config_untouched: true },
       global_config_touched: false,
-      restore_action:
-        isolated !== undefined
-          ? "ephemeral: 仅启动参数；会话/状态落在受管 CODEX_HOME；~/.codex 未改动"
-          : "ephemeral: 仅启动参数，进程结束即失效；~/.codex 未改动",
-      applied_at: new Date().toISOString(),
+      restore_action: {
+        kind: "ephemeral",
+        note: isolated
+          ? "仅启动参数；会话/状态落在受管 CODEX_HOME；~/.codex 未改动"
+          : "仅启动参数，进程结束即失效；~/.codex 未改动",
+      },
     };
   }
 
   private resolveCwd(input: AdapterRunInput): string {
-    if (input.workspace_path !== null && input.workspace_path !== "") {
-      const stat = fileStat(input.workspace_path);
-      if (stat?.isDirectory() !== true) {
-        throw new NxcError(
-          ERROR_CODES.HARNESS_EXEC_FAILED,
-          `工作目录不存在: ${input.workspace_path}`,
-          "检查会话的 workspace_path",
-        );
-      }
-      return input.workspace_path;
-    }
-    const dir = join(this.dataDirOf(), "workspaces", input.session_id);
-    mkdirSync(dir, { recursive: true });
-    return dir;
+    return resolveWorkspace(input.workspace_path, () => {
+      const dir = join(this.dataDirOf(), "workspaces", input.session_id);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    }, fileStat);
   }
 
   private spawnFailure(error: unknown): NxcError {
-    const code = asRecord(error)?.["code"];
-    if (code === "ENOENT") {
-      return new NxcError(
-        ERROR_CODES.HARNESS_NOT_INSTALLED,
-        "未找到 codex 可执行文件",
-        "安装 @openai/codex 或在配置里填写 exe 路径",
-      );
-    }
-    const message = error instanceof Error ? error.message : "无法启动 codex";
-    return new NxcError(
-      ERROR_CODES.HARNESS_EXEC_FAILED,
-      redact(clip(message, MESSAGE_LIMIT)),
-      "检查 codex 登录态与配置",
-    );
+    return spawnFailureFor("codex", error, "检查 codex 登录态与配置");
   }
 }
 
@@ -1184,27 +1264,19 @@ function asStrings(value: unknown): string[] {
   return value.filter((part): part is string => typeof part === "string" && part !== "");
 }
 
-/** thread/tokenUsage/updated 的 tokenUsage.last。字段名按旧客户端核实。 */
-function usageFrom(params: Record<string, unknown>): Usage | null {
-  const tokenUsage = asRecord(params["tokenUsage"]);
-  const last = asRecord(tokenUsage?.["last"]);
-  if (!last) return null;
-  const input = numberOrNull(last["inputTokens"]);
-  const output = numberOrNull(last["outputTokens"]);
-  const cacheRead = numberOrNull(last["cachedInputTokens"]);
-  const reasoning = numberOrNull(last["reasoningOutputTokens"]);
-  const total = numberOrNull(last["totalTokens"]);
-  if (input === null && output === null && cacheRead === null && reasoning === null && total === null) return null;
-  return {
-    input_tokens: input,
-    output_tokens: output,
-    cache_read_tokens: cacheRead,
-    cache_write_tokens: null,
-    reasoning_tokens: reasoning,
-    total_tokens: total,
-    source: "provider",
-    final: true,
-  };
+/** tokenUsage.total / .last 的字段映射。cache_write 这家不报，保持 null。 */
+function usageFrom(raw: Record<string, unknown> | null): Usage | null {
+  return mapUsage(
+    raw,
+    {
+      input: ["inputTokens"],
+      output: ["outputTokens"],
+      cacheRead: ["cachedInputTokens"],
+      reasoning: ["reasoningOutputTokens"],
+      total: ["totalTokens"],
+    },
+    { final: false },
+  );
 }
 
 /** 测试用假 app-server。按收到的 JSON-RPC 请求应答，并按脚本推送通知。 */

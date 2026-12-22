@@ -1,7 +1,7 @@
 import { execFile, spawn as nodeSpawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, statfsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, statSync, statfsSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import {
   ERROR_CODES,
@@ -15,10 +15,15 @@ import {
   type InstallOverviewItem,
   type InstallVersions,
   type OnboardingState,
+  nodeEnginesVerdict,
+  type InstallUpdate,
+  type InstallVersionInfo,
   type SlotInfo,
 } from "@nexuscore/contracts";
 import type { Store, InstallJobRow } from "../db.js";
+import { assembleChildEnv } from "../adapters/child-env.js";
 import { HttpError } from "../errors.js";
+import { gateExecution } from "../security/execution-policy.js";
 import type { AdapterRegistry } from "../registry.js";
 import { CATALOG, catalogEntry, detectVia, isRecommended } from "./catalog.js";
 import {
@@ -34,6 +39,13 @@ import {
   writeSlots,
   type SlotRecord,
 } from "./slots.js";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
+import { classifyHomePath, isExecutableFile } from "../adapters/common/detect.js";
+import { findBundledNpm, probeSlot, verifySlotStructure, type ProbeImpl } from "./verify.js";
+export { findBundledNpm } from "./verify.js";
+import { environmentDiagnostics } from "./diagnostics.js";
+import { homedir } from "node:os";
 
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const LOG_TAIL_LIMIT = 20;
@@ -65,6 +77,12 @@ export interface InstallDeps {
   nodePath?: string;
   platform?: NodeJS.Platform;
   now?: () => string;
+  /** 随包 Node 版本，默认 process.version。测试注入来验 engines 预检。 */
+  nodeVersion?: string;
+  arch?: string;
+  /** 装后零成本探针。默认真跑槽位入口的 --version。 */
+  probeImpl?: ProbeImpl;
+  homeDir?: string;
 }
 
 interface ActiveJob {
@@ -82,9 +100,18 @@ function defaultMinFree(): number {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_MIN_FREE;
 }
 
-function defaultNpmCli(): string | null {
-  const candidate = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  return existsSync(candidate) ? candidate : null;
+
+
+/** DSH 0.1.6 之前没有 --json 无头事件流（docs/DSH_VERSION_MATRIX.md，55 版普查）。 */
+export function knownUnusable(harness: string, version: string): string | null {
+  if (harness !== "dsh") return null;
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return null;
+  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (major === 0 && (minor < 1 || (minor === 1 && patch < 6))) {
+    return localized(loc("这个 DSH 版本没有 --json 无头事件流（0.1.6 起才有），装了也跑不了会话", "This DSH version has no --json headless event stream (that arrived in 0.1.6), so installing it still can't run sessions"));
+  }
+  return null;
 }
 
 function redact(text: string): string {
@@ -225,11 +252,11 @@ export class InstallCenter {
         status: "failed",
         error_json: JSON.stringify({
           code: ERROR_CODES.INSTALL_INTERRUPTED,
-          message: "服务重启，安装任务中断",
-          hint: "重新发起安装",
+          message: localized(loc("服务重启，安装任务中断", "The service restarted and the install job was interrupted")),
+          hint: localized(loc("重新发起安装", "Start the install again")),
         }),
         ended_at: this.now(),
-        progress_message: "服务重启中断",
+        progress_message: localized(loc("服务重启中断", "Interrupted by a service restart")),
       });
     }
   }
@@ -266,9 +293,15 @@ export class InstallCenter {
         }),
         installable: entry.installable,
         source: entry.source,
-        manual_hint: entry.manualHint,
+        manual_hint: localized(entry.manualHint),
         slots: hasSlots ? listSlotsFor(this.deps.dataDir, entry.id, entry.npmPackage!) : [],
         recommended: isRecommended(entry, descriptor),
+        kind: descriptor.kind,
+        install_state: descriptor.install_state,
+        verification: descriptor.verification,
+        run_warning: descriptor.run_warning ?? null,
+        detection: descriptor.detection ?? null,
+        manual_guide: entry.manualGuide === null ? null : { url: entry.manualGuide.url, steps: entry.manualGuide.steps.map((step) => localized(step)), pick: localized(entry.manualGuide.pick) },
       });
     }
     return { harnesses, onboarding: this.onboarding() };
@@ -277,13 +310,13 @@ export class InstallCenter {
   async versions(harness: string): Promise<InstallVersions> {
     const entry = catalogEntry(harness);
     if (!entry) {
-      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, `未知执行器: ${harness}`, "检查 harness id");
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, loc(`未知执行器: ${harness}`, `Unknown executor: ${harness}`), loc(localized(loc("检查 harness id", "Check the harness id")), "Check the harness id"));
     }
     if (entry.installable !== "one_click" || !entry.npmPackage) {
       throw new HttpError(
         ERROR_CODES.INSTALL_NOT_ALLOWED,
-        `${harness} 不支持查询版本`,
-        "只有已登记 npm 包的一键安装执行器可以查版本",
+        loc(`${harness} 不支持查询版本`, `${harness} doesn't support version lookup`),
+        loc("只有已登记 npm 包的一键安装执行器可以查版本", "Only one-click executors with a registered npm package can look up versions"),
       );
     }
     const url = `${this.registryBaseUrl}/${encodeURIComponent(entry.npmPackage)}`;
@@ -291,23 +324,23 @@ export class InstallCenter {
     try {
       const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(10_000) });
       if (!response.ok) {
-        throw new HttpError(ERROR_CODES.INSTALL_NETWORK, `registry 返回 ${response.status}`, "稍后重试");
+        throw new HttpError(ERROR_CODES.INSTALL_NETWORK, loc(`registry 返回 ${response.status}`, `The registry returned ${response.status}`), loc("稍后重试", "Try again shortly"));
       }
       body = await response.json();
     } catch (error) {
       if (error instanceof HttpError) throw error;
       throw new HttpError(
         ERROR_CODES.INSTALL_NETWORK,
-        error instanceof Error ? error.message : "访问 registry 失败",
-        "检查网络后重试",
+        error instanceof Error ? error.message : localized(loc("访问 registry 失败", "Reaching the registry failed")),
+        loc("检查网络后重试", "Check the network and try again"),
       );
     }
     if (body === null || typeof body !== "object" || Array.isArray(body)) {
-      throw new HttpError(ERROR_CODES.INSTALL_NETWORK, "registry 响应无法解析", "稍后重试");
+      throw new HttpError(ERROR_CODES.INSTALL_NETWORK, loc("registry 响应无法解析", "The registry response can't be parsed"), loc("稍后重试", "Try again shortly"));
     }
     const versions = (body as { versions?: unknown }).versions;
     if (versions === null || typeof versions !== "object" || Array.isArray(versions)) {
-      throw new HttpError(ERROR_CODES.INSTALL_NETWORK, "registry 响应缺少 versions", "稍后重试");
+      throw new HttpError(ERROR_CODES.INSTALL_NETWORK, loc("registry 响应缺少 versions", "The registry response is missing versions"), loc("稍后重试", "Try again shortly"));
     }
     const tags = (body as { "dist-tags"?: unknown })["dist-tags"];
     const distTags: Record<string, string> = {};
@@ -316,11 +349,44 @@ export class InstallCenter {
         if (typeof value === "string") distTags[key] = value;
       }
     }
+    const sorted = Object.keys(versions).sort(compareVersions);
     return {
       harness_id: harness,
       package: entry.npmPackage,
       dist_tags: distTags,
-      versions: Object.keys(versions).sort(compareVersions),
+      versions: sorted,
+      version_info: sorted.map((version) =>
+        this.versionInfo(harness, version, (versions as Record<string, unknown>)[version]),
+      ),
+    };
+  }
+
+  /** 注册表一个版本的预检信息：engines、体积、弃用、已知不可用。 */
+  private versionInfo(harness: string, version: string, raw: unknown): InstallVersionInfo & { os: string[] | null; cpu: string[] | null } {
+    const record = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+    const enginesRaw = record["engines"];
+    const engines =
+      enginesRaw !== null && typeof enginesRaw === "object" && !Array.isArray(enginesRaw)
+        ? ((enginesRaw as Record<string, unknown>)["node"] as string | undefined) ?? null
+        : null;
+    const dist = record["dist"];
+    const unpacked =
+      dist !== null && typeof dist === "object" && !Array.isArray(dist)
+        ? (dist as Record<string, unknown>)["unpackedSize"]
+        : null;
+    const strings = (value: unknown): string[] | null =>
+      Array.isArray(value) && value.every((item) => typeof item === "string") ? (value as string[]) : null;
+    const verdict = nodeEnginesVerdict(this.deps.nodeVersion ?? process.version, engines);
+    const unusable = knownUnusable(harness, version);
+    return {
+      version,
+      engines: typeof engines === "string" ? engines : null,
+      unpacked_size: typeof unpacked === "number" ? Math.trunc(unpacked) : null,
+      deprecated: typeof record["deprecated"] === "string" && record["deprecated"] !== "" ? record["deprecated"] : null,
+      compatible: verdict.ok,
+      note: unusable ?? (verdict.ok === false ? localized(verdict.detail) : null),
+      os: strings(record["os"]),
+      cpu: strings(record["cpu"]),
     };
   }
 
@@ -336,35 +402,64 @@ export class InstallCenter {
     return ids;
   }
 
-  async createJob(body: { harness: string; version: string; slot_id?: string }): Promise<InstallJob> {
+  async createJob(body: { harness: string; version: string; slot_id?: string; allow_incompatible?: boolean; allow_unusable?: boolean; confirm?: boolean }): Promise<InstallJob> {
+    gateExecution(this.store, { action: "tool_install", actor: "owner", objectKind: "harness", objectId: body.harness, confirmed: body.confirm === true, detail: { version: body.version } });
     const entry = catalogEntry(body.harness);
     if (!entry) {
-      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, `未知执行器: ${body.harness}`, "检查 harness id");
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, loc(localized(loc(`未知执行器: ${body.harness}`, `Unknown executor: ${body.harness}`)), `Unknown executor: ${body.harness}`), loc(localized(loc("检查 harness id", "Check the harness id")), "Check the harness id"));
     }
     if (entry.installer === null || entry.npmPackage === null) {
       throw new HttpError(
         ERROR_CODES.INSTALL_NOT_ALLOWED,
-        `${body.harness} 不支持一键安装`,
-        "dsh、mcode、claude-code、codex 可一键安装；cc-haha、antigravity、hermes 需手动安装",
+        loc(`${body.harness} 不支持一键安装`, `${body.harness} doesn't support one-click install`),
+        loc("dsh、mcode、claude-code、codex 可一键安装；cc-haha、antigravity、hermes 需手动安装", "dsh, mcode, claude-code, and codex install in one click; cc-haha, antigravity, and hermes need a manual install"),
       );
     }
     if (!VERSION_RE.test(body.version)) {
-      throw new HttpError(ERROR_CODES.INSTALL_VERSION_NOT_FOUND, `版本号不合法: ${body.version}`, "使用 registry 上的版本号");
+      throw new HttpError(ERROR_CODES.INSTALL_VERSION_NOT_FOUND, loc(`版本号不合法: ${body.version}`, `Invalid version: ${body.version}`), loc("使用 registry 上的版本号", "Use a version from the registry"));
     }
     const listed = await this.versions(body.harness);
     if (!listed.versions.includes(body.version)) {
-      throw new HttpError(ERROR_CODES.INSTALL_VERSION_NOT_FOUND, `版本不存在: ${body.version}`, "先查询可用版本");
+      throw new HttpError(ERROR_CODES.INSTALL_VERSION_NOT_FOUND, loc(`版本不存在: ${body.version}`, `That version doesn't exist: ${body.version}`), loc("先查询可用版本", "Look up the available versions first"));
     }
+    // A11 装前预检：以前只校验版本号字符串，engines 不满足、平台不对、
+    // 已知跑不了的版本全都装得上、跑不了、还不说为什么。
+    const info = listed.version_info?.find((item) => item.version === body.version) as
+      | (InstallVersionInfo & { os?: string[] | null; cpu?: string[] | null })
+      | undefined;
+    const unusable = knownUnusable(body.harness, body.version);
+    if (unusable && !body.allow_unusable) {
+      throw new HttpError(ERROR_CODES.INSTALL_NOT_ALLOWED, unusable, localized(loc("选 0.1.6 以上的版本；研究用可以带 allow_unusable 强装", "Pick 0.1.6 or newer; pass allow_unusable if you really want it for research")));
+    }
+    if (info?.compatible === false && !body.allow_incompatible) {
+      throw new HttpError(
+        ERROR_CODES.INSTALL_NOT_ALLOWED,
+        localized(loc(`这个版本在随包 Node 上跑不了：${info.note ?? `需要 ${info.engines}`}`, `This version can't run on the bundled Node: ${info.note ?? `needs ${info.engines}`}`)),
+        localized(loc("选一个兼容的版本，或者更新 NexusCore（随包 Node 会跟着升）。确信要试可以带 allow_incompatible，装后探针照样把关", "Pick a compatible version, or update NexusCore (the bundled Node moves with it). Pass allow_incompatible if you're sure you want to try — the post-install probe still has the final say")),
+      );
+    }
+    const arch = this.deps.arch ?? process.arch;
+    if (info?.os && info.os.length > 0 && !info.os.includes(this.platform) && !info.os.some((item) => item.startsWith("!"))) {
+      throw new HttpError(ERROR_CODES.INSTALL_NOT_ALLOWED, localized(loc(`这个版本只支持 ${info.os.join("/")}，当前是 ${this.platform}`, `This version only supports ${info.os.join("/")}, and this machine is ${this.platform}`)), localized(loc("选支持当前系统的版本", "Pick a version that supports this system")));
+    }
+    if (info?.cpu && info.cpu.length > 0 && !info.cpu.includes(arch) && !info.cpu.some((item) => item.startsWith("!"))) {
+      throw new HttpError(ERROR_CODES.INSTALL_NOT_ALLOWED, localized(loc(`这个版本只支持 ${info.cpu.join("/")} 架构，当前是 ${arch}`, `This version only supports ${info.cpu.join("/")} architectures, and this machine is ${arch}`)), localized(loc("选支持当前架构的版本", "Pick a version that supports this architecture")));
+    }
+    // 磁盘按包估算，不再一刀切 1.5GB：dsh 单槽约 1.2G 加 npm 缓存，
+    // claude-code 小得多。注册表的 unpackedSize 只是主包，依赖在外面，
+    // 所以和目录估算取大者。显式 minFreeBytes（测试/环境变量）优先。
+    const estimated = Math.max(entry.estimatedBytes, (info?.unpacked_size ?? 0) * 3);
+    const needBytes = this.deps.minFreeBytes ?? (process.env["NEXUSCORE_INSTALL_MIN_FREE_BYTES"] ? this.minFreeBytes : estimated);
     try {
       const stat = this.statfsImpl(this.deps.dataDir);
       const free = stat.bavail * stat.bsize;
-      if (Number.isFinite(free) && free < this.minFreeBytes) {
-        const needMb = Math.ceil(this.minFreeBytes / (1024 * 1024));
+      if (Number.isFinite(free) && free < needBytes) {
+        const needMb = Math.ceil(needBytes / (1024 * 1024));
         const freeMb = Math.floor(free / (1024 * 1024));
         throw new HttpError(
           ERROR_CODES.INSTALL_DISK_SPACE,
-          `磁盘空间不足：需要 ${needMb} MB，可用 ${freeMb} MB`,
-          "清理磁盘空间后重试",
+          localized(loc(`磁盘空间不足：${body.harness}@${body.version} 估计要 ${needMb} MB（槽位加 npm 缓存），可用 ${freeMb} MB`, `Not enough disk space: ${body.harness}@${body.version} needs about ${needMb} MB (slot plus npm cache), and ${freeMb} MB is free`)),
+          localized(loc("清理旧槽位（安装中心能看每个槽位占多少）或磁盘空间后重试", "Clean out old slots (the install center shows what each one takes up) or free up disk space, then retry")),
         );
       }
     } catch (error) {
@@ -378,15 +473,15 @@ export class InstallCenter {
       if (!SLOT_ID_RE.test(requested)) {
         throw new HttpError(
           ERROR_CODES.SLOT_INVALID,
-          `槽位 id 不合法: ${requested}`,
-          "只能用小写字母、数字、.、_、-，且以字母或数字开头",
+          loc(`槽位 id 不合法: ${requested}`, `Invalid slot id: ${requested}`),
+          loc("只能用小写字母、数字、.、_、-，且以字母或数字开头", "Only lowercase letters, digits, ., _, and -, starting with a letter or digit"),
         );
       }
       if (existing.includes(requested)) {
-        throw new HttpError(ERROR_CODES.SLOT_INVALID, `槽位 id 已存在: ${requested}`, "换一个 slot_id");
+        throw new HttpError(ERROR_CODES.SLOT_INVALID, loc(`槽位 id 已存在: ${requested}`, `That slot id already exists: ${requested}`), loc("换一个 slot_id", "Pick another slot_id"));
       }
       if (this.active.has(this.activeKey(body.harness, requested))) {
-        throw new HttpError(ERROR_CODES.INSTALL_IN_PROGRESS, `槽位 ${requested} 正在安装`, "等当前任务结束或取消后再试");
+        throw new HttpError(ERROR_CODES.INSTALL_IN_PROGRESS, loc(`槽位 ${requested} 正在安装`, `Slot ${requested} is installing`), loc("等当前任务结束或取消后再试", "Wait for the current job to finish or cancel it, then try again"));
       }
       slotId = requested;
     } else {
@@ -397,7 +492,7 @@ export class InstallCenter {
         requested,
       );
       if (this.active.has(this.activeKey(body.harness, slotId))) {
-        throw new HttpError(ERROR_CODES.INSTALL_IN_PROGRESS, `槽位 ${slotId} 正在安装`, "等当前任务结束或取消后再试");
+        throw new HttpError(ERROR_CODES.INSTALL_IN_PROGRESS, loc(`槽位 ${slotId} 正在安装`, `Slot ${slotId} is installing`), loc("等当前任务结束或取消后再试", "Wait for the current job to finish or cancel it, then try again"));
       }
     }
 
@@ -410,7 +505,7 @@ export class InstallCenter {
       slot_id: slotId,
       status: "queued",
       phase: null,
-      progress_message: "排队中",
+      progress_message: localized(loc("排队中", "Queued")),
       created_at: createdAt,
       started_at: null,
       ended_at: null,
@@ -428,18 +523,22 @@ export class InstallCenter {
     return job;
   }
 
-  private npmCommand(root: string, version: string, pkgName: string): { command: string; args: string[] } {
+  private npmCommand(root: string, version: string, pkgName: string, harness = ""): { command: string; args: string[] } {
+    // A11 逐家脚本策略：claude-code/mcode 的 postinstall 是必需的
+    // （原生二进制/绑定），在槽位沙箱里跑；codex/dsh 没脚本，保持
+    // --ignore-scripts。以前一刀切忽略，空壳也报成功。
+    const scriptsRequired = catalogEntry(harness)?.scripts === "required";
     const installArgs = [
       "install",
       "--prefix",
       root,
       "--no-audit",
       "--no-fund",
-      "--ignore-scripts",
+      ...(scriptsRequired ? [] : ["--ignore-scripts"]),
       "--loglevel=error",
       `${pkgName}@${version}`,
     ];
-    const npmCli = this.deps.npmCliPath !== undefined ? this.deps.npmCliPath : defaultNpmCli();
+    const npmCli = this.deps.npmCliPath !== undefined ? this.deps.npmCliPath : findBundledNpm(this.nodePath);
     if (npmCli) {
       return { command: this.nodePath, args: [npmCli, ...installArgs] };
     }
@@ -478,7 +577,7 @@ export class InstallCenter {
       status: "failed",
       error_json: JSON.stringify({ code: ERROR_CODES.INSTALL_NPM_FAILED, message: message.slice(0, 300), hint }),
       ended_at: this.now(),
-      progress_message: "安装失败",
+      progress_message: localized(loc("安装失败", "Install failed")),
     });
   }
 
@@ -509,21 +608,21 @@ export class InstallCenter {
         status: "running",
         phase: "preparing",
         started_at: this.now(),
-        progress_message: "准备安装",
+        progress_message: localized(loc("准备安装", "Preparing the install")),
       });
       if (handle.cancelRequested) {
         this.finishCancelled(harness, jobId, slotId);
         return;
       }
       if (pkg === "") {
-        this.fail(harness, jobId, slotId, "校验失败：安装结果与请求版本不符", "重新发起安装");
+        this.fail(harness, jobId, slotId, localized(loc("校验失败：安装结果与请求版本不符", "Verification failed: the install result doesn't match the requested version")), localized(loc("重新发起安装", "Start the install again")));
         return;
       }
       mkdirSync(root, { recursive: true });
       mkdirSync(home, { recursive: true });
-      this.patch(jobId, { phase: "downloading", progress_message: `正在下载并安装 ${pkg}@${version}` });
+      this.patch(jobId, { phase: "downloading", progress_message: localized(loc(`正在下载并安装 ${pkg}@${version}`, `Downloading and installing ${pkg}@${version}`)) });
 
-      const { command, args } = this.npmCommand(root, version, pkg);
+      const { command, args } = this.npmCommand(root, version, pkg, harness);
       const spawn =
         this.deps.spawnImpl ??
         ((cmd, cmdArgs, options) => nodeSpawn(cmd, cmdArgs, options) as unknown as SpawnedProcess);
@@ -531,19 +630,38 @@ export class InstallCenter {
       try {
         child = spawn(command, args, {
           cwd: dataDir,
-          env: {
-            ...process.env,
-            npm_config_cache: join(dataDir, "cache", "npm"),
-            npm_config_update_notifier: "false",
-          },
+          // A4：npm 的安装脚本是第三方代码，比模型子进程更不该看到服务端
+          // 环境。代理单独放行——没它很多网络里 npm 根本下不动。
+          env: assembleChildEnv({
+            injected: {
+              ...Object.fromEntries(
+                ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "NO_PROXY", "no_proxy"]
+                  .filter((key) => process.env[key] !== undefined)
+                  .map((key) => [key, process.env[key]!]),
+              ),
+              npm_config_cache: join(dataDir, "cache", "npm"),
+              npm_config_update_notifier: "false",
+              // 槽位沙箱：postinstall 是第三方代码，它的 HOME 只能是
+              // 槽位自己的 home，摸不到用户真实目录。
+              HOME: home,
+              USERPROFILE: home,
+              XDG_CACHE_HOME: join(home, ".cache"),
+              XDG_CONFIG_HOME: join(home, ".config"),
+              DISABLE_AUTOUPDATER: "1",
+              // 真装 mcode 撞出来的：postinstall 里直接调 PATH 上的
+              // node（sh -c node ./verify-native-install.mjs），干净
+              // 机器上 PATH 里没有 node，随包 Node 的目录必须排最前。
+              PATH: [dirname(this.nodePath), process.env["PATH"] ?? ""].filter(Boolean).join(delimiter),
+            },
+          }),
           stdio: ["ignore", "pipe", "pipe"],
           windowsHide: true,
         });
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
         const message =
-          code === "ENOENT" ? "找不到 npm，无法安装" : error instanceof Error ? error.message : "启动 npm 失败";
-        this.fail(harness, jobId, slotId, message, code === "ENOENT" ? "安装 Node.js 并确保 npm 可用" : "查看安装日志");
+          code === "ENOENT" ? localized(loc("找不到 npm，无法安装", "npm wasn't found, so nothing can install")) : error instanceof Error ? error.message : localized(loc("启动 npm 失败", "Starting npm failed"));
+        this.fail(harness, jobId, slotId, message, code === "ENOENT" ? localized(loc("这是 NexusCore 打包的问题（npm 应该随包带），不是你的机器缺 Node。重装最新版 NexusCore，环境诊断页能看随包 npm 在不在", "That's a NexusCore packaging problem (npm should come in the package), not your machine missing Node. Reinstall the latest NexusCore; the environment diagnostics page shows whether the bundled npm is there")) : localized(loc("查看安装日志", "Check the install log")));
         return;
       }
       handle.child = child;
@@ -568,25 +686,48 @@ export class InstallCenter {
       if (outcome.error || outcome.code !== 0) {
         const raw = lines.join("\n").trim();
         const enoent = outcome.error !== undefined && (outcome.error as NodeJS.ErrnoException).code === "ENOENT";
-        const detail = enoent ? "找不到 npm，无法安装" : raw || `npm 退出码 ${outcome.code ?? "未知"}`;
+        const detail = enoent ? localized(loc(localized(loc("找不到 npm，无法安装", "npm wasn't found, so nothing can install")), "npm wasn't found, so nothing can install")) : raw || localized(loc(`npm 退出码 ${outcome.code ?? "未知"}`, `npm exit code ${outcome.code ?? "unknown"}`));
         this.fail(
           harness,
           jobId,
           slotId,
           redact(detail),
-          enoent ? "安装 Node.js 并确保 npm 可用" : "查看安装日志后重试",
+          enoent ? localized(loc("这是 NexusCore 打包的问题（npm 应该随包带），不是你的机器缺 Node。重装最新版 NexusCore，环境诊断页能看随包 npm 在不在", "That's a NexusCore packaging problem (npm should come in the package), not your machine missing Node. Reinstall the latest NexusCore; the environment diagnostics page shows whether the bundled npm is there")) : localized(loc("查看安装日志后重试", "Check the install log, then retry")),
         );
         return;
       }
 
-      this.patch(jobId, { phase: "verifying", progress_message: "校验安装结果" });
-      const verified = checkNpmPackage(root, pkg, version) !== null;
-      if (!verified) {
-        this.fail(harness, jobId, slotId, "校验失败：安装结果与请求版本不符", "重新发起安装");
+      this.patch(jobId, { phase: "verifying", progress_message: localized(loc("校验安装结果（结构特征 + 零成本探针）", "Verifying the install (package structure + zero-cost probe)")) });
+      const structure = verifySlotStructure(harness, root, pkg, version, this.platform);
+      for (const check of structure.checks) lines.push(localized(loc(`校验 ${check.name}: ${check.ok ? "通过" : "失败"}（${check.detail}）`, `Check ${check.name}: ${check.ok ? "passed" : "failed"} (${check.detail})`)));
+      this.appendLog(jobId, "\n", lines, pending);
+      if (!structure.ok || structure.binPath === null) {
+        const failed = structure.checks.filter((check) => !check.ok).map((check) => check.detail).join(localized(loc("；", "; ")));
+        this.fail(harness, jobId, slotId, localized(loc(`校验失败：${failed}`, `Verification failed: ${failed}`)), localized(loc("半截槽位已清理。检查网络后重新安装，环境诊断页能看 Node 和磁盘状态", "The half-finished slot was cleaned up. Check your network and install again; the environment diagnostics page shows Node and disk state")));
         return;
       }
+      const probe = await probeSlot(harness, structure.binPath, home, this.nodePath, this.deps.probeImpl);
+      lines.push(localized(loc(`探针: ${probe.detail}`, `Probe: ${probe.detail}`)));
+      this.appendLog(jobId, "\n", lines, pending);
+      if (handle.cancelRequested) {
+        this.finishCancelled(harness, jobId, slotId);
+        return;
+      }
+      if (!probe.ok) {
+        this.fail(harness, jobId, slotId, localized(loc(`装上了但跑不起来：${probe.detail}`, `It installed but won't run: ${probe.detail}`)), localized(loc("半截槽位已清理。环境诊断页看随包 Node 和这个版本的 engines 是否合得来", "The half-finished slot was cleaned up. The environment diagnostics page shows whether the bundled Node and this version's engines get along")));
+        return;
+      }
+      // 槽位供给：home 不许是空的。实例配置在建实例时物化（A4），
+      // DSH 的 profile 真创建归 A12；这里先把槽位身份和目录骨架落好，
+      // 槽位切换/回退时每槽数据互不串。
+      mkdirSync(home, { recursive: true });
+      writeFileSync(
+        join(home, ".nexuscore-slot.json"),
+        `${JSON.stringify({ harness, slot_id: slotId, version, package: pkg, installed_at: this.now(), probe: probe.detail }, null, 2)}\n`,
+        "utf8",
+      );
 
-      this.patch(jobId, { phase: "registering", progress_message: "登记槽位" });
+      this.patch(jobId, { phase: "registering", progress_message: localized(loc("登记槽位", "Registering the slot")) });
       try {
         await this.withSlotsLock(() => {
           const records = readSlots(dataDir, harness);
@@ -606,8 +747,8 @@ export class InstallCenter {
           harness,
           jobId,
           slotId,
-          error instanceof Error ? error.message : "登记槽位失败",
-          "重新发起安装",
+          error instanceof Error ? error.message : localized(loc("登记槽位失败", "Registering the slot failed")),
+          localized(loc("重新发起安装", "Start the install again")),
         );
         return;
       }
@@ -616,7 +757,7 @@ export class InstallCenter {
         status: "succeeded",
         phase: "done",
         ended_at: this.now(),
-        progress_message: "安装完成",
+        progress_message: localized(loc("安装完成", "Install complete")),
       });
     } finally {
       this.active.delete(key);
@@ -629,7 +770,7 @@ export class InstallCenter {
       status: "cancelled",
       error_json: null,
       ended_at: this.now(),
-      progress_message: "已取消",
+      progress_message: localized(loc("已取消", "Cancelled")),
     });
   }
 
@@ -640,7 +781,7 @@ export class InstallCenter {
   getJob(id: string): InstallJob {
     const row = this.store.getInstallJob(id);
     if (!row) {
-      throw new HttpError(ERROR_CODES.INSTALL_JOB_NOT_FOUND, `安装任务不存在: ${id}`, "检查任务 id");
+      throw new HttpError(ERROR_CODES.INSTALL_JOB_NOT_FOUND, loc(`安装任务不存在: ${id}`, `Install job doesn't exist: ${id}`), loc("检查任务 id", "Check the job id"));
     }
     return this.rowToJob(row);
   }
@@ -648,7 +789,7 @@ export class InstallCenter {
   async cancel(id: string): Promise<InstallJob> {
     const current = this.getJob(id);
     if (current.status !== "queued" && current.status !== "running") {
-      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, "任务已结束，无法取消");
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("任务已结束，无法取消", "The job has already ended and can't be canceled"));
     }
     const handle = [...this.active.values()].find((job) => job.jobId === id);
     if (handle) handle.cancelRequested = true;
@@ -687,16 +828,19 @@ export class InstallCenter {
   deleteSlot(harness: string, id: string, purge: boolean): { removed: true; purged: boolean } {
     const entry = catalogEntry(harness);
     if (!entry || entry.npmPackage === null || entry.installer === null) {
-      throw new HttpError(ERROR_CODES.SLOT_NOT_FOUND, `槽位不存在: ${harness}/${id}`, "该执行器没有托管槽位");
+      throw new HttpError(ERROR_CODES.SLOT_NOT_FOUND, loc(`槽位不存在: ${harness}/${id}`, `Slot doesn't exist: ${harness}/${id}`), loc("该执行器没有托管槽位", "That executor has no managed slots"));
     }
     const dataDir = this.deps.dataDir;
     const records = readSlots(dataDir, harness);
     const target = records.find((record) => record.id === id);
     if (!target) {
-      throw new HttpError(ERROR_CODES.SLOT_NOT_FOUND, `槽位不存在: ${id}`, "检查槽位 id");
+      throw new HttpError(ERROR_CODES.SLOT_NOT_FOUND, loc(localized(loc(`槽位不存在: ${id}`, `Slot not found: ${id}`)), `Slot doesn't exist: ${id}`), loc(localized(loc("检查槽位 id", "Check the slot id")), "Check the slot id"));
+    }
+    if (target.locked) {
+      throw new HttpError(ERROR_CODES.SLOT_IN_USE, localized(loc(`槽位 ${id} 锁定了版本，不能直接删`, `Slot ${id} has its version locked, so it can't be deleted directly`)), localized(loc("先在安装中心解锁", "Unlock it in the install center first")));
     }
     if (this.store.slotInUse(harness, id)) {
-      throw new HttpError(ERROR_CODES.SLOT_IN_USE, `槽位正在被会话使用: ${id}`, "先删除引用该槽位的会话");
+      throw new HttpError(ERROR_CODES.SLOT_IN_USE, loc(`槽位正在被会话使用: ${id}`, `The slot is in use by a session: ${id}`), loc("先删除引用该槽位的会话", "Delete the sessions that reference this slot first"));
     }
     writeSlots(
       dataDir,
@@ -715,6 +859,168 @@ export class InstallCenter {
       }
     }
     return { removed: true, purged };
+  }
+
+  /** A10 环境诊断（真数据，见 diagnostics.ts）。 */
+  async diagnostics(port?: number | null) {
+    return environmentDiagnostics(this.registry, {
+      dataDir: this.deps.dataDir,
+      platform: this.platform,
+      ...(this.deps.arch ? { arch: this.deps.arch } : {}),
+      ...(this.deps.nodeVersion ? { nodeVersion: this.deps.nodeVersion } : {}),
+      nodePath: this.nodePath,
+      port: port ?? null,
+      ...(this.deps.statfsImpl ? { statfsImpl: this.deps.statfsImpl } : {}),
+      now: this.now,
+    });
+  }
+
+  /** A11 版本锁定。锁定的槽位不参与更新提醒，也不能直接删。 */
+  lockSlot(harness: string, id: string, locked: boolean): { locked: boolean } {
+    const records = readSlots(this.deps.dataDir, harness);
+    const target = records.find((record) => record.id === id);
+    if (!target) throw new HttpError(ERROR_CODES.SLOT_NOT_FOUND, localized(loc(`槽位不存在: ${id}`, `Slot not found: ${id}`)), localized(loc("检查槽位 id", "Check the slot id")));
+    if (locked) target.locked = true;
+    else delete target.locked;
+    writeSlots(this.deps.dataDir, harness, records);
+    return { locked };
+  }
+
+  /**
+   * 更新雷达（NEW-018）：只报告，不动手。升级永远是用户的动作——
+   * NexusCore 不自动装新版本、不动现有槽位、不擅自升级用户自己装的
+   * 那份。真要升级也是装进新槽位（createJob 永远建新槽位，已有槽位
+   * id 直接拒绝），旧槽位继续能用；新槽位过装后结构校验和零成本
+   * 探针，但 canary 真会话验证归 A19，没接通前这里不冒充已验证。
+   */
+  async updates(): Promise<InstallUpdate[]> {
+    const out: InstallUpdate[] = [];
+    for (const entry of CATALOG) {
+      if (entry.installer === null || entry.npmPackage === null) continue;
+      const records = readSlots(this.deps.dataDir, entry.id);
+      const installed = records.map((record) => record.version).filter(Boolean);
+      const locked = records.filter((record) => record.locked).map((record) => record.version);
+      let latest: string | null = null;
+      let note = "";
+      try {
+        const listed = await this.versions(entry.id);
+        latest = listed.dist_tags["latest"] ?? listed.versions[0] ?? null;
+      } catch {
+        note = localized(loc("注册表没查到（网络问题），更新状态未知", "The registry couldn't be reached (network problem), so the update state is unknown"));
+      }
+      const updateAvailable =
+        latest !== null &&
+        installed.length > 0 &&
+        !installed.includes(latest) &&
+        locked.length < records.length;
+      if (note === "") {
+        note =
+          installed.length === 0
+            ? localized(loc("还没装槽位", "No slots installed yet"))
+            : locked.length === records.length
+              ? localized(loc(`全部槽位都锁定了版本（${locked.join(", ")}），不提醒更新`, `Every slot has its version locked (${locked.join(", ")}), so no update reminders`))
+              : updateAvailable
+                ? localized(loc(`有新版本 ${latest}。要装也是装进新槽位，现有槽位 ${installed.join(", ")} 原样保留；新槽位没跑过真会话前不算已验证`, `A new version is out: ${latest}. Installing it means a new slot — the existing slots (${installed.join(", ")}) stay exactly as they are, and a new slot doesn't count as verified until it has run a real session`))
+                : localized(loc("槽位已经是最新", "Slots are already current"));
+      }
+      out.push({
+        harness_id: entry.id,
+        latest,
+        installed_versions: installed,
+        locked_versions: locked,
+        update_available: updateAvailable,
+        note,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * 手选路径（A10/A11）：文件选择器选完落到这里，不用手写 JSON。
+   * 校验真做：路径要在、形态要对（可执行文件/安装目录），DSH 和
+   * npm 家的目录会登记成槽位（每槽独立托管 home，不碰全局数据）。
+   */
+  async manualPath(body: { harness: string; path: string; allow_external_home?: boolean | undefined }): Promise<InstallOverview> {
+    const entry = catalogEntry(body.harness);
+    if (!entry || entry.id === "mock") {
+      throw new HttpError(ERROR_CODES.HARNESS_NOT_FOUND, localized(loc(`未知执行器: ${body.harness}`, `Unknown executor: ${body.harness}`)), localized(loc("检查 harness id", "Check the harness id")));
+    }
+    const target = body.path.trim();
+    let stat: ReturnType<typeof statSync> | null = null;
+    try {
+      stat = statSync(target);
+    } catch {
+      stat = null;
+    }
+    if (!stat) {
+      throw new HttpError(ERROR_CODES.SLOT_INVALID, localized(loc(`这个路径不存在：${target}`, `That path doesn't exist: ${target}`)), localized(loc("确认路径，或者装好官方版后点复扫", "Check the path, or install the official version and rescan")));
+    }
+    const dataDir = this.deps.dataDir;
+    const writeConfig = (patch: Record<string, unknown>): void => {
+      const file = join(dataDir, "harness", entry.id, "config.json");
+      let current: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) current = parsed as Record<string, unknown>;
+      } catch {
+        current = {};
+      }
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ ...current, ...patch }, null, 2)}\n`, "utf8");
+    };
+
+    if (stat.isDirectory()) {
+      // Hermes 的 runtime 目录（entry.py）单独认。
+      if (entry.id === "hermes" && existsSync(join(target, "entry.py"))) {
+        writeConfig({ root: target, exe: undefined });
+        return this.overview();
+      }
+      if (entry.npmPackage === null) {
+        throw new HttpError(ERROR_CODES.SLOT_INVALID, localized(loc(`${entry.id} 要选可执行文件，不是目录`, `${entry.id} needs the executable itself, not a directory`)), (entry.manualGuide ? localized(entry.manualGuide.pick) : localized(loc("选可执行文件", "pick the executable"))));
+      }
+      // npm 家：目录可以是安装前缀、包目录或 node_modules 的父目录。
+      const candidates = [target, join(target, "..", ".."), join(target, "..", "..", "..")];
+      const root = candidates.find((candidate) => checkNpmPackage(candidate, entry.npmPackage!) !== null);
+      if (root === undefined) {
+        throw new HttpError(
+          ERROR_CODES.SLOT_INVALID,
+          localized(loc(`这个目录里没有 ${entry.npmPackage}（找过 node_modules 布局）`, `There's no ${entry.npmPackage} in that directory (the node_modules layouts were checked)`)),
+          localized(loc("选安装目录本身，或者直接手选可执行文件", "Pick the install directory itself, or pick the executable directly")),
+        );
+      }
+      const pkg = checkNpmPackage(root, entry.npmPackage)!;
+      const records = readSlots(dataDir, entry.id);
+      if (records.some((record) => record.root === root)) return this.overview();
+      const slotId = allocateSlotIdFor(entry.id, records.map((record) => record.id), pkg.version);
+      const home = slotHome(dataDir, entry.id, slotId);
+      mkdirSync(home, { recursive: true });
+      writeSlots(dataDir, entry.id, [
+        ...records,
+        {
+          id: slotId,
+          root,
+          home,
+          defaultProfile: entry.id === "dsh" ? "headless" : "",
+          version: pkg.version,
+          source: { kind: "manual", package: entry.npmPackage },
+          installedAt: this.now(),
+        },
+      ]);
+      return this.overview();
+    }
+
+    if (this.platform !== "win32" && !isExecutableFile(target, this.platform) && !/\.(?:c|m)?js$/i.test(target)) {
+      throw new HttpError(ERROR_CODES.SLOT_INVALID, localized(loc(`这个文件没有可执行权限：${target}`, `That file isn't executable: ${target}`)), localized(loc(`先 chmod +x，或者选对的可执行文件`, `chmod +x it first, or pick the right executable`)));
+    }
+    if (entry.id === "dsh") {
+      throw new HttpError(ERROR_CODES.SLOT_INVALID, localized(loc("DSH 要选安装目录（它按槽位跑，每槽独立 home）", "DSH needs its install directory (it runs per slot, each with its own home)")), localized(loc("选含 node_modules/@deepseek-ai/dsh 的目录", "Pick the directory that contains node_modules/@deepseek-ai/dsh")));
+    }
+    if (entry.id === "mcode" && /\.(?:c|m)?js$/i.test(target)) {
+      writeConfig({ root: dirname(target) });
+      return this.overview();
+    }
+    writeConfig(entry.id === "hermes" ? { exe: target, root: undefined } : { exe: target });
+    return this.overview();
   }
 }
 

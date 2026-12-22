@@ -1,0 +1,279 @@
+{
+  "schema": "nexuscore.probe-evidence/1",
+  "harness": "hermes",
+  "scenario": "installed-home-doctor",
+  "harness_version": "hermes-agent v1.0.8 stable (hermes-agent.nousresearch.com/install.sh, --skip-setup --skip-browser --skip-computer-use)",
+  "note": "官方诊断",
+  "recorded_at": "2026-12-20T09:46:56.328Z",
+  "platform": "linux-x64",
+  "node": "v24.22.1",
+  "command": "<INSTALLS>/hermes-user-home/.local/bin/hermes",
+  "argv": [
+    "doctor"
+  ],
+  "cwd": "<WORK>",
+  "env": {
+    "keys": [
+      "HERMES_HOME",
+      "HOME",
+      "LANG",
+      "NO_COLOR",
+      "PATH",
+      "TERM",
+      "TMPDIR",
+      "XDG_CACHE_HOME",
+      "XDG_CONFIG_HOME",
+      "XDG_DATA_HOME",
+      "XDG_STATE_HOME"
+    ],
+    "public_values": {
+      "HERMES_HOME": "<INSTALLS>/hermes-home",
+      "HOME": "<PROBE_HOME>",
+      "LANG": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "TMPDIR": "<TMP>",
+      "XDG_CACHE_HOME": "<PROBE_HOME>/.cache",
+      "XDG_CONFIG_HOME": "<PROBE_HOME>/.config",
+      "XDG_DATA_HOME": "<PROBE_HOME>/.local/share",
+      "XDG_STATE_HOME": "<PROBE_HOME>/.local/state"
+    }
+  },
+  "stdin": [],
+  "stdin_mode": "ignore",
+  "exit": {
+    "code": null,
+    "signal": "SIGKILL",
+    "spawn_error": null,
+    "timed_out": true,
+    "timeout_ms": 90000,
+    "killed_by_recorder": {
+      "signal": "SIGKILL",
+      "t_ms": 90012
+    },
+    "stdout_closed_by_recorder": null
+  },
+  "timing": {
+    "duration_ms": 90040,
+    "first_byte_ms": 2193,
+    "stdout_chunks": [
+      {
+        "t_ms": 2193,
+        "bytes": 423
+      },
+      {
+        "t_ms": 2193,
+        "bytes": 25
+      },
+      {
+        "t_ms": 2196,
+        "bytes": 61
+      },
+      {
+        "t_ms": 2202,
+        "bytes": 83
+      },
+      {
+        "t_ms": 2203,
+        "bytes": 98
+      },
+      {
+        "t_ms": 2270,
+        "bytes": 46
+      },
+      {
+        "t_ms": 2271,
+        "bytes": 48
+      },
+      {
+        "t_ms": 2273,
+        "bytes": 47
+      },
+      {
+        "t_ms": 2273,
+        "bytes": 196
+      },
+      {
+        "t_ms": 2280,
+        "bytes": 27
+      },
+      {
+        "t_ms": 2281,
+        "bytes": 96
+      },
+      {
+        "t_ms": 3231,
+        "bytes": 92
+      },
+      {
+        "t_ms": 3355,
+        "bytes": 45
+      },
+      {
+        "t_ms": 3355,
+        "bytes": 95
+      },
+      {
+        "t_ms": 9026,
+        "bytes": 71
+      },
+      {
+        "t_ms": 9026,
+        "bytes": 89
+      },
+      {
+        "t_ms": 9117,
+        "bytes": 224
+      },
+      {
+        "t_ms": 9170,
+        "bytes": 38
+      },
+      {
+        "t_ms": 9181,
+        "bytes": 44
+      },
+      {
+        "t_ms": 9198,
+        "bytes": 19
+      },
+      {
+        "t_ms": 9212,
+        "bytes": 87
+      },
+      {
+        "t_ms": 9220,
+        "bytes": 86
+      },
+      {
+        "t_ms": 9226,
+        "bytes": 53
+      },
+      {
+        "t_ms": 9226,
+        "bytes": 19
+      },
+      {
+        "t_ms": 9226,
+        "bytes": 39
+      },
+      {
+        "t_ms": 9229,
+        "bytes": 142
+      },
+      {
+        "t_ms": 9231,
+        "bytes": 111
+      },
+      {
+        "t_ms": 9231,
+        "bytes": 36
+      },
+      {
+        "t_ms": 9233,
+        "bytes": 137
+      },
+      {
+        "t_ms": 9233,
+        "bytes": 23
+      },
+      {
+        "t_ms": 10363,
+        "bytes": 100
+      },
+      {
+        "t_ms": 10363,
+        "bytes": 89
+      },
+      {
+        "t_ms": 10393,
+        "bytes": 259
+      },
+      {
+        "t_ms": 10393,
+        "bytes": 327
+      },
+      {
+        "t_ms": 20177,
+        "bytes": 149
+      },
+      {
+        "t_ms": 20177,
+        "bytes": 383
+      },
+      {
+        "t_ms": 20715,
+        "bytes": 101
+      },
+      {
+        "t_ms": 20928,
+        "bytes": 265
+      },
+      {
+        "t_ms": 21004,
+        "bytes": 96
+      },
+      {
+        "t_ms": 21176,
+        "bytes": 28
+      },
+      {
+        "t_ms": 21319,
+        "bytes": 54
+      },
+      {
+        "t_ms": 21320,
+        "bytes": 108
+      },
+      {
+        "t_ms": 21320,
+        "bytes": 83
+      },
+      {
+        "t_ms": 21321,
+        "bytes": 111
+      },
+      {
+        "t_ms": 21321,
+        "bytes": 20
+      },
+      {
+        "t_ms": 21329,
+        "bytes": 61
+      },
+      {
+        "t_ms": 21330,
+        "bytes": 41
+      },
+      {
+        "t_ms": 21333,
+        "bytes": 14
+      },
+      {
+        "t_ms": 21347,
+        "bytes": 73
+      },
+      {
+        "t_ms": 21347,
+        "bytes": 69
+      }
+    ],
+    "stderr_chunks": []
+  },
+  "stdout": {
+    "bytes": 5031,
+    "redacted_sha256": "b251481d314ef83f1f2927d0141564aeb0167b5e3bd3fb49a5d963288a89475d",
+    "valid_utf8": true,
+    "text": "\n┌─────────────────────────────────────────────────────────┐\n│                 🩺 Hermes Doctor                        │\n└─────────────────────────────────────────────────────────┘\n\n◆ Security Advisories\n  ✓ No active security advisories\n\n◆ MCP Server Security\n  ✓ No suspicious MCP stdio commands\n\n◆ Python Environment\n  ✓ Python 3.14.9\n  ✓ SQLite 3.53.1\n    → SQLite source id: 2026-05-05 10:34:17 c88b22011a54b4f6fbd149e9f8e4…\n    → state.db: WAL journal mode (544.0 KB)\n    → projects.db: WAL journal mode (64.0 KB)\n    → kanban.db: WAL journal mode (120.0 KB)\n  ✓ Runtime venv staged (<INSTALLS>/hermes-home/installs/524f7ca9b7319222/environments/b822afac39124af79aeb42ff186bce1e/venv) (active in this process)\n\n◆ SSL / CA Certificates\n  ✓ TLS platform trust store configured; default SSL context available\n\n◆ Required Packages\n  ✓ OpenAI SDK\n  ✓ Rich (terminal UI)\n  ✓ python-dotenv\n  ✓ ruamel.yaml\n  ✓ HTTPX\n  ✓ Croniter (cron expressions) (optional)\n  ⚠ python-telegram-bot (optional, not installed)\n  ⚠ discord.py (optional, not installed)\n  ✓ Dashboard web surface (imports cleanly)\n\n◆ Configuration Files\n  ✓ <INSTALLS>/hermes-home/.env file exists\n  ⚠ No API key found in <INSTALLS>/hermes-home/.env, config.yaml or the credential pool\n  ✓ <INSTALLS>/hermes-home/config.yaml exists\n  ✓ Config version up to date (v60)\n  ✓ No deprecated config keys or env vars\n\n◆ Retired Model\n  ✓ Configured model is not a retired model\n\n◆ xAI Model Retirement (May 15, 2026)\n  ✓ No retired xAI models in config\n\n◆ Session Reset (timers removed Sep 7, 2026)\n  ✓ No idle/daily session_reset policy configured\n\n◆ Auth Providers\n  ⚠ Nous Portal auth (not logged in)\n  ⚠ OpenAI Codex auth (not logged in)\n    → No Codex credentials stored. Run `hermes auth add openai-codex --type oauth` to authenticate.\n    → codex CLI not installed (optional — only required to import tokens from an existing Codex CLI login)\n  ⚠ MiniMax OAuth (not logged in)\n  ⚠ xAI OAuth (not logged in)\n    → No xAI OAuth credentials stored. Select xAI Grok OAuth (SuperGrok / Premium+) in `hermes model`.\n\n◆ Dashboard Sign-in\n  ✓ Dashboard sign-in admits one account at most (or none is configured)\n\n◆ Directory Structure\n  ✓ <INSTALLS>/hermes-home directory exists\n  ✓ <INSTALLS>/hermes-home/cron/ exists\n  ✓ <INSTALLS>/hermes-home/sessions/ exists\n  ✓ <INSTALLS>/hermes-home/logs/ exists\n  ✓ <INSTALLS>/hermes-home/skills/ exists\n  ✓ <INSTALLS>/hermes-home/memories/ exists\n  ✓ <INSTALLS>/hermes-home/cache/scratch/ is the scratch dir (TMPDIR; 0 B, entries pruned after 24h idle)\n    → TMPDIR=<TMP> is set by you or the OS, so Hermes leaves it alone\n  ✓ <INSTALLS>/hermes-home/SOUL.md exists (persona configured)\n  ✓ <INSTALLS>/hermes-home/memories/ directory exists\n    → MEMORY.md not created yet (will be created when the agent first writes a memory)\n    → USER.md not created yet (will be created when the agent first writes a memory)\n  ✓ <INSTALLS>/hermes-home/state.db exists (4 sessions)\n    → state.db logical size 560.0 KB, 140 pages, 0 free, WAL 1.2 MB\n    → 2 messages, 4 sessions, journal_mode=wal, 1 process(es) holding the DB open (the host gateway (PID 35378) serving profiles default)\n    → FTS tables: messages_fts, messages_fts_trigram\n  ✓ <INSTALLS>/hermes-home/cron/ store is writable\n\n◆ Web Surface & Sessions\n  ✓ gateway owns sessions\n\n◆ Command Installation\n  ✓ Hermes entry point exists (<INSTALLS>/hermes-agent/hermes)\n  ✗ ~/.local/bin/hermes not found (hermes command may not work outside the venv)\n  ⚠ ~/.local/bin is not on your PATH (add to ~/.bashrc and ~/.profile: export PATH=\"$HOME/.local/bin:$PATH\")\n\n◆ External Tools\n  ✓ git\n  ✓ ripgrep (rg) (pm store) (faster file search)\n  ⚠ Docker/Podman not found (optional)\n  ✓ Node.js\n  ⚠ Chromium not installed (browser_exec cannot start a local browser)\n    → Chromium is not installed: run `hermes pm install chromium`.\n"
+  },
+  "stderr": {
+    "bytes": 0,
+    "redacted_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "valid_utf8": true,
+    "text": ""
+  },
+  "snapshot_guard": {
+    "clean": true,
+    "changes": []
+  }
+}

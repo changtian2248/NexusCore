@@ -1,12 +1,13 @@
 import { useEffect, type KeyboardEvent as ReactKeyEvent, type ReactNode } from "react";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import { lazy, fmt, copy  } from "../../i18n/index.js";
 import {
-  LayersIcon, MessageSquareIcon, ShellEvolutionIcon, ShellMissionIcon,
+  LayersIcon, MessageSquareIcon, ShellDeskIcon, ShellEvolutionIcon, ShellMissionIcon,
   ShellPackIcon, ShellSearchIcon, ShellSettingsIcon,
 } from "../Icons.js";
 
-const t = zhCN.shell;
+const t = lazy(() => copy.shell); // 模块级抄会冻住语言
 export const pages = [
+  { id: "desk", Icon: ShellDeskIcon },
   { id: "sessions", Icon: MessageSquareIcon },
   { id: "missions", Icon: ShellMissionIcon },
   { id: "memory", Icon: LayersIcon },
@@ -36,7 +37,7 @@ export function useShellShortcuts({ onNavigate, onOverlay }: Navigation) {
         if (event.key.toLowerCase() === "k") {
           event.preventDefault();
           onOverlay("commands");
-        } else if (/^[1-5]$/.test(event.key)) {
+        } else if (/^[1-9]$/.test(event.key)) {
           const page = pages[Number(event.key) - 1];
           if (!page) return;
           event.preventDefault();

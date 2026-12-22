@@ -121,7 +121,7 @@ describe("CT5-BE-02 Fresh-Eyes 列表 / 鉴权 / 错误码 / CT3 回归", () => 
     try {
       const missionId = await createMission(b);
       const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, {
-        body: { harness_id: "mock" },
+        body: { harness_id: "mock", prepare_only: true },
       });
       assert.equal(run.status, 201, JSON.stringify(run.json));
       const runId = run.json.review_run.id as string;

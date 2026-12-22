@@ -1,0 +1,73 @@
+{
+  "scenario": "11",
+  "title": "长期使命（模拟多周期闭环）",
+  "date": "2026-12-21T14:43:32.907Z",
+  "git_head": "6804225",
+  "platform": "linux/x64",
+  "node_version": "v24.22.1",
+  "peer_type": "simulated_executor_multicycle",
+  "verdict": "simulated_pass",
+  "exit_code": 0,
+  "duration_ms": 37597,
+  "totals": {
+    "tests": 43,
+    "pass": 43,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0
+  },
+  "test_runs": [
+    {
+      "file": "apps/server/dist-test/test/mission-b1112.test.js",
+      "exit_code": 0,
+      "tests": 4,
+      "suites": 1,
+      "pass": 4,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 6730.205385
+    },
+    {
+      "file": "apps/server/dist-test/test/mission-lifecycle.test.js",
+      "exit_code": 0,
+      "tests": 12,
+      "suites": 1,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 8073.97622
+    },
+    {
+      "file": "apps/server/dist-test/test/mission-executor.test.js",
+      "exit_code": 0,
+      "tests": 16,
+      "suites": 1,
+      "pass": 16,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 15265.36756
+    },
+    {
+      "file": "apps/server/dist-test/test/mission-worker.test.js",
+      "exit_code": 0,
+      "tests": 11,
+      "suites": 1,
+      "pass": 11,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "duration_ms": 6187.024921
+    }
+  ],
+  "note": "模拟执行器多周期闭环：第二周期提示词含第一周期结果、审批回复回流、盲审强隔离或拒绝标独立、预算刷新唤醒。另有单周期真跑历史证据 docs/evidence/b1112-mission/b1112-mission-real.json。",
+  "gaps": [
+    "多周期真实跨 Harness 长期无人值守运行未执行（待额度与托盘拍板）"
+  ]
+}

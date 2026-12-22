@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
 import type { ReasoningItemState } from "../lib/eventStore.js";
 import { ChevronRightIcon, SparklesIcon } from "./Icons.js";
 
@@ -26,9 +26,9 @@ export function ReasoningBlock({ item, streaming }: ReasoningBlockProps) {
         <ChevronRightIcon size={14} className="reasoning-chevron" />
         <SparklesIcon size={14} className="reasoning-icon" />
         <span className="reasoning-title">
-          {streaming ? zhCN.turn.reasoningStreaming : zhCN.turn.reasoning}
+          {streaming ? copy.turn.reasoningStreaming : copy.turn.reasoning}
         </span>
-        <span className="reasoning-meta">{fmt(zhCN.turn.reasoningChars, { count: charCount })}</span>
+        <span className="reasoning-meta">{fmt(copy.turn.reasoningChars, { count: charCount })}</span>
         {streaming && (
           <span className="streaming-dots" aria-hidden="true">
             <i />

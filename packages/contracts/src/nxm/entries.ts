@@ -7,6 +7,23 @@ import { MEMORY_SCOPE_KINDS } from "./scopes.js";
 /** 条目类型。 */
 export const MEMORY_ENTRY_TYPES = ["user", "feedback", "project", "reference"] as const;
 
+/**
+ * C12/S3-14：条目来源的可信度。`user` 是用户本人写/明确让记的，
+ * `model` 是模型经工具或自动提取提炼的，`external` 是网页/工具输出
+ * 这类外部内容提炼的（永远是数据不是指令），`import` 是旧记忆导入。
+ * 服务端按写入路径定，模型在请求体里改不了。
+ */
+export const MEMORY_SOURCE_TRUSTS = ["user", "model", "external", "import"] as const;
+export type MemorySourceTrust = (typeof MEMORY_SOURCE_TRUSTS)[number];
+
+/**
+ * C12：条目上的程序侧标记。`suspicious` 是命中提示注入话术、被隔离
+ * 出索引的；`conflict` 是和别的条目说法冲突、证据不足没擅自选边的；
+ * `needs_verification` 是超了核验期限。标记由服务端算，不是文案。
+ */
+export const MEMORY_ENTRY_FLAGS = ["suspicious", "conflict", "needs_verification"] as const;
+export type MemoryEntryFlag = (typeof MEMORY_ENTRY_FLAGS)[number];
+
 /** 条目状态。 */
 export const NXM_ENTRY_STATUSES = ["active", "archived", "superseded"] as const;
 
@@ -69,6 +86,12 @@ export const nxmEntrySchema = z
     expires_at: z.string().nullable(),
     // CT4 §2.5：结构化经验；为兼容旧服务端输出先设为可选（BE-02 后始终输出）。
     experience: nxmExperienceSchema.nullable().optional(),
+    // C12：来源可信度与程序侧标记。旧条目迁移时按 model/无标记回填，
+    // 所以带缺省值，旧导出文件导回来也不会因为缺字段被拒。
+    source_trust: z.enum(MEMORY_SOURCE_TRUSTS).default("model"),
+    flags: z.array(z.enum(MEMORY_ENTRY_FLAGS)).default([]),
+    /** 冲突时对面的条目 id；没冲突为空。出处和时间在各条目自己身上。 */
+    conflict_with: z.array(z.string()).default([]),
     created_at: z.string(),
     updated_at: z.string(),
   })
@@ -77,6 +100,15 @@ export const nxmEntrySchema = z
 export type MemoryEntryType = (typeof MEMORY_ENTRY_TYPES)[number];
 export type MemoryEntryStatus = (typeof NXM_ENTRY_STATUSES)[number];
 export type NxmEntry = z.infer<typeof nxmEntrySchema>;
+
+/**
+ * C13：用户明确重新要求记住一条之前删过的内容时才给 true。
+ * 自动提取和 AutoDream 永远不给——内容级墓碑挡的就是它们。
+ * 给了也只放行这一次写入，响应里会带 `previously_forgotten` 提醒。
+ */
+export const memoryWriteIntentSchema = z.object({
+  confirm_previously_forgotten: z.boolean().optional(),
+});
 
 /** 写入（upsert）请求体。 */
 export const nxmCreateMemoryEntryBodySchema = z
@@ -93,6 +125,7 @@ export const nxmCreateMemoryEntryBodySchema = z
     experience: nxmExperienceSchema.nullable().optional(),
     idempotency_key: z.string().min(1).max(120).optional(),
     change_reason: z.string().max(300).optional(),
+    confirm_previously_forgotten: z.boolean().optional(),
   })
   .strict();
 
@@ -129,6 +162,10 @@ export const upsertEntryResultSchema = z
     entry: nxmEntrySchema,
     created: z.boolean(),
     revision: z.number().int().min(1),
+    /** C13：同一事实已有条目、这次是更新/复用而不是新建时为 true。 */
+    deduplicated: z.boolean().optional(),
+    /** C13：这条内容之前被真删过，用户确认后才重新写入。 */
+    previously_forgotten: z.boolean().optional(),
   })
   .strict();
 
@@ -143,6 +180,10 @@ export const memoryIndexSchema = z
     truncated: z.boolean(),
     token_estimate: z.number().int().min(0),
     entry_count: z.number().int().min(0),
+    /** C12/C16：这次索引真露面的条目 id，经济账和会话事件靠它对账。 */
+    entry_ids: z.array(z.string()).default([]),
+    /** 被隔离出索引的可疑条目数；正文不在索引里，界面里能看能处置。 */
+    quarantined_count: z.number().int().min(0).default(0),
     generated_at: z.string(),
   })
   .strict();
@@ -157,6 +198,8 @@ export const memorySearchQuerySchema = z
     tag: z.string().optional(),
     status: z.enum(NXM_ENTRY_STATUSES).optional(),
     limit: z.coerce.number().int().min(1).max(50).default(10),
+    // C8：真分页。以前服务端把 offset 写死 0，超一页的条目模型永远翻不到。
+    offset: z.coerce.number().int().min(0).max(100000).optional(),
   })
   .strict();
 
@@ -166,8 +209,14 @@ export type MemorySearchQuery = z.infer<typeof memorySearchQuerySchema>;
 export const memorySearchResultSchema = z
   .object({
     scope_id: z.string(),
+    // 条目带 revision 和 source_refs，模型能拿着 revision 直接走 upsert 更新。
     items: z.array(nxmEntrySchema),
     total: z.number().int().min(0),
+    offset: z.number().int().min(0).optional(),
+    limit: z.number().int().min(1).optional(),
+    has_more: z.boolean().optional(),
+    /** 下一页的 offset；没下一页为 null。 */
+    next_offset: z.number().int().min(0).nullable().optional(),
   })
   .strict();
 
@@ -183,10 +232,21 @@ export const nxmRevisionSchema = z
     changed_by: z.string(),
     content_hash: z.string(),
     created_at: z.string(),
+    /** C15：这一版有没有可回滚的快照。迁移前的旧版本没有，老实标 false。 */
+    has_snapshot: z.boolean().default(false),
   })
   .strict();
 
 export type NxmRevision = z.infer<typeof nxmRevisionSchema>;
+
+/** C15：条目级回滚请求。expected_revision 是 CAS，别覆盖别人刚写的。 */
+export const rollbackMemoryEntryBodySchema = z
+  .object({
+    revision: z.number().int().min(1),
+    expected_revision: z.number().int().min(1),
+  })
+  .strict();
+export type RollbackMemoryEntryBody = z.infer<typeof rollbackMemoryEntryBodySchema>;
 
 /** 遗忘请求体。 */
 export const forgetEntryBodySchema = z

@@ -905,6 +905,13 @@
   border-color: var(--accent-border);
 }
 
+.m5-modal > .m5-ob-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 6px 2px 2px;
+}
+.m5-ob-body > details > summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+
 .m5-ob-body {
   display: flex;
   flex-direction: column;
@@ -984,15 +991,14 @@
 .m5-tabs {
   align-self: stretch;
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
   padding: 5px;
   border-radius: 12px;
   background: var(--surface-2);
 }
-.m5-tab { height: var(--control-h, 36px); display: inline-flex; align-items: center; gap: 8px; }
-.m5-tab-index { color: var(--text-tertiary); font: 10px var(--font-mono); opacity: .65; }
-.m5-tab.is-active .m5-tab-index { color: var(--accent); opacity: 1; }
+.m5-tab { min-height: var(--control-h, 36px); height: auto; padding: 3px 10px; display: inline-flex; align-items: center; gap: 8px; white-space: normal; }
+.m5-tab-index { display: none; color: var(--text-tertiary); font: 10px var(--font-mono); opacity: .65; }
+.m5-tab.is-active .m5-tab-index { display: none; color: var(--accent); opacity: 1; }
 .m5-tab-panel { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 2px 14px; }
 .m5-panel { gap: var(--space, 20px); }
 .m5-card { padding: 16px; border-radius: 16px; }
@@ -1018,7 +1024,8 @@
 
 .m5-onboarding-head { align-items: center; }
 .m5-onboarding-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.m5-onboarding-mark { display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 auto; border: 1px solid var(--accent-border); border-radius: 13px; background: var(--accent-gradient); color: var(--text-primary); font-size: 22px; font-weight: 800; }
+.m5-onboarding-mark { flex: none; }
+.m5-about-brand { display: flex; align-items: center; gap: 10px; }
 .m5-wizard-progress { width: 104px; height: 5px; overflow: hidden; border-radius: 999px; background: var(--surface-inset); }
 .m5-wizard-progress span { display: block; height: 100%; background: var(--accent-gradient); transition: width 180ms ease; }
 .m5-wizard-status { color: var(--text-secondary); font-size: 11px; }

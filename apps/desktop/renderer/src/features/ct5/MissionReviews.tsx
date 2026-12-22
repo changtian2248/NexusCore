@@ -8,6 +8,10 @@ import {
 } from "./logic.js";
 import { missionText as t, ui } from "./strings.js";
 import { Loading, Retry, useCardData } from "./WorkspaceUI.js";
+import { commonText } from "../../i18n/common.js";
+import { BlindReviewControl, reviewKindLabel } from "./MissionEntrance.js";
+import { memoryEconomyText as met } from "./MemoryEconomy.strings.js";
+import { ApiError } from "../../lib/api.js";
 
 interface PanelProps {
   missionId: string;
@@ -65,14 +69,14 @@ function DecisionCard({ decision, disabled, respond }: {
               <span>
                 <strong>{option.label}</strong>{" "}
                 {option.id === decision.recommended_option_id && <span className="ct5-tag ct5-tag-accent">{t.recommended}</span>}
-                {option.description && <span className="ct5-muted">：{option.description}</span>}
-                {option.estimated_impact !== null && <span className="ct5-muted">（{t.impact}{option.estimated_impact}）</span>}
+                {option.description && <span className="ct5-muted">{commonText.colon}{option.description}</span>}
+                {option.estimated_impact !== null && <span className="ct5-muted">{commonText.openParen}{t.impact}{option.estimated_impact}{commonText.closeParen}</span>}
               </span>
             </label>
           ))}
         </div>
       )}
-      {decision.risks.length > 0 && <p className="ct5-warn-text">{t.risks}{decision.risks.join("；")}</p>}
+      {decision.risks.length > 0 && <p className="ct5-warn-text">{t.risks}{decision.risks.join(commonText.semi)}</p>}
       {pending ? (
         <div className="ct5-decision-actions">
           <input className="text-input ct5-grow" aria-label={t.conditions} placeholder={t.conditions} value={conditions}
@@ -83,7 +87,7 @@ function DecisionCard({ decision, disabled, respond }: {
             <button type="button" className="btn btn-secondary btn-sm" disabled={disabled} onClick={() => submit("defer")}>{ui.defer}</button>
           </div>
         </div>
-      ) : <p className="ct5-muted">{t.resolved}（{decisionStatusLabel(decision.status)}{decision.resolved_at ? ` · ${formatTime(decision.resolved_at)}` : ""}）</p>}
+      ) : <p className="ct5-muted">{t.resolved}{commonText.openParen}{decisionStatusLabel(decision.status)}{decision.resolved_at ? ` · ${formatTime(decision.resolved_at)}` : ""}{commonText.closeParen}</p>}
     </li>
   );
 }
@@ -182,6 +186,7 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [tombstoned, setTombstoned] = useState<{ finding: ReviewFinding; body: DisposeReviewFindingBody } | null>(null);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -195,6 +200,7 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
     try {
       const result = await ct5Api.disposeFinding(missionId, runId, finding.id, body);
       if (!active.current) return;
+      setTombstoned(null);
       findings.setData((previous) => previous?.map((item) => item.id === result.finding.id ? result.finding : item) ?? null);
       const message = t.disposed(result.finding.title, result.memory_entry?.id);
       setNotice(message);
@@ -202,9 +208,15 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
       if (result.memory_entry) refreshInsights();
     } catch (cause) {
       if (!active.current) return;
-      const message = ct5ErrorMessage(cause);
-      setError(message);
-      notify("error", message);
+      // C13 墓碑挡下不是普通错误：处置还没落库，给用户本人显式确认
+      // 入口重交同一份处置，不让他猜为什么沉淀不了。
+      if (cause instanceof ApiError && cause.details["tombstoned"] === true) {
+        setTombstoned({ finding, body });
+      } else {
+        const message = ct5ErrorMessage(cause);
+        setError(message);
+        notify("error", message);
+      }
     } finally {
       setBusy(null);
     }
@@ -223,6 +235,13 @@ function Findings({ missionId, runId, notify, refreshInsights }: PanelProps & { 
               disabled={busy !== null} dispose={(body) => void dispose(finding, body)} />)}
           </ul>
         )}
+      {tombstoned && (
+        <div className="ct5-confirm-box" role="alert">
+          <p className="ct5-warn-text">{met.confirmForgotten}</p>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy !== null}
+            onClick={() => void dispose(tombstoned.finding, { ...tombstoned.body, confirm_previously_forgotten: true })}>{met.confirmForgottenButton}</button>
+        </div>
+      )}
       {error && <p role="alert" className="ct5-error">{error}</p>}
       {notice && <p className="ct5-success-text">{notice}</p>}
     </div>
@@ -235,7 +254,7 @@ function runTone(status: ReviewRun["status"]) {
   return status === "pending" || status === "running" ? "warn" : "muted";
 }
 
-export function ReviewCenter(props: PanelProps) {
+export function ReviewCenter(props: PanelProps & { rehearsal?: boolean | undefined }) {
   const { missionId } = props;
   const runs = useCardData(useCallback(() => ct5Api.missionFreshEyes(missionId), [missionId]));
   const [runId, setRunId] = useState<string | null>(null);
@@ -245,6 +264,7 @@ export function ReviewCenter(props: PanelProps) {
         <h3 className="ct5-card-title"><ShieldIcon size={17} />{t.reviews}</h3>
         {runs.data && <span className="ct5-muted">{t.reviewTotal(runs.data.length)}</span>}
       </div>
+      <BlindReviewControl missionId={missionId} rehearsal={props.rehearsal} done={() => { void runs.reload(); props.refreshInsights(); }} />
       {runs.error ? <Retry message={runs.error} retry={runs.reload} /> : runs.loading ? <Loading /> :
         !runs.data?.length ? <p className="ct5-muted">{t.noRuns}</p> : (
           <div className="ct5-run-list">
@@ -252,6 +272,7 @@ export function ReviewCenter(props: PanelProps) {
               <button key={run.id} type="button" aria-pressed={runId === run.id}
                 className={`ct5-run-row${runId === run.id ? " is-active" : ""}`} onClick={() => setRunId(run.id)}>
                 <span className={`ct5-badge ct5-badge-${runTone(run.status)}`}>{reviewRunStatusLabel(run.status)}</span>
+                <span className="ct5-tag">{reviewKindLabel(run.isolation.independent)}</span>
                 <span className="ct5-mono">{run.harness_id}</span>
                 <span className="ct5-muted ct5-small">{formatTime(run.created_at)}</span>
                 <span className="ct5-run-summary">{run.report_summary ?? t.noReport}</span>

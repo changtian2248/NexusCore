@@ -331,22 +331,34 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
     await b.app.close();
   });
 
-  it("8. 工具桥 session 身份：未授权 403 → read 授权 → write 授权", async () => {
+  it("8. 工具桥 session 身份：自己的作用域零手工授权可用，跨 scope 未授权 403 → 显式 read → write", async () => {
     const b = await boot();
     const session = await b.app.runtime.createSession({ harness: "mock", title: "会话甲" });
-    const headers = { "x-nexus-session-id": session.id };
+    // C7 后用户作用域是自动绑的，拿它验「未授权」已经不成立了；
+    // 跨 scope 共享才是显式授权的地盘。
+    const other = b.app.memory.createScope(
+      { kind: "owner" },
+      { kind: "project", owner: "owner", name: "别人项目", access_policy: "granted" },
+    );
+    // A8：身份来自轮次 capability（长效 nxs_ 不出服务端），自报头不算数。
+    // capability 里不塞 scope 列表，所以下面「中途显式授权立刻生效」才成立。
+    const issued = b.app.toolBridge.issueCredential(b.app.store.getSession(session.id)!, "test-turn");
+    const headers = { authorization: `Bearer ${issued.capability}` };
+
+    const own = await api(b, "POST", "/api/v1/memory/tools/nexus_memory.search", { scope_id: USER_SCOPE, query: "" }, headers);
+    assert.equal(own.status, 200, "普通会话零手工授权就该能搜自己的用户作用域");
 
     const denied = await api(
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.search",
-      { scope_id: USER_SCOPE, query: "" },
+      { scope_id: other.id, query: "" },
       headers,
     );
     assert.equal(denied.status, 403);
     assert.equal(errorCode(denied.json), ERROR_CODES.MEMORY_ACCESS_DENIED);
 
-    await api(b, "POST", `/api/v1/memory/scopes/${USER_SCOPE}/grants`, {
+    await api(b, "POST", `/api/v1/memory/scopes/${other.id}/grants`, {
       principal_kind: "session",
       principal_id: session.id,
       can_read: true,
@@ -356,7 +368,7 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.search",
-      { scope_id: USER_SCOPE, query: "" },
+      { scope_id: other.id, query: "" },
       headers,
     );
     assert.equal(allowed.status, 200);
@@ -365,13 +377,13 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.upsert",
-      entryBody(USER_SCOPE, { title: "会话写入" }),
+      entryBody(other.id, { title: "会话写入" }),
       headers,
     );
     assert.equal(writeDenied.status, 403);
     assert.equal(errorCode(writeDenied.json), ERROR_CODES.MEMORY_ACCESS_DENIED);
 
-    await api(b, "POST", `/api/v1/memory/scopes/${USER_SCOPE}/grants`, {
+    await api(b, "POST", `/api/v1/memory/scopes/${other.id}/grants`, {
       principal_kind: "session",
       principal_id: session.id,
       can_read: true,
@@ -381,7 +393,7 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
       b,
       "POST",
       "/api/v1/memory/tools/nexus_memory.upsert",
-      entryBody(USER_SCOPE, { title: "会话写入" }),
+      entryBody(other.id, { title: "会话写入" }),
       headers,
     );
     assert.equal(writeOk.status, 200);
@@ -389,27 +401,26 @@ describe("CT3-BE-04 NexusMemory HTTP + 工具桥", () => {
     await b.app.close();
   });
 
-  it("9. reviewer 一律拒绝并留下 denied 审计", async () => {
+  it("9. reviewer：HTTP 自报头不算身份（401），服务层 reviewer 一律拒绝并留审计", async () => {
     const b = await boot();
-    const headers = { "x-nexus-reviewer-id": "r1" };
-    const index = await api(
-      b,
-      "POST",
-      "/api/v1/memory/tools/nexus_memory.index",
-      { scope_id: USER_SCOPE },
-      headers,
-    );
-    assert.equal(index.status, 403);
-    assert.equal(errorCode(index.json), ERROR_CODES.MEMORY_ACCESS_DENIED);
-    const search = await api(
-      b,
-      "POST",
-      "/api/v1/memory/tools/nexus_memory.search",
-      { scope_id: USER_SCOPE, query: "" },
-      headers,
-    );
-    assert.equal(search.status, 403);
+    // C1 之前 x-nexus-reviewer-id 就能自称审查员、什么头都不带更是 owner。
+    const forged = await fetch(`${b.base}/api/v1/memory/tools/nexus_memory.index`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-nexus-reviewer-id": "r1" },
+      body: JSON.stringify({ scope_id: USER_SCOPE }),
+    });
+    assert.equal(forged.status, 401);
 
+    // 审查员凭据类型归契约 v2；服务层的零记忆隔离现在就得守住。
+    for (const [tool, input] of [
+      ["nexus_memory.index", { scope_id: USER_SCOPE }],
+      ["nexus_memory.search", { scope_id: USER_SCOPE, query: "" }],
+    ] as const) {
+      assert.throws(
+        () => b.app.memory.invokeTool({ kind: "reviewer", id: "r1" }, tool, input),
+        (error: unknown) => (error as { code?: string }).code === ERROR_CODES.MEMORY_ACCESS_DENIED,
+      );
+    }
     const events = b.app.memory.store.listMemoryAccessEvents({ actorKind: "reviewer" });
     assert.ok(events.length >= 2);
     assert.ok(events.every((row) => row.result === "denied"));

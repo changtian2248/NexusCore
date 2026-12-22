@@ -1,8 +1,8 @@
 import type { Availability, SessionStatus, Usage } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
 
 /** 空值占位符：用量中为 null 的字段一律显示「—」，绝不当成 0。 */
-export const EMPTY_PLACEHOLDER = zhCN.usage.empty; // "—"
+export const EMPTY_PLACEHOLDER = copy.usage.empty; // "—"
 
 /** 千分位整数格式化（不依赖运行环境的 locale）。 */
 export function formatInteger(value: number): string {
@@ -21,12 +21,20 @@ export function formatTokenValue(value: number | null | undefined): string {
 
 /**
  * 每轮用量小字：
- * 输入 x · 输出 y · 缓存读 z · 缓存写 w · 总计 t · 来源 provider/unknown
+ * 输入 x · 输出 y · 缓存读 z · 缓存写 w · 总计 t · 来源 官方用量/本地估算/模拟数字/未知
  * 任一字段为 null 显示「—」，不补 0。
  */
 export function formatUsageLine(usage: Usage): string {
-  const u = zhCN.usage;
-  const source = usage.source === "provider" ? u.sourceProvider : u.sourceUnknown;
+  const u = copy.usage;
+  // BUG-A1-3：来源照实显示，mock 的数字是「模拟数字」，不许挂官方。
+  const source =
+    usage.source === "provider"
+      ? u.sourceProvider
+      : usage.source === "estimate"
+        ? u.sourceEstimate
+        : usage.source === "simulated"
+          ? u.sourceSimulated
+          : u.sourceUnknown;
   return [
     `${u.input} ${formatTokenValue(usage.input_tokens)}`,
     `${u.output} ${formatTokenValue(usage.output_tokens)}`,
@@ -43,14 +51,14 @@ export function formatRelativeTime(iso: string, nowMs: number = Date.now()): str
   if (!Number.isFinite(ts)) return "";
   const diffMs = Math.max(0, nowMs - ts);
   const seconds = Math.floor(diffMs / 1000);
-  if (seconds < 10) return zhCN.time.justNow;
-  if (seconds < 60) return fmt(zhCN.time.secondsAgo, { n: seconds });
+  if (seconds < 10) return copy.time.justNow;
+  if (seconds < 60) return fmt(copy.time.secondsAgo, { n: seconds });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return fmt(zhCN.time.minutesAgo, { n: minutes });
+  if (minutes < 60) return fmt(copy.time.minutesAgo, { n: minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return fmt(zhCN.time.hoursAgo, { n: hours });
+  if (hours < 24) return fmt(copy.time.hoursAgo, { n: hours });
   const days = Math.floor(hours / 24);
-  if (days < 7) return fmt(zhCN.time.daysAgo, { n: days });
+  if (days < 7) return fmt(copy.time.daysAgo, { n: days });
   const then = new Date(ts);
   const now = new Date(nowMs);
   const mm = String(then.getMonth() + 1).padStart(2, "0");
@@ -82,12 +90,12 @@ export function formatToolOutput(
 ): string {
   if (status === "error") {
     if (error !== null && error.trim().length > 0) return error;
-    if (output === null || output === undefined) return zhCN.turn.noOutput;
+    if (output === null || output === undefined) return copy.turn.noOutput;
     return prettyJson(output);
   }
   if (output === null || output === undefined) {
     if (error !== null && error.trim().length > 0) return error;
-    return zhCN.turn.noOutput;
+    return copy.turn.noOutput;
   }
   return prettyJson(output);
 }
@@ -113,27 +121,15 @@ export function truncate(text: string, maxChars: number): string {
   return `${chars.slice(0, Math.max(1, maxChars - 1)).join("")}…`;
 }
 
-/** 可用性 → 中文标签。 */
+/** 可用性 → 中文标签。A1 后 availability 是两条轴的推导结果，文案在 i18n 里只写一份。 */
 export function availabilityLabel(availability: Availability | undefined): string {
-  switch (availability) {
-    case "ready":
-      return zhCN.sidebar.harnessReady;
-    case "not_installed":
-      return zhCN.sidebar.harnessNotInstalled;
-    case "not_configured":
-      return zhCN.sidebar.harnessNotConfigured;
-    case "blocked":
-      return zhCN.sidebar.harnessBlocked;
-    case "unsupported":
-      return zhCN.sidebar.harnessUnsupported;
-    default:
-      return zhCN.sidebar.harnessUnknown;
-  }
+  if (availability === undefined) return copy.sidebar.harnessUnknown;
+  return copy.harnessState.availability[availability] ?? copy.sidebar.harnessUnknown;
 }
 
 /** 会话状态 → 中文标签。 */
 export function sessionStatusLabel(status: SessionStatus): string {
-  return zhCN.sessionStatus[status];
+  return copy.sessionStatus[status];
 }
 
 const HARNESS_TONES: Record<string, string> = {

@@ -229,6 +229,12 @@
 .ct5-strip-form-label { color: var(--text-secondary); font-weight: 650; }
 .ct5-strip-form .ct5-strip-title-input { width: 170px; }
 .ct5-strip-form .ct5-strip-content-input { width: auto; min-width: 180px; max-width: 560px; flex: 1; }
+.ct5-strip-select { height: calc(var(--control-h) - 5px); max-width: 170px; font-size: var(--fs-sm); }
+.ct5-strip-results { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ct5-strip-results li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.ct5-strip-delete { display: flex; flex-direction: column; gap: 6px; }
+.ct5-strip-check { display: inline-flex; align-items: center; gap: 6px; }
+.ct5-strip-danger-link { color: var(--danger); }
 .ct5-strip-message { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; font-size: 11.5px; line-height: 1.5; }
 
 .ct5-notif-wrap { position: relative; flex: 0 0 auto; }

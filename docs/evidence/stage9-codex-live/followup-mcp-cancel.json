@@ -1,0 +1,83 @@
+{
+  "recorded_at": "2026-12-22T04:10:52.450Z",
+  "code_mode_host_disabled": true,
+  "tool_bridge_turn": {
+    "status": "succeeded",
+    "dur": 7514,
+    "reply": "I couldn’t call `nexus_status_session`: the MCP tool wasn’t available, and the tool host is disabled. I did not run any shell commands.",
+    "tools": [],
+    "usage": {
+      "input_tokens": 56766,
+      "cache_read_tokens": 40214,
+      "cache_write_tokens": null,
+      "output_tokens": 147,
+      "reasoning_tokens": 44,
+      "total_tokens": 56913,
+      "source": "provider",
+      "final": false
+    },
+    "warnings": [
+      {
+        "code": "MEMORY_TAKEOVER_COMPAT",
+        "msg": "兼容模式运行：codex 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+      },
+      {
+        "code": "PERMISSION_FULL_ACCESS",
+        "msg": "这一轮是完全放行：模型能写任何文件、跑任何命令，NexusCore 不会逐个问你"
+      },
+      {
+        "code": "RUN_DIAGNOSTICS",
+        "msg": "codex 本轮诊断：2 条未知事件（warning×1、account/updated×1）。diagnostics={\"unknown_events\":2,\"unknown_kinds\":{\"warning\":1,\"account/updated\":1},\"invalid_l"
+      }
+    ]
+  },
+  "cancel_turn": {
+    "status": "cancelled",
+    "dur": 3261,
+    "reply": "I",
+    "tools": [],
+    "usage": null,
+    "warnings": [
+      {
+        "code": "MEMORY_TAKEOVER_COMPAT",
+        "msg": "兼容模式运行：codex 的记忆接管状态是「有限接入」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+      },
+      {
+        "code": "PERMISSION_FULL_ACCESS",
+        "msg": "这一轮是完全放行：模型能写任何文件、跑任何命令，NexusCore 不会逐个问你"
+      }
+    ]
+  },
+  "tool_bridge_audit": [],
+  "usage_receipts": [
+    {
+      "harness": "codex",
+      "status": "settled",
+      "input_tokens": 56766,
+      "cache_read_tokens": 40214,
+      "output_tokens": 147,
+      "reasoning_tokens": 44,
+      "total_tokens": 56913,
+      "usage_source": "provider"
+    },
+    {
+      "harness": "codex",
+      "status": "settled",
+      "input_tokens": null,
+      "cache_read_tokens": null,
+      "output_tokens": null,
+      "reasoning_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown"
+    }
+  ],
+  "raw_samples": [
+    "{\"method\":\"warning\",\"params\":{\"threadId\":\"01a29bf1-c0e4-7551-8cd8-7c87e493dcde\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"},\"emittedAtMs\":1797912641925}",
+    "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a29bf1-c8eb-7400-badc-a6d90e2b25a0\",\"clientId\":null,\"content\":[{\"type\":\"text\",\"text\":\"Call the MCP tool nexus_status_session on server nexuscore with {\\\"echo\\\":\\\"CODEX_MCP_2219\\\"}. Do not run shell commands. Report briefly.\",\"text_elements\":[]}]},\"threadId\":\"01a29bf1-c0e4-7551-8cd8-7c87e493dcde\",\"turnId\":\"01a29bf1-c181-7490-b300-cbe5d953959b\",\"startedAtMs\":1797912643821},\"emittedAtMs\":1797912643821}",
+    "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"userMessage\",\"id\":\"01a29bf1-c8eb-7400-badc-a6d90e2b25a0\",\"clientId\":null,\"content\":[{\"type\":\"text\",\"text\":\"Call the MCP tool nexus_status_session on server nexuscore with {\\\"echo\\\":\\\"CODEX_MCP_2219\\\"}. Do not run shell commands. Report briefly.\",\"text_elements\":[]}]},\"threadId\":\"01a29bf1-c0e4-7551-8cd8-7c87e493dcde\",\"turnId\":\"01a29bf1-c181-7490-b300-cbe5d953959b\",\"completedAtMs\":1797912643821},\"emittedAtMs\":1797912643824}",
+    "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"id\":\"msg_0aeb3ff3fa0f0f39016b29f849762c87d1814454e9d517ea70\",\"text\":\"I couldn’t call `nexus_status_session`: the MCP tool wasn’t available, and the tool host is disabled. I did not run any shell commands.\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null},\"threadId\":\"01a29bf1-c0e4-7551-8cd8-7c87e493dcde\",\"turnId\":\"01a29bf1-c181-7490-b300-cbe5d953959b\",\"completedAtMs\":1797912649074},\"emittedAtMs\":1797912649078}",
+    "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"01a29bf1-c0e4-7551-8cd8-7c87e493dcde\",\"turn\":{\"id\":\"01a29bf1-c181-7490-b300-cbe5d953959b\",\"rootTurnId\":\"01a29bf1-c181-7490-b300-cbe5d953959b\",\"items\":[{\"type\":\"agentMessage\",\"id\":\"msg_0aeb3ff3fa0f0f39016b29f849762c87d1814454e9d517ea70\",\"text\":\"I couldn’t call `nexus_status_session`: the MCP tool wasn’t available, and the tool host is disabled. I did not run any shell commands.\",\"phase\":\"final_answer\",\"memoryCitation\":null,\"delivery\":null,\"questions\":null}],\"itemsView\":\"summary\",\"status\":\"completed\",\"error\":null,\"startedAt\":1797912641,\"completedAt\":1797912649,\"durationMs\":7169}},\"emittedAtMs\":1797912649120}",
+    "{\"method\":\"warning\",\"params\":{\"threadId\":\"01a29bf1-de60-7060-b52b-63daee1e79d8\",\"message\":\"Code Mode is unavailable because code-mode host is disabled. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`.\"},\"emittedAtMs\":1797912649472}"
+  ],
+  "key_scan_hits": []
+}

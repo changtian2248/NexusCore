@@ -1,0 +1,11 @@
+#!/bin/sh
+# NexusCore desktop launcher, installed as /usr/bin/nexuscore-desktop.
+# Plain `nexuscore` in a terminal is the CLI; the .desktop entry points here.
+set -eu
+APP_DIR="${NEXUSCORE_APP_DIR:-/opt/nexuscore}"
+export NEXUSCORE_DATA_DIR="${NEXUSCORE_DATA_DIR:-$HOME/.nexuscore}"
+export NEXUSCORE_GATEWAY_ENTRY="$APP_DIR/resources/app/gateway/server.mjs"
+export NEXUSCORE_RENDERER_DIR="$APP_DIR/resources/app/renderer"
+export NEXUSCORE_RUNTIME_DIR="$APP_DIR/resources/app/runtime"
+export NEXUSCORE_NODE_EXE="$APP_DIR/resources/node/node"
+exec "$APP_DIR/NexusCore" "$@"

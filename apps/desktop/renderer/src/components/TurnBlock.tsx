@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
+import { useLocale } from "../i18n/locale.js";
 import type { TurnError } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
 import type { TurnItemState, TurnState } from "../lib/eventStore.js";
 import { formatUsageLine } from "../lib/format.js";
 import {
@@ -17,7 +18,7 @@ import { ToolCard } from "./ToolCard.js";
 export function UserBubble({ text }: { readonly text: string }) {
   return (
     <div className="user-row">
-      <div className="user-bubble" aria-label={zhCN.timeline.userLabel}>
+      <div className="user-bubble" aria-label={copy.timeline.userLabel}>
         {text}
       </div>
     </div>
@@ -42,7 +43,7 @@ function ErrorDetails({ error }: { readonly error: TurnError | null }) {
       {error.hint !== null && error.hint.length > 0 && (
         <p className="turn-error-hint">{error.hint}</p>
       )}
-      <code className="error-code">{fmt(zhCN.turn.errorCode, { code: error.code })}</code>
+      <code className="error-code">{fmt(copy.turn.errorCode, { code: error.code })}</code>
     </div>
   );
 }
@@ -54,7 +55,7 @@ function FailedCard({ error }: { readonly error: TurnError | null }) {
         <AlertCircleIcon size={16} />
       </span>
       <div className="turn-error-body">
-        <p className="turn-error-title">{zhCN.turn.failedTitle}</p>
+        <p className="turn-error-title">{copy.turn.failedTitle}</p>
         <ErrorDetails error={error} />
       </div>
     </div>
@@ -100,8 +101,8 @@ function TurnOutcome({ turn }: { readonly turn: TurnState }) {
         <StatusBar
           tone="neutral"
           icon={<CircleSlashIcon size={15} />}
-          title={zhCN.turn.cancelledTitle}
-          body={zhCN.turn.cancelledBody}
+          title={copy.turn.cancelledTitle}
+          body={copy.turn.cancelledBody}
           error={turn.error}
         />
       );
@@ -110,8 +111,8 @@ function TurnOutcome({ turn }: { readonly turn: TurnState }) {
         <StatusBar
           tone="warning"
           icon={<AlertTriangleIcon size={15} />}
-          title={zhCN.turn.interruptedTitle}
-          body={zhCN.turn.interruptedBody}
+          title={copy.turn.interruptedTitle}
+          body={copy.turn.interruptedBody}
           error={turn.error}
         />
       );
@@ -120,8 +121,8 @@ function TurnOutcome({ turn }: { readonly turn: TurnState }) {
         <StatusBar
           tone="neutral"
           icon={<InfoIcon size={15} />}
-          title={zhCN.turn.unknownTitle}
-          body={zhCN.turn.unknownBody}
+          title={copy.turn.unknownTitle}
+          body={copy.turn.unknownBody}
           error={turn.error}
         />
       );
@@ -154,10 +155,15 @@ function TurnItem({
 }
 
 /** 一轮对话：用户气泡 + 助手输出（推理 / 文本 / 工具）+ 结束状态 + 用量。 */
-export function TurnBlock({ turn }: { readonly turn: TurnState }) {
+/**
+ * D13：轮次对象没变就不重渲染。流式时只有最后一轮在动，
+ * 前面几十轮连 Markdown 解析都不该再跑。语言订阅在里面，切语言照样更新。
+ */
+export const TurnBlock = memo(function TurnBlock({ turn }: { readonly turn: TurnState }) {
+  useLocale();
   const running = turn.status === "running";
   return (
-    <article className="turn" aria-label={fmt(zhCN.turn.ordinal, { n: turn.ordinal })}>
+    <article className="turn" aria-label={fmt(copy.turn.ordinal, { n: turn.ordinal })}>
       {turn.userMessage !== null && <UserBubble text={turn.userMessage.text} />}
       <div className="assistant-block">
         <div className="assistant-avatar" aria-hidden="true">
@@ -174,12 +180,12 @@ export function TurnBlock({ turn }: { readonly turn: TurnState }) {
           {running && (
             <div className="turn-running" role="status">
               {turn.items.length === 0 ? <TypingDots /> : <span className="stream-caret" aria-hidden="true" />}
-              <span>{zhCN.turn.running}</span>
+              <span>{copy.turn.running}</span>
             </div>
           )}
           <TurnOutcome turn={turn} />
           {turn.usage !== null && (
-            <div className="turn-usage" aria-label={zhCN.turn.usageAria}>
+            <div className="turn-usage" aria-label={copy.turn.usageAria}>
               {formatUsageLine(turn.usage)}
             </div>
           )}
@@ -187,4 +193,4 @@ export function TurnBlock({ turn }: { readonly turn: TurnState }) {
       </div>
     </article>
   );
-}
+});

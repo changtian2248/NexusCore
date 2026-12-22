@@ -9,7 +9,14 @@
   "icon": "icon.svg",
   "ui_protocol": 1,
   "min_host_version": "0.1.0",
-  "capabilities": ["api", "events", "storage", "notifications", "external-links"],
-  "boot": { "timeout_ms": 10000, "background": "#0b0f14" },
+  "capabilities": [
+    "read-sessions",
+    "events",
+    "storage"
+  ],
+  "boot": {
+    "timeout_ms": 10000,
+    "background": "#0b0f14"
+  },
   "start_path": "#/home"
 }

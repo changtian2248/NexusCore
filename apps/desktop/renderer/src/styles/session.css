@@ -21,20 +21,16 @@
 .header-spacer { flex: 1; }
 .btn-stop { border-color: var(--danger-border); }
 .session-controls { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
-.picker { position: relative; display: inline-flex; min-width: 0; }
+.picker { position: relative; display: inline-flex; flex: 0 1 max-content; min-width: 0; max-width: 100%; }
 .pill { display: inline-flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; min-width: 0; min-height: calc(var(--control-h) - 4px); padding: 0 9px; border: 1px solid var(--border-default); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-primary); text-align: left; transition: border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast); }
 .pill:hover:enabled, .picker.is-open .pill { border-color: var(--accent-border); background: var(--surface-1); }
 .pill:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.picker-harness { flex: 1.25 1 190px; max-width: 330px; }
-.picker:not(.picker-harness):not(.picker-slot):not(.picker-profile):not(.picker-workspace) { flex: 1 1 155px; max-width: 260px; }
-.picker-slot, .picker-profile { flex: 1 1 135px; max-width: 230px; }
-.picker-workspace { flex: 1.2 1 190px; max-width: 330px; }
 .pill-icon, .pill-lock, .pill-chevron { display: inline-flex; flex: none; color: var(--text-tertiary); }
 .pill-lock { color: var(--warning); }
 .pill-chevron { margin-left: auto; opacity: .7; transition: transform var(--transition-fast); }
 .picker.is-open .pill-chevron { transform: rotate(180deg); }
 .pill-label { flex: none; color: var(--text-tertiary); font-size: var(--fs-xs); }
-.pill-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.pill-value { min-width: 0; overflow-wrap: anywhere; white-space: normal; font-size: var(--fs-sm); font-weight: 600; }
 .picker-pop { position: absolute; z-index: 30; top: calc(100% + 7px); left: 0; width: max-content; min-width: min(240px, calc(100vw - 24px)); overflow: auto; padding: 5px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-1); box-shadow: var(--shadow-pop); animation: pop-in var(--transition-med) both; }
 .picker.align-right .picker-pop { right: 0; left: auto; }
 .picker-note { padding: 8px 9px; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); font-size: var(--fs-xs); }
@@ -114,3 +110,23 @@
 :is(.streaming-dots, .typing-dots) i:nth-child(2) { animation-delay: .15s; }
 :is(.streaming-dots, .typing-dots) i:nth-child(3) { animation-delay: .3s; }
 @keyframes dot-bounce { to { opacity: .35; transform: translateY(-3px); } }
+
+/* A7 审批收件箱：原生进程真等着，所以摆在输入区正上方，不藏进菜单。 */
+.approval-inbox { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px 0; }
+.approval-card { border: 1px solid var(--border, #8884); border-left: 3px solid var(--accent, #c90); border-radius: 8px; padding: 10px 12px; }
+.approval-card.risk-critical, .approval-card.risk-high { border-left-color: #d33; }
+.approval-card header { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.approval-risk { font-size: 12px; opacity: .8; white-space: nowrap; }
+.approval-detail { font-size: 12px; overflow: auto; max-height: 160px; margin: 6px 0; white-space: pre-wrap; word-break: break-all; }
+.approval-meta { font-size: 12px; opacity: .7; margin: 4px 0 8px; }
+.approval-actions { display: flex; gap: 8px; }
+.approval-error { color: #d33; font-size: 13px; }
+
+/* 第七阶段线一：队列和附件条。界面线重排页签时可以整体搬走。 */
+.composer-queue { margin: 0 0 8px; padding: 8px 12px; border: 1px solid var(--border, #8884); border-radius: 10px; font-size: 13px; }
+.composer-queue ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.composer-queue li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.composer-queue li > span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-queue-note { opacity: .7; margin-left: 8px; }
+.composer-queue-failed { color: var(--danger, #c0392b); }
+.composer-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }

@@ -254,7 +254,11 @@ describe("CT mission contract", () => {
       missionContractSchema.safeParse({ ...baseContract, unknown_key: 1 }).success,
       false,
     );
-    assert.equal(createMissionBodySchema, missionContractSchema);
+    // B11：创建体 = 契约平铺 + 可选 lead/预算，不再是同一个 schema 对象。
+    assert.ok(createMissionBodySchema.safeParse(baseContract).success);
+    assert.ok(createMissionBodySchema.safeParse({ ...baseContract,
+      lead: { mode: "lead_chat", instance_id: "i1" }, budget: { hard_limit_tokens: 3000000, period: "weekly" } }).success);
+    assert.equal(createMissionBodySchema.safeParse({ ...baseContract, unknown_key: 1 }).success, false);
   });
 
   it("validates patchMissionContractBodySchema", () => {
@@ -498,8 +502,8 @@ describe("CT decision", () => {
 
 describe("CT mission events", () => {
   it("freezes 32 unique event types", () => {
-    assert.equal(MISSION_EVENT_TYPES.length, 32);
-    assert.equal(new Set(MISSION_EVENT_TYPES).size, 32);
+    assert.equal(MISSION_EVENT_TYPES.length, 36);
+    assert.equal(new Set(MISSION_EVENT_TYPES).size, 36);
   });
 
   it("parses events and rejects bad schema_version/visibility", () => {
@@ -544,15 +548,16 @@ describe("CT runtime", () => {
     const file = {
       host: "127.0.0.1",
       port: 43110,
-      token: "secret",
+      token_file: "owner-token", // C5：令牌本体不进 server.json
       pid: 1234,
       started_at: NOW,
       api_version: "1.0.0",
       server_version: "0.1.0",
     };
     assert.ok(runtimeServerFileSchema.safeParse(file).success);
-    const { token, ...withoutToken } = file;
-    void token;
+    const { token_file, ...withoutToken } = file;
+    void token_file;
+    assert.equal(runtimeServerFileSchema.safeParse({ ...file, token: "secret" }).success, false, "C5：带令牌本体的 server.json 不合法");
     assert.equal(runtimeServerFileSchema.safeParse(withoutToken).success, false);
   });
 });

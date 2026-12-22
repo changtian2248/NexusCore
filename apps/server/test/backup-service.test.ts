@@ -12,8 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES, type BackupJob } from "@nexuscore/contracts";
-import { readArchive, readArchiveHeader, writeArchive } from "../src/backup/archive.js";
+import { readArchiveAny as readArchive, readAnyHeader, writeArchive } from "../src/backup/archive.js";
 import { BackupCenter } from "../src/backup/service.js";
+import { CredentialService } from "../src/credentials/service.js";
 import { Store, type SessionRow, type TurnRow } from "../src/db.js";
 import { HttpError } from "../src/errors.js";
 
@@ -36,7 +37,9 @@ function scratch(): { dataDir: string; homeDir: string } {
 
 function center(dirs = scratch(), now?: () => string): { center: BackupCenter; store: Store; dataDir: string; homeDir: string } {
   const store = new Store(dirs.dataDir);
-  const deps = { dataDir: dirs.dataDir, homeDir: dirs.homeDir, ...(now !== undefined ? { now } : {}) };
+  const credentials = new CredentialService(store, dirs.dataDir, { backend: "passphrase_vault" });
+  credentials.initialize("test-vault-passphrase");
+  const deps = { dataDir: dirs.dataDir, homeDir: dirs.homeDir, credentials, ...(now !== undefined ? { now } : {}) };
   return { center: new BackupCenter(store, deps), store, ...dirs };
 }
 
@@ -172,7 +175,7 @@ describe("创建备份", () => {
     assert.equal(summary.encrypted, true);
     assert.equal(summary.contains_secrets, true);
     const file = fx.center.exportInfo(job.backup_id as string).filePath;
-    assert.equal(readArchiveHeader(file).encrypted, true);
+    assert.equal((await readAnyHeader(file)).encrypted, true);
     await assert.rejects(() => readArchive(file), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_PASSWORD_REQUIRED);
     await assert.rejects(() => readArchive(file, { password: "wrong-password" }), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_DECRYPT_FAILED);
     assert.equal(readFileSync(file).includes(Buffer.from(SECRET)), false);
@@ -236,18 +239,18 @@ describe("导入导出删除", () => {
     const src = fx.center.exportInfo(job.backup_id as string).filePath;
     const copy = join(root, `${randomUUID()}.nxcbackup`);
     writeFileSync(copy, readFileSync(src));
-    const imported = fx.center.importBackup(copy);
+    const imported = await fx.center.importBackup(copy);
     assert.equal(imported.imported, true);
     assert.notEqual(imported.id, job.backup_id);
     assert.equal(imported.encrypted, false);
     assert.equal(existsSync(fx.center.exportInfo(imported.id).filePath), true);
     const junk = join(root, `${randomUUID()}.bin`);
     writeFileSync(junk, Buffer.from("not a backup"));
-    assert.throws(() => fx.center.importBackup(junk), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_CORRUPT);
-    assert.throws(() => fx.center.importBackup(join(root, "missing.nxcbackup")), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_CORRUPT);
+    await assert.rejects(() => fx.center.importBackup(junk), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_CORRUPT);
+    await assert.rejects(() => fx.center.importBackup(join(root, "missing.zip")));
     assert.deepEqual(fx.center.deleteBackup(imported.id), { removed: true });
     assert.throws(() => fx.center.getBackup(imported.id), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_NOT_FOUND);
-    assert.equal(existsSync(join(fx.dataDir, "backups", `${imported.id}.nxcbackup`)), false);
+    assert.equal(existsSync(join(fx.dataDir, "backups", `${imported.id}.zip`)), false);
     assert.throws(() => fx.center.deleteBackup("missing"), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_NOT_FOUND);
     assert.throws(() => fx.center.getBackup("nope"), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_NOT_FOUND);
     assert.throws(() => fx.center.getJob("nope"), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_JOB_NOT_FOUND);
@@ -275,13 +278,13 @@ describe("恢复预览", () => {
     await assert.rejects(() => fx.center.previewRestore(id, {}), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_PASSWORD_REQUIRED);
     await assert.rejects(() => fx.center.previewRestore(id, { password: "wrong-password" }), (error: unknown) => codeOf(error) === ERROR_CODES.BACKUP_DECRYPT_FAILED);
     const unlocked = await fx.center.previewRestore(id, { password: PASSWORD });
-    assert.ok(unlocked.secrets_not_restored.includes("cc-haha"));
+    assert.equal(unlocked.contains_secrets, true); assert.equal(unlocked.signature?.status, "own");
     fx.store.close();
   });
 });
 
 describe("恢复往返", () => {
-  it("恢复到新 dataDir：托管文件与会话写回，外部与凭据不动，并留下预先备份", async () => {
+  it("恢复到新 dataDir：核对指纹后托管文件、整库与会话写回，OAuth 不动，并留下快照", async () => {
     const src = scratch();
     const a = center(src);
     seedHome(src.homeDir);
@@ -305,12 +308,12 @@ describe("恢复往返", () => {
     const dst = scratch();
     const bStore = new Store(dst.dataDir);
     mkdirSync(join(dst.dataDir, "backups"), { recursive: true });
-    for (const ext of [".nxcbackup", ".meta.json"]) {
+    for (const ext of [".zip", ".meta.json"]) {
       writeFileSync(join(dst.dataDir, "backups", `${id}${ext}`), readFileSync(join(src.dataDir, "backups", `${id}${ext}`)));
     }
-    const b = new BackupCenter(bStore, { dataDir: dst.dataDir, homeDir: src.homeDir });
+    const bCred = new CredentialService(bStore, dst.dataDir, { backend: "passphrase_vault" }); bCred.initialize("test-vault-passphrase"); const b = new BackupCenter(bStore, { dataDir: dst.dataDir, homeDir: src.homeDir, credentials: bCred });
     await assert.rejects(() => b.createRestoreJob(id, { password: PASSWORD, confirm: false }), (error: unknown) => codeOf(error) === ERROR_CODES.VALIDATION_INVALID_REQUEST);
-    const restoring = await b.createRestoreJob(id, { password: PASSWORD, confirm: true });
+    const restoring = await b.createRestoreJob(id, { password: PASSWORD, confirm: true, trust_signer_fingerprint: a.center.signing.ownFingerprint() as string });
     const done = await waitJob(b, restoring.id);
     assert.equal(done.status, "succeeded", done.error?.message);
     assert.deepEqual(JSON.parse(readFileSync(join(dst.dataDir, "harness", "cc-haha", "config.json"), "utf8")), { model: "m" });
@@ -318,9 +321,11 @@ describe("恢复往返", () => {
     assert.equal(bStore.backupTurns(["s1"]).length, 1);
     assert.equal(bStore.backupEvents(["s1"]).length, 2);
     assert.equal(bStore.getKv("theme"), "dark");
+    // 这条用例没往 kv 里塞钥匙；外部配置里的 apiKey 经秘密清单换了回去。
     assert.equal(bStore.getKv("apiKey"), undefined);
+    assert.ok(readFileSync(join(src.homeDir, ".claude", "cc-haha", "providers.json"), "utf8").includes(SECRET));
     assert.equal(readFileSync(oauth).equals(oauthBefore), true);
-    assert.ok(b.listBackups().some((item) => item.auto === "pre_restore"));
+    assert.equal(existsSync(join(dst.dataDir, "backups", ".snapshots")), true);
     a.store.close();
     bStore.close();
   });
@@ -345,15 +350,15 @@ describe("恢复往返", () => {
     const bStore = new Store(dst.dataDir);
     const id = job.backup_id as string;
     mkdirSync(join(dst.dataDir, "backups"), { recursive: true });
-    for (const ext of [".nxcbackup", ".meta.json"]) {
+    for (const ext of [".zip", ".meta.json"]) {
       writeFileSync(join(dst.dataDir, "backups", `${id}${ext}`), readFileSync(join(src.dataDir, "backups", `${id}${ext}`)));
     }
     const dstHome = join(dst.homeDir, "dsh-home");
     const dstSlots = join(dst.dataDir, "harness", "dsh");
     mkdirSync(dstSlots, { recursive: true });
     writeFileSync(join(dstSlots, "slots.json"), JSON.stringify({ slots: [{ id: "slot1", root: join(dst.dataDir, "slot-root"), dsh_home: dstHome, version: "0.3.0" }] }));
-    const b = new BackupCenter(bStore, { dataDir: dst.dataDir, homeDir: dst.homeDir });
-    const restoring = await b.createRestoreJob(id, { confirm: true });
+    const bCred = new CredentialService(bStore, dst.dataDir, { backend: "passphrase_vault" }); bCred.initialize("test-vault-passphrase"); const b = new BackupCenter(bStore, { dataDir: dst.dataDir, homeDir: dst.homeDir, credentials: bCred });
+    const restoring = await b.createRestoreJob(id, { confirm: true, trust_signer_fingerprint: a.center.signing.ownFingerprint() as string });
     assert.equal((await waitJob(b, restoring.id)).status, "succeeded");
     const restored = join(dstHome, "profiles", "default", "plugin.yaml");
     assert.equal(existsSync(restored), true);
@@ -383,7 +388,7 @@ describe("恢复安全", () => {
       },
       { path: "payload/harness/dsh/plugins/slot1/default/evil.txt", data: Buffer.from("evil") },
     ]);
-    const job = await fx.center.createRestoreJob(id, { confirm: true });
+    const job = await fx.center.createRestoreJob(id, { confirm: true, acknowledge_unverified: true });
     const done = await waitJob(fx.center, job.id);
     assert.equal(done.status, "succeeded", done.error?.message);
     // 本机 slots.json 不被归档覆盖。
@@ -405,7 +410,7 @@ describe("恢复安全", () => {
       { path: "payload/harness/codex/settings/config.json", data: Buffer.from(JSON.stringify({ model: "from-archive" })) },
       { path: "payload/sessions/mock/sessions.ndjson", data: Buffer.from('{"id":"only-id"}\n') },
     ]);
-    const job = await fx.center.createRestoreJob(id, { confirm: true });
+    const job = await fx.center.createRestoreJob(id, { confirm: true, acknowledge_unverified: true });
     const done = await waitJob(fx.center, job.id);
     assert.equal(done.status, "failed");
     assert.ok(done.error?.message.includes("sessions.ndjson"), done.error?.message);

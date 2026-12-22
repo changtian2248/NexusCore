@@ -24,6 +24,8 @@ token 不出现在日志、事件或任何 HTTP 响应里。请求日志只记�
 
 WebSocket 用查询参数：`/ws?token=<token>&after_seq=<int>`。token 错或缺失直接拒绝握手（HTTP 401）。
 
+> **身份以文末「v1 追加：C9 隐私开关与 C1 身份第一刀」为准。** 本文早先段落里 `x-nexus-session-id` / `x-nexus-reviewer-id` 自报头、「什么头都不带默认 owner」和三种会话记忆模式的说法已经作废，那些段落保留是为了看演进，不要照着实现客户端。
+
 ## 错误信封
 
 所有非 2xx 的 JSON 响应：
@@ -40,7 +42,7 @@ AREA ∈ `AUTH | VALIDATION | NOT_FOUND | SESSION | HARNESS | ADAPTER | INTERNAL
 | `NXC-VALIDATION-INVALID_REQUEST` | 400 | 请求体或查询参数不合法 |
 | `NXC-NOT_FOUND-ROUTE` | 404 | 没有这个接口 |
 | `NXC-SESSION-NOT_FOUND` | 404 | 会话不存在 |
-| `NXC-SESSION-HARNESS_LOCKED` | 409 | 首条消息已发送，不能换执行器 |
+| `NXC-SESSION-HARNESS_LOCKED` | 409 | 已有原生上下文或成功轮次，不能换执行器；已有原生会话时改槽位/Profile 也用这个码 |
 | `NXC-SESSION-BUSY` | 409 | 会话有轮次正在运行 |
 | `NXC-SESSION-NOT_RUNNING` | 409 | 没有可取消的轮次 |
 | `NXC-SESSION-INTERRUPTED` | — | 只出现在事件里：进程重启时中断了进行中的轮次 |
@@ -71,7 +73,7 @@ AREA ∈ `AUTH | VALIDATION | NOT_FOUND | SESSION | HARNESS | ADAPTER | INTERNAL
 
 - `status`：`draft | idle | running | error`。时间为 ISO 8601。
 - `last_seq`：该会话最新事件的全局 seq，没有事件时为 0。
-- 草稿可以换 harness；首条消息发出后 `harness_locked = true`，再改 harness 返回 409。
+- 没锁定的会话可以换 harness。发送不锁：拿到原生会话 ID、或有一轮真成功，`harness_locked` 才变 true，再改 harness 返回 409。首轮就失败（没登录、槽位不存在）的会话还能换执行器。
 - 列表与详情返回完全相同的字段，不删不折叠。
 
 ## HarnessDescriptor
@@ -171,13 +173,14 @@ body 与 POST 相同，字段都可选，但至少传一个。`{ session }`。
 
 - 运行中修改 → 409 `NXC-SESSION-BUSY`。
 - 已锁定后改成另一个 harness → 409 `NXC-SESSION-HARNESS_LOCKED`。
-- 草稿换 harness → 重新校验可用性，并清空 `harness_session_id`。
+- 未锁定会话换 harness → 重新校验可用性，清空 `harness_session_id`、`harness_slot`、`harness_profile`、`effort`、`permission_mode`（这些都属于旧家）；本次 patch 显式给的值按新家能力校验，非法（包括新家不支持设置却给了值）→ 400。
+- 已有原生会话（`harness_session_id` 非空）时改 `harness_slot`/`harness_profile` → 409 `NXC-SESSION-HARNESS_LOCKED`，显式迁移落地前请新建会话。
 
 ### `POST /api/v1/sessions/:id/messages`
 
 body `{ "text": "…" }`，去空白后不能为空。
 
-202 `{ turn_id, user_item_id, session }`。首条消息锁定 harness 并异步启动执行。
+202 `{ turn_id, user_item_id, session }`，异步启动执行。发送本身不锁定 harness，所以首轮的 202 快照是 `running` + `harness_locked: false`；适配器回原生 ID 或本轮成功时才锁。resume 时执行器悄悄换了原生会话，服务端会先发 `adapter.warning`（`NATIVE_SESSION_REPLACED`，带旧/新 ID）再更新，不静默覆写。
 运行中再发 → 409 `NXC-SESSION-BUSY`。
 
 ### `POST /api/v1/sessions/:id/cancel`
@@ -735,7 +738,7 @@ GET /api/v1/runtime
 
 | 变量 | 默认 | 作用 |
 | --- | --- | --- |
-| `NEXUSCORE_HOST` | `127.0.0.1` | 监听地址；可显式绑定 `0.0.0.0` 或指定网卡 IP。**绑定非回环地址（`127.0.0.1` / `localhost` / `::1` 之外）且未显式设置 `NEXUSCORE_AUTH_TOKEN` 时拒绝启动**；含空白、`/` 或 `://` 的值视为非法 |
+| `NEXUSCORE_HOST` | `127.0.0.1` | 监听地址；可显式绑定 `0.0.0.0` 或指定网卡 IP。**远程已禁用（C1）：绑定非回环地址一律拒绝启动，给了 token 也一样**，见文末 C9/C1 追加节；含空白、`/` 或 `://` 的值视为非法 |
 | `NEXUSCORE_PORT` | `43110` | 监听端口；`0` 表示由系统分配 |
 | `NEXUSCORE_DATA_DIR` | `~/.nexuscore` | 数据库与 `runtime/server.json` 的位置 |
 | `NEXUSCORE_AUTH_TOKEN` | 每次启动随机生成 | 固定 token；未设置时随机生成 32 字节 hex，只写 `runtime/server.json` |
@@ -2610,3 +2613,54 @@ PATCH /api/v1/memory/automation/settings
 - 跨使命迁移审批流程（派生目标使命由 `mission_id` 显式指定，且不允许目标使命为 `archived` / `completed`）。
 - 派生成员的默认界面管理入口（当前仅 REST API；使命工作空间消费 `GET /api/v1/missions/:id/insights`）。
 - 真实模型长期演化 / 多周期演化 E2E（验收使用脚本化 / mock 数据）。
+
+---
+
+## v1 追加：C9 隐私开关与 C1 身份第一刀（2026-12-20）
+
+这一节覆盖前面所有与它冲突的说法。
+
+### 1. 身份：凭据说了算，自报头不算
+
+- **owner**：桌面端的主人令牌（`NEXUSCORE_AUTH_TOKEN` 或启动时随机生成的那枚），全权。
+- **session**：服务端签发的每会话凭据，形如 `nxs_...`，库里只存 SHA-256 哈希。会话凭据**只能**调用 `/api/v1/memory/tools/...`，碰决策、预算、事件、备份、会话管理和改自己的记忆设置都返回 403 `NXC-AUTH-FORBIDDEN`。它绑定一个会话，工具调用的作用域还要过 grant 检查，拿别的会话的凭据扩不了权。
+- `x-nexus-session-id`、`x-nexus-reviewer-id` 等自报头不再参与授权。无凭据或凭据认不出来就是 401 `NXC-AUTH-UNAUTHORIZED`，绝不默认成 owner。401 和 403 的区别是：前者没有可信身份，后者身份是真的、但这个身份不许做这件事。
+- 决策回应必须带真实 actor。非 owner 在服务层就被拒，`responded_by` 写真实身份串，不再写死一个假 owner。
+- reviewer、UI 包、远程设备这几类凭据还没真正签发，`identity_credentials` 表形（主库 v7）给它们留了位置。服务层的 reviewer 零记忆隔离现在就在守。
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /api/v1/sessions/:id/credential` | owner 签发会话凭据，201。签发即轮换：一个会话同时只有一枚活凭据，明文只在这一次响应里出现 |
+| `DELETE /api/v1/sessions/:id/credential` | owner 吊销。过期、已吊销、或会话已删除的凭据都不能再用 |
+
+凭据怎么安全下发到各执行器的真实工具通道（stdin/管道等，不能进 argv、子进程环境明文或磁盘）归契约 v2，本节只定服务端这一侧。
+
+### 2. 会话记忆四模式
+
+`SESSION_MEMORY_MODES = ["default","no_read","read_only","disabled"]`，读写口径统一在契约层的 `sessionMemoryAccess(mode)`。设置里还多了 `private`（私有会话，默认 `false`）。
+
+| 模式 | 注入 | 工具 | 提取 |
+| --- | --- | --- | --- |
+| `default` | 索引 + 模板 | 全部 | 按 `extract_enabled` |
+| `no_read` | 不生成索引；模板只给可写作用域 ID，不列作用域名字和条目 | 只有写入，服务端拒读取和遗忘 | 按 `extract_enabled` |
+| `read_only` | 索引 + 只读模板 | 只有读取，服务端拒 `upsert`/`propose_rule`/`forget` | 不提取 |
+| `disabled` | 空 | 全拒 | 不提取 |
+
+`invokeTool()` 每次现查会话设置，`authorize()` 再查一层，所以设置改完立刻生效。注入端点的 `?mode=default` 预览也绕不过已存的读取闸。提取是否允许由 `sessionExtractionAllowed()` 同时看模式和 `extract_enabled`；任务入队后才关记忆的，worker 执行前复查会把任务标成 `skipped` 并抹掉 payload 里的对话原文。
+
+### 3. 记住、忘记、删会话
+
+| 方法与路径 | 说明 |
+| --- | --- |
+| `POST /api/v1/sessions/:id/memory/remember` | `sessionRememberBodySchema`（`title`、`content` 必填，`scope_id`/`type`/`tags`/`idempotency_key` 可选）。不给作用域或类型时按使命绑定推断，来源引用服务端写。模式不允许写入时拒绝 |
+| `POST /api/v1/sessions/:id/memory/forget` | `sessionForgetBodySchema`（`scope_id`、`entry_id`、`reason`、`mode: "archive" \| "delete"`）。这是 owner 本人在桌面端的操作，任何模式都允许 |
+| `GET /api/v1/sessions/:id/deletion-preview` | 200 `sessionDeletionPreviewSchema`：`counts`（回合/事件/记忆来源引用/带原文的任务/凭据/授权）、`blockers`（非空就是现在删不了）、`retained`（删完还会留下的东西） |
+| `DELETE /api/v1/sessions/:id` | 请求体 `{ delete_derived_memories?: boolean }`。预览和执行共用同一套扫描。被团队、使命、活跃 Agent 绑定、审查运行引用，或仍有回合在跑时返回 409 并说清原因。默认只摘派生记忆的来源引用；带 `true` 才通过正式遗忘连条目一起删 |
+
+创建备份的请求体多了 `include_private_sessions`。备份默认排除私有会话和所有模式不是 `default` 的会话，只有显式 `true` 才包含；清单只报告跳过数量，不写私有会话标题。
+
+### 4. 网关、单实例与远程
+
+- 网关不再无条件替来访者补运行时令牌。静态页面、`/api/*`、`/ws` 都要求桌面凭据 cookie，同时校验 Host 必须是 `127.0.0.1:<实际端口>`、Origin 有就必须是网关自己、`Sec-Fetch-Site: cross-site` 拒绝。桌面壳用 `gateway.json` 里的一次性引导令牌换 HttpOnly cookie，换完令牌立即作废并从文件里擦掉；桌面 cookie 不转发给上游。
+- 同一个数据目录只能有一个运行时。`createApp()` 先拿排他锁再开库，活着的同机进程会让第二个运行时明确拒绝，崩溃留下的陈旧锁可以回收。
+- **远程已禁用**：服务端拒绝非回环绑定，网关和桌面壳见到旧远程配置会明确报错。单个静态全权令牌的远程访问不复存在。

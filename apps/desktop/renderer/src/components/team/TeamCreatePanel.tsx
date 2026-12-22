@@ -1,9 +1,12 @@
+import { inline } from "../../i18n/inline.js";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { HarnessDescriptor, SessionView, Team, TeamMember } from "@nexuscore/contracts";
-import { zhCN } from "../../i18n/zh-CN.js";
+import { fmt, copy } from "../../i18n/index.js";
 import { api } from "../../lib/api.js";
+import { harnessOptionLabel, isRunnable, isSimulated, pickDefaultRealHarness } from "../../lib/honestState.js";
 import { shortId } from "../../lib/teamFormat.js";
 import { ChevronDownIcon, XIcon } from "../Icons.js";
+import { commonText } from "../../i18n/common.js";
 
 /** 成员行上限（负责人之外）。 */
 const MAX_MEMBER_ROWS = 5;
@@ -12,6 +15,11 @@ interface MemberRow {
   readonly key: string;
   readonly name: string;
   readonly harnessId: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly permissionMode: string;
+  readonly writableScope: string;
+  readonly instanceId: string;
 }
 
 export interface TeamCreatePanelProps {
@@ -23,15 +31,11 @@ export interface TeamCreatePanelProps {
   readonly onError: (error: unknown) => void;
 }
 
-/** 选默认执行器：优先 mock，否则第一个 ready。 */
-function pickDefaultHarness(harnesses: readonly HarnessDescriptor[]): string {
-  const ready = harnesses.filter((harness) => harness.availability === "ready");
-  const mock = ready.find((harness) => harness.id.toLowerCase() === "mock");
-  return mock?.id ?? ready[0]?.id ?? "";
-}
+/** A1：默认执行器只从能跑的真实执行器里挑。以前这里优先 mock，团队一建就是模拟的。 */
+const pickDefaultHarness = pickDefaultRealHarness;
 
 function newRow(key: string, harnessId: string): MemberRow {
-  return { key, name: "", harnessId };
+  return { key, name: "", harnessId, model: "", effort: "", permissionMode: "", writableScope: "", instanceId: "" };
 }
 
 /**
@@ -50,7 +54,10 @@ export function TeamCreatePanel({
   const rowSeqRef = useRef(1);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
-  const readyHarnesses = harnesses.filter((harness) => harness.availability === "ready");
+  const [showSimulated, setShowSimulated] = useState(false);
+  const readyHarnesses = harnesses.filter(
+    (harness) => isRunnable(harness) && (showSimulated || !isSimulated(harness)),
+  );
   const defaultHarness = pickDefaultHarness(harnesses);
 
   const [name, setName] = useState("");
@@ -61,7 +68,10 @@ export function TeamCreatePanel({
     return sessions[0]?.id ?? "";
   });
   const [leadName, setLeadName] = useState("lead");
-  const [leadHarnessId, setLeadHarnessId] = useState(defaultHarness);
+  const [workspacePath, setWorkspacePath] = useState("");
+  const parentWorkspace = sessions.find((x) => x.id === parentSessionId)?.workspace_path ?? null;
+  // B5：lead 就是父会话本人，执行器只能跟着父会话走，界面不给选。
+  const leadHarnessId = sessions.find((s) => s.id === parentSessionId)?.harness ?? "";
   const [rows, setRows] = useState<readonly MemberRow[]>(() => [newRow("row-0", defaultHarness)]);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -72,14 +82,12 @@ export function TeamCreatePanel({
 
   // 执行器列表晚到时补选默认项
   useEffect(() => {
-    if (leadHarnessId !== "") return;
     const next = pickDefaultHarness(harnesses);
     if (next === "") return;
-    setLeadHarnessId(next);
     setRows((previous) =>
       previous.map((row) => (row.harnessId === "" ? { ...row, harnessId: next } : row)),
     );
-  }, [harnesses, leadHarnessId]);
+  }, [harnesses]);
 
   const addRow = (): void => {
     setRows((previous) => {
@@ -99,19 +107,20 @@ export function TeamCreatePanel({
 
   const validate = (): string | null => {
     const trimmedName = name.trim();
-    if (trimmedName.length === 0) return zhCN.team.create.errors.nameRequired;
-    if (trimmedName.length > 80) return zhCN.team.create.errors.nameTooLong;
+    if (trimmedName.length === 0) return copy.team.create.errors.nameRequired;
+    if (trimmedName.length > 80) return copy.team.create.errors.nameTooLong;
     if (parentSessionId === "" || !sessions.some((s) => s.id === parentSessionId)) {
-      return zhCN.team.create.errors.parentRequired;
+      return copy.team.create.errors.parentRequired;
     }
-    if (readyHarnesses.length === 0) return zhCN.team.create.errors.harnessNotReady;
+    if (readyHarnesses.length === 0) return copy.team.create.errors.harnessNotReady;
     const names = [leadName.trim(), ...rows.map((row) => row.name.trim())];
-    if (names.some((value) => value.length === 0)) return zhCN.team.create.errors.memberNameRequired;
-    if (new Set(names).size !== names.length) return zhCN.team.create.errors.memberNameDuplicate;
-    const harnessIds = [leadHarnessId, ...rows.map((row) => row.harnessId)];
-    if (harnessIds.some((value) => value === "")) return zhCN.team.create.errors.harnessRequired;
+    if (names.some((value) => value.length === 0)) return copy.team.create.errors.memberNameRequired;
+    if (new Set(names).size !== names.length) return copy.team.create.errors.memberNameDuplicate;
+    if (leadHarnessId === "") return copy.team.create.errors.parentRequired;
+    const harnessIds = rows.map((row) => row.harnessId);
+    if (harnessIds.some((value) => value === "")) return copy.team.create.errors.harnessRequired;
     if (harnessIds.some((value) => !readyHarnesses.some((harness) => harness.id === value))) {
-      return zhCN.team.create.errors.harnessNotReady;
+      return copy.team.create.errors.harnessNotReady;
     }
     return null;
   };
@@ -131,7 +140,15 @@ export function TeamCreatePanel({
         name: name.trim(),
         parent_session_id: parentSessionId,
         lead: { name: leadName.trim(), harness_id: leadHarnessId },
-        members: rows.map((row) => ({ name: row.name.trim(), harness_id: row.harnessId })),
+        ...(workspacePath.trim() ? { workspace_path: workspacePath.trim() } : {}),
+        members: rows.map((row) => ({
+          name: row.name.trim(), harness_id: row.harnessId,
+          ...(row.model.trim() ? { model: row.model.trim() } : {}),
+          ...(row.effort.trim() ? { effort: row.effort.trim() } : {}),
+          ...(row.permissionMode.trim() ? { permission_mode: row.permissionMode.trim() } : {}),
+          ...(row.instanceId.trim() ? { instance_id: row.instanceId.trim() } : {}),
+          ...(row.writableScope.trim() ? { writable_scope: row.writableScope.split(",").map((v) => v.trim()).filter(Boolean) } : {}),
+        })),
       });
       await onCreated(result.team, result.members);
     } catch (cause) {
@@ -161,17 +178,17 @@ export function TeamCreatePanel({
         <div className="modal-head">
           <div>
             <h2 className="modal-title" id={titleId}>
-              {zhCN.team.create.title}
+              {copy.team.create.title}
             </h2>
-            <p className="modal-subtitle">{zhCN.team.create.subtitle}</p>
+            <p className="modal-subtitle">{copy.team.create.subtitle}</p>
           </div>
           <button
             type="button"
             className="icon-btn"
             onClick={onClose}
             disabled={submitting}
-            aria-label={zhCN.team.create.close}
-            title={zhCN.team.create.close}
+            aria-label={copy.team.create.close}
+            title={copy.team.create.close}
           >
             <XIcon size={16} />
           </button>
@@ -180,13 +197,13 @@ export function TeamCreatePanel({
         <form className="modal-form" onSubmit={(event) => void handleSubmit(event)}>
           <div className="form-grid">
             <label className="field field-full">
-              <span className="field-label">{zhCN.team.create.nameLabel}</span>
+              <span className="field-label">{copy.team.create.nameLabel}</span>
               <input
                 ref={nameInputRef}
                 className="text-input"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder={zhCN.team.create.namePlaceholder}
+                placeholder={copy.team.create.namePlaceholder}
                 maxLength={80}
                 autoComplete="off"
                 disabled={submitting}
@@ -195,10 +212,10 @@ export function TeamCreatePanel({
             </label>
 
             <label className="field field-full">
-              <span className="field-label">{zhCN.team.create.parentLabel}</span>
+              <span className="field-label">{copy.team.create.parentLabel}</span>
               {noSession ? (
                 <p className="form-note" data-testid="team-create-no-session">
-                  {zhCN.team.create.noSession}
+                  {copy.team.create.noSession}
                 </p>
               ) : (
                 <span className="select-wrap">
@@ -211,7 +228,7 @@ export function TeamCreatePanel({
                   >
                     {sessions.map((session) => (
                       <option key={session.id} value={session.id}>
-                        {session.title || shortId(session.id)}（{shortId(session.id)}）
+                        {session.title || shortId(session.id)}{commonText.openParen}{shortId(session.id)}{commonText.closeParen}
                       </option>
                     ))}
                   </select>
@@ -220,13 +237,26 @@ export function TeamCreatePanel({
               )}
             </label>
 
+            <label className="field field-full">
+              <span className="field-label">{copy.team.create.workspaceLabel}</span>
+              <input className="text-input" value={workspacePath}
+                onChange={(e) => setWorkspacePath(e.target.value)} disabled={submitting}
+                placeholder={parentWorkspace ?? copy.team.create.workspacePlaceholder}
+                data-testid="team-create-workspace" />
+              <span className="form-note">
+                {parentWorkspace
+                  ? fmt(copy.team.create.workspaceInherit, { path: parentWorkspace })
+                  : copy.team.create.workspaceNone}
+              </span>
+            </label>
+
             <label className="field">
-              <span className="field-label">{zhCN.team.create.leadNameLabel}</span>
+              <span className="field-label">{copy.team.create.leadNameLabel}</span>
               <input
                 className="text-input"
                 value={leadName}
                 onChange={(event) => setLeadName(event.target.value)}
-                placeholder={zhCN.team.create.leadNamePlaceholder}
+                placeholder={copy.team.create.leadNamePlaceholder}
                 maxLength={40}
                 autoComplete="off"
                 disabled={submitting}
@@ -234,43 +264,39 @@ export function TeamCreatePanel({
               />
             </label>
 
-            <label className="field">
-              <span className="field-label">{zhCN.team.create.leadHarnessLabel}</span>
-              <span className="select-wrap">
-                <select
-                  className="select"
-                  value={leadHarnessId}
-                  onChange={(event) => setLeadHarnessId(event.target.value)}
-                  disabled={submitting || noReadyHarness}
-                  data-testid="team-create-lead-harness"
-                >
-                  {readyHarnesses.map((harness) => (
-                    <option key={harness.id} value={harness.id}>
-                      {harness.name}（{harness.id}）
-                    </option>
-                  ))}
-                </select>
-                <ChevronDownIcon size={14} className="select-chevron" />
-              </span>
-            </label>
+            <div className="field">
+              <span className="field-label">{copy.team.create.leadHarnessLabel}</span>
+              <p className="form-note" data-testid="team-create-lead-is-parent">{inline.team.leadIsParent(leadHarnessId)}</p>
+            </div>
           </div>
 
           <section className="form-section">
-            <h3 className="field-label">{zhCN.team.create.membersLabel}</h3>
+            <h3 className="field-label">{copy.team.create.membersLabel}</h3>
             {noReadyHarness && (
               <p className="form-note" data-testid="team-create-no-harness">
-                {zhCN.team.create.noReadyHarness}
+                {copy.harnessState.noRunnableReal}
               </p>
+            )}
+            {harnesses.some(isSimulated) && (
+              <label className="form-note">
+                <input
+                  type="checkbox"
+                  checked={showSimulated}
+                  onChange={(event) => setShowSimulated(event.target.checked)}
+                  data-testid="team-create-show-simulated"
+                />{" "}
+                {copy.harnessState.showSimulated}
+              </label>
             )}
             {rows.map((row, index) => (
               <div className="team-form-row" key={row.key}>
                 <label className="field">
-                  <span className="field-label">{zhCN.team.create.memberNameLabel}</span>
+                  <span className="field-label">{copy.team.create.memberNameLabel}</span>
                   <input
                     className="text-input"
                     value={row.name}
                     onChange={(event) => updateRow(row.key, { name: event.target.value })}
-                    placeholder={zhCN.team.create.memberNamePlaceholder}
+                    placeholder={copy.team.create.memberNamePlaceholder}
                     maxLength={40}
                     autoComplete="off"
                     disabled={submitting}
@@ -278,7 +304,7 @@ export function TeamCreatePanel({
                   />
                 </label>
                 <label className="field">
-                  <span className="field-label">{zhCN.team.create.memberHarnessLabel}</span>
+                  <span className="field-label">{copy.team.create.memberHarnessLabel}</span>
                   <span className="select-wrap">
                     <select
                       className="select"
@@ -289,13 +315,18 @@ export function TeamCreatePanel({
                     >
                       {readyHarnesses.map((harness) => (
                         <option key={harness.id} value={harness.id}>
-                          {harness.name}（{harness.id}）
+                          {harnessOptionLabel(harness)}
                         </option>
                       ))}
                     </select>
                     <ChevronDownIcon size={14} className="select-chevron" />
                   </span>
                 </label>
+                {([["model",inline.team.optionalModel],["effort",inline.team.optionalEffort],["permissionMode",inline.team.optionalPermission],["instanceId",inline.team.optionalInstance],["writableScope",inline.team.optionalScope]] as const).map(([key,label]) => (
+                  <label className="field" key={key}><span className="field-label">{label}</span>
+                    <input className="text-input" value={row[key]} onChange={(e) => updateRow(row.key, { [key]: e.target.value })} disabled={submitting} data-testid={`team-create-member-${key}-${index}`} />
+                  </label>
+                ))}
                 <button
                   type="button"
                   className="text-btn team-remove-row"
@@ -303,7 +334,7 @@ export function TeamCreatePanel({
                   disabled={submitting || rows.length <= 1}
                   data-testid={`team-create-member-remove-${index}`}
                 >
-                  {zhCN.team.create.removeMember}
+                  {copy.team.create.removeMember}
                 </button>
               </div>
             ))}
@@ -314,7 +345,7 @@ export function TeamCreatePanel({
               disabled={submitting || rows.length >= MAX_MEMBER_ROWS}
               data-testid="team-create-add-member"
             >
-              ＋ {zhCN.team.create.addMember}
+              ＋ {copy.team.create.addMember}
             </button>
           </section>
 
@@ -332,7 +363,7 @@ export function TeamCreatePanel({
               disabled={submitting}
               data-testid="team-create-cancel"
             >
-              {zhCN.team.create.cancel}
+              {copy.team.create.cancel}
             </button>
             <button
               type="submit"
@@ -340,7 +371,7 @@ export function TeamCreatePanel({
               disabled={!canSubmit}
               data-testid="team-create-submit"
             >
-              {submitting ? zhCN.team.create.submitting : zhCN.team.create.submit}
+              {submitting ? copy.team.create.submitting : copy.team.create.submit}
             </button>
           </div>
         </form>

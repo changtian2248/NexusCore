@@ -1,7 +1,7 @@
 # NexusCore（枢核工作台）接力交接 — 2026-12-17
 
 > 接手人：商汤小浣熊（Box-Agent）。来源：反重力桌面版会话 `f8ab8baf-8ff5-4892-bf76-def11d3c3682`
-> （工作区 `c:\chang_tian_\Hermes改进`）。该会话最后因 **Antigravity 账号 403（TOS 封禁）** 中断，
+> （工作区 `<开发机工作区>\Hermes改进`）。该会话最后因 **Antigravity 账号 403（TOS 封禁）** 中断，
 > 全部 8 条用户消息与 629 步执行轨迹已从 `~/.gemini/antigravity/conversations/f8ab8baf-….db` 读出并核对。
 
 ---
@@ -70,14 +70,14 @@
 
 ## 4. 硬性约束（所有子代理必读）
 
-1. **只改工作区** `c:\chang_tian_\Hermes改进\`；**严禁**写入/删除用户运行态与外部配置：
-   `%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.dsh`、`~/.minimax`、`C:\Users\Administrator\grok-proxy\mihomo.yaml`。
+1. **只改工作区** `<开发机工作区>\Hermes改进\`；**严禁**写入/删除用户运行态与外部配置：
+   `%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.dsh`、`~/.minimax`、`%USERPROFILE%\grok-proxy\mihomo.yaml`。
 2. **不泄露密钥**：任何 API key / OAuth token / secret 不进代码、日志、HTTP 返回值、报告。
 3. **后端不改前端**（`unpacked/installer/hermes-ui/`）；**前端不改后端**。
 4. **前端是混淆 Vite chunk**：只做幂等字符串补丁 + 唯一 anchor（打印命中计数）+ marker；改完 `node --check`；
    **禁止 ResizeObserver / MutationObserver**（此前踩坑导致切换模型卡死）；每次 UI 改动新建槽位、不删旧槽。
 5. **保持向后兼容**：默认 `harness="hermes"` 时，原有 Hermes 会话 / Teams / MCP / 技能 / 记忆行为不得回归。
-6. Python 一律用 `c:\chang_tian_\Hermes改进\unpacked\runtime\python\python.exe`（系统 Python 缺 `orjson`）。
+6. Python 一律用 `<开发机工作区>\Hermes改进\unpacked\runtime\python\python.exe`（系统 Python 缺 `orjson`）。
 7. 单元测试只写临时目录（注入 `codex_home` / `claude_home` / `hermes_home` / `dsh` 路径），绝不碰真实家目录。
 
 ## 5. 风险

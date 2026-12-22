@@ -10,6 +10,8 @@ import {
   type HarnessDescriptor,
   type Usage,
 } from "@nexuscore/contracts";
+import { loc } from "@nexuscore/contracts";
+import { localized } from "../locale.js";
 
 const SLOW_LIMIT_MS = 15_000;
 const STEP_MS = 40;
@@ -52,7 +54,8 @@ function usageFor(text: string): Usage {
     cache_write_tokens: 0,
     reasoning_tokens: reasoning,
     total_tokens: input + output,
-    source: "provider",
+    // A1：编出来的数字不许挂官方用量（BUG-A1-3 的源头半边）。
+    source: "simulated",
     final: true,
   };
 }
@@ -64,12 +67,14 @@ export class MockAdapter implements HarnessAdapter {
   async describe(): Promise<HarnessDescriptor> {
     return {
       id: "mock",
-      name: "模拟执行器 (Mock)",
-      description: "离线模拟执行器，用于开发与验收。不调用任何真实模型。",
+      name: localized(loc("模拟执行器 (Mock)", "Simulated executor (Mock)")),
+      description: localized(loc("离线演练执行器，不调用任何真实模型。默认不在正式列表里，也不会被选成默认值。", "An offline practice executor that calls no real model. It isn't in the regular list by default, and it never gets picked as a default.")),
       installed: true,
       version: "1.0.0",
       auth_state: "configured",
-      availability: "ready",
+      kind: "simulated",
+      install_state: "configured",
+      availability: "simulated",
       unavailable_reason: null,
       capabilities: {
         streaming: true,
@@ -141,6 +146,23 @@ export class MockAdapter implements HarnessAdapter {
       return;
     }
 
+    // B11/B12：intake 和盲审的演练输出。标模拟，不装真模型。
+    if (text.includes("NEXUSCORE_MISSION_INTAKE_V1")) {
+      yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: JSON.stringify({
+        questions: ["（模拟）成功长什么样？用什么指标量？", "（模拟）预算和截止怎么定？"],
+        draft: null, suggested_budget: null,
+      }) } };
+      yield { type: "usage", data: { usage: usageFor(text) } };
+      return;
+    }
+    if (text.includes("NEXUSCORE_FRESH_EYES_V1")) {
+      yield { type: "item.text.delta", data: { item_id: `${input.turn_id}:text:0`, delta: JSON.stringify({
+        summary: "模拟审查完成（mock，没看过真材料之外的任何东西）",
+        findings: [{ title: "模拟发现", category: "rehearsal", severity: "info", observation: "这是 mock 演练的占位发现，不是真审查结论。", evidence: null, impact: null, suggestion: "换一家真实执行器跑真审查。", confidence: 0.1 }],
+      }) } };
+      yield { type: "usage", data: { usage: usageFor(text) } };
+      return;
+    }
     if (leadPlan) {
       yield {
         type: "item.text.delta",
@@ -154,7 +176,9 @@ export class MockAdapter implements HarnessAdapter {
     const textId = `${input.turn_id}:text:0`;
     const reasoning = ["先看用户要什么。", "整理成回答。"];
     const summary = text.replace(/\[[^\]]*\]/g, "").trim().slice(0, 80);
-    const answer = [`收到：${summary || "（空）"}。`, "模拟执行完成。"];
+    const answer = [`收到：${summary || "（空）"}。`,
+      ...(input.attachments?.length ? [`附件（模拟，没真看过）：${input.attachments.map((a) => `${a.name} ${a.media_type} sha256=${a.sha256.slice(0, 12)}`).join("；")}。`] : []),
+      "模拟执行完成。"];
 
     for (const delta of reasoning) {
       await sleep(STEP_MS, signal);
@@ -166,8 +190,8 @@ export class MockAdapter implements HarnessAdapter {
       yield { type: "item.text.delta", data: { item_id: textId, delta: "准备失败。" } };
       throw new NxcError(
         ERROR_CODES.HARNESS_EXEC_FAILED,
-        "模拟执行失败（按指令触发）",
-        "可重试或更换执行器",
+        localized(loc("模拟执行失败（按指令触发）", "Simulated execution failed (triggered as instructed)")),
+        localized(loc("可重试或更换执行器", "Retry, or switch executors")),
       );
     }
 

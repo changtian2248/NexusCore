@@ -1,24 +1,62 @@
 # NexusCore · 枢核工作台
 
+**简体中文** · [English](README.en.md)
+
 把多个 AI 编程执行器（harness）收进一个工作台，统一会话、事件和调度。
-后端已接入模拟执行器、cc-haha、dsh、minimax-code、antigravity、claude-code、codex 与 hermes；桌面端前端已重做为全新工作台界面：5 个工作空间（会话 / 使命 / 记忆 / 演化 / 设置）、命令面板、UI 包中心与外观设置（见下文「UI 重做」，2026-12-20）。`codex` 已完成真实模型团队端到端验收（2026-12-18，D-037，见 `docs/VERIFICATION_REAL_TEST_1.md`）；其它真实 harness 仍待真测。
+后端已接入模拟执行器、cc-haha、dsh、minimax-code、antigravity、claude-code、codex 与 hermes；桌面端前端已重做为全新工作台界面：5 个工作空间（会话 / 使命 / 记忆 / 演化 / 设置）、命令面板、UI 包中心与外观设置（见下文「UI 重做」，2026-12-20）。七家真实 harness 当前验证轴全部未验证（`codex`/`cc-haha` 在旧路径上有真实运行记录，原始证据没入库，只算历史，见下文「当前状态」和 `docs/VERIFICATION_GOVERNANCE.md`）。
+
+> **2026-12-22 阶段 8/9 收口更新（未发布，当前版本 `0.1.0`，待拍板正式版本号）**：
+> - 已合入视图线（额度中心、分工规则、团队身份指纹与消息核验、进程沙箱与金丝雀核验、后台资源档位、原生系统托盘 UI、≤680px 手机只读视图、首次引导向导及 Plain / Ember / Abyss 三主题），并补齐**可恢复的全局暂停**（`GET/POST /api/v1/runtime/pause`、`POST /api/v1/runtime/resume`、CLI `runtime pause-status|pause|resume`、托盘菜单「暂停全部 / 恢复全部」与设置页卡片）。全局暂停不取消在跑轮次，只冻结后台调度与自动续跑，与 C6 紧急停止相互独立。
+> - CLI 覆盖与双语手册已重生成：**404 条命令（A 379 / B 11 / C 14）、394 条 `/api/v1` 路由（仅 4 条刻意未覆盖）**。
+> - Ed25519 发布签名与验签全流程已打通（公开验签公钥 [release-ed25519.pub](packaging/signing/release-ed25519.pub)，指纹 `c3a37179642a7e88`）；Windows Authenticode 代码签名仍因缺少商业 EV/OV 证书或 Azure Trusted Signing **阻塞**。发布说明草稿见 [RELEASE_NOTES_DRAFT.md](docs/RELEASE_NOTES_DRAFT.md)。
+>
+> **2026-12-20 C9/C1 更新**：会话记忆现在有四个由服务端强制的模式（默认 / 本次不读取 `no_read` / 本次不生成 `read_only` / 完全无记忆），私有和关了记忆的会话默认不进备份，删会话会连带清事件、记忆来源和带原文的任务。身份上，记忆工具要求服务端签发的每会话凭据（自报头不再算数，无凭据就是 401），网关要求桌面凭据并校验 Host/Origin，同一个数据目录只能有一个运行时。**远程模式已禁用**，下面 M6/CT6 段落里关于远程和 13 条网关测试的描述是当时的历史记录，不是当前可用功能；见使用手册 §2.6 和 §7.1。
 
 ## 环境
 
-- Node.js ≥ 24（本机用 v26，内置 `node:sqlite`）
+- Node.js ≥ 24（内置 `node:sqlite`；CI 和安装包随包 Node 都在 24 上验，随包版本还要满足已知执行器的 engines 交集）
 - pnpm 12
 
 ## 安装与命令
 
 ```bash
 pnpm install
+pnpm check        # 一条命令全检查：类型检查 + 四套测试（含组件与 gateway）+ 构建
+pnpm smoke        # 跨平台冒烟（真实后端 + Vite 代理 + 离线兜底）
 pnpm typecheck    # 全仓类型检查
 pnpm test         # 全仓测试（离线，可重复）
 pnpm build        # 编译
 pnpm dev          # 启动服务端
 ```
 
+干净副本（无 dist）直接 `pnpm check` 就行，前置构建都接好了。CI 在 push/PR 上
+用同一条命令跑 Linux + Windows 两个 runner；分支保护还没开，详见 `docs/CI.md`。
+
 只动服务端：`pnpm --filter @nexuscore/server <脚本>`。
+
+## 命令行 / CLI
+
+桌面 UI 只是壳，实际操作都有对应的 `nexuscore` 命令：两边调同一个服务端、
+同一份数据，预算闸、审批和记忆强制只有一份实现。装完桌面，终端里直接就能用
+（Linux 是 `/usr/bin/nexuscore`，Windows 安装器把 `bin\` 写进用户 PATH），
+服务端没起时 CLI 会自己拉起一个。帮助和报错跟随系统语言。
+
+```sh
+nexuscore session create --harness mock --title "第一条"
+nexuscore session send <会话 id> --wait 你好
+nexuscore approval list
+nexuscore doctor
+```
+
+命令手册只写在测试里真跑通过的命令，没真测的在覆盖表里标了等级和卡点：
+[中文命令手册](docs/CLI_命令手册_zh-CN.md) · [English CLI manual](docs/CLI_MANUAL_en.md) ·
+[覆盖盘点](docs/CLI_COVERAGE.md)
+
+The desktop UI is only a shell. Every real operation has a `nexuscore` command,
+and both surfaces talk to the same server and the same data, so the budget
+gate, approvals and memory enforcement exist exactly once. Installing the
+desktop puts the CLI on your PATH, the CLI starts a server when none is
+running, and its help follows your system language.
 
 ## 启动
 
@@ -51,8 +89,8 @@ docs/contracts         API_v1.md
 ## 当前状态
 
 - 契约 v1 已实现：会话、执行器描述、统一事件、REST、WebSocket 断线重连、鉴权、崩溃恢复。
-- 执行器：`mock`（离线模拟）；`cc-haha`（已实现。静态勘察 + 假进程夹具验证通过。真实调用未验证，等用户授权真测）；`dsh`（多版本槽位，夹具验证通过，真实调用未验证）；`mcode`（minimax-code，夹具验证通过，真实调用未验证）；`antigravity`（agy，夹具验证通过，真实调用未验证，未跑 `agy --version`）；`claude-code`（夹具验证通过，本机未安装，未跑 `claude --version`）；`codex`（app-server JSON-RPC，夹具验证通过，未跑 `codex`，未读 `~/.codex`）；`hermes`（tui_gateway stdio JSON-RPC，夹具验证通过，未跑旧 runtime，未读 `config.yaml` 内容）。
-- 桌面端（前端 + Tauri 壳 + 本地同源网关）、团队运行时、使命/记忆/演化（CT0–CT6）、设置与安装/备份（M5）、Windows 安装器与便携包（M6）均已实现，详见下文各节。
+- 执行器状态只认一份矩阵：`packages/contracts/src/capability-matrix.ts`（验证轴 + 十项能力等级），界面和 API 都从它出，本文不另写一份。2026-12-20 A1 落地时，七家真实执行器（`cc-haha`、`dsh`、`mcode`、`antigravity`、`claude-code`、`codex`、`hermes`）**验证轴全部未验证**：适配器代码和假进程夹具测试都有，夹具只算回归，不算适配通过。`codex`（2026-12-18）和 `cc-haha`（2026-12-19）在旧代码路径上有过真实运行记录，但原始证据没入库、之后路径又改过，所以只算历史，记在矩阵的 `historical_note` 里。`mock` 是离线模拟演练执行器，默认不在正式列表、不是任何功能的默认值、永不推荐。未验证的真实执行器可以直接试，界面会把警告摆在运行之前；`ready` 和「推荐」只给真实端到端通过的家，目前没有。规矩见 `docs/VERIFICATION_GOVERNANCE.md`。A2 的七家零成本探针证据已入库（`docs/evidence/a2-probes/`，122 个场景，录的是无凭据/假凭据/坏参数/被杀这些真实失败形态），但探针推翻了好几处适配器的假设（见 `docs/HARNESS_SHAPES.md` 的 A2 标注），所以它证明的是「真 CLI 长什么样」，不等于「适配器过关」——验证轴照旧全部未验证，谁都不许凭这批证据抬等级，要抬得等适配器按证据改完再复跑。
+- 桌面端（前端 + Tauri 壳 + 本地同源网关）、团队运行时、使命/记忆/演化（CT0–CT6）、设置与安装/备份（M5）、Windows 安装器与便携包（M6）都有代码和离线测试，但完成度参差不齐：控制平面和多条端到端路径没收口，真实执行器上的长链路没真测过，安装包没在干净机器上装过。下面各节是各阶段当时的记录，读的时候以本节和能力矩阵为准，阶段记录里的「完成」不等于真实验收通过。
 
 ## 执行器
 
@@ -224,7 +262,7 @@ dsh 槽位目录：安装内容在 `<data_dir>/harness/dsh/slots/<id>`，独立 
 
 测试全部离线：mock 适配器 + 临时 `NEXUSCORE_DATA_DIR` + 真实 HTTP/WS，不联网、不跑真实 harness。
 
-未验证项：`codex` 已完成真实模型团队端到端验收（2026-12-18，D-037；见 `docs/VERIFICATION_REAL_TEST_1.md`）；`claude-code` / `dsh` / `mcode` 等其它真实 harness 上的成员轮次、自动回复与超时行为仍待真测；按 D-037 真实测试统一用用户 ChatGPT Plus / `codex`。
+未验证项：`codex` 在旧路径上跑过真实模型团队任务链（2026-12-18，D-037；见 `docs/VERIFICATION_REAL_TEST_1.md`），按 A1 治理规矩这算历史记录，当前代码路径验证轴仍是未验证；其它真实 harness 上的成员轮次、自动回复与超时行为同样待真测。
 
 ## M4：跨 harness 派单、能力画像、预算与写入隔离（2026-12-18 / 19 真测修复）
 
@@ -263,7 +301,7 @@ dsh 槽位目录：安装内容在 `<data_dir>/harness/dsh/slots/<id>`，独立 
 
 ## CT0：持续思考模式规格与 Runtime 抽离（2026-12-19）
 
-CT0 已完成：Mission 数据模型、权限/预算边界（T06）与 T01/T06/T09 隔离机制在 `docs/CT0_SPEC.md` 冻结；契约 v1 向后兼容追加（`packages/contracts/src/ct/`）；DB 迁移 v5 落地；Runtime 可脱离桌面进程独立运行（`NEXUSCORE_HOST`、非回环绑定需显式 token、`GET /api/v1/runtime`、`runtime/server.json` 写实际端口）；适配器能力矩阵如实标注（`docs/CT_ADAPTER_CAPABILITY_MATRIX.md`，**仅 `codex` + `cc-haha` 为真实验证**，其余仅模拟/未验证/当前不可用）。本阶段不做使命路由与运行循环。
+CT0 已完成：Mission 数据模型、权限/预算边界（T06）与 T01/T06/T09 隔离机制在 `docs/CT0_SPEC.md` 冻结；契约 v1 向后兼容追加（`packages/contracts/src/ct/`）；DB 迁移 v5 落地；Runtime 可脱离桌面进程独立运行（`NEXUSCORE_HOST`、非回环绑定需显式 token、`GET /api/v1/runtime`、`runtime/server.json` 写实际端口）；适配器能力矩阵当时整理在 `docs/CT_ADAPTER_CAPABILITY_MATRIX.md`（A1 后单一事实源改为 `packages/contracts/src/capability-matrix.ts`，那份文档只作历史输入；其中「真实验证」的说法已按证据规矩降为历史记录）。本阶段不做使命路由与运行循环。
 
 接口细节见 `docs/contracts/API_v1.md` 的「v1 追加：CT 契约与 Runtime 信息（CT0）」。
 
@@ -282,7 +320,7 @@ CT0 已完成：Mission 数据模型、权限/预算边界（T06）与 T01/T06/T
 已知/未验证：
 
 - 使命路由、调度器、策略引擎、预算引擎、记忆/审查服务与使命 UI 均未实现（CT1–CT5）。
-- 本阶段未新增任何真实模型调用；适配器能力除 `codex` 与 `cc-haha` 外均未真实验证，续接（resume）在所有适配器上都未真实续聊验证。
+- 本阶段未新增任何真实模型调用；适配器能力当前全部未真实验证（`codex`/`cc-haha` 的旧路径运行只算历史），续接（resume）在所有适配器上都未真实续聊验证。
 - 远程 TLS、多设备配对、离线通知留 CT5/CT6。
 
 ## CT1：使命生命周期与持久调度（2026-12-19）
@@ -336,7 +374,7 @@ CT2 完成：确定性策略引擎（9 条硬规则 + 4×20 预设矩阵 + 永�
 
 ## CT3：NexusMemory 统一记忆引擎（NM0–NM2 + Fresh-Eyes + Harness 运行时隔离）（2026-12-19）
 
-CT3 完成——NexusMemory 独立记忆库 `memory/memory.sqlite3`（7 表 + 可重建 Markdown 视图 `views/<scope_id>/MEMORY.md` 与 `topics/<entry_id>.md`，SQLite 为唯一权威源）、四类记忆（user/feedback/project/reference）+ 五类作用域（user/project/team/agent/mission）+ 授权（read/write/forget，默认只读）+ 幂等键去重 / CAS 版本 / 敏感筛查 / 遗忘墓碑防复活、统一工具桥 6 工具（`nexus_memory.index/search/read/upsert/forget/propose_rule`，身份取请求头而非入参）、索引预算（默认 1500 tokens ≈ 4 字符/token，200 行 / 25KB 硬上限，截断不丢 DB）、旧记忆只读扫描与逐项确认导入（整批预检）、会话注入清单（default / read_only / disabled）、Fresh-Eyes 零记忆审查（`temp_reviewer` agent + 全新使命内部会话 + `review_runs` 隔离标注 + 报告落盘，不自动写入记忆）；NM2 受管注入与关闭原生记忆（cc-haha 临时 `--settings` 禁 `autoMemoryEnabled`/`autoDreamEnabled` + `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` + 提示前缀；codex `app-server --disable memories -c features.memories=false` + `thread/start`/`thread/resume` 的 `developerInstructions`，不设 `baseInstructions`；注入 manifest `<dataDir>/memory/injection-manifest.json`，保留最近 100 条）；**D-042 运行时隔离**（cc-haha `CLAUDE_CONFIG_DIR=<dataDir>/harness/cc-haha/home`、codex `CODEX_HOME=<dataDir>/harness/codex/home`，NexusCore 会话/历史不落用户默认目录；codex 受管 home 需官方 `CODEX_HOME=<dir> codex login` 登录一次，不复制凭据；cc-haha `GROK_OAUTH_FILE` 仅路径引用；其余 5 家：DSH/Hermes 经各自配置 home，claude-code `CLAUDE_CONFIG_DIR=<dataDir>/harness/claude-code/home`、mcode `MINIMAX_DATA_DIR=<dataDir>/harness/mcode/home`（BE-08 已接入，未真实登录实测），antigravity 隔离机制 pending）；NM0 能力矩阵如实标注（七家当前状态以 `docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md` 为准，未标 `verified` 的项不得写成已验证）。接口细节见 `docs/contracts/API_v1.md` 的「v1 追加：CT3 NexusMemory 统一记忆引擎与 Fresh-Eyes」，规格见 `docs/CT3_SPEC.md`。
+CT3 完成——NexusMemory 独立记忆库 `memory/memory.sqlite3`（7 表 + 可重建 Markdown 视图 `views/<scope_id>/MEMORY.md` 与 `topics/<entry_id>.md`，SQLite 为唯一权威源）、四类记忆（user/feedback/project/reference）+ 五类作用域（user/project/team/agent/mission）+ 授权（read/write/forget，默认只读）+ 幂等键去重 / CAS 版本 / 敏感筛查 / 遗忘墓碑防复活、统一工具桥 6 工具（`nexus_memory.index/search/read/upsert/forget/propose_rule`，身份取请求头而非入参）、索引预算（默认 1500 tokens ≈ 4 字符/token，200 行 / 25KB 硬上限，截断不丢 DB）、旧记忆只读扫描与逐项确认导入（整批预检）、会话注入清单（default / read_only / disabled）、Fresh-Eyes 零记忆审查（`temp_reviewer` agent + 全新使命内部会话 + `review_runs` 隔离标注 + 报告落盘，不自动写入记忆）；NM2 受管注入与关闭原生记忆（cc-haha 临时 `--settings` 禁 `autoMemoryEnabled`/`autoDreamEnabled` + `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` + 提示前缀；codex `app-server --disable memories -c features.memories=false` + `thread/start`/`thread/resume` 的 `developerInstructions`，不设 `baseInstructions`；注入 manifest `<dataDir>/memory/injection-manifest.json`，保留最近 100 条）；**D-042 运行时隔离**（cc-haha `CLAUDE_CONFIG_DIR=<dataDir>/harness/cc-haha/home`、codex `CODEX_HOME=<dataDir>/harness/codex/home`，NexusCore 会话/历史不落用户默认目录；codex 受管 home 需官方 `CODEX_HOME=<dir> codex login` 登录一次，不复制凭据；cc-haha `GROK_OAUTH_FILE` 仅路径引用；其余 5 家：DSH/Hermes 经各自配置 home，claude-code `CLAUDE_CONFIG_DIR=<dataDir>/harness/claude-code/home`、mcode `MINIMAX_DATA_DIR=<dataDir>/harness/mcode/home`（BE-08 已接入，未真实登录实测），antigravity 隔离机制 pending）；NM0 记忆能力输入（历史输入；执行器当前状态只认 `packages/contracts/src/capability-matrix.ts`）。接口细节见 `docs/contracts/API_v1.md` 的「v1 追加：CT3 NexusMemory 统一记忆引擎与 Fresh-Eyes」，规格见 `docs/CT3_SPEC.md`。
 
 模块 / 文件：
 
@@ -349,7 +387,7 @@ CT3 完成——NexusMemory 独立记忆库 `memory/memory.sqlite3`（7 表 + �
 
 已知 / 未验证：
 
-- 真实 harness 原生记忆关闭 / 注入 / 隔离 canary 的真实结果以 `docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md` 与 `docs/VERIFICATION_CT3.md` 为准；矩阵未标 `verified` 的项不得写成已验证（`review_runs.isolation` 中 `harness_auto_memory` / `project_instructions` 仍为 `unknown`，带 `isolation_unverified` / `native_memory_disable_pending` 标注）。
+- 真实 harness 原生记忆关闭 / 注入 / 隔离的历史记录见 `docs/NEXUSMEMORY_NM0_CAPABILITY_MATRIX.md` 与 `docs/VERIFICATION_CT3.md`；当前等级只认能力矩阵单一事实源，没入库证据的不得写成已验证（`review_runs.isolation` 中 `harness_auto_memory` / `project_instructions` 仍为 `unknown`，带 `isolation_unverified` / `native_memory_disable_pending` 标注）。
 - 其余 5 家：DSH / Hermes 经配置 home；claude-code / mcode 隔离代码已接入（BE-08，未真实登录/实测）；antigravity 隔离机制 pending；不得宣称七家全部隔离。
 - 自动提取队列 / AutoDream 周期整理与预算计费（CT4 / NM3）未做；记忆管理 UI 与会话按钮（CT5 / NM5）未做。
 - MCP server / 受控 CLI 进程桥未接入（当前仅 HTTP 工具桥）；向量检索、跨机器同步未做。
@@ -392,14 +430,14 @@ CT4 完成——Lead 动态规划与真实周期执行器（`MissionCycleExecuto
 - 契约（`packages/contracts/src/`）：新增 `ct/lead-plan.ts`（`leadCyclePlanSchema` / `leadAssessmentSchema` / `leadTaskPlanSchema` / `leadMemoryUpdateSchema` / `leadBudgetRequestSchema`）、`nxm/automation.ts`（settings / jobs / extract / dream 全部 schema + `MEMORY_AUTOMATION_DEFAULTS`）；追加 `ct/agent.ts`（`changeAgentBindingBodySchema`）、`ct/mission-api.ts`（`agentDetailResponseSchema` / `agentBindingChangeResponseSchema`）、`ct/review.ts`（`disposeReviewFindingBodySchema` / `disposeReviewFindingResponseSchema`）、`nxm/entries.ts`（`NXM_VALIDATION_STATUSES`、`nxmExperienceSchema`、条目 `experience` 字段与创建/更新/视图）、`errors.ts`（+`AGENT_NOT_FOUND` = `NXC-AGENT-NOT-FOUND`，404）；`index.ts` 导出；`API_VERSION="1.0.0"`、`ADAPTER_PROTOCOL_VERSION=1`、`MISSION_EVENT_TYPES` 32 个均不变。
 - 记忆（`apps/server/src/memory/`）：`store.ts`（记忆库迁移 **v2**：`experience_json` 列、`memory_jobs` / `memory_dream_runs` / `memory_settings` 表、jobs CRUD、`claimNextMemoryJob`、`recoverStaleMemoryJobs`、`findActiveDreamJob`；主库迁移仍 v5）、`service.ts`（`ensureScopeById`、experience 往返/敏感扫描/视图始终输出 `experience`）、`provisioning.ts`（`MemoryProvisioner`：确定性 `scope_mission_<id>` / `scope_agent_<id>` / `scope_team_<id>` + grant 幂等供给）、`model-runner.ts`（`MemoryModelRunner` + `RuntimeMemoryModelRunner`：建 `NexusMemory …` 内部会话、轮询终态、收集文本与 usage）、`automation.ts`（`MemoryAutomationService` + `MemoryAutomationWorker`：设置 / `shouldExtract` / 入队 / 阈值调度 / 预算预留-结算 / 执行 / 取消 / 回滚 / 恢复 / 租约）。
 - 使命（`apps/server/src/missions/`）：`agents.ts`（`AgentService`：`ensureLeadBinding` / `changeBinding` / `ensureMissionTeam` / `getAgentDetail`）、`executor.ts`（`MissionCycleExecutor`：提示词、预算、解析与语义校验、计划应用、目标评估策略表、失败路径）、`service.ts`（`syncWakeSchedule` / `failCycle` / `completeMission`）、`worker.ts`（异步 `cycleExecutor` 注入，缺省 / `stub` 回退 CT1 占位周期）、`fresh-eyes.ts`（`disposeFinding` 处置 + 沉淀 mission scope 记忆）。
-- 适配器与接线：`adapters/mock.ts`（仅测试用标记 `NEXUSCORE_LEAD_PLAN_V1` / `NEXUSCORE_MEMORY_EXTRACT_V1` / `NEXUSCORE_MEMORY_DREAM_V1`，既有 mock 无标记输出不变）、`routes.ts`（11 个新端点：agent 详情 / 换绑、审查发现 disposition、自动化 settings GET/PATCH、jobs、scopes dreams POST/GET、dreams GET/cancel/rollback）、`app.ts`（`AppHandle` 增 `missionExecutor` / `agents` / `memoryProvisioner` / `memoryAutomation` / `memoryAutomationWorker`；`options.ct4` / `options.nxmAutomation`；lead 默认 harness `options.ct4.lead` → env `NEXUSCORE_CT_LEAD_HARNESS` → `"mock"`，不自动选真实 harness；`NexusMemory ` 会话注入 disabled `automation_internal`；`turn.completed` succeeded 入队自动提取；默认启动自动化 worker、`close()` 停止并关闭主库/记忆库）。
+- 适配器与接线：`adapters/mock.ts`（仅测试用标记 `NEXUSCORE_LEAD_PLAN_V1` / `NEXUSCORE_MEMORY_EXTRACT_V1` / `NEXUSCORE_MEMORY_DREAM_V1`，既有 mock 无标记输出不变）、`routes.ts`（11 个新端点：agent 详情 / 换绑、审查发现 disposition、自动化 settings GET/PATCH、jobs、scopes dreams POST/GET、dreams GET/cancel/rollback）、`app.ts`（`AppHandle` 增 `missionExecutor` / `agents` / `memoryProvisioner` / `memoryAutomation` / `memoryAutomationWorker`；`options.ct4` / `options.nxmAutomation`；lead harness 取 `options.ct4.lead` 或 env `NEXUSCORE_CT_LEAD_HARNESS`，A1 后没有默认值，没配置就明确报错（显式指定 `"mock"` 是演练）；`NexusMemory ` 会话注入 disabled `automation_internal`；`turn.completed` succeeded 入队自动提取；默认启动自动化 worker、`close()` 停止并关闭主库/记忆库）。
 - 测试：`packages/contracts/test/ct4-schema.test.ts`（14 条）；`apps/server/test/` 下 `memory-migration-v2.test.ts`（9）、`agent-binding-scopes.test.ts`（11）、`memory-automation.test.ts`（11）、`memory-dream.test.ts`（10）、`review-finding-disposition.test.ts`（6）、`mission-executor.test.ts`（16）、`mission-ct4-acceptance.test.ts`（6，T11/T12/T13/T16/T17/T18）。
 
 测试（本次实际运行，2026-12-19；数字随代码演进，以当次运行输出为准）：`pnpm --filter @nexuscore/contracts test` → tests 131 / suites 48 / pass 131 / fail 0；`pnpm --filter @nexuscore/server test` → tests 715 / suites 161 / pass 715 / fail 0（连跑两遍一致，输出见 `.dispatch/verify/CT4-BE-08-contracts-test.txt` 与 `.dispatch/verify/CT4-BE-08-server-test.txt`）。全部离线，不联网、不调用真实 harness（全仓 `pnpm -r test` 与 renderer 数字以主控验收文档 `docs/VERIFICATION_CT4.md` 为准，本单只复跑 contracts + server）。
 
 已知 / 未验证：
 
-- **真实模型 CT4 周期端到端未跑**：自动化验收与主控冒烟均使用脚本化 adapter / `mock` 适配器与 `NEXUSCORE_*_V1` mock 标记；真实 canary 只覆盖 CT3（cc-haha / codex 注入与隔离）。真实多周期模型执行需用户在场并另行授权额度（默认 lead harness 为 `mock`，真实使用需配置 `options.ct4.lead` 或环境变量 `NEXUSCORE_CT_LEAD_HARNESS`）；真实 canary / 验收结果以 `docs/VERIFICATION_CT4.md` 为准。
+- **真实模型 CT4 周期端到端未跑**：自动化验收与主控冒烟均使用脚本化 adapter / `mock` 适配器与 `NEXUSCORE_*_V1` mock 标记；真实 canary 只覆盖 CT3（cc-haha / codex 注入与隔离）。真实多周期模型执行需用户在场并另行授权额度（lead 没有默认执行器，真实使用需配置 `options.ct4.lead` 或环境变量 `NEXUSCORE_CT_LEAD_HARNESS`；显式指定 `mock` 只能演练）；真实 canary / 验收结果以 `docs/VERIFICATION_CT4.md` 为准。
 - MCP / CLI 进程桥未接入：Lead 规划与记忆自动化走提示词 + JSON 文本协议，模型不能直接调用 `nexus_memory.*` 工具。
 - 记忆管理 UI / 设置页、会话「记住 / 忘记 / 本次不读取 / 完全无记忆」按钮、通知 / 审批 UI 留 CT5；当前只有 REST / WS 端点。
 - `ct4.cycleExecutor="stub"`（或 `MissionWorker` 未注入 `cycleExecutor`）为兼容回退，保留 CT1 占位周期（不调用模型、不创建任务）。
@@ -450,7 +488,7 @@ M5 完成（M5-FE-02）——设置工作空间 6 标签（执行器 / 槽位 / 
   4. **额度与预算**（D-046 ③）：团队预算 `GET/PATCH /api/v1/teams/:id/budget` + `GET /teams/:id/budget/reservations`（hard/soft/unknown reserve/成员明细与 member_caps 编辑、预留记录表）；使命预算 `GET /api/v1/missions/:id/budget` 本地台账展示（`frontier` 显示无上限）；固定说明「本地台账/手填 + 本机只读探测，不访问供应商额度接口、不读取任何凭据」。
   5. **备份与恢复**：`GET /api/v1/backup/presets` 内置/用户预设卡片 + 另存为我的预设/删除；新建备份表单（范围 all/harnesses 多选、预设 settings/standard/full/custom/我的预设、custom 类别勾选（8 类中文标签）、`include_sessions` 默认关、可选密码两次输入+强度提示+忘记密码警告）；`POST /backups` → 任务进度轮询（1.5s 至终态）→ 刷新列表与完成摘要；备份列表与导入标记；预览恢复 `POST /backups/:id/restore/preview` 展示 RestorePreview → 确认恢复 `POST /backups/:id/restore {password?,confirm:true}` → 轮询任务；导出（`GET /backups/:id/export` 下载）、删除（confirm）、导入（路径 → `POST /backups/import`）；备份/恢复任务列表。
   6. **关于与帮助**：版本/数据目录说明、已知限制摘要、快捷键说明、**本地性能自测**（`PerfProbe` 连续 30 次纯本地逻辑计时，展示 P50/P95/Max/Mean 与是否 P95 < 150ms）。
-- **首次上手向导 `OnboardingWizard`**：仅当 `GET /api/v1/onboarding` 返回 `first_run && !dismissed` 且用户未在本次会话关闭时显示模态浮层；步骤 1「本机执行器扫描」（只读扫描、刷新；仅 `installable==="one_click"` 且未安装项显示「一键安装」：`window.confirm` 后才创建安装任务并轮询进度/取消/展示 error.code+message+hint；`manual`/`blocked` 显示 manual_hint；**不自动安装**）；步骤 2「推荐起步配置」；「完成并关闭」→ `POST /api/v1/onboarding/dismiss`（失败显示但不阻塞关闭）；可取消/关闭。
+- **首次上手向导 `OnboardingWizard`**：仅当 `GET /api/v1/onboarding` 返回 `first_run && !dismissed` 且用户未在本次会话关闭时显示模态浮层；步骤 1「本机执行器扫描」（只读扫描、刷新；仅 `installable==="one_click"` 且未安装项显示「一键安装」：`window.confirm` 后才创建安装任务并轮询进度/取消/展示 error.code+message+hint；`manual`/`blocked` 显示 manual_hint；**不自动安装**）；步骤 2「起步配置（如实版）」；「完成并关闭」→ `POST /api/v1/onboarding/dismiss`（失败显示但不阻塞关闭）；可取消/关闭。
 - **纯逻辑模块**：`describeInstallJob`、`buildInstallJobBody`、`selectInstallVersions`、`describeSlot`、`formatBytes`、`profileFormDefaults/buildCreateProfileBody/buildPatchProfileBody`、`buildBackupBody`、`describeBackup`、`describeBudgetLedger`（来源标签）、`onboardingPlan`、`shortcutWorkspace`、`computePercentile`、`PerfProbe`、`formatPercent`/`formatDateTime`；新增 `logic.test.ts` **34 条**。
 
 测试（2026-12-20 主控验收）：renderer **216**（17 文件；M5 新增 34 条 `features/m5/logic.test.ts`）；真实浏览器冒烟 49 PASS / 0 FAIL（与 CT5 共用脚本 `.dispatch/verify/ct5-browser-smoke-out.txt`，含设置 6 标签与关于面板）；性能实测 **10 PASS / 0 FAIL**（`.dispatch/verify/m5-perf-measure-out.txt`）：
@@ -542,8 +580,10 @@ CT6 完成——Agent 派生与显式继承（`missions/inheritance.ts`：预检
 
 ## 许可证
 
-本项目以 **GNU General Public License v3.0（GPL-3.0-only）** 开源，完整条款见根目录 [`LICENSE`](LICENSE)。
+本项目以 **MIT + NO ANTHROPIC** 许可发布，完整条款见根目录 [`LICENSE`](LICENSE)。MIT 部分照常自由，NO ANTHROPIC 部分是硬条款，不是请求。
 
-- 你可以在 GPL-3.0 条款下自由使用、研究、修改与分发本项目；分发衍生作品时须同样以 GPL-3.0 提供对应源码并保留版权与许可声明，且不提供任何担保（详见 `LICENSE`）。
+- 你可以自由使用、研究、修改与分发本项目，保留版权与许可声明即可，不提供任何担保。
+- **Anthropic 什么都拿不到。** 本许可不授予 Anthropic 及其关联方、承包商、数据供应商任何权利；它不能使用本项目，更不能拿本项目的代码、文档、提交历史、issue 去训练、微调、评测模型或塞进任何数据集。换个名字、走中间人、买别人违规爬的数据，都不算绕过去。
+- 其他人完全不受影响。你用任何工具、任何模型来使用、修改、贡献本项目都行，MIT 部分就是干这个的。
 - 第三方依赖（Node.js、Fastify、ws、React、Vite、TypeScript、Tauri、tao、wry、serde 等）保留各自许可证，随包/构建期组件清单见 [`docs/LICENSES.md`](docs/LICENSES.md)（以各依赖包内的 `LICENSE`/`NOTICE` 原文为准）。
 - 本项目与任何模型供应商或 Harness 官方无隶属或背书关系；`codex`、`cc-haha`、`dsh`、`mcode`、`claude-code`、`hermes`、`antigravity` 等名称仅用于说明兼容的本地执行器。

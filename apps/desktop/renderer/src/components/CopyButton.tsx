@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import { copyText } from "../lib/clipboard.js";
 import { CheckIcon, CopyIcon, XIcon } from "./Icons.js";
 
@@ -32,10 +32,10 @@ export function CopyButton({ text, label, className, iconOnly = false }: CopyBut
 
   const textLabel =
     state === "copied"
-      ? zhCN.turn.copied
+      ? copy.turn.copied
       : state === "failed"
-        ? zhCN.turn.copyFailed
-        : (label ?? zhCN.turn.copy);
+        ? copy.turn.copyFailed
+        : (label ?? copy.turn.copy);
 
   return (
     <button

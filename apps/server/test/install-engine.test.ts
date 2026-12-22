@@ -15,6 +15,7 @@ import { CATALOG } from "../src/install/catalog.js";
 import { InstallCenter, type InstallDeps, type SpawnedProcess } from "../src/install/engine.js";
 import { dshSlotHome, dshSlotRoot, dshSlotsFile, readDshSlots, readSlots, slotHome, slotRoot, writeDshSlots } from "../src/install/slots.js";
 import { AdapterRegistry } from "../src/registry.js";
+import { okProbe, writeRealisticSlot } from "./support-install.js";
 
 const roots: string[] = [];
 
@@ -100,8 +101,6 @@ function fakeSpawn(mode: "ok" | "mismatch" | "fail" | "hang", version: string, p
     const spec = args[args.length - 1] ?? "";
     const cut = spec.lastIndexOf("@");
     const pkgName = cut > 0 ? spec.slice(0, cut) : spec;
-    const shortName = pkgName.split("/").pop() ?? pkgName;
-    const entryRel = shortName === "dsh" ? join("lib", "bin.js") : shortName === "codex" ? join("bin", "codex.js") : "cli.js";
     setImmediate(() => {
       if (mode === "hang") return;
       if (mode === "fail") {
@@ -111,17 +110,7 @@ function fakeSpawn(mode: "ok" | "mismatch" | "fail" | "hang", version: string, p
         child.emit("exit", 1);
         return;
       }
-      const dir = join(prefix, "node_modules", ...pkgName.split("/"));
-      mkdirSync(join(dir, dirname(entryRel)), { recursive: true });
-      writeFileSync(join(dir, entryRel), "");
-      writeFileSync(
-        join(dir, "package.json"),
-        JSON.stringify({
-          name: pkgName,
-          version: mode === "mismatch" ? "0.0.0-wrong" : version,
-          bin: { [shortName]: `./${entryRel.replaceAll("\\", "/")}` },
-        }),
-      );
+      writeRealisticSlot(prefix, pkgName, mode === "mismatch" ? "0.0.0-wrong" : version);
       child.emit("exit", 0);
     });
     return child;
@@ -145,6 +134,7 @@ function center(
     statfsImpl: () => ({ bavail: 10_000, bsize: 4096 }),
     killTreeImpl: () => {},
     minFreeBytes: 1024,
+    probeImpl: okProbe,
     ...overrides,
   });
   return { store, center: install };
@@ -187,12 +177,12 @@ describe("overview / onboarding", () => {
     }
     assert.deepEqual(byId.get("dsh")!.slots, []);
     assert.equal(byId.get("dsh")!.detected_via, "none");
-    assert.equal(byId.get("dsh")!.availability, "not_configured");
+    assert.equal(byId.get("dsh")!.availability, "not_installed");
     assert.equal(overview.onboarding.first_run, true);
     store.close();
   });
 
-  it("写入假槽位后 dsh 变成 slot 且 ready", async () => {
+  it("写入假槽位后 dsh 变成 slot（已安装，凭据未知）", async () => {
     const dir = tempDir();
     const { store, center: install } = center(dir);
     const id = "dsh-9";
@@ -280,7 +270,7 @@ describe("createJob", () => {
     assert.equal(slots.length, 1);
     assert.equal(slots[0]!.status, "ready");
     const descriptor = await new DshAdapter({ dataDir: dir }).describe();
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured"); // A1：槽位在，凭据未知
     assert.equal(descriptor.version, "1.2.0");
 
     const phases = seen.map((job) => job.phase);
@@ -543,7 +533,9 @@ describe("多执行器一键安装", () => {
     const args = spawnImpl.calls[0]!.args;
     assert.ok(args.includes("--prefix"));
     assert.equal(args[args.indexOf("--prefix") + 1], slotRoot(dir, "mcode", record.id));
-    assert.ok(args.includes("--ignore-scripts"));
+    // A11：mcode 的 postinstall 是必需的（better-sqlite3），不能忽略脚本。
+    assert.equal(args.includes("--ignore-scripts"), false);
+    assert.equal(spawnImpl.calls[0]!.options.env["HOME"], slotHome(dir, "mcode", record.id));
     assert.ok(args.includes("@minimax-ai/code@1.2.0"));
     store.close();
   });

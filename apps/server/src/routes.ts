@@ -7,7 +7,15 @@ import {
   createRestoreBodySchema,
   createSessionBodySchema,
   deleteSlotBodySchema,
+  manualPathBodySchema,
+  slotLockBodySchema,
   eventsQuerySchema,
+  approvalBatchDecideBodySchema,
+  approvalDecideBodySchema,
+  approvalListQuerySchema,
+  PERMISSION_PRESETS,
+  PERMISSION_PRESET_LABELS,
+  DEFAULT_PERMISSION_PRESET,
   importBackupBodySchema,
   patchSessionBodySchema,
   postMessageBodySchema,
@@ -19,15 +27,25 @@ import {
   patchTeamMemberBodySchema,
   patchTeamTaskBodySchema,
   sendTeamMessageBodySchema,
+  rotateTeamIdentityBodySchema,
+  patchTeamBodySchema,
+  adjudicateTeamTaskBodySchema,
+  completeTeamBodySchema,
+  replaceTeamMemberBodySchema,
   createProfileBodySchema,
   patchProfileBodySchema,
   dispatchRecommendBodySchema,
+  createDispatchRuleBodySchema,
+  patchDispatchRuleBodySchema,
+  matchDispatchRuleBodySchema,
   patchTeamPolicyBodySchema,
   reassignTeamTaskBodySchema,
   patchTeamBudgetBodySchema,
   budgetReservationsQuerySchema,
+  patchGlobalBudgetBodySchema,
   mergeIsolationBodySchema,
   rollbackIsolationBodySchema,
+  patchHandoffBodySchema,
   missionActionBodySchema,
   missionEventsQuerySchema,
   missionListQuerySchema,
@@ -68,12 +86,24 @@ import {
   memoryJobsListResponseSchema,
   memoryJobsQuerySchema,
   memorySettingsResponseSchema,
+  // C10 七家接管
+  memoryTakeoverResponseSchema,
+  memoryTakeoverSettingsPatchSchema,
+  memoryVerifyBodySchema,
+  memoryRulesResponseSchema,
   // D-045 可替换 UI 包契约（docs/UI_PACK_SPEC.md §9）
   uiPackActivateResponseSchema,
   uiPackDeleteResponseSchema,
   uiPackImportBodySchema,
   uiPackImportResponseSchema,
   uiPackListResponseSchema,
+  uiPackConfirmCapabilitiesBodySchema,
+  uiPackConfirmCapabilitiesResponseSchema,
+  uiPackCredentialResponseSchema,
+  UI_PACK_CAPABILITY_INFO,
+  UI_PACK_CAPABILITIES,
+  UI_PACK_CREDENTIAL_HEADER,
+  uiPackCapabilityForRequest,
   uiPackReloadResponseSchema,
   // CT5 契约（D-046）：软件内通知 / 会话记忆设置 / 记忆导出导入与规则提案 / 审查列表
   freshEyesListResponseSchema,
@@ -88,6 +118,16 @@ import {
   respondMemoryRuleProposalBodySchema,
   reviewFindingsResponseSchema,
   sessionMemorySettingsResponseSchema,
+  // C9/C1：会话隐私操作与每会话凭据
+  deleteSessionBodySchema,
+  sessionDeletionPreviewSchema,
+  sessionDeletionResultSchema,
+  sessionForgetBodySchema,
+  sessionRememberBodySchema,
+  SESSION_MEMORY_MODES,
+  linkWorkspaceProjectBodySchema,
+  MEMORY_SCOPE_PRINCIPAL_KINDS,
+  type SessionMemoryMode,
   // CT6 契约：Agent 派生与显式继承 / 自我改进提案 / 使命洞察
   agentActivateResponseSchema,
   agentDeriveResponseSchema,
@@ -98,23 +138,44 @@ import {
   improvementProposalResponseSchema,
   missionInsightsResponseSchema,
   respondImprovementProposalBodySchema,
+  activateAgentBodySchema,
+  answerMissionIntakeBodySchema,
+  confirmMissionIntakeBodySchema,
+  createMissionFeedbackBodySchema,
+  createMissionIntakeBodySchema,
 } from "@nexuscore/contracts";
 import type { FastifyInstance } from "fastify";
 import type { BackupCenter } from "./backup/service.js";
 import type { ServerConfig } from "./config.js";
 import { SERVER_VERSION } from "./config.js";
 import type { DispatchService } from "./dispatch/service.js";
+import { setGlobalInteractiveReserve } from "./budget/gate.js";
+import { listReceipts } from "./budget/ledger.js";
 import type { BudgetService } from "./budget/service.js";
+import { ledgerSummary, receiptView } from "./budget/views.js";
 import type { IsolationService } from "./isolation/service.js";
 import { HttpError } from "./errors.js";
 import type { InstallCenter } from "./install/engine.js";
 import type { ProfileService } from "./profiles/service.js";
 import type { MissionService } from "./missions/service.js";
+import type { MissionEntranceService } from "./missions/entrance.js";
 import type { DecisionService } from "./missions/decisions.js";
 import type { MissionBudgetService } from "./missions/budget.js";
 import type { MemoryService } from "./memory/service.js";
+import type { MemoryTakeoverService } from "./memory/takeover.js";
+import { managedHomeOf, type MemoryCanaryService } from "./memory/canary.js";
+import { readInjectionManifest, rollbackInjection } from "./memory/harness-control.js";
+import type { SessionScopeBinder } from "./memory/scope-binding.js";
 import type { MemoryAutomationService } from "./memory/automation.js";
 import { importLegacy, scanLegacy } from "./memory/legacy.js";
+import { MemoryTransparencyService } from "./memory/transparency.js";
+import {
+  archiveMemoryEntriesBodySchema,
+  archiveMemoryEntriesResultSchema,
+  memoryViewEditsResponseSchema,
+  resolveMemoryViewEditBodySchema,
+  rollbackMemoryEntryBodySchema,
+} from "@nexuscore/contracts";
 import { buildInjection } from "./memory/injection.js";
 import type { FreshEyesService } from "./missions/fresh-eyes.js";
 import type { AgentService } from "./missions/agents.js";
@@ -125,6 +186,28 @@ import type { NotificationService } from "./notifications/service.js";
 import type { SessionRuntime } from "./runtime.js";
 import type { TeamService } from "./teams/service.js";
 import type { UiPackService } from "./ui-packs/service.js";
+import { isIfRangeSatisfied, parseSingleByteRange } from "./ui-packs/range.js";
+import type { Store } from "./db.js";
+import {
+  teamIdentityActorMayAccess,
+  toolActorMayAccess,
+  type Actor,
+  type IdentityService,
+} from "./identity.js";
+import { loc } from "@nexuscore/contracts";
+import type { ToolBridgeService } from "./tool-bridge/service.js";
+import { SessionPrivacyService } from "./session-privacy.js";
+import { permissionDeclaration } from "./approvals/permissions.js";
+import { localized } from "./locale.js";
+import type { SecurityAudit } from "./security/audit.js";
+import { registerSecurityRoutes } from "./security/routes.js";
+
+/** onRequest 鉴权后挂在请求上的真实身份。路由只许从这里取，别再读自报请求头。 */
+function actorOf(request: { nxcActor?: Actor }): Actor {
+  const actor = request.nxcActor;
+  if (actor === undefined) throw new Error("请求没过鉴权钩子（nxcActor 缺失）");
+  return actor;
+}
 
 export async function registerRoutes(
   app: FastifyInstance,
@@ -135,8 +218,8 @@ export async function registerRoutes(
   teams?: TeamService,
   m4?: { profiles?: ProfileService; dispatch?: DispatchService; budget?: BudgetService; isolation?: IsolationService },
   missions?: MissionService,
-  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
-  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService },
+  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService; entrance?: MissionEntranceService },
+  nxm?: { memory?: MemoryService; freshEyes?: FreshEyesService; automation?: MemoryAutomationService; scopeBinder?: SessionScopeBinder; takeover?: MemoryTakeoverService; canary?: MemoryCanaryService; dataDir?: string },
   ct4?: { agents?: AgentService },
   uiPacks?: UiPackService,
   ct5?: { notifications?: NotificationService },
@@ -144,6 +227,14 @@ export async function registerRoutes(
     inheritance?: AgentDerivationService;
     improvements?: ImprovementProposalService;
     insights?: InsightsService;
+  },
+  c1?: {
+    identity?: IdentityService | undefined;
+    store?: Store | undefined;
+    toolBridge?: ToolBridgeService | undefined;
+    audit?: SecurityAudit | undefined;
+    /** C6 紧急停止等安全面服务，由 app 装配后传进来。 */
+    security?: import("./security/routes.js").SecurityServices | undefined;
   },
 ): Promise<void> {
   // D-045：UI 包导入支持原始 ZIP 二进制（application/zip 或 application/octet-stream）。
@@ -157,24 +248,115 @@ export async function registerRoutes(
 
   app.addHook("onRequest", async (request) => {
     if (!request.url.startsWith("/api/")) return;
-    // D-045：仅 GET 的 SDK 脚本与已安装包静态资源免 Bearer（iframe 加载）；其余 /api/ 一律鉴权。
+    // D-045：仅 GET/HEAD 的 SDK 脚本与已安装包静态资源免 Bearer（iframe/媒体探测）；其余 /api/ 一律鉴权。
     const pathname = request.url.split("?")[0] ?? "";
     if (
-      request.method === "GET" &&
+      (request.method === "GET" || request.method === "HEAD") &&
       (pathname === "/api/v1/ui-packs/_sdk/nexus-ui.js" ||
         /^\/api\/v1\/ui-packs\/[a-z0-9][a-z0-9._-]*\/files\/.+/.test(pathname))
     ) {
       return;
     }
-    const header = request.headers.authorization;
-    const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
-    if (token !== config.token) {
+    // C1：身份只认服务端签发的凭据。认不出来就是 401，绝不默认成 owner；
+    // x-nexus-session-id 这类自报头从此不参与任何授权判定。
+    const actor =
+      c1?.identity !== undefined
+        ? c1.identity.authenticate(request.headers.authorization)
+        : request.headers.authorization === `Bearer ${config.token}`
+          ? ({ kind: "owner", id: "owner" } as const)
+          : null;
+    if (actor === null) {
+      c1?.audit?.record({
+        actor: "anonymous", action: "identity.authenticate", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "no_valid_credential", detail: { method: request.method },
+      });
       throw new HttpError(
         ERROR_CODES.AUTH_UNAUTHORIZED,
-        "未授权",
-        "带上 Authorization: Bearer <token>",
+        loc("未授权", "Unauthorized"),
+        loc("带上服务端签发的凭据（Authorization: Bearer <credential>）", "Bring a credential the service issued (Authorization: Bearer <credential>)"),
       );
     }
+    if (actor.kind === "session") {
+      // A8：nxs_ 长效凭据不出服务端进程，HTTP 面一律不认。模型手边只有
+      // 轮次 capability，工具端点也只认那一份（和主人本人的令牌）。
+      c1?.audit?.record({
+        actor: `session:${actor.id}`, action: "identity.session_credential_http", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "long_lived_credential_stays_in_service", detail: { method: request.method },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("长效会话凭据不能直接调用 API", "A long-lived session credential can't call the API directly"),
+        loc("工具调用走本轮的工具桥（轮次 capability），长效凭据只留在服务端内部", "Tool calls go through this turn's tool bridge (the per-turn capability); the long-lived credential stays inside the service"),
+        { actor: `session:${actor.id}` },
+      );
+    }
+    // C4 服务端再验一道：桥带了 ui-pack 凭据头，身份就从 owner 降成
+    // 那个包，按契约能力表判。桥被改、桥被绕过都没用——凭据本身只
+    // 带着已确认的那组只读能力。头在但认不出来（过期/包已更新/伪造）
+    // 一律 403 并落审计，绝不退回 owner。
+    const uiPackCredential = request.headers[UI_PACK_CREDENTIAL_HEADER];
+    if (typeof uiPackCredential === "string" && uiPackCredential !== "") {
+      const record = uiPacks?.authenticateCredential(uiPackCredential) ?? null;
+      if (record === null) {
+        c1?.audit?.record({
+          actor: "ui-pack:unknown", action: "ui_pack.api_call", objectKind: "route", objectId: pathname,
+          result: "denied", authorization: "invalid_credential",
+          detail: { method: request.method },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("UI 包凭据无效（可能已过期，或包刚更新过）", "The UI pack credential isn't valid (it may have expired, or the pack just updated)"),
+          loc("宿主会重新取一枚；反复出现就去 UI 包管理看这个包的状态", "The host will fetch a fresh one. If this keeps happening, check the pack in UI pack management"),
+          { actor: "ui-pack:unknown" },
+        );
+      }
+      const needed = uiPackCapabilityForRequest(request.method, pathname);
+      if (needed === null || !record.capabilities.includes(needed)) {
+        c1?.audit?.record({
+          actor: `ui-pack:${record.packId}`, action: "ui_pack.api_call", objectKind: "route", objectId: pathname,
+          result: "denied",
+          authorization: needed === null ? "no_capability_unlocks_this" : `missing_capability:${needed}`,
+          detail: { method: request.method, capabilities: record.capabilities, generation: record.generation },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          needed === null
+            ? loc("UI 包调不了这个接口，任何能力都解锁不了它", "UI packs can't call this endpoint; no capability unlocks it")
+            : loc(`这个 UI 包没有「${needed}」能力`, `This UI pack doesn't have the "${needed}" capability`),
+          loc("建会话、备份、记忆正文、凭据、审批和安装对 UI 包一律关闭；读能力要在清单里声明并经你确认", "Creating sessions, backups, memory text, credentials, approvals, and installs are closed to UI packs. Read capabilities must be declared in the manifest and confirmed by you"),
+          { actor: `ui-pack:${record.packId}`, needed_capability: needed },
+        );
+      }
+      (request as { nxcActor?: Actor }).nxcActor = {
+        kind: "ui-pack", id: record.packId, capabilities: record.capabilities, generation: record.generation,
+      };
+      return;
+    }
+    if (actor.kind === "tool" && !toolActorMayAccess(actor, pathname)) {
+      c1?.audit?.record({
+        actor: `tool:${actor.credential.session_id}:${actor.credential.turn_id}`, action: "identity.tool_credential_scope", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "turn_capability_tool_endpoints_only", detail: { method: request.method },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("轮次工具凭据只能调用工具端点", "A per-turn tool credential can only call tool endpoints"),
+        loc("决策审批、备份、事件、会话管理和预算都是用户本人的事，智能体碰不了，也不能自批", "Decision approvals, backups, events, session management, and budgets are yours alone. Agents can't touch them, and they can't approve themselves"),
+        { actor: `tool:${actor.id}` },
+      );
+    }
+    if (actor.kind === "team-identity" && !teamIdentityActorMayAccess(actor, request.method, pathname)) {
+      c1?.audit?.record({
+        actor: `team-identity:${actor.teamId}:${actor.memberId}`, action: "identity.team_credential_scope", objectKind: "route", objectId: pathname,
+        result: "denied", authorization: "team_identity_own_team_only", detail: { method: request.method },
+      });
+      throw new HttpError(
+        ERROR_CODES.AUTH_FORBIDDEN,
+        loc("团队身份令牌只能访问所属团队的消息与身份元数据", "A team identity token can only send messages and read identity metadata for its own team"),
+        loc("跨团队操作、审批、预算、备份和系统设置均只限主人令牌", "Cross-team actions, approvals, budgets, backups, and settings require the owner token"),
+        { actor: `team-identity:${actor.teamId}:${actor.memberId}` },
+      );
+    }
+    (request as { nxcActor?: Actor }).nxcActor = actor;
   });
 
   app.get("/api/v1/health", async () => ({
@@ -192,11 +374,38 @@ export async function registerRoutes(
     runtime.harnessModels(request.params.id),
   );
 
+  // A9 断路器与预批准转移链。修好了登录不用等冷却，手动闭合；
+  // 转移链默认空，登记了才许转，没登记一律停下来等用户。
+  app.get("/api/v1/breakers", async () => ({
+    breakers: runtime.breakers.list(),
+    failover_chains: runtime.breakers.chains(),
+  }));
+  app.post<{ Params: { key: string } }>("/api/v1/breakers/:key/reset", async (request) => ({
+    reset: runtime.breakers.reset(decodeURIComponent(request.params.key)),
+  }));
+  app.put<{ Params: { instanceId: string } }>(
+    "/api/v1/breakers/failover-chains/:instanceId",
+    async (request) => {
+      const body = (request.body ?? {}) as { approved?: unknown };
+      const approved = Array.isArray(body.approved)
+        ? body.approved.filter((x): x is string => typeof x === "string")
+        : [];
+      runtime.breakers.setChain(request.params.instanceId, approved);
+      return { failover_chains: runtime.breakers.chains() };
+    },
+  );
+
   app.get("/api/v1/sessions", async (request) => {
     // 默认只含普通会话；include_mission=1/true 时带上使命内部会话。
-    const includeMission = (request.query as Record<string, unknown>)["include_mission"];
-    const all = includeMission === "1" || includeMission === "true";
-    return { sessions: all ? runtime.listAllSessions() : runtime.listSessions() };
+    const query = request.query as Record<string, unknown>;
+    const all = query["include_mission"] === "1" || query["include_mission"] === "true";
+    // D2：默认列表不带归档；archived=1 只看归档，archived=all 全带。
+    if (all) return { sessions: runtime.listAllSessions() };
+    const projectId = typeof query["project_id"] === "string" ? query["project_id"] : undefined;
+    if (query["archived"] === "all") {
+      return { sessions: runtime.listSessionsIncludingArchived().filter((x) => projectId === undefined || x.project_id === projectId) };
+    }
+    return { sessions: runtime.listSessions({ archived: query["archived"] === "1" || query["archived"] === "true", ...(projectId ? { projectId } : {}) }) };
   });
 
   app.post("/api/v1/sessions", async (request, reply) => {
@@ -217,7 +426,14 @@ export async function registerRoutes(
 
   app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/messages", async (request, reply) => {
     const body = parseBody(postMessageBodySchema, request.body);
-    const result = await runtime.postMessage(request.params.id, body.text);
+    // D3：忙就进队列（queue:false 恢复硬拒），附件按探针能力投递。
+    const result = await runtime.sendMessage(request.params.id, body.text, {
+      ...(body.secret_scan ? { secretScanAllow: body.secret_scan.allow_fingerprints, secretScanRemember: body.secret_scan.remember } : {}),
+      ...(body.attachment_ids ? { attachmentIds: body.attachment_ids } : {}),
+      ...(body.queue !== undefined ? { queue: body.queue } : {}),
+    });
+    // B4：直接介入成员会话进收件箱留痕，不绕过团队悄悄发生。
+    if (typeof result["turn_id"] === "string") teams?.recordIntervention(request.params.id, body.text, result["turn_id"]);
     return reply.status(202).send(result);
   });
 
@@ -226,35 +442,173 @@ export async function registerRoutes(
     return reply.status(202).send(result);
   });
 
+  // A7 统一审批收件箱。全是主人面端点：轮次工具凭据在鉴权钩子那层
+  // 就被拦在工具端点之外，智能体看不到收件箱、更不能自批。
+  app.get("/api/v1/approvals", async (request) => {
+    const query = approvalListQuerySchema.safeParse(request.query);
+    if (!query.success) {
+      throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("查询参数不合法", "Invalid query parameters"), loc("status/kind 取契约里的枚举，limit 取 1..500", "status/kind take the contract's enums, and limit takes 1..500"));
+    }
+    return { items: runtime.approvals.list(query.data) };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/v1/approvals/:id", async (request) => ({
+    item: runtime.approvals.getItem(request.params.id),
+  }));
+
+  // 第六阶段接缝：单条和批量共用这一条路。以前批量直接调
+  // decideBatch 只改镜像状态——使命决策批量批准后决策本身还
+  // pending、MCP 批了没启用，攒批处理就是假批准。现在批量逐条
+  // 过这里，高风险不进批量批准的规矩保留在批量入口。
+  const decideOne = async (
+    id: string,
+    body: { decision: string; action_hash: string; version: number; reason?: string | null | undefined; modified_input?: Record<string, unknown> | undefined },
+    actor: Actor,
+  ): Promise<Record<string, unknown>> => {
+    // B10：使命决策/增额在收件箱里决定，真调决策状态机（回流、触发、
+    // 增额放款都走同一条路），不只改镜像的状态。哈希/版本先在这里验，
+    // 批的必须是看见的那一份。modified_input 可带 option_id 和
+    // approved_amount_tokens（部分批准）。
+    const peek = runtime.approvals.getItem(id);
+    if ((peek.kind === "mission_decision" || peek.kind === "budget_increase") && ct2?.decisions && peek.mission_id) {
+      if (body.action_hash !== peek.action_hash || body.version !== peek.version) {
+        throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
+          loc("动作哈希或版本对不上，拒绝执行", "The action hash or version doesn't match, so it won't run"),
+          loc("刷新收件箱再决定", "Refresh the inbox, then decide"));
+      }
+      if (peek.status !== "pending") {
+        throw new HttpError(ERROR_CODES.APPROVAL_ALREADY_DECIDED,
+          loc("这条已经决定过了，不可重放", "This one is already decided and can't be replayed"), null);
+      }
+      const extra = (body.modified_input ?? {}) as Record<string, unknown>;
+      const detail = peek.detail as Record<string, unknown>;
+      const result = ct2.decisions.respondDecision(peek.mission_id, peek.id, {
+        response: body.decision === "deny" ? "reject" : body.decision === "allow_modified" && extra["modify"] === true ? "modify" : "approve",
+        option_id: typeof extra["option_id"] === "string" ? extra["option_id"] : (detail["recommended_option_id"] as string | null) ?? null,
+        conditions: body.reason ?? null,
+        ...(typeof extra["approved_amount_tokens"] === "number" ? { approved_amount_tokens: extra["approved_amount_tokens"] } : {}),
+      }, actor);
+      return { item: runtime.approvals.getItem(peek.id), decision: result.decision };
+    }
+    // 接缝：MCP 批准前核对命令还是申请时那一份。patch 改命令会停用，
+    // 但挂着的旧审批还在——不核对的话，批的是旧命令、启用的却是
+    // 没人看过的新命令。
+    if (peek.kind === "mcp_enable" && body.decision !== "deny" && c1?.store) {
+      const action = peek.detail as { extension_id?: string; command?: string; args?: string[]; harness?: string | null };
+      const ext = typeof action.extension_id === "string"
+        ? c1.store.db.prepare("SELECT config_json, harness FROM managed_extensions WHERE id=?").get(action.extension_id) as { config_json: string; harness: string | null } | undefined
+        : undefined;
+      const config = ext ? JSON.parse(ext.config_json) as { command?: string; args?: string[] } : {};
+      if (!ext || config.command !== action.command || JSON.stringify(config.args ?? []) !== JSON.stringify(action.args ?? []) || ext.harness !== (action.harness ?? null)) {
+        throw new HttpError(ERROR_CODES.APPROVAL_MISMATCH,
+          loc("这个 MCP 的命令在申请之后改过，旧审批批不了新命令", "This MCP command changed after the request, so the old approval can't enable the new one"),
+          loc("拒绝这条，再从扩展页重新申请启用", "Reject this one and request enabling again from the extensions page"));
+      }
+    }
+    const item = runtime.approvals.decide(id, body as never);
+    if (item.kind === "mcp_enable" && item.status === "approved") {
+      const extId = (item.detail as Record<string, unknown>)["extension_id"];
+      if (typeof extId === "string" && c1?.store) {
+        c1.store.db.prepare("UPDATE managed_extensions SET enabled=1, updated_at=? WHERE id=?")
+          .run(new Date().toISOString(), extId);
+      }
+    }
+    // 第三阶段接缝：团队条目在收件箱批准不是改个状态就完——真把成员
+    // 建出来（含 brief 投递）。执行失败如实抛：收件箱那条已批准、团队
+    // 执行记录还 pending，用户能在团队页重试，不会假装人加上了。
+    if (item.kind === "team_approval" && item.status === "approved") {
+      const teamId = (item.detail as Record<string, unknown>)["team_id"];
+      if (typeof teamId !== "string" || teams === undefined) {
+        throw new HttpError(ERROR_CODES.INTERNAL_ERROR, loc("团队审批条目缺 team_id 或团队服务没接线", "The team approval item is missing team_id, or the team service isn't wired up"), loc("去团队页处理这条", "Handle this one on the team page"));
+      }
+      const execution = await teams.resolveApproval(teamId, item.id, true);
+      return { item, execution };
+    }
+    return { item };
+  };
+
+  app.post<{ Params: { id: string } }>("/api/v1/approvals/:id/decide", async (request) => {
+    const body = parseBody(approvalDecideBodySchema, request.body);
+    return decideOne(request.params.id, body, actorOf(request as { nxcActor?: Actor }));
+  });
+
+  app.post("/api/v1/approvals/batch-decide", async (request) => {
+    const items = parseBody(approvalBatchDecideBodySchema, request.body).items;
+    const actor = actorOf(request as { nxcActor?: Actor });
+    const results: Array<Record<string, unknown>> = [];
+    const executions: Record<string, unknown> = {};
+    for (const entry of items) {
+      try {
+        const peek = runtime.approvals.getItem(entry.id);
+        if (entry.decision !== "deny" && (peek.risk === "high" || peek.risk === "critical")) {
+          results.push({ id: entry.id, ok: false, error: localized(loc("高风险条目不进批量批准，逐条看清再批", "High-risk items don't go through batch approval; look at each one first")) });
+          continue;
+        }
+        const out = await decideOne(entry.id, entry, actor);
+        results.push({ id: entry.id, ok: true, item: out["item"], ...(out["decision"] ? { decision: out["decision"] } : {}) });
+        if (out["execution"] !== undefined) executions[entry.id] = out["execution"];
+      } catch (error) {
+        results.push({ id: entry.id, ok: false, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { results, executions };
+  });
+
+  // A7：预设在这家实际意味着什么，界面照着显示，不自己编文案。
+  app.get<{ Params: { id: string } }>("/api/v1/harnesses/:id/permission-presets", async (request) => {
+    const declaration = permissionDeclaration(request.params.id);
+    return {
+      harness: request.params.id,
+      default_preset: DEFAULT_PERMISSION_PRESET,
+      approval_channel: declaration?.channel ?? "none",
+      presets: PERMISSION_PRESETS.map((preset) => ({
+        preset,
+        label: localized(PERMISSION_PRESET_LABELS[preset]),
+        degradation: declaration?.presets[preset].degradation ?? null,
+        unsupported: declaration?.presets[preset].unsupported ?? null,
+      })),
+    };
+  });
+
   app.get("/api/v1/events", async (request) => {
     const query = eventsQuerySchema.safeParse(request.query);
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "after_seq >= 0，limit 取 1..1000",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("after_seq >= 0，limit 取 1..1000", "after_seq >= 0, and limit takes 1..1000"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
-    return runtime.eventsPage(query.data.after_seq, query.data.limit, query.data.session_id);
+    return runtime.eventsPage(query.data.after_seq, query.data.limit, query.data.session_id, {
+      ...(query.data.before_seq !== undefined ? { beforeSeq: query.data.before_seq } : {}),
+      ...(query.data.tail !== undefined ? { tail: query.data.tail } : {}),
+    });
   });
 
   if (install) registerInstallRoutes(app, install);
   if (backup) registerBackupRoutes(app, backup);
-  if (teams) registerTeamRoutes(app, teams);
+  if (teams) registerTeamRoutes(app, teams, c1?.audit);
   if (m4?.profiles) registerProfileRoutes(app, m4.profiles);
   if (m4?.dispatch) registerDispatchRoutes(app, m4.dispatch);
-  if (m4?.budget) registerBudgetRoutes(app, m4.budget);
+  if (m4?.budget) registerBudgetRoutes(app, m4.budget, c1?.store);
   if (m4?.isolation) registerIsolationRoutes(app, m4.isolation);
   if (missions) registerMissionRoutes(app, missions, ct2);
   if (nxm?.memory) {
-    registerMemoryRoutes(app, nxm.memory);
+    registerMemoryRoutes(app, nxm.memory, nxm.scopeBinder, c1?.toolBridge, c1?.store);
     registerInjectionRoutes(app, runtime, nxm.memory);
+    if (c1?.store !== undefined) {
+      registerSessionPrivacyRoutes(app, runtime, nxm.memory, c1.store, c1.identity, c1.toolBridge);
+    }
   }
   if (nxm?.freshEyes) registerFreshEyesRoutes(app, nxm.freshEyes);
   if (nxm?.automation) registerMemoryAutomationRoutes(app, nxm.automation);
-  if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance);
+  if (nxm?.takeover && nxm.canary && nxm.dataDir) {
+    registerMemoryTakeoverRoutes(app, runtime, nxm.takeover, nxm.canary, nxm.dataDir);
+  }
+  if (ct4?.agents) registerAgentRoutes(app, ct4.agents, ct6?.inheritance, ct2?.entrance);
   if (uiPacks) registerUiPackRoutes(app, uiPacks);
+  if (c1?.store !== undefined && c1.security !== undefined) registerSecurityRoutes(app, c1.store, runtime, c1.security);
   if (ct5?.notifications) registerNotificationRoutes(app, ct5.notifications);
   // CT6：自我改进提案（四层，仅提案与人工审批）与使命洞察。
   if (ct6?.improvements) registerImprovementRoutes(app, ct6.improvements);
@@ -280,8 +634,8 @@ function registerImprovementRoutes(
     if (!parsed.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "status 取提案状态枚举，layer 取提案层级枚举，mission_id 非空，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("status 取提案状态枚举，layer 取提案层级枚举，mission_id 非空，limit 取 1..200", "status takes the proposal-status enum, layer takes the proposal-layer enum, mission_id is non-empty, and limit takes 1..200"),
         { issues: parsed.error.issues.map((issue) => issue.message) },
       );
     }
@@ -318,8 +672,8 @@ function registerNotificationRoutes(app: FastifyInstance, notifications: Notific
     if (!parsed.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "unread 取 1/0/true/false，mission_id 非空，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("unread 取 1/0/true/false，mission_id 非空，kind 可按精确或前缀过滤，limit 取 1..200", "unread takes 1/0/true/false, mission_id is non-empty, kind filters by exact value or prefix, and limit takes 1..200"),
         { issues: parsed.error.issues.map((issue) => issue.message) },
       );
     }
@@ -339,12 +693,37 @@ function registerNotificationRoutes(app: FastifyInstance, notifications: Notific
 function registerMissionRoutes(
   app: FastifyInstance,
   missions: MissionService,
-  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService },
+  ct2?: { decisions?: DecisionService; budget?: MissionBudgetService; entrance?: MissionEntranceService },
 ): void {
   app.post("/api/v1/missions", async (request, reply) => {
     const body = parseBody(createMissionBodySchema, request.body);
-    return reply.status(201).send(missions.createMission(body));
+    // B11：带 lead/预算就真接线（绑会话本人、建团队、预算进池）。
+    const detail = ct2?.entrance ? await ct2.entrance.createMission(body) : missions.createMission(body);
+    return reply.status(201).send(detail);
   });
+
+  // B11 intake：对话追问建契约。表单是对话结果的可编辑视图。
+  const entrance = (): MissionEntranceService => {
+    if (ct2?.entrance === undefined) throw new Error("使命入口服务未接线");
+    return ct2.entrance;
+  };
+  app.post("/api/v1/mission-intakes", async (request, reply) =>
+    reply.status(201).send({ intake: await entrance().startIntake(parseBody(createMissionIntakeBodySchema, request.body)) }));
+  app.get("/api/v1/mission-intakes", async () => ({ intakes: entrance().listIntakes() }));
+  app.get<{ Params: { id: string } }>("/api/v1/mission-intakes/:id", async (request) => ({ intake: entrance().getIntake(request.params.id) }));
+  app.post<{ Params: { id: string } }>("/api/v1/mission-intakes/:id/answer", async (request) => ({
+    intake: await entrance().answerIntake(request.params.id, parseBody(answerMissionIntakeBodySchema, request.body).text),
+  }));
+  app.post<{ Params: { id: string } }>("/api/v1/mission-intakes/:id/confirm", async (request, reply) =>
+    reply.status(201).send(await entrance().confirmIntake(request.params.id, parseBody(confirmMissionIntakeBodySchema, request.body ?? {}))));
+  app.post<{ Params: { id: string } }>("/api/v1/mission-intakes/:id/abandon", async (request) => ({ intake: entrance().abandonIntake(request.params.id) }));
+
+  // B12 反馈：周期在跑时只入队，下一周期真读到。
+  app.post<{ Params: { id: string } }>("/api/v1/missions/:id/feedback", async (request, reply) =>
+    reply.status(201).send(entrance().addFeedback(request.params.id, parseBody(createMissionFeedbackBodySchema, request.body))));
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/feedback", async (request) => ({
+    feedback: entrance().listFeedback(request.params.id),
+  }));
 
   app.get("/api/v1/missions", async (request) => {
     // schema 是 strict：只取已知字段，忽略其它 query 参数。
@@ -353,8 +732,8 @@ function registerMissionRoutes(
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "status 取使命状态枚举，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("status 取使命状态枚举，limit 取 1..200", "status takes the mission-status enum, and limit takes 1..200"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -403,13 +782,15 @@ function registerMissionRoutes(
     const raw = (request.query ?? {}) as Record<string, unknown>;
     const query = missionEventsQuerySchema.safeParse({
       after_seq: raw["after_seq"],
+      before_seq: raw["before_seq"],
+      tail: raw["tail"],
       limit: raw["limit"],
     });
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "after_seq >= 0，limit 取 1..500",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("after_seq >= 0，limit 取 1..500", "after_seq >= 0, and limit takes 1..500"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -424,6 +805,13 @@ function registerMissionRoutes(
     return decisions;
   };
 
+  app.get<{ Params: { id: string } }>("/api/v1/missions/:id/policy", async (request) => missions!.getPolicy(request.params.id));
+
+  app.put<{ Params: { id: string } }>("/api/v1/missions/:id/policy/overrides", async (request) => {
+    const body = (request.body ?? {}) as { overrides?: Record<string, string | null> };
+    return missions!.setPolicyOverrides(request.params.id, body.overrides ?? {});
+  });
+
   app.post<{ Params: { id: string } }>(
     "/api/v1/missions/:id/policy/evaluate",
     async (request) => {
@@ -431,7 +819,7 @@ function registerMissionRoutes(
       if (body.mission_id !== request.params.id) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "mission_id 与路径不一致",
+          loc("mission_id 与路径不一致", "mission_id doesn't match the path"),
           null,
         );
       }
@@ -457,8 +845,8 @@ function registerMissionRoutes(
       if (!parsed.success) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "查询参数不合法",
-          "status 取决策状态枚举",
+          loc("查询参数不合法", "Invalid query parameters"),
+          loc("status 取决策状态枚举", "status takes the decision-status enum"),
           { issues: parsed.error.issues.map((issue) => issue.message) },
         );
       }
@@ -474,6 +862,7 @@ function registerMissionRoutes(
         request.params.id,
         request.params.decisionId,
         body,
+        actorOf(request as { nxcActor?: Actor }),
       );
     },
   );
@@ -529,10 +918,34 @@ function registerIsolationRoutes(app: FastifyInstance, isolation: IsolationServi
       return isolation.rollbackIsolation(request.params.id, request.params.tid, body);
     },
   );
+  // B6 diff 查看器：审查成员改动不用跳去外部 Git 工具。
+  app.get<{ Params: { id: string; tid: string }; Querystring: { isolation_id?: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/diff",
+    async (request) => isolation.diffOf(request.params.id, request.params.tid, request.query.isolation_id),
+  );
+  // B7 验收账本：每条检查的真退出码和输出。
+  app.get<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/acceptance",
+    async (request) => ({ runs: isolation.acceptanceRuns(request.params.id, request.params.tid) }),
+  );
+  // B6 交接信封：可预览、判断部分可编辑、可存档。
+  app.get<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/handoffs",
+    async (request) => ({ handoffs: isolation.handoffs(request.params.id, request.params.tid) }),
+  );
+  app.patch<{ Params: { id: string; tid: string; hid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/handoffs/:hid",
+    async (request) => ({
+      handoff: isolation.patchHandoffById(
+        request.params.id, request.params.tid, request.params.hid,
+        parseBody(patchHandoffBodySchema, request.body) as Record<string, unknown>,
+      ),
+    }),
+  );
 }
 
 /** M4 预算端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_MEMBER_NOT_FOUND → 404）。 */
-function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService): void {
+function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService, store?: Store): void {
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/budget", async (request) => ({
     budget: budget.getStatus(request.params.id),
   }));
@@ -549,8 +962,8 @@ function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService): void
       if (!query.success) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "查询参数不合法",
-          "status 取 reserved/settled/released，limit 取 1..500",
+          loc("查询参数不合法", "Invalid query parameters"),
+          loc("status 取 reserved/settled/released，limit 取 1..500", "status takes reserved/settled/released, and limit takes 1..500"),
           { issues: query.error.issues.map((issue) => issue.message) },
         );
       }
@@ -559,6 +972,68 @@ function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService): void
       return { reservations: budget.listReservations(request.params.id, opts) };
     },
   );
+
+  // B2/B3 全局账本与全局池。账本是只读视图；全局池配置是用户的事，
+  // 会话凭据在鉴权钩子就被挡在这些路径之外了。
+  if (store !== undefined) {
+    app.get("/api/v1/budget/ledger", async (request) => {
+      const query = request.query as { from?: string; to?: string };
+      return ledgerSummary(store, {
+        ...(query.from ? { from: query.from } : {}),
+        ...(query.to ? { to: query.to } : {}),
+      });
+    });
+    app.get("/api/v1/budget/receipts", async (request) => {
+      const query = request.query as Record<string, string | undefined>;
+      const limit = Math.min(500, Math.max(1, Number(query["limit"] ?? "100") || 100));
+      const rows = listReceipts(store, {
+        ...(query["status"] ? { status: query["status"] } : {}),
+        ...(query["entry"] ? { entry: query["entry"] } : {}),
+        ...(query["mission_id"] ? { missionId: query["mission_id"] } : {}),
+        ...(query["team_id"] ? { teamId: query["team_id"] } : {}),
+        ...(query["session_id"] ? { sessionId: query["session_id"] } : {}),
+        limit,
+      });
+      return { receipts: rows.map((row) => receiptView(store, row)) };
+    });
+    app.patch("/api/v1/budget/global-pool", async (request) => {
+      const body = parseBody(patchGlobalBudgetBodySchema, request.body);
+      const ts = new Date().toISOString();
+      let pool = store.listResourcePools({ scope: "global" }).find((x) => x.metric === "tokens");
+      if (pool === undefined) {
+        const id = "global-tokens-pool";
+        store.insertResourcePool({
+          id,
+          scope: "global",
+          mission_id: null,
+          name: "全局预算池",
+          metric: "tokens",
+          hard_limit: body.hard_limit_tokens ?? null,
+          period: body.period ?? "none",
+          reset_at: null,
+          created_at: ts,
+          updated_at: ts,
+        });
+        pool = store.getResourcePool(id);
+      } else {
+        store.updateResourcePool(pool.id, {
+          hard_limit: body.hard_limit_tokens !== undefined ? body.hard_limit_tokens : pool.hard_limit,
+          period: body.period ?? pool.period,
+          updated_at: ts,
+        });
+        pool = store.getResourcePool(pool.id);
+      }
+      if (body.interactive_reserve_tokens !== undefined) {
+        setGlobalInteractiveReserve(store, body.interactive_reserve_tokens, ts);
+      }
+      return {
+        pool,
+        interactive_reserve_tokens: Number(
+          store.getKv("budget.global_interactive_reserve_tokens") ?? "0",
+        ),
+      };
+    });
+  }
 }
 
 /** M4 派单端点；错误一律由 HttpError 冒泡（TEAM_NOT_FOUND / TEAM_TASK_NOT_FOUND → 404）。 */
@@ -566,6 +1041,38 @@ function registerDispatchRoutes(app: FastifyInstance, dispatch: DispatchService)
   app.post("/api/v1/dispatch/recommend", async (request) => {
     const body = parseBody(dispatchRecommendBodySchema, request.body);
     return { decision: await dispatch.recommend(body) };
+  });
+
+  // 9.2：可编辑模型/harness 分工规则 CRUD 与 dry-run 匹配。
+  app.get("/api/v1/dispatch/rules", async () => ({ rules: dispatch.listRules() }));
+
+  app.get<{ Params: { ruleId: string } }>("/api/v1/dispatch/rules/:ruleId", async (request) => ({
+    rule: dispatch.getRule(request.params.ruleId),
+  }));
+
+  app.post("/api/v1/dispatch/rules", async (request, reply) => {
+    const body = parseBody(createDispatchRuleBodySchema, request.body);
+    return reply.status(201).send({ rule: dispatch.createRule(body) });
+  });
+
+  app.patch<{ Params: { ruleId: string } }>("/api/v1/dispatch/rules/:ruleId", async (request) => {
+    const body = parseBody(patchDispatchRuleBodySchema, request.body);
+    return { rule: dispatch.patchRule(request.params.ruleId, body) };
+  });
+
+  app.delete<{ Params: { ruleId: string } }>("/api/v1/dispatch/rules/:ruleId", async (request) => {
+    dispatch.deleteRule(request.params.ruleId);
+    return { deleted: true };
+  });
+
+  app.post("/api/v1/dispatch/rules/match", async (request) => {
+    const body = parseBody(matchDispatchRuleBodySchema, request.body ?? {});
+    return {
+      matched_rule: dispatch.matchRule({
+        taskKind: body.task_kind ?? null,
+        paths: body.paths,
+      }),
+    };
   });
 
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/policy", async (request) => ({
@@ -612,7 +1119,7 @@ function registerProfileRoutes(app: FastifyInstance, profiles: ProfileService): 
 }
 
 /** 团队运行时 20 个端点（规格 docs/TEAM_RUNTIME_SPEC.md §5）；错误一律由 HttpError 冒泡。 */
-function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
+function registerTeamRoutes(app: FastifyInstance, teams: TeamService, audit?: SecurityAudit): void {
   app.post("/api/v1/teams", async (request, reply) => {
     const body = parseBody(createTeamBodySchema, request.body);
     const created = await teams.createTeam(body);
@@ -684,8 +1191,8 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
       if (typeof status !== "string" || !(TEAM_DELIVERY_STATUSES as readonly string[]).includes(status)) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "status 查询参数不合法",
-          "可选值：pending/delivered/quarantined",
+          loc("status 查询参数不合法", "Invalid status query parameter"),
+          loc("可选值：pending/claimed/delivered/quarantined/failed", "Possible values: pending/claimed/delivered/quarantined/failed"),
         );
       }
       return teams.getInbox(request.params.id, request.params.mid, {
@@ -733,26 +1240,126 @@ function registerTeamRoutes(app: FastifyInstance, teams: TeamService): void {
 
   app.post<{ Params: { id: string } }>("/api/v1/teams/:id/messages", async (request, reply) => {
     const body = parseBody(sendTeamMessageBodySchema, request.body);
+    const actor = (request as { nxcActor?: Actor }).nxcActor;
+    if (actor?.kind === "team-identity") {
+      if (actor.teamId !== request.params.id || body.from_member_id !== actor.memberId) {
+        audit?.record({
+          actor: `team-identity:${actor.teamId}:${actor.memberId}`, action: "team.message.spoof_denied", objectKind: "team", objectId: request.params.id,
+          result: "denied", authorization: "sender_must_match_token", detail: { claimed_from: body.from_member_id },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("团队身份令牌不能冒充其他成员发消息", "A team identity token can't send messages as another member"),
+          loc("from_member_id 必须和令牌所属成员一致", "from_member_id must match the member this token was issued to"),
+        );
+      }
+      if (body.kind === "broadcast" && !actor.scopes.includes("team:broadcast")) {
+        audit?.record({
+          actor: `team-identity:${actor.teamId}:${actor.memberId}`, action: "team.message.broadcast_denied", objectKind: "team", objectId: request.params.id,
+          result: "denied", authorization: "missing_scope:team:broadcast", detail: { role: actor.role },
+        });
+        throw new HttpError(
+          ERROR_CODES.AUTH_FORBIDDEN,
+          loc("该团队身份没有广播权限（team:broadcast）", "This team identity lacks the broadcast scope (team:broadcast)"),
+          loc("只有 lead 身份默认带广播权限", "Only lead identities include the broadcast scope by default"),
+        );
+      }
+    }
     const result = teams.sendMessage(request.params.id, body);
     return reply.status(result.deduped ? 200 : 201).send(result);
   });
+
+  // 8.6：NexusCore 自签发团队身份元数据、轮换（明文仅回一次）与消息核验。
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/identity", async (request) => ({
+    identities: teams.listTeamIdentities(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/identity/rotate", async (request) => {
+    const body = parseBody(rotateTeamIdentityBodySchema, request.body ?? {}) as { member_id?: string };
+    return teams.rotateTeamIdentity(request.params.id, body.member_id);
+  });
+
+  app.get<{ Params: { id: string; mid: string } }>("/api/v1/teams/:id/messages/:mid/verify", async (request) =>
+    teams.verifyMessageIdentity(request.params.id, request.params.mid),
+  );
+
+  // B4/B5：设置、裁决、收尾、成员出口、审批（主人面；智能体碰不到批准）。
+  app.patch<{ Params: { id: string } }>("/api/v1/teams/:id", async (request) => ({
+    team: teams.patchTeam(request.params.id, parseBody(patchTeamBodySchema, request.body)),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/teams/:id/complete", async (request) =>
+    teams.completeTeam(
+      request.params.id,
+      parseBody(completeTeamBodySchema, request.body ?? {}),
+    ),
+  );
+
+  app.post<{ Params: { id: string; tid: string } }>(
+    "/api/v1/teams/:id/tasks/:tid/adjudicate",
+    async (request) => ({
+      task: teams.adjudicateTask(
+        request.params.id,
+        request.params.tid,
+        parseBody(adjudicateTeamTaskBodySchema, request.body),
+      ),
+    }),
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/remove",
+    async (request) => ({ member: await teams.removeMember(request.params.id, request.params.mid) }),
+  );
+
+  app.post<{ Params: { id: string; mid: string } }>(
+    "/api/v1/teams/:id/members/:mid/replace",
+    async (request) => {
+      const body = parseBody(replaceTeamMemberBodySchema, request.body);
+      return teams.replaceMember(request.params.id, request.params.mid, body.member, body.transfer_tasks ?? true);
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/approvals", async (request) => ({
+    approvals: teams.listApprovals(request.params.id),
+  }));
+  app.get<{ Params: { id: string } }>("/api/v1/teams/:id/acceptance-commands", async (request) => ({
+    commands: teams.listAcceptanceCommands(request.params.id),
+  }));
+
+  app.post<{ Params: { id: string; aid: string } }>(
+    "/api/v1/teams/:id/approvals/:aid/approve",
+    async (request) => teams.resolveApproval(request.params.id, request.params.aid, true),
+  );
+
+  app.post<{ Params: { id: string; aid: string } }>(
+    "/api/v1/teams/:id/approvals/:aid/reject",
+    async (request) => teams.resolveApproval(request.params.id, request.params.aid, false),
+  );
 
   app.get<{ Params: { id: string } }>("/api/v1/teams/:id/events", async (request) => {
     const query = teamEventsQuerySchema.safeParse(request.query);
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "after_seq >= 0，limit 取 1..1000",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("after_seq >= 0，limit 取 1..1000", "after_seq >= 0, and limit takes 1..1000"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
-    return teams.listEvents(request.params.id, query.data.after_seq, query.data.limit);
+    return teams.listEvents(request.params.id, query.data.after_seq, query.data.limit, {
+      ...(query.data.before_seq !== undefined ? { beforeSeq: query.data.before_seq } : {}),
+      ...(query.data.tail !== undefined ? { tail: query.data.tail } : {}),
+    });
   });
 }
 
 function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void {
   app.get("/api/v1/backup/presets", async () => backup.listPresets());
+  app.get("/api/v1/ui-preferences", async () => ({ preferences: backup.uiPreferences() }));
+  app.put<{ Params: { name: string }; Body: { value: unknown } }>("/api/v1/ui-preferences/:name", async (request) => {
+    backup.setUiPreference(request.params.name, (request.body as { value: unknown } | null)?.value ?? null);
+    return { preferences: backup.uiPreferences() };
+  });
 
   app.post("/api/v1/backup/presets", async (request, reply) => {
     const body = parseBody(saveUserPresetBodySchema, request.body);
@@ -768,8 +1375,8 @@ function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void 
     if (!removed) {
       throw new HttpError(
         ERROR_CODES.BACKUP_NOT_FOUND,
-        `找不到备份预设: ${id}`,
-        "内置预设不可删除，只能删除「我的预设」",
+        loc(`找不到备份预设: ${id}`, `Backup preset not found: ${id}`),
+        loc("内置预设不可删除，只能删除「我的预设」", "Built-in presets can't be deleted; only your own presets can"),
       );
     }
     return { removed: true };
@@ -780,7 +1387,7 @@ function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void 
   // 静态路径先注册：/backups/import 与 /backups/:id 共存时静态优先。
   app.post("/api/v1/backups/import", async (request, reply) => {
     const body = parseBody(importBackupBodySchema, request.body);
-    return reply.status(201).send({ backup: backup.importBackup(body.path) });
+    return reply.status(201).send({ backup: await backup.importBackup(body.path) });
   });
 
   app.post("/api/v1/backups", async (request, reply) => {
@@ -811,20 +1418,12 @@ function registerBackupRoutes(app: FastifyInstance, backup: BackupCenter): void 
   // 密码只走请求体：不进 query、不进日志、不进响应。
   app.post<{ Params: { id: string } }>("/api/v1/backups/:id/restore/preview", async (request) => {
     const body = parseBody(restorePreviewBodySchema, request.body);
-    return backup.previewRestore(
-      request.params.id,
-      body.password === undefined ? {} : { password: body.password },
-    );
+    return backup.previewRestore(request.params.id, body);
   });
 
   app.post<{ Params: { id: string } }>("/api/v1/backups/:id/restore", async (request, reply) => {
     const body = parseBody(createRestoreBodySchema, request.body);
-    const job = await backup.createRestoreJob(
-      request.params.id,
-      body.password === undefined
-        ? { confirm: body.confirm }
-        : { confirm: body.confirm, password: body.password },
-    );
+    const job = await backup.createRestoreJob(request.params.id, body);
     return reply.status(202).send({ job });
   });
 
@@ -849,8 +1448,14 @@ function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): vo
 
   app.post("/api/v1/install/jobs", async (request, reply) => {
     const body = parseBody(createInstallJobBodySchema, request.body);
-    const input = { harness: body.harness, version: body.version };
-    const job = await install.createJob(body.slot_id === undefined ? input : { ...input, slot_id: body.slot_id });
+    const job = await install.createJob({
+      harness: body.harness,
+      version: body.version,
+      ...(body.slot_id === undefined ? {} : { slot_id: body.slot_id }),
+      ...(body.allow_incompatible === undefined ? {} : { allow_incompatible: body.allow_incompatible }),
+      ...(body.allow_unusable === undefined ? {} : { allow_unusable: body.allow_unusable }),
+      ...(body.confirm === undefined ? {} : { confirm: body.confirm }),
+    });
     return reply.status(202).send({ job });
   });
 
@@ -870,12 +1475,35 @@ function registerInstallRoutes(app: FastifyInstance, install: InstallCenter): vo
     if (typeof harness !== "string" || harness === "") {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "缺少 harness 查询参数",
-        "带上 ?harness=dsh",
+        loc("缺少 harness 查询参数", "The harness query parameter is missing"),
+        loc("带上 ?harness=dsh", "Bring ?harness=dsh"),
       );
     }
     return { slots: install.listSlots(harness) };
   });
+
+  // A10/A11：环境诊断、复扫、手选路径、更新雷达、版本锁定。
+  // 复扫就是重新探测一遍（探测本来就不缓存），装完官方版点它就能看到。
+  app.get("/api/v1/install/diagnostics", async (request) =>
+    install.diagnostics(request.socket?.localPort ?? null),
+  );
+
+  app.post("/api/v1/install/rescan", async () => install.overview());
+
+  app.post("/api/v1/install/manual-path", async (request) => {
+    const body = parseBody(manualPathBodySchema, request.body);
+    return install.manualPath(body);
+  });
+
+  app.get("/api/v1/install/updates", async () => ({ updates: await install.updates() }));
+
+  app.post<{ Params: { harness: string; id: string } }>(
+    "/api/v1/slots/:harness/:id/lock",
+    async (request) => {
+      const body = parseBody(slotLockBodySchema, request.body);
+      return install.lockSlot(request.params.harness, request.params.id, body.locked);
+    },
+  );
 
   app.delete<{ Params: { harness: string; id: string } }>(
     "/api/v1/slots/:harness/:id",
@@ -900,7 +1528,7 @@ function parseBody<T>(
   if (!parsed.success) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      "请求体不合法",
+      loc("请求体不合法", "Invalid request body"),
       parsed.error.issues.map((issue) => issue.message).join("；"),
       { issues: parsed.error.issues.map((issue) => issue.message) },
     );
@@ -910,9 +1538,15 @@ function parseBody<T>(
 
 /**
  * CT3 NexusMemory HTTP 端点（docs/CT3_SPEC.md §3、§4）；全部在 /api/ 下，受 Bearer 钩子保护。
- * 管理类端点（作用域/授权/条目）一律按 owner 身份调用；统一工具桥按受信任请求头解析 actor。
+ * 管理类端点（作用域/授权/条目）一律按 owner 身份调用；统一工具桥按服务端签发的凭据解析 actor。
  */
-function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void {
+function registerMemoryRoutes(
+  app: FastifyInstance,
+  memory: MemoryService,
+  scopeBinder?: SessionScopeBinder,
+  toolBridge?: ToolBridgeService,
+  store?: Store,
+): void {
   app.get("/api/v1/memory/scopes", async () => ({ scopes: memory.listScopes({ kind: "owner" }) }));
 
   app.post("/api/v1/memory/scopes", async (request, reply) => {
@@ -930,6 +1564,39 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
     },
   );
 
+  // C7：撤销显式共享（auto 授权归绑定器对账，从这里删会明确报错）。
+  app.delete<{ Params: { scopeId: string; principalKind: string; principalId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/grants/:principalKind/:principalId",
+    async (request) => {
+      if (!(MEMORY_SCOPE_PRINCIPAL_KINDS as readonly string[]).includes(request.params.principalKind)) {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST, loc("principal_kind 不合法", "Invalid principal_kind"));
+      }
+      return memory.revokeScopeGrant(
+        { kind: "owner" },
+        request.params.scopeId,
+        request.params.principalKind,
+        request.params.principalId,
+      );
+    },
+  );
+
+  if (scopeBinder !== undefined) {
+    // C7：会话当前绑定了哪些作用域、为什么（界面和排障用；owner 端点）。
+    app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/memory-binding", async (request) => {
+      const binding = scopeBinder.bindSession(request.params.id);
+      if (binding === null) {
+        throw new HttpError(ERROR_CODES.SESSION_NOT_FOUND, loc("会话不存在", "Session doesn't exist"), loc("检查会话 id", "Check the session id"));
+      }
+      return { binding };
+    });
+
+    // C7/S3-10：把工作区显式关联到已有项目（认不出来的 worktree 走这里）。
+    app.post("/api/v1/memory/projects/link", async (request) => {
+      const body = parseBody(linkWorkspaceProjectBodySchema, request.body);
+      return { project: scopeBinder.linkWorkspaceToProject(body) };
+    });
+  }
+
   app.get<{ Params: { scopeId: string } }>(
     "/api/v1/memory/scopes/:scopeId/index",
     async (request) => {
@@ -940,8 +1607,8 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
         if (!Number.isInteger(parsed) || parsed < 100 || parsed > 8000) {
           throw new HttpError(
             ERROR_CODES.VALIDATION_INVALID_REQUEST,
-            "max_tokens 不合法",
-            "max_tokens 取 100..8000 的整数",
+            loc("max_tokens 不合法", "Invalid max_tokens"),
+            loc("max_tokens 取 100..8000 的整数", "max_tokens takes an integer from 100 to 8000"),
           );
         }
         maxTokens = parsed;
@@ -961,8 +1628,8 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
       if (body.scope_id !== request.params.scopeId) {
         throw new HttpError(
           ERROR_CODES.VALIDATION_INVALID_REQUEST,
-          "scope_id 与路径不一致",
-          "请求体 scope_id 必须与路径作用域一致",
+          loc("scope_id 与路径不一致", "scope_id doesn't match the path"),
+          loc("请求体 scope_id 必须与路径作用域一致", "The body's scope_id must match the scope in the path"),
         );
       }
       return reply.status(201).send(memory.upsertEntry({ kind: "owner" }, body));
@@ -1001,23 +1668,26 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
     },
   );
 
-  // 统一工具桥：工具名先校验；身份只来自受信任请求头，不信任工具入参自称。
+  // A8 工具端点只认轮次 capability 和主人本人。轮次凭据走桥的唯一调用
+  // 入口（清单判定+预算接点+审计一件不少）；x-nexus-session-id 这类
+  // 自报头写什么都不影响授权，C1 堵的洞桥没挖回来。
   app.post<{ Params: { tool: string } }>("/api/v1/memory/tools/:tool", async (request) => {
     const tool = request.params.tool;
-    if (!memoryToolNameSchema.safeParse(tool).success) {
-      throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, `未知记忆工具: ${tool}`);
+    const actor = actorOf(request as { nxcActor?: Actor });
+    if (actor.kind === "tool") {
+      if (toolBridge === undefined) {
+        throw new HttpError(ERROR_CODES.AUTH_FORBIDDEN, loc("工具桥没接进来", "The tool bridge isn't connected"));
+      }
+      const body =
+        request.body !== null && typeof request.body === "object" && !Array.isArray(request.body)
+          ? (request.body as Record<string, unknown>)
+          : {};
+      return toolBridge.callTool(actor.credential, tool, body, "http_api");
     }
-    const reviewerHeader = request.headers["x-nexus-reviewer-id"];
-    const sessionHeader = request.headers["x-nexus-session-id"];
-    const reviewerId = typeof reviewerHeader === "string" && reviewerHeader !== "" ? reviewerHeader : undefined;
-    const sessionId = typeof sessionHeader === "string" && sessionHeader !== "" ? sessionHeader : undefined;
-    const actor =
-      reviewerId !== undefined
-        ? ({ kind: "reviewer", id: reviewerId } as const)
-        : sessionId !== undefined
-          ? ({ kind: "session", id: sessionId } as const)
-          : ({ kind: "owner" } as const);
-    return memory.invokeTool(actor, tool, request.body ?? {});
+    if (!memoryToolNameSchema.safeParse(tool).success) {
+      throw new HttpError(ERROR_CODES.MEMORY_TOOL_NOT_FOUND, loc(`未知记忆工具: ${tool}`, `Unknown memory tool: ${tool}`));
+    }
+    return memory.invokeTool({ kind: "owner" }, tool, request.body ?? {});
   });
 
   // CT3-BE-05：旧记忆只读扫描（不改源文件、不写库）与逐项确认导入。
@@ -1069,6 +1739,56 @@ function registerMemoryRoutes(app: FastifyInstance, memory: MemoryService): void
         grants: memory.listGrants({ kind: "owner" }, request.params.scopeId),
       }),
   );
+  // C15：条目级回滚（修订快照 + CAS）。
+  app.post<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/entries/:entryId/rollback",
+    async (request) => {
+      const body = parseBody(rollbackMemoryEntryBodySchema, request.body ?? {});
+      return memory.rollbackEntry(
+        { kind: "owner" }, request.params.scopeId, request.params.entryId,
+        body.revision, body.expected_revision,
+      );
+    },
+  );
+
+  // C15：Markdown 视图手改的发现与处置。读索引不再抹掉它们。
+  app.get<{ Params: { scopeId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/view-edits",
+    async (request) =>
+      memoryViewEditsResponseSchema.parse({
+        edits: memory.listViewEdits({ kind: "owner" }, request.params.scopeId),
+      }),
+  );
+
+  app.post<{ Params: { scopeId: string; entryId: string } }>(
+    "/api/v1/memory/scopes/:scopeId/view-edits/:entryId/resolve",
+    async (request) => {
+      const body = parseBody(resolveMemoryViewEditBodySchema, request.body ?? {});
+      return memory.resolveViewEdit(
+        { kind: "owner" }, request.params.scopeId, request.params.entryId,
+        body.action, body.expected_revision,
+      );
+    },
+  );
+
+  // C16：经济账与批量归档。经济账要主库（会话事件+预算账本），
+  // 没接 store 的装配就不注册，界面拿 404 明说而不是空账。
+  if (store !== undefined) {
+    const transparency = new MemoryTransparencyService(store, memory);
+    app.get("/api/v1/memory/economy", async (request) => {
+      const raw = (request.query ?? {}) as Record<string, unknown>;
+      const since = typeof raw["since"] === "string" && raw["since"] !== "" ? raw["since"] : null;
+      const scopeId = typeof raw["scope_id"] === "string" && raw["scope_id"] !== "" ? raw["scope_id"] : null;
+      return transparency.economy({ since, scopeId });
+    });
+  }
+
+  app.post("/api/v1/memory/entries/archive", async (request) => {
+    const body = parseBody(archiveMemoryEntriesBodySchema, request.body ?? {});
+    return archiveMemoryEntriesResultSchema.parse(
+      memory.archiveEntries({ kind: "owner" }, body.scope_id, body.entry_ids, body.reason),
+    );
+  });
 }
 
 /**
@@ -1086,21 +1806,19 @@ function registerInjectionRoutes(
     const raw = (request.query ?? {}) as Record<string, unknown>;
     // CT5：未显式指定 mode 时取会话记忆设置（无设置行即 default，既有行为不变）。
     const mode = raw["mode"] ?? memory.getSessionMemorySettings(id).mode;
-    if (mode !== "default" && mode !== "read_only" && mode !== "disabled") {
+    if (typeof mode !== "string" || !(SESSION_MEMORY_MODES as readonly string[]).includes(mode)) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "mode 不合法",
-        "mode 取 default / read_only / disabled",
+        loc("mode 不合法", "Invalid mode"),
+        loc(`mode 取 ${SESSION_MEMORY_MODES.join(" / ")}`, `mode takes ${SESSION_MEMORY_MODES.join(" / ")}`),
       );
     }
+    // 注意：?mode= 只能预览模板形状，绕不过服务端强制——会话关了读取时，
+    // 预览 default 会在取索引时被 authorize 拒掉，不会把索引漏出来。
     return buildInjection(
       memory,
       { kind: "session", id },
-      {
-        sessionId: id,
-        readOnly: mode === "read_only",
-        memoryEnabled: mode !== "disabled",
-      },
+      { sessionId: id, mode: mode as SessionMemoryMode },
     );
   });
 
@@ -1130,7 +1848,7 @@ function registerInjectionRoutes(
 function registerFreshEyesRoutes(app: FastifyInstance, freshEyes: FreshEyesService): void {
   app.post<{ Params: { id: string } }>("/api/v1/missions/:id/fresh-eyes/run", async (request, reply) => {
     const body = parseBody(freshEyesRunBodySchema, request.body);
-    const result = await freshEyes.prepareReview(request.params.id, body);
+    const result = await freshEyes.runReview(request.params.id, body);
     return reply.status(201).send(result);
   });
 
@@ -1179,13 +1897,13 @@ function registerMemoryAutomationRoutes(
   automation: MemoryAutomationService,
 ): void {
   app.get("/api/v1/memory/automation/settings", async () =>
-    memorySettingsResponseSchema.parse({ settings: automation.getSettings() }),
+    memorySettingsResponseSchema.parse({ settings: automation.getSettings(), models: automation.modelStatus() }),
   );
 
   app.patch("/api/v1/memory/automation/settings", async (request) => {
     const body = parseBody(memoryAutomationSettingsPatchSchema, request.body);
     const settings = automation.patchSettings(body);
-    return memorySettingsResponseSchema.parse({ settings });
+    return memorySettingsResponseSchema.parse({ settings, models: automation.modelStatus() });
   });
 
   app.get("/api/v1/memory/automation/jobs", async (request) => {
@@ -1199,8 +1917,8 @@ function registerMemoryAutomationRoutes(
     if (!query.success) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        "查询参数不合法",
-        "kind 取 extract/dream，status 取任务状态枚举，limit 取 1..200",
+        loc("查询参数不合法", "Invalid query parameters"),
+        loc("kind 取 extract/dream，status 取任务状态枚举，limit 取 1..200", "kind takes extract/dream, status takes the job-status enum, and limit takes 1..200"),
         { issues: query.error.issues.map((issue) => issue.message) },
       );
     }
@@ -1227,8 +1945,8 @@ function registerMemoryAutomationRoutes(
         if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
           throw new HttpError(
             ERROR_CODES.VALIDATION_INVALID_REQUEST,
-            "limit 不合法",
-            "limit 取 1..100 的整数",
+            loc("limit 不合法", "Invalid limit"),
+            loc("limit 取 1..100 的整数", "limit takes an integer from 1 to 100"),
           );
         }
         limit = parsed;
@@ -1267,6 +1985,7 @@ function registerAgentRoutes(
   app: FastifyInstance,
   agents: AgentService,
   inheritance?: AgentDerivationService,
+  entrance?: MissionEntranceService,
 ): void {
   app.get<{ Params: { agentId: string } }>("/api/v1/agents/:agentId", async (request) => {
     const detail = agents.getAgentDetail(request.params.agentId);
@@ -1295,10 +2014,14 @@ function registerAgentRoutes(
 
     app.post<{ Params: { agentId: string } }>(
       "/api/v1/agents/:agentId/activate",
-      async (request) =>
-        agentActivateResponseSchema.parse({
-          agent: inheritance.activate(request.params.agentId),
-        }),
+      async (request) => {
+        const body = parseBody(activateAgentBodySchema, request.body ?? {});
+        // B11：激活真建会话入队；入口没接线才退回旧的状态激活。
+        if (entrance !== undefined) {
+          return agentActivateResponseSchema.parse(await entrance.activateDerived(request.params.agentId, body as Record<string, unknown>));
+        }
+        return agentActivateResponseSchema.parse({ agent: inheritance.activate(request.params.agentId) });
+      },
     );
   }
 }
@@ -1326,8 +2049,8 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
         ) {
           throw new HttpError(
             ERROR_CODES.UI_PACK_INVALID,
-            "不支持的 Content-Type",
-            "使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）",
+            loc("不支持的 Content-Type", "Unsupported Content-Type"),
+            loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
           );
         }
       },
@@ -1345,22 +2068,49 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
         if (!Buffer.isBuffer(request.body)) {
           throw new HttpError(
             ERROR_CODES.UI_PACK_INVALID,
-            "请求体必须是 ZIP 二进制",
-            "Content-Type 设为 application/zip 并上传 ZIP 文件",
+            loc("请求体必须是 ZIP 二进制", "The request body must be ZIP binary"),
+            loc("Content-Type 设为 application/zip 并上传 ZIP 文件", "Set Content-Type to application/zip and upload the ZIP file"),
           );
         }
         result = uiPacks.importZip(request.body);
       } else {
         throw new HttpError(
           ERROR_CODES.UI_PACK_INVALID,
-          "不支持的 Content-Type",
-          "使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）",
+          loc("不支持的 Content-Type", "Unsupported Content-Type"),
+          loc("使用 application/zip / application/octet-stream（ZIP 上传）或 application/json（{ source_path }）", "Use application/zip or application/octet-stream (a ZIP upload), or application/json ({ source_path })"),
         );
       }
       return reply
         .status(result.replaced ? 200 : 201)
         .send(uiPackImportResponseSchema.parse(result));
     },
+  );
+
+  // C4：能力目录（确认界面照着显示，文案和执行用同一张表）。
+  app.get("/api/v1/ui-packs/capabilities", async () => ({
+    capabilities: UI_PACK_CAPABILITIES.map((capability) => ({
+      capability,
+      risk: UI_PACK_CAPABILITY_INFO[capability].risk,
+      title: localized(UI_PACK_CAPABILITY_INFO[capability].title),
+      meaning: localized(UI_PACK_CAPABILITY_INFO[capability].meaning),
+    })),
+    never_available: localized(loc(
+      "建会话/发消息、备份导出与恢复、记忆正文、凭据与供应商、审批、安装、设置写入：任何能力都解锁不了",
+      "Creating sessions or sending messages, backup export and restore, memory text, credentials and providers, approvals, installs, and settings writes: no capability unlocks these",
+    )),
+  }));
+
+  app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/confirm-capabilities", async (request) => {
+    const body = parseBody(uiPackConfirmCapabilitiesBodySchema, request.body);
+    return uiPackConfirmCapabilitiesResponseSchema.parse({
+      pack: uiPacks.confirmCapabilities(request.params.id, body.capabilities),
+    });
+  });
+
+  // 主人面：宿主桥启动时来取短期凭据。带着 ui-pack 头的请求在鉴权
+  // 钩子那层就被能力表拦下了（这条路由不在表里），包自己签不了。
+  app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/credential", async (request) =>
+    uiPackCredentialResponseSchema.parse(uiPacks.issueCredential(request.params.id)),
   );
 
   app.post<{ Params: { id: string } }>("/api/v1/ui-packs/:id/activate", async (request) =>
@@ -1391,16 +2141,188 @@ function registerUiPackRoutes(app: FastifyInstance, uiPacks: UiPackService): voi
       const rel = request.params["*"];
       const file = uiPacks.resolveFile(request.params.id, rel);
       if (file === null) {
-        throw new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, "UI 包资源不存在", null);
+        throw new HttpError(ERROR_CODES.UI_PACK_NOT_FOUND, loc("UI 包资源不存在", "That UI pack resource doesn't exist"), null);
       }
+      const baseHeaders: Record<string, string> = {
+        "Content-Type": file.contentType,
+        "Accept-Ranges": "bytes",
+        ETag: file.etag,
+        "Last-Modified": file.lastModified,
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length, ETag, Last-Modified",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "X-Content-Type-Options": "nosniff",
+      };
+      // RFC 9110 §14.2：仅对 GET 处理 Range；HEAD 直接写头，避免 Fastify 自动把 Content-Length 改成 0。
+      if (request.method === "HEAD") {
+        reply.hijack();
+        reply.raw.writeHead(200, {
+          ...baseHeaders,
+          "Content-Length": String(file.size),
+        });
+        reply.raw.end();
+        return reply;
+      }
+
+      for (const [key, value] of Object.entries(baseHeaders)) {
+        reply.header(key, value);
+      }
+      const rawRange = Array.isArray(request.headers.range) ? request.headers.range[0] : request.headers.range;
+      const rawIfRange = Array.isArray(request.headers["if-range"]) ? request.headers["if-range"][0] : request.headers["if-range"];
+      const shouldApplyRange =
+        rawRange !== undefined &&
+        isIfRangeSatisfied(rawIfRange, file.etag, file.lastModified);
+      const parsedRange = shouldApplyRange ? parseSingleByteRange(rawRange, file.size) : { kind: "none" as const };
+
+      if (parsedRange.kind === "unsatisfiable") {
+        return reply
+          .code(416)
+          .header("Content-Range", `bytes */${file.size}`)
+          .header("Content-Length", "0")
+          .send();
+      }
+      if (parsedRange.kind === "range") {
+        const length = parsedRange.end - parsedRange.start + 1;
+        const stream = createReadStream(file.filePath, { start: parsedRange.start, end: parsedRange.end });
+        request.raw.on("close", () => {
+          stream.destroy();
+        });
+        return reply
+          .code(206)
+          .header("Content-Range", `bytes ${parsedRange.start}-${parsedRange.end}/${file.size}`)
+          .header("Content-Length", String(length))
+          .send(stream);
+      }
+      const stream = createReadStream(file.filePath);
+      request.raw.on("close", () => {
+        stream.destroy();
+      });
       return reply
-        .header("Content-Type", file.contentType)
         .header("Content-Length", String(file.size))
-        .header("Cache-Control", "no-store")
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Cross-Origin-Resource-Policy", "cross-origin")
-        .header("X-Content-Type-Options", "nosniff")
-        .send(createReadStream(file.filePath));
+        .send(stream);
     },
+  );
+}
+
+/**
+ * C9/C1：会话删除（预览+执行）、会话内记住/忘记、每会话凭据签发与吊销。
+ * 全是 owner 端点——会话凭据在鉴权钩子那层就进不来。
+ */
+function registerSessionPrivacyRoutes(
+  app: FastifyInstance,
+  runtime: SessionRuntime,
+  memory: MemoryService,
+  store: Store,
+  identity?: IdentityService,
+  toolBridge?: ToolBridgeService,
+): void {
+  const privacy = new SessionPrivacyService(store, memory, runtime, toolBridge);
+
+  app.get<{ Params: { id: string } }>(
+    "/api/v1/sessions/:id/deletion-preview",
+    async (request) => sessionDeletionPreviewSchema.parse(privacy.deletionPreview(request.params.id)),
+  );
+
+  app.delete<{ Params: { id: string } }>("/api/v1/sessions/:id", async (request) => {
+    const body = parseBody(deleteSessionBodySchema, request.body ?? {});
+    return sessionDeletionResultSchema.parse(privacy.deleteSession(request.params.id, body));
+  });
+
+  app.post<{ Params: { id: string } }>(
+    "/api/v1/sessions/:id/memory/remember",
+    async (request, reply) => {
+      const body = parseBody(sessionRememberBodySchema, request.body);
+      return reply.status(201).send(privacy.remember(request.params.id, body));
+    },
+  );
+
+  app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/memory/forget", async (request) => {
+    const body = parseBody(sessionForgetBodySchema, request.body);
+    return privacy.forget(request.params.id, body);
+  });
+
+  if (toolBridge !== undefined) {
+    // A8 工具调用审计（主人面）：谁、什么工具、脱敏参数摘要、结果、耗时。
+    app.get<{ Params: { id: string } }>("/api/v1/sessions/:id/tool-audit", async (request) => {
+      runtime.getSession(request.params.id);
+      return { session_id: request.params.id, entries: toolBridge.store.listAudit({ sessionId: request.params.id }) };
+    });
+  }
+
+  if (identity === undefined) return;
+
+  // A8：签发 nxs_ 明文的端点撤了。长效凭据不出服务端进程这句话要算数，
+  // 就不能留一个把明文递到进程外的口子，哪怕收的人是主人自己的 GUI。
+  // 吊销留着：旧版本签出去的凭据，用户得能一键作废。
+  app.delete<{ Params: { id: string } }>("/api/v1/sessions/:id/credential", async (request) => {
+    runtime.getSession(request.params.id);
+    return {
+      session_id: request.params.id,
+      revoked:
+        identity.revokeSessionCredentials(request.params.id) +
+        (toolBridge?.store.revokeSession(request.params.id, new Date().toISOString()) ?? 0),
+    };
+  });
+}
+
+/**
+ * C10：七家接管端点。状态永远现推导（声明 + 本机核验 + 安装事实），
+ * 没有静态表可过期；模型 canary 必须显式选 kind，因为它真花钱。
+ */
+function registerMemoryTakeoverRoutes(
+  app: FastifyInstance,
+  runtime: SessionRuntime,
+  takeover: MemoryTakeoverService,
+  canary: MemoryCanaryService,
+  dataDir: string,
+): void {
+  const statusAll = async () => {
+    const descriptors = await runtime.listHarnesses();
+    const harnesses = descriptors
+      .map((d) => takeover.statusOf({ harness: d.id, descriptor: d }))
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+    return memoryTakeoverResponseSchema.parse({ settings: takeover.settings(), harnesses });
+  };
+  app.get("/api/v1/memory/takeover", async () => statusAll());
+  app.patch("/api/v1/memory/takeover/settings", async (request) => {
+    takeover.patchSettings(parseBody(memoryTakeoverSettingsPatchSchema, request.body));
+    return statusAll();
+  });
+  app.post<{ Params: { harness: string } }>(
+    "/api/v1/memory/takeover/:harness/verify",
+    async (request) => {
+      const body = parseBody(memoryVerifyBodySchema, request.body);
+      const record =
+        body.kind === "zero_cost"
+          ? await canary.verifyZeroCost(request.params.harness, body.slot ?? null)
+          : await canary.verifyModelCanary({
+              harness: request.params.harness,
+              instanceId: body.instance_id ?? null,
+              slot: body.slot ?? null,
+              model: body.model ?? null,
+            });
+      return { record, ...(await statusAll()) };
+    },
+  );
+  app.get<{ Params: { harness: string }; Querystring: { workspace?: string; slot?: string } }>(
+    "/api/v1/memory/takeover/:harness/rules",
+    async (request, reply) => {
+      const home = managedHomeOf(dataDir, request.params.harness, request.query.slot ?? null);
+      const rules = takeover.rulesOf(request.params.harness, request.query.workspace ?? null, home);
+      if (rules === null) {
+        return reply.status(404).send({ code: ERROR_CODES.HARNESS_NOT_FOUND, message: "未知执行器" });
+      }
+      return memoryRulesResponseSchema.parse(rules);
+    },
+  );
+  // manifest 与回滚（S3-05）：改过真文件的家靠这里把原配置找回来。
+  app.get("/api/v1/memory/injection-manifest", async () => {
+    const { entries } = readInjectionManifest(dataDir);
+    return { entries: [...entries].reverse().slice(0, 200), total: entries.length };
+  });
+  app.post<{ Params: { id: string }; Body: { force?: boolean } }>(
+    "/api/v1/memory/injection-manifest/:id/rollback",
+    async (request) => rollbackInjection(dataDir, request.params.id, { force: request.body?.force === true }),
   );
 }

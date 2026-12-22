@@ -15,9 +15,9 @@
 - tool
 - tool
 - tool
-- 🔧 read_file(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m)
+- 🔧 read_file(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m)
 - tool [completed]
-- 🔧 search_files(limit=20, path='C:\\chang_tian_\\NexusCore\\packages\\contracts\\)
+- 🔧 search_files(limit=20, path='<开发机工作区>\\NexusCore\\packages\\contracts\\)
 - tool [completed]
 - tool
 - tool
@@ -59,8 +59,8 @@
 - tool
 - tool
 - tool
-- 🔧 search_files(path='C:\\chang_tian_\\NexusCore\\apps\\server\\test\\m, pattern='NXC-MEMORY')
-- 🔧 search_files(context=6, path='C:\\chang_tian_\\NexusCore\\apps\\server\\src\\ap)
+- 🔧 search_files(path='<开发机工作区>\\NexusCore\\apps\\server\\test\\m, pattern='NXC-MEMORY')
+- 🔧 search_files(context=6, path='<开发机工作区>\\NexusCore\\apps\\server\\src\\ap)
 - tool [completed]
 - tool [completed]
 - tool
@@ -101,7 +101,7 @@
 - tool [completed]
 - tool
 - tool
-- 🔧 bash(command='cd C:\\chang_tian_\\NexusCore\\apps\\server; cmd , timeout=300)
+- 🔧 bash(command='cd <开发机工作区>\\NexusCore\\apps\\server; cmd , timeout=300)
 - tool [failed]
 - tool
 - tool

@@ -14,6 +14,7 @@ import {
 } from "@nexuscore/contracts";
 import type { NotificationOutboxRow, Store } from "../db.js";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
 
 /** 通知服务构造选项。 */
 export interface NotificationServiceOptions {
@@ -67,7 +68,7 @@ export class NotificationService {
     return this.view(inserted);
   }
 
-  /** 列表：created_at DESC, id DESC；unread=1/true 仅未读；unread_count 为过滤前未读总数。 */
+  /** 列表：created_at DESC, id DESC；unread=1/true 仅未读；支持 kind 精确/前缀过滤；unread_count 为过滤前未读总数。 */
   list(rawQuery: NotificationListQuery): NotificationListResponse {
     const query = notificationListQuerySchema.parse(rawQuery);
     const rows = this.store.listNotificationOutbox(
@@ -75,7 +76,15 @@ export class NotificationService {
     );
     const unreadCount = rows.filter((row) => row.status !== "read").length;
     const onlyUnread = query.unread === "1" || query.unread === "true";
-    const filtered = onlyUnread ? rows.filter((row) => row.status !== "read") : rows;
+    const kindFilter = query.kind;
+    const filtered = rows.filter((row) => {
+      if (onlyUnread && row.status === "read") return false;
+      if (kindFilter !== undefined) {
+        if (kindFilter.endsWith(".")) return row.kind.startsWith(kindFilter);
+        return row.kind === kindFilter || row.kind.startsWith(`${kindFilter}.`);
+      }
+      return true;
+    });
     const sorted = [...filtered].sort((a, b) => {
       if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1;
       if (a.id !== b.id) return a.id < b.id ? 1 : -1;
@@ -145,7 +154,7 @@ export class NotificationService {
   private requireRow(id: string): NotificationOutboxRow {
     const row = this.store.getNotificationOutbox(id);
     if (row === undefined) {
-      throw new HttpError(ERROR_CODES.NOTIFICATION_NOT_FOUND, "通知不存在", "检查通知 id");
+      throw new HttpError(ERROR_CODES.NOTIFICATION_NOT_FOUND, loc("通知不存在", "That notification doesn't exist"), loc("检查通知 id", "Check the notification id"));
     }
     return row;
   }

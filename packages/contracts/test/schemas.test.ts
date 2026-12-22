@@ -60,6 +60,7 @@ describe("contracts", () => {
     const keys = Object.keys(sessionViewSchema.shape);
     assert.deepEqual(keys.sort(), [
       "adapter_protocol_version",
+      "archived_at",
       "created_at",
       "effort",
       "harness",
@@ -68,10 +69,12 @@ describe("contracts", () => {
       "harness_session_id",
       "harness_slot",
       "id",
+      "kind",
       "last_seq",
       "mission_id",
       "model",
       "permission_mode",
+      "project_id",
       "status",
       "title",
       "updated_at",
@@ -81,12 +84,23 @@ describe("contracts", () => {
 
   it("covers the event type table", () => {
     assert.deepEqual(Object.keys(eventDataSchemas).sort(), [
+      // v2 独立诊断事件提升为一等事件类型
+      "adapter.unknown_event",
       "adapter.warning",
+      // A7：审批事件进 v1 事件表
+      "approval.decided",
+      "approval.requested",
+      "context.compacted",
       "harness.session",
       "item.reasoning.delta",
       "item.text.delta",
       "item.tool_call",
       "item.tool_result",
+      // C16：会话里的记忆事件（读了什么、提取了什么、保存了什么）
+      "memory.extracted",
+      "memory.injected",
+      "memory.saved",
+      "model.replaced",
       "session.updated",
       "turn.completed",
       "turn.started",

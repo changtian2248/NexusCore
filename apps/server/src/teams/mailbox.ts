@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { ERROR_CODES } from "@nexuscore/contracts";
 import { HttpError } from "../errors.js";
+import { loc } from "@nexuscore/contracts";
 
 /**
  * zod 只在 `@nexuscore/contracts` 的依赖里（server 未直接依赖、也不允许改 package.json / 锁文件），
@@ -83,8 +84,8 @@ export function assertSafeSegment(segment: string, label: string): void {
   if (!safeSegment(segment)) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      `非法路径段（${label}）: ${segment}`,
-      "teamId / memberId 只允许 [A-Za-z0-9._-]，长度 1..80，且不能是 . 或 ..",
+      loc(`非法路径段（${label}）: ${segment}`, `Illegal path segment (${label}): ${segment}`),
+      loc("teamId / memberId 只允许 [A-Za-z0-9._-]，长度 1..80，且不能是 . 或 ..", "teamId / memberId only allow [A-Za-z0-9._-], 1..80 long, and can't be . or .."),
     );
   }
 }
@@ -106,8 +107,8 @@ export function deliveryFileName(seq: number, deliveryId: string): string {
   if (!Number.isInteger(seq) || seq < 1) {
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      `非法投递序号（seq）: ${String(seq)}`,
-      "seq 必须是 >= 1 的整数",
+      loc(`非法投递序号（seq）: ${String(seq)}`, `Illegal delivery sequence (seq): ${String(seq)}`),
+      loc("seq 必须是 >= 1 的整数", "seq must be an integer >= 1"),
     );
   }
   assertSafeSegment(deliveryId, "deliveryId");
@@ -135,8 +136,8 @@ function parsePayload(payload: MailboxFile): MailboxFile {
       .join("; ");
     throw new HttpError(
       ERROR_CODES.VALIDATION_INVALID_REQUEST,
-      `信箱文件校验失败: ${summary}`,
-      "投递内容必须严格匹配 mailboxFileSchema",
+      loc(`信箱文件校验失败: ${summary}`, `Mailbox file validation failed: ${summary}`),
+      loc("投递内容必须严格匹配 mailboxFileSchema", "Delivered content must match mailboxFileSchema exactly"),
       { issues: parsed.error.issues },
     );
   }

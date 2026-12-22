@@ -162,7 +162,7 @@ describe("团队运行时 Store", () => {
       .all() as { version: number }[];
     assert.deepEqual(
       versions.map((row) => Number(row.version)),
-      [1, 2, 3, 4, 5, 6],
+      [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22],
     );
     first.insertTeam(teamRow("t-mig", "s-mig", "active", "2026-01-01T00:00:00.000Z"));
     first.close();
@@ -175,7 +175,9 @@ describe("团队运行时 Store", () => {
 
   it("团队 CRUD：insert/get/list/active/update", () => {
     store.insertTeam(teamRow("t-1", "s-a", "active", "2026-01-01T00:00:01.000Z"));
-    store.insertTeam(teamRow("t-2", "s-a", "paused", "2026-01-01T00:00:02.000Z"));
+    // B4：一个父会话一个活动团队现在是数据库约束，paused 的那支换个父会话。
+    store.insertTeam(teamRow("t-2", "s-a2", "paused", "2026-01-01T00:00:02.000Z"));
+    assert.throws(() => store.insertTeam(teamRow("t-dup", "s-a", "active", "2026-01-01T00:00:06.000Z")));
     store.insertTeam(teamRow("t-3", "s-a", "archived", "2026-01-01T00:00:03.000Z"));
     store.insertTeam(teamRow("t-4", "s-a", "completed", "2026-01-01T00:00:04.000Z"));
     store.insertTeam(teamRow("t-5", "s-b", "active", "2026-01-01T00:00:05.000Z"));
@@ -196,7 +198,7 @@ describe("团队运行时 Store", () => {
 
     assert.deepEqual(
       store.activeTeamsForParent("s-a").map((row) => row.id),
-      ["t-2", "t-1"],
+      ["t-1"],
     );
 
     store.updateTeam("t-1", { status: "paused", lead_member_id: "m-1", updated_at: "2026-02-01T00:00:00.000Z" });
@@ -212,8 +214,8 @@ describe("团队运行时 Store", () => {
   });
 
   it("成员 CRUD：唯一约束、findByName、update", () => {
-    store.insertTeam(teamRow("tm-1", "s-a", "active", "2026-01-02T00:00:00.000Z"));
-    store.insertTeam(teamRow("tm-2", "s-a", "active", "2026-01-02T00:00:01.000Z"));
+    store.insertTeam(teamRow("tm-1", "s-tm-1", "active", "2026-01-02T00:00:00.000Z"));
+    store.insertTeam(teamRow("tm-2", "s-tm-2", "active", "2026-01-02T00:00:01.000Z"));
 
     store.insertTeamMember(memberRow("m-1", "tm-1", "甲", "2026-01-02T00:00:01.000Z"));
     store.insertTeamMember(memberRow("m-2", "tm-1", "乙", "2026-01-02T00:00:02.000Z"));
@@ -249,7 +251,7 @@ describe("团队运行时 Store", () => {
   });
 
   it("任务 CRUD：JSON 列原样往返、数值列正确", () => {
-    store.insertTeam(teamRow("tt-1", "s-a", "active", "2026-01-03T00:00:00.000Z"));
+    store.insertTeam(teamRow("tt-1", "s-tt-1", "active", "2026-01-03T00:00:00.000Z"));
     const depends = JSON.stringify(["task-0", "task-x"]);
     const artifacts = JSON.stringify([{ kind: "file", ref: "docs/a.md", label: "A" }]);
     const row = taskRow("task-1", "tt-1", "2026-01-03T00:00:01.000Z");
@@ -291,7 +293,7 @@ describe("团队运行时 Store", () => {
   });
 
   it("尝试 CRUD：按 attempt_no 升序、唯一约束、按状态过滤、update", () => {
-    store.insertTeam(teamRow("ta-1", "s-a", "active", "2026-01-04T00:00:00.000Z"));
+    store.insertTeam(teamRow("ta-1", "s-ta-1", "active", "2026-01-04T00:00:00.000Z"));
     store.insertTeamMember(memberRow("ma-1", "ta-1", "甲", "2026-01-04T00:00:00.000Z"));
     store.insertTeamTask(taskRow("taska", "ta-1", "2026-01-04T00:00:00.000Z"));
 
@@ -331,7 +333,7 @@ describe("团队运行时 Store", () => {
   });
 
   it("消息：client_message_id 去重、NULL 共存、count 与列表", () => {
-    store.insertTeam(teamRow("tmsg-1", "s-a", "active", "2026-01-05T00:00:00.000Z"));
+    store.insertTeam(teamRow("tmsg-1", "s-tmsg-1", "active", "2026-01-05T00:00:00.000Z"));
     store.insertTeamMember(memberRow("mm-1", "tmsg-1", "甲", "2026-01-05T00:00:00.000Z"));
 
     store.insertTeamMessage(messageRow("msg-1", "tmsg-1", "mm-1", "c-1", "2026-01-05T00:00:01.000Z"));
@@ -354,7 +356,7 @@ describe("团队运行时 Store", () => {
   });
 
   it("投递：seq 按收件人递增、唯一约束、pending 过滤、update", () => {
-    store.insertTeam(teamRow("td-1", "s-a", "active", "2026-01-06T00:00:00.000Z"));
+    store.insertTeam(teamRow("td-1", "s-td-1", "active", "2026-01-06T00:00:00.000Z"));
     store.insertTeamMember(memberRow("md-1", "td-1", "甲", "2026-01-06T00:00:00.000Z"));
     store.insertTeamMember(memberRow("md-2", "td-1", "乙", "2026-01-06T00:00:01.000Z"));
     store.insertTeamMessage(messageRow("dmsg-1", "td-1", "md-1", null, "2026-01-06T00:00:01.000Z"));
@@ -417,8 +419,8 @@ describe("团队运行时 Store", () => {
   });
 
   it("团队事件：seq 递增、过滤 team / afterSeq / limit、headSeq", () => {
-    store.insertTeam(teamRow("te-1", "s-a", "active", "2026-01-07T00:00:00.000Z"));
-    store.insertTeam(teamRow("te-2", "s-a", "active", "2026-01-07T00:00:01.000Z"));
+    store.insertTeam(teamRow("te-1", "s-te-1", "active", "2026-01-07T00:00:00.000Z"));
+    store.insertTeam(teamRow("te-2", "s-te-2", "active", "2026-01-07T00:00:01.000Z"));
 
     assert.equal(store.headTeamEventSeq("te-1"), 0);
 

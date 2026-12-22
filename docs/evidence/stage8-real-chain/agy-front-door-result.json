@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-21T13:35:09.144Z",
+  "agy": {
+    "binary_path": "/home/hatch/.agy-qingning/bin/agy",
+    "home_reused": true,
+    "relogged_in": false,
+    "strict_mode_initial_status": 409,
+    "strict_mode_error_code": "NXC-MEMORY-TAKEOVER_BLOCKED",
+    "compat_mode_enabled_via_api": true,
+    "session_id": "d705fa25-7337-41d4-810c-ae4fac26dc48",
+    "turn_id": "3bf32bab-3ef7-423a-a144-4789d9b9477e",
+    "turn_status": "failed",
+    "turn_error_code": "NXC-HARNESS-EXEC_FAILED",
+    "turn_error_message": "Eligibility check failed: Post \"https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist\": tls: first record does not look like a TLS handshake",
+    "blocker": "cloud container egress proxy requires auth (has_auth=true); child-env.ts strips base proxy env and providers/service.ts rejects authenticated proxy URLs",
+    "event_types": [
+      "session.updated",
+      "user.message",
+      "turn.started",
+      "adapter.warning",
+      "memory.injected",
+      "turn.completed"
+    ],
+    "receipt_conservative_settlement": {
+      "reserved_tokens": 200000,
+      "settled_tokens": 200000,
+      "provider_tokens": 0,
+      "usage_source": "unknown",
+      "total_source": "unknown",
+      "outcome": "failed"
+    },
+    "real_model_response_received": false,
+    "audit_entries_count": 0
+  },
+  "codex": {
+    "status": "skipped",
+    "reason": "Plus 5h cooldown; quota reserved for Ember UI work by Codex Astra"
+  },
+  "cc_haha_real_providers_json": {
+    "status": "blocked",
+    "reason": "No real providers.json available in this environment"
+  }
+}

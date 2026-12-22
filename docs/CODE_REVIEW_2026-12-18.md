@@ -5,7 +5,7 @@
 - 依据 D-037，真实测试统一使用用户 ChatGPT Plus 账号（`codex` 执行器，`@openai/codex 0.177.4`），模型 `gpt-6-luna`、`effort=max`。
 - 主控在启动「Todo Studio 工作流测试团队」的同时，另起一个 **NexusCore 代码审查团队**（独立临时数据目录 + 随机端口，与测试团队并行）：
   - 团队：`NexusCore 代码审查团队`（`review-1797588620511`），lead=`后端审查员`，member=`前端审查员`；
-  - 权限：`permission_mode="read-only"`（codex sandbox read-only，审批策略 never），会话 `workspace_path = C:\chang_tian_\NexusCore`（仓库根）；
+  - 权限：`permission_mode="read-only"`（codex sandbox read-only，审批策略 never），会话 `workspace_path = <开发机工作区>\NexusCore`（仓库根）；
   - 任务：`R1 后端与安全只读代码审查`、`R2 前端与交互只读代码审查`（分别指派，均 `writable_scope: []`，要求只在最终回复正文输出缺陷清单、不修改/创建/删除任何文件、不运行会写文件的命令）。
 - 运行结果：2 个任务各 1 次尝试全部 `succeeded`，耗时 825.6s，总用量 392,215 tokens（input 364,106 / output 28,109 / cache_read 345,452 / reasoning 23,004）；团队随后 `archived`。
 - 主控核对：审查期间仓库源码/文档无新增或改动文件（仅 `.dispatch/real-test/` 下自身产物），`~/.nexuscore` 未创建。

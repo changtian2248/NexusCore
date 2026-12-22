@@ -25,11 +25,15 @@ const memberSpec = { name: "lead", harness_id: "mock" };
 
 describe("team contracts", () => {
   it("freezes the team constant sets", () => {
-    assert.equal(TEAM_EVENT_TYPES.length, 27);
+    assert.equal(TEAM_EVENT_TYPES.length, 46);
+    assert.ok(TEAM_EVENT_TYPES.includes("team.identity_issued"));
+    assert.ok(TEAM_EVENT_TYPES.includes("team.identity_rotated"));
+    assert.ok(TEAM_EVENT_TYPES.includes("team.identity_revoked"));
+    assert.ok(TEAM_EVENT_TYPES.includes("delivery.failed"));
     assert.ok(TEAM_EVENT_TYPES.includes("team.budget"));
     assert.ok(TEAM_EVENT_TYPES.includes("isolation.merged"));
     assert.ok(TEAM_EVENT_TYPES.includes("mailbox.repaired"));
-    for (const status of ["review", "blocked", "cancelled"]) {
+    for (const status of ["review", "blocked", "cancelled", "waiting"]) {
       assert.ok(TEAM_TASK_STATUSES.includes(status as never));
     }
     for (const status of ["waiting_approval", "waiting_message", "unavailable"]) {
@@ -42,7 +46,7 @@ describe("team contracts", () => {
 
   it("maps every team error code to a status", () => {
     const teamCodes = Object.entries(ERROR_CODES).filter(([key]) => key.startsWith("TEAM_"));
-    assert.equal(teamCodes.length, 10);
+    assert.equal(teamCodes.length, 12);
     for (const [, code] of teamCodes) {
       assert.ok(code in ERROR_HTTP_STATUS);
     }

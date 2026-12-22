@@ -61,7 +61,7 @@
 
 ## 5. 硬约束（红线）
 
-1. **不写用户运行态 / 受保护路径**：`%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.dsh`、`~/.minimax`、`~/.mavis`、`C:\Users\Administrator\grok-proxy\mihomo.yaml`。测试与验证一律注入临时数据目录；只读探测仅读。
+1. **不写用户运行态 / 受保护路径**：`%APPDATA%\cn.org.hermesagent.desktop.teams`、`%LOCALAPPDATA%\Hermes Agent CN Teams`、`~/.codex`、`~/.claude`、`~/.dsh`、`~/.minimax`、`~/.mavis`、`%USERPROFILE%\grok-proxy\mihomo.yaml`。测试与验证一律注入临时数据目录；只读探测仅读。
 2. **不泄露密钥**：任何 API key / OAuth token / secret 不进代码、日志、HTTP 返回值、报告、测试产物、argv；凭据只进子进程 env 或临时 settings 文件并及时清理（清理失败只记非敏感告警）。
 3. **花钱或消耗用户会员额度之前先问用户**（一句话说清用在哪、大概花多少）。
 4. **开发分工（用户 2026-12-18 下午更新指示，D-031；取代 2026-12-17 旧分工）**：

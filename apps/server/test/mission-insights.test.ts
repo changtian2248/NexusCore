@@ -273,7 +273,7 @@ describe("CT6-BE-03 使命洞察", () => {
 
       // ── 1 个审查 run + 1 条 finding ──
       const runRes = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, {
-        body: { harness_id: "mock" },
+        body: { harness_id: "mock", prepare_only: true },
       });
       assert.equal(runRes.status, 201, JSON.stringify(runRes.json));
       const reviewRunId = runRes.json.review_run.id as string;

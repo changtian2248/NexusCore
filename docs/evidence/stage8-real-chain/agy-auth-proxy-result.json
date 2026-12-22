@@ -1,0 +1,90 @@
+{
+  "date": "2026-12-21T14:15:37.128Z",
+  "binary_path": "/home/hatch/.agy-qingning/bin/agy",
+  "home_reused": true,
+  "relogged_in": false,
+  "proxy_stripped": "http://hatch-egress-proxy:3128",
+  "proxy_credential_set": true,
+  "proxy_credential_backend": "passphrase_vault",
+  "proxy_credential_ref_prefix": "cred_ecf5b...",
+  "strict_mode_status": 409,
+  "strict_mode_error_code": "NXC-MEMORY-TAKEOVER_BLOCKED",
+  "compat_switch_status": 200,
+  "msg_status": 202,
+  "session_id": "56e7344b-71f5-41c8-a200-e560c1a8b69c",
+  "turn_id": "45deb45a-9e12-49e1-88d1-59b6f7ecc92a",
+  "turn_status": "unknown",
+  "turn_error": null,
+  "turn_usage": null,
+  "harness_session_id": null,
+  "event_types": [
+    "session.updated",
+    "user.message",
+    "turn.started",
+    "session.updated",
+    "adapter.warning",
+    "memory.injected",
+    "harness.session",
+    "session.updated",
+    "item.text.delta",
+    "item.text.delta",
+    "item.text.delta",
+    "usage",
+    "turn.completed",
+    "session.updated"
+  ],
+  "warning_events": [
+    {
+      "type": "adapter.warning",
+      "data": {
+        "code": "MEMORY_TAKEOVER_COMPAT",
+        "message": "兼容模式运行：antigravity 的记忆接管状态是「原生记忆冲突」，这个会话不符合唯一记忆保证，原生记忆可能同时在读或写。"
+      }
+    },
+    {
+      "type": "harness.session",
+      "data": {
+        "harness_session_id": "103676ce-91d6-49ed-b46f-d86970044c12"
+      }
+    },
+    {
+      "type": "turn.completed",
+      "data": {
+        "turn_id": "45deb45a-9e12-49e1-88d1-59b6f7ecc92a",
+        "status": "succeeded",
+        "error": null
+      }
+    }
+  ],
+  "reply_preview": "PONG_AGY_OK\n",
+  "receipts": [
+    {
+      "id": "17ec4c2a-9e24-4cc6-a3c1-08e099641f68",
+      "entry": "interactive",
+      "lane": "interactive",
+      "status": "settled",
+      "harness": "antigravity",
+      "model_requested": null,
+      "model_actual": null,
+      "instance_id": "inst_56d131ad-8e0f-448b-9010-dbdb1e7aeeb1",
+      "provider_id": "official:antigravity",
+      "reserved_tokens": 200000,
+      "settled_tokens": 12575,
+      "input_tokens": 12529,
+      "output_tokens": 46,
+      "total_tokens": 12575,
+      "usage_source": "provider",
+      "total_source": "provider",
+      "outcome": "succeeded"
+    }
+  ],
+  "security_audit_count": 0,
+  "tool_audit_count": 0,
+  "leak_checks": {
+    "proxy_response": false,
+    "events_response": false,
+    "sqlite_db": false,
+    "sqlite_wal": false
+  },
+  "real_model_response_received": false
+}

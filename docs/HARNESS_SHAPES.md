@@ -114,7 +114,7 @@ headless 默认**不**挂保存的登录态，只走环境变量；空的导出�
 
 ### ① 入口
 
-- 优先：`%USERPROFILE%\.local\share\cc-haha-cli\claude-sidecar-x86_64-pc-windows-msvc.exe`，argv 必须插入子命令 `cli`，并带 `--app-root <同一目录>`。【静态确认：`C:\chang_tian_\Hermes改进\scripts\run_grok47_backend.py` 第 58–66 行；本机该 exe 存在，size=135822336】
+- 优先：`%USERPROFILE%\.local\share\cc-haha-cli\claude-sidecar-x86_64-pc-windows-msvc.exe`，argv 必须插入子命令 `cli`，并带 `--app-root <同一目录>`。【静态确认：`<开发机工作区>\Hermes改进\scripts\run_grok47_backend.py` 第 58–66 行；本机该 exe 存在，size=135822336】
 - 否则：`cmd.exe /c cc-haha`。shim 在 `%USERPROFILE%\.local\bin\cc-haha.cmd`（size=413）。`.cmd` 走 stdin 不可靠。【静态确认：任务书 §5.2 / §8.4，读码】
 
 ### ② headless argv
@@ -178,14 +178,14 @@ headless 默认**不**挂保存的登录态，只走环境变量；空的导出�
 
 ## hermes
 
-只读 `C:\chang_tian_\Hermes改进\unpacked\runtime`。不要求跑起来。旧项目里它是宿主，不是外部 CLI。
+只读 `<开发机工作区>\Hermes改进\unpacked\runtime`。不要求跑起来。旧项目里它是宿主，不是外部 CLI。
 
 ### ① 入口
 
 - `hermes-agent-cn-runtime-win32-x64.exe`（size=39936，是 shim 不是完整解释器）
 - 旁边 `entry.py`：把 `sys.argv[0]` 改成 `hermes`，再 `from hermes_cli.main import main`。Windows 上把 `sys.executable` 指到同目录 `python/python.exe`。
 - 特殊 argv：`--teams-profile-maintenance` 会转去跑旁边的 `profiles.py`。
-- 未设置 `HERMES_HOME` 时，`entry.py` 把它设成 `runtime` 的上两级下的 `hermes-home`（对这条 unpacked 路径就是 `C:\chang_tian_\Hermes改进\hermes-home`）。探测时必须自己设 `HERMES_HOME`，不能靠这个默认值。【静态确认：`entry.py`】
+- 未设置 `HERMES_HOME` 时，`entry.py` 把它设成 `runtime` 的上两级下的 `hermes-home`（对这条 unpacked 路径就是 `<开发机工作区>\Hermes改进\hermes-home`）。探测时必须自己设 `HERMES_HOME`，不能靠这个默认值。【静态确认：`entry.py`】
 
 `_internal` 里有 `hermes_cli/`、`tui_gateway/`、`cli.py`。
 
@@ -416,3 +416,104 @@ agy -p <prompt> --output-format stream-json --mode accept-edits
 | cc-haha | 用 sidecar（不要 `--version`）对临时 `--settings` 打一条最短 stream-json；核对 `stream_event` / `usage` / `--resume` 拼写；确认进程不写 `~/.claude` |
 | hermes | `chat -q` 或 `--oneshot` 在隔离 `HERMES_HOME` 下是否真是 headless；stdout 是纯文本还是 JSON；会话 id 怎么打印；gateway stdio 能否当外部执行器 |
 | minimax-code 0.8.8 | 隔离 `MINIMAX_DATA_DIR` 下 `mcode exec --input - --input-format json --output-format stream-json`；`usage` 键名；无 `auth.json` 时的退出形态；`--model` 旗是否在 exec 路径生效 |
+
+---
+
+## A2 真实探针标注（2026-12-20）
+
+上面是 M0 的静态勘察，零模型调用、没执行过任何 harness。这一节把关键结论
+逐条对上真实进程：七家全部隔离安装后跑了 122 个零成本场景（无凭据、假
+凭据、本机 mock 的 401、坏参数、坏目录、未安装、被杀、超时、stdout 提前
+关闭），证据在 `docs/evidence/a2-probes/`，逐家错误分类在同目录的
+`ERROR_TAXONOMY.md`。标注分三档：**证实**、**推翻**、**待真实调用**（零成本
+拿不到的，不拿读码凑）。版本和 M0 略有出入的地方标了出来：mcode 是 0.8.9
+（M0 读的 0.8.8），dsh 多了 0.3.0-rc.4，agy 是 1.6.1（工单上那个 1.5.32
+至今没人证实过），Codex 0.179.0，Claude Code 2.1.353，Hermes v1.0.8，
+cc-haha v0.9.6。
+
+### 任务书点名要核的四件事
+
+| 问题 | 结论 |
+|---|---|
+| mcode 的 `--model` 是否被 exec 接受 | **证实接受。** 它是 exec 帮助里的正式选项（`--model <provider/model>`，只对这次 Run 生效），传了走到未登录那一步，不报未知选项。UI 默认传它不踩雷，`omit_model_flag` 那个逃生门可以退役了 |
+| Claude Code 的 `-p @文件` 展不展开 | **不展开。** `@不存在的文件` 和 `@真文件` 的输出一模一样，都直接走到认证，没有任何文件错误，说明 `@…` 被当普通 prompt 文本发出去。适配器长 prompt 和 .cmd 路径靠 @文件传 prompt，模型收到的是一个路径字符串，这是真 bug，得改走 stdin 或别的路 |
+| `--effort auto` 是不是官方取值 | **推翻，两家都不是。** 官方合法值是 `low/medium/high/xhigh/max`，传 auto 只在 stderr 警告一句然后静默用默认值；cc-haha 是 `low/medium/high/xhigh/max/ultracode` 或整数，传 auto 直接硬错误退出。适配器给两家同一份含 auto 的列表，等于一边静默降级、一边必挂 |
+| agy 的输出格式是 text 还是 stream-json | **都真。** 帮助写明 `--output-format` 有 `text, json, stream-json`，两份旧文档各对一半。但事件形状和旧规格对不上：无登录终局是 `{"event":"result","result":{…}}` 包一层，不是规格写的 `init.conversation_id` 那套，解析器得按证据重核 |
+| Hermes 的 headless 入口 | **搞清了，而且比猜的好。** `chat --oneshot -q` 拼接成立，`chat -q` 在非 TTY 下也是一问一答；更关键的是有 `--format stream-json`，发 NDJSON 的 `system/init` 和带 `session_id`/`tokens`/`error` 的 `result`。适配器 chat 通道自认「无流式、无工具卡片」是没用上这条，gateway JSON-RPC 那条重路可能根本不需要 |
+
+### 逐家标注
+
+**dsh。** 证实：没有 `--model`/`--effort`/`--resume`（带 `--json` 时未知
+选项回一条 NDJSON error）；权限旗 0.2.2 起才有，0.1.7 报未知选项；
+`--approval-policy` 是 ask/never；无凭据是结构化的 `MISSING_CREDENTIAL`，
+事件序 session → turn_start → step_start → step_end → turn_end → final；
+stdin 的 `-`、空 prompt 报错、未知 session 报错都和 README 一致。推翻一处：
+权限预设全集是 `read-only, workspace-write, danger-full-access`，源码里
+见过的 `plan-mode` 没注册。补一处版本差异：0.1.7 的 `final` 只有 `text`，
+错误码得去 `turn_end.reason` 拿，0.2.2 起 final 才带 `sessionId` 和
+`reason`。待真实调用：usage 的 camelCase 键名、tool 事件、model/effort 的
+patch 写法、真 401（本机到 api.deepseek.com 不通，假 key 只测到
+`TRANSPORT`）。0.3.0-rc.4 要 node `^24.22.3`，本机 24.22.1 报 EBADENGINE
+但能跑。
+
+**cc-haha。** 证实：sidecar 要 `cli --app-root <目录>`，不带模式参数退出码
+2；`--resume` 拼写是真的（`-r, --resume [value]`，未知会话回
+`error_during_execution`）；stream-json 的 init/assistant/result 形状和旧
+脚本的解析一致；无凭据是 `error:"authentication_failed"` 加 `Not logged
+in`。推翻：effort 没有 auto（见上），手册那份列表过期了。版本命令回
+`999.0.0-local`，所以「禁止跑 --version、读文件元数据」不只是安全考虑，
+那命令本身就不给真版本。待真实调用：stream_event、usage 字段、工具调用。
+这一家全程只黑盒调用官方 Releases 二进制，没克隆没读源码。
+
+**Hermes。** 证实：`chat -q` 和 `chat --oneshot -q` 都是 headless，`-z`
+存在，`--model/--provider/--reasoning/--yolo/--safe-mode/--resume/
+--pass-session-id` 都在 chat 旗表里，会话 id 在退出时打印（stream-json 里
+直接是字段）。推翻两处：顶层没有 `-q`（退出码 2），M0 把 parser 的旗混在
+一层了；还有更要紧的，官方安装的依赖绑在安装时的 `HERMES_HOME` 里，换个
+全新 home 直接 `ModuleNotFoundError`，所以「隔离 home」对这家不能只改环境
+变量。`--provider custom --base-url --api-key` 实测通，mock 401 回结构化
+`result.error:"HTTP 401: …"`。待真实调用：stream-json 的工具/增量事件、
+gateway stdio 还值不值得做。
+
+**mcode。** 证实：exec 旗表和白名单基本全对，`--permission ask` 在 exec
+里直接抛、坏 stdin JSON 的报错原文、续接是 `--session`/`--continue`、
+`MINIMAX_DATA_DIR` 生效。补上 M0 没测到的：退出码分语义（1 未知选项、2
+用法、3 未登录、4 运行时），失败时 stream-json 一条事件都不发、只有 stderr
+一行。安装探针有个硬结论：`--ignore-scripts` 装出的包跑不了 exec，
+better-sqlite3 原生绑定缺失，A11 的隔离安装不能图安全关脚本。待真实调用：
+usage 键名、未知会话和坏 effort 的真实形态（都先撞未登录）、
+`model.replaced`。
+
+**Codex。** 证实：app-server JSON-RPC 的 initialize → thread/start →
+turn/start 按适配器的字段能走通，`thread.id`、`turn.id`、`item/started`
+这些形状都在证据里，未知方法的报错附了全部合法方法名。推翻或者说补上
+最要紧的一条：无凭据时握手和建线程全部成功，它根本不查登录态，直接连
+WebSocket 重试，所以「握手成功」不能当健康信号，得靠 `codex login status`
+前置探测；凭据变量是 `CODEX_API_KEY` 不是 `OPENAI_API_KEY`。`CODEX_HOME`
+必须预先存在。待真实调用：401、工具事件、审批请求、usage。
+
+**Claude Code。** 证实：`-p`/`--model`/`--effort`/`--output-format`/
+`--permission-mode`/`--resume`/`--include-partial-messages` 全在，
+stream-json 是 init → status → assistant → result，init 里有工具表、
+`apiKeySource` 和版本号。推翻：`@文件` 不展开、effort 没有 auto（见上）；
+权限模式官方列的是 `acceptEdits, auto, bypassPermissions, manual,
+dontAsk, plan`，适配器的 `default` 实测能当别名用，但它缺 `auto` 和
+`manual`。401 和网络错误靠 `api_retry` 的 `error_status` 分，而且 401 也
+会重试满 10 次。待真实调用：工具调用、partial messages、限流和额度。
+
+**Antigravity。** 证实：旗表基本全对（`--mode accept-edits|auto|plan`、
+`--effort none|low|medium|high|xhigh|max`、`--print-timeout` 带 s、
+`--conversation`），还有 M0 没记的 `--input-format stream-json`、
+`--json-schema`、`--settings` 和 `acp` 子命令。推翻：无登录时它不会快速
+失败，print 模式照样弹 OAuth 链接等满 60 秒，认证还在一切参数校验之前，
+所以坏参数在没登录时测不出来；`GEMINI_API_KEY` 这类 env 凭据它不吃。
+`agy models` 无登录立刻退出，是便宜的探针。待真实账号：事件流全貌、封禁
+403、旗在 `-p` 后到底吞不吞（无登录时看不出来）。
+
+### 阻塞和解锁条件
+
+没有一家装不上。剩下的阻塞全在「需要真凭据」这一层：成功轮次、工具调用、
+续接、usage 键名、限流/额度/封禁，都等 A19 的额度拍板。agy 还多一层，
+它只认 Google 账号 OAuth，没有 API key 路径，要测就得青柠自己登录一次
+（他的账号之前还被 403 过）。本机到 OpenAI、DeepSeek、Anthropic 的直连
+也多半不通，真测时可能要走青柠的 API 平台地址。

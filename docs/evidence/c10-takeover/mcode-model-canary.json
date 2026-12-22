@@ -1,0 +1,245 @@
+{
+  "recorded_at": "2026-12-20T12:56:50.587Z",
+  "method": "真实付费调用（青柠授权，MiniMax 输出硬上限 8000 万 token，本次只跑 canary 的两个短回合）：全新数据目录，供应商凭据从 ~/.nexuscore-secrets/ 导入口令库，走产品 verify 端点预植原生暗号并扫落点。钥匙只在轮次子进程环境，结束后全目录扫过。",
+  "harness": "mcode",
+  "binary": "mcode 0.8.9（A2 官方隔离安装）；原生记忆关不掉，canary 是来量双写到底多严重的",
+  "endpoint": "https://api.minimaxi.com/anthropic",
+  "model": "MiniMax-M3.1-Flash",
+  "duration_ms": 15991,
+  "status_before": {
+    "harness": "mcode",
+    "state": "native_conflict",
+    "mode": "strict",
+    "harness_version": "0.8.9",
+    "disabled_switches": [],
+    "injection": "exec --append-system-prompt-file（0.8.9 --help 里的正式旗）",
+    "isolation": "受管 MINIMAX_DATA_DIR",
+    "tool_channel": "limited",
+    "checks": [
+      {
+        "id": "native_switches",
+        "label": "原生记忆关闭开关",
+        "status": "blocked",
+        "detail": "S3 明写这家完全接管 pending，探针也证实了：exec/headless、acp、app-server 三个入口的旗表里没有任何关原生记忆的开关，--mode lightweight 是砍本地工具的轻量模式，不许拿它假装关了记忆。--config 显式 Runtime 配置里有没有记忆键，文档没写、我们没猜。",
+        "required_for_full": true
+      },
+      {
+        "id": "isolation",
+        "label": "受管隔离",
+        "status": "passed",
+        "detail": "MINIMAX_DATA_DIR 受管，登录态和会话不写 ~/.minimax。隔离不等于关闭：原生记忆会在隔离目录里从零长。",
+        "required_for_full": true
+      },
+      {
+        "id": "injection_channel",
+        "label": "统一记忆注入",
+        "status": "passed",
+        "detail": "append-system-prompt-file 真接了，模板里明说不要写原生记忆——那是君子协定，不是机制保证。",
+        "required_for_full": true
+      },
+      {
+        "id": "tool_channel",
+        "label": "记忆工具通道",
+        "status": "unverified",
+        "detail": "mcp 子命令只有远程授权，exec 没有 MCP 配置入口。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_injection_received",
+        "label": "canary：统一注入真到达模型",
+        "status": "blocked",
+        "detail": "还没跑过模型 canary，而且现在跑不了：mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary：预植原生记忆进不来（T03）",
+        "status": "blocked",
+        "detail": "还没跑过模型 canary，而且现在跑不了：mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary：测试回合不写原生记忆（T03）",
+        "status": "blocked",
+        "detail": "还没跑过模型 canary，而且现在跑不了：mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume 后协议仍生效（T11 的 resume 半边）",
+        "status": "blocked",
+        "detail": "还没跑过模型 canary，而且现在跑不了：mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      }
+    ],
+    "summary": "原生记忆关不掉（或 canary 抓到了它还在读/写）。统一记忆照样注入，但这家会同时维护自己的一份，不符合唯一记忆保证——严格模式下不会让它启动。",
+    "next_steps": [
+      "等官方给出关原生记忆的配置键（或 --config 形态实测出真键），在此之前只能有限接入",
+      "工具通道走受控 CLI 或等官方 MCP 入口",
+      "模型 canary 的前置条件：mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。"
+    ],
+    "verified_at": null,
+    "stale_verification": false
+  },
+  "verify_status": 200,
+  "record": {
+    "harness": "mcode",
+    "harness_version": "0.8.9",
+    "slot": null,
+    "kind": "model_canary",
+    "checks": [
+      {
+        "id": "canary_injection_received",
+        "label": "canary_injection_received",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary_native_not_read",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary_native_not_written",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume_protocol",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      }
+    ],
+    "usage": null,
+    "recorded_at": "2026-12-20T12:56:50.465Z"
+  },
+  "status_after": {
+    "harness": "mcode",
+    "state": "native_conflict",
+    "mode": "strict",
+    "harness_version": "0.8.9",
+    "disabled_switches": [],
+    "injection": "exec --append-system-prompt-file（0.8.9 --help 里的正式旗）",
+    "isolation": "受管 MINIMAX_DATA_DIR",
+    "tool_channel": "limited",
+    "checks": [
+      {
+        "id": "native_switches",
+        "label": "原生记忆关闭开关",
+        "status": "blocked",
+        "detail": "S3 明写这家完全接管 pending，探针也证实了：exec/headless、acp、app-server 三个入口的旗表里没有任何关原生记忆的开关，--mode lightweight 是砍本地工具的轻量模式，不许拿它假装关了记忆。--config 显式 Runtime 配置里有没有记忆键，文档没写、我们没猜。",
+        "required_for_full": true
+      },
+      {
+        "id": "isolation",
+        "label": "受管隔离",
+        "status": "passed",
+        "detail": "MINIMAX_DATA_DIR 受管，登录态和会话不写 ~/.minimax。隔离不等于关闭：原生记忆会在隔离目录里从零长。",
+        "required_for_full": true
+      },
+      {
+        "id": "injection_channel",
+        "label": "统一记忆注入",
+        "status": "passed",
+        "detail": "append-system-prompt-file 真接了，模板里明说不要写原生记忆——那是君子协定，不是机制保证。",
+        "required_for_full": true
+      },
+      {
+        "id": "tool_channel",
+        "label": "记忆工具通道",
+        "status": "unverified",
+        "detail": "mcp 子命令只有远程授权，exec 没有 MCP 配置入口。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_injection_received",
+        "label": "canary_injection_received",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_read",
+        "label": "canary_native_not_read",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "canary_native_not_written",
+        "label": "canary_native_not_written",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      },
+      {
+        "id": "resume_protocol",
+        "label": "resume_protocol",
+        "status": "blocked",
+        "detail": "canary 回合没跑成（failed：404 404 page not found）。mcode 要 MiniMax 账号官方登录（mcode login）或 provider API Key。青柠的 MiniMax Key 理论上能配 provider，但原生记忆关不掉这条不因登录而改变——登录只能让 canary 量出双写到底多严重。",
+        "required_for_full": true
+      }
+    ],
+    "summary": "原生记忆关不掉（或 canary 抓到了它还在读/写）。统一记忆照样注入，但这家会同时维护自己的一份，不符合唯一记忆保证——严格模式下不会让它启动。",
+    "next_steps": [
+      "等官方给出关原生记忆的配置键（或 --config 形态实测出真键），在此之前只能有限接入",
+      "工具通道走受控 CLI 或等官方 MCP 入口"
+    ],
+    "verified_at": "2026-12-20T12:56:50.465Z",
+    "stale_verification": false
+  },
+  "assistant_text": "",
+  "ledger_receipts": [
+    {
+      "id": "049ac888-9fc7-4fdf-903d-540f7dcfde58",
+      "status": "settled",
+      "entry": "background_memory",
+      "instance_id": "inst_4a9bba5d-1ec1-48f5-972c-1b52a62340db",
+      "model_requested": "minimax-038cb9/MiniMax-M3.1-Flash",
+      "input_tokens": null,
+      "output_tokens": null,
+      "total_tokens": null,
+      "usage_source": "unknown"
+    }
+  ],
+  "manifest_entries": [
+    {
+      "id": "c9a2d785-a1e1-4e54-b835-f81dbf333992",
+      "adapter": "mcode",
+      "adapter_version": "0.8.9",
+      "profile": null,
+      "session_id": "6a6d2dfc-85af-4b0c-8683-b87aef8c55ab",
+      "method": "append_system_prompt_file",
+      "injection_sha256": "c226887f1ebe4df4635fb52b891c5a1bc868ba0ad88f49325b659be77df35e37",
+      "template_sha256": "49d6d2e2d40d8a5dd03b3a044ee8e7391caac9463b4980940f684b8053932bdb",
+      "index_sha256": "2d333b68b307e999e27a4ea60e97d65e04bc95d71b477be7b02ff33923265e2c",
+      "disabled_switches": [],
+      "isolation": {
+        "mechanism": "managed_home",
+        "path": "/tmp/nexuscore-c10-mcode-l20VAj/instances/inst_4a9bba5d-1ec1-48f5-972c-1b52a62340db/home",
+        "user_global_config_untouched": true
+      },
+      "applied_at": "2026-12-20T12:56:34.892Z",
+      "rolled_back_at": null,
+      "target_paths": [
+        "argv:mcode exec --append-system-prompt-file <本轮临时文件>"
+      ],
+      "original_hash": null,
+      "generated_hash": "c226887f1ebe4df4635fb52b891c5a1bc868ba0ad88f49325b659be77df35e37",
+      "global_config_touched": false,
+      "restore_action": {
+        "kind": "ephemeral",
+        "note": "临时系统提示文件轮末删除；原生记忆无已验关闭开关（S3 pending）"
+      }
+    }
+  ],
+  "key_scan_hits": []
+}

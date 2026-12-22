@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { ERROR_CODES, NxcError, type AdapterEvent, type AdapterRunInput, type Usage } from "@nexuscore/contracts";
-import { AntigravityAdapter, fakeProcess, type SpawnImpl } from "../src/adapters/antigravity.js";
+import { AntigravityAdapter, buildAgyMcpSettings, fakeProcess, type SpawnImpl } from "../src/adapters/antigravity.js";
 import { api, boot, sessionOf, type TestApp } from "./support.js";
 
 const fixtureDir = join(import.meta.dirname, "..", "..", "test", "fixtures", "antigravity");
@@ -121,22 +121,23 @@ describe("antigravity describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.availability, "not_installed");
     assert.equal(descriptor.auth_state, "missing");
-    assert.match(descriptor.unavailable_reason ?? "", /agy\.exe/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Antigravity/);
     assert.equal(descriptor.models.length, 0);
-    assert.equal(descriptor.capabilities.models, false);
+    assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
     assert.deepEqual(descriptor.capabilities.efforts, ["none", "low", "medium", "high", "xhigh", "max"]);
     assert.deepEqual(descriptor.capabilities.permission_modes, ["accept-edits", "plan", "auto"]);
   });
 
-  it("reports ready and unknown for an empty fake exe", async () => {
+  it("reports installed-but-login-unknown for an empty fake exe, never ready (BUG-A1-1)", async () => {
     const dir = scratch();
     const exe = plantExe(dir.root);
     const descriptor = await new AntigravityAdapter({ dataDir: dir.data, exePath: exe }).describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "not_configured");
     assert.equal(descriptor.auth_state, "unknown");
-    assert.equal(descriptor.unavailable_reason, null);
+    assert.equal(descriptor.install_state, "installed_unconfigured");
+    assert.match(descriptor.unavailable_reason ?? "", /登录状态探测不到/);
   });
 
   it("reports blocked from config without hiding that the exe exists", async () => {
@@ -152,7 +153,7 @@ describe("antigravity describe", () => {
 });
 
 describe("antigravity argv", () => {
-  it("puts every flag before -p, including model, effort, timeout and conversation", async () => {
+  it("keeps the prompt out of argv and sends it as stream-json on stdin", async () => {
     const dir = scratch();
     const { adapter, calls, exe } = adapterWith(dir, fixture("success.ndjson"));
     await collect(
@@ -170,14 +171,9 @@ describe("antigravity argv", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.command, exe);
     const args = calls[0]!.args;
-    const dashP = args.indexOf("-p");
-    assert.ok(dashP > 0);
-    assert.ok(args.indexOf("--model") < dashP);
-    assert.ok(args.indexOf("--effort") < dashP);
-    assert.ok(args.indexOf("--print-timeout") < dashP);
-    assert.ok(args.indexOf("--conversation") < dashP);
-    assert.ok(args.indexOf("--mode") < dashP);
-    assert.deepEqual(args.slice(dashP), ["-p", "你好"]);
+    assert.equal(args.includes("-p"), false);
+    assert.equal(args.includes("你好"), false);
+    assert.equal(args[args.indexOf("--input-format") + 1], "stream-json");
     assert.equal(args[args.indexOf("--print-timeout") + 1], "840s");
     assert.equal(args[args.indexOf("--mode") + 1], "plan");
     assert.equal(args[args.indexOf("--conversation") + 1], "conv-old");
@@ -204,15 +200,14 @@ describe("antigravity argv", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("rejects an overlong prompt without spawning", async () => {
+  it("accepts a long prompt over stdin instead of rejecting it", async () => {
     const dir = scratch();
-    const { adapter, calls } = adapterWith(dir, "");
-    await assert.rejects(
-      () => collect(adapter.run(input({ text: "x".repeat(16001), workspace_path: dir.work })).events),
-      (error: unknown) =>
-        error instanceof NxcError && error.code === ERROR_CODES.HARNESS_EXEC_FAILED && /16000/.test(error.message),
-    );
-    assert.equal(calls.length, 0);
+    const { adapter, calls, proc } = adapterWith(dir, fixture("success.ndjson"));
+    const text = "x".repeat(40000);
+    await collect(adapter.run(input({ text, workspace_path: dir.work })).events);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!.args.some((a) => a.includes("xxxx")), false);
+    assert.equal((JSON.parse(proc.stdinText) as { message: { content: string } }).message.content, text);
   });
 
   it("refuses a blocked account without spawning", async () => {
@@ -293,7 +288,7 @@ describe("antigravity parse", () => {
         assert.equal(error.code, ERROR_CODES.HARNESS_BLOCKED);
         assert.match(error.message, /403/);
         assert.equal(error.message.includes(SECRET), false);
-        assert.match(error.hint ?? "", /antigravity\.google\.com\/appeal/);
+        assert.match(error.hint ?? "", /申诉|换账号/);
         return true;
       },
     );
@@ -384,6 +379,31 @@ describe("antigravity integration", () => {
       harnesses.map((item) => item.id),
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
+  });
+
+  it("buildAgyMcpSettings 只按本轮授权工具生成精确 mcp(server/tool) 白名单，不含通配符", () => {
+    const settings = buildAgyMcpSettings({
+      transport: "mcp_stdio",
+      server_name: "nexuscore",
+      mcp_config_file: "/tmp/mcp.json",
+      bridge_config_file: "/tmp/bridge.json",
+      shim_path: "/tmp/shim.js",
+      cli_path: "/tmp/cli.js",
+      node_path: "/usr/bin/node",
+      tools: ["nexus_status.session", "nexus_team.send_message"],
+      extra_allowed_tools: ["mcp__nexuscore__nexus_memory_search"],
+      expires: "turn_end",
+    });
+    assert.deepEqual(settings, {
+      permissions: {
+        allow: [
+          "mcp(nexuscore/nexus_status_session)",
+          "mcp(nexuscore/nexus_team_send_message)",
+          "mcp(nexuscore/nexus_memory_search)",
+        ],
+      },
+    });
+    assert.ok(!settings!.permissions.allow.some((rule) => rule.includes("*")));
   });
 });
 

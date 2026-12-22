@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { zhCN } from "../i18n/zh-CN.js";
+import { copy } from "../i18n/index.js";
 import type { ToolItemState } from "../lib/eventStore.js";
 import { formatToolOutput, prettyJson, shouldCollapse, truncate } from "../lib/format.js";
 import { CopyButton } from "./CopyButton.js";
@@ -23,7 +23,7 @@ export function ToolCard({ item }: ToolCardProps) {
     result !== null ? formatToolOutput(result.output, result.error, result.status) : "";
   const outputCollapsible = result !== null && shouldCollapse(outputText, 6, 300);
   const isError = result !== null && result.status === "error";
-  const toolName = item.tool.length > 0 ? item.tool : zhCN.turn.toolUnpaired;
+  const toolName = item.tool.length > 0 ? item.tool : copy.turn.toolUnpaired;
 
   return (
     <div className={`tool-card${isError ? " is-error" : ""}`}>
@@ -33,24 +33,24 @@ export function ToolCard({ item }: ToolCardProps) {
         </span>
         <span className="tool-name">{toolName}</span>
         {item.callId.length > 0 && (
-          <span className="tool-call-id" title={`${zhCN.turn.toolCallId}: ${item.callId}`}>
+          <span className="tool-call-id" title={`${copy.turn.toolCallId}: ${item.callId}`}>
             {truncate(item.callId, 24)}
           </span>
         )}
         {result === null ? (
           <span className="tool-status tool-status-pending">
             <span className="spinner spinner-xs" aria-hidden="true" />
-            {zhCN.turn.toolPending}
+            {copy.turn.toolPending}
           </span>
         ) : result.status === "ok" ? (
           <span className="tool-status tool-status-ok">
             <CheckIcon size={12} />
-            {zhCN.turn.toolOk}
+            {copy.turn.toolOk}
           </span>
         ) : (
           <span className="tool-status tool-status-error">
             <AlertCircleIcon size={12} />
-            {zhCN.turn.toolError}
+            {copy.turn.toolError}
           </span>
         )}
       </div>
@@ -58,7 +58,7 @@ export function ToolCard({ item }: ToolCardProps) {
       {hasInput && (
         <div className="tool-section">
           <div className="tool-section-head">
-            <span className="tool-section-label">{zhCN.turn.toolInput}</span>
+            <span className="tool-section-label">{copy.turn.toolInput}</span>
             <span className="tool-section-actions">
               {inputCollapsible && (
                 <button
@@ -67,7 +67,7 @@ export function ToolCard({ item }: ToolCardProps) {
                   aria-expanded={inputOpen}
                   onClick={() => setInputOpen((value) => !value)}
                 >
-                  {inputOpen ? zhCN.turn.collapse : zhCN.turn.expand}
+                  {inputOpen ? copy.turn.collapse : copy.turn.expand}
                 </button>
               )}
               <CopyButton text={inputText} iconOnly className="copy-btn-mini" />
@@ -76,7 +76,7 @@ export function ToolCard({ item }: ToolCardProps) {
           <pre
             className={`tool-pre${inputCollapsible && !inputOpen ? " is-collapsed" : ""}`}
           >
-            <code>{inputText === "" ? zhCN.turn.noInput : inputText}</code>
+            <code>{inputText === "" ? copy.turn.noInput : inputText}</code>
           </pre>
         </div>
       )}
@@ -84,7 +84,7 @@ export function ToolCard({ item }: ToolCardProps) {
       {result !== null && (
         <div className="tool-section">
           <div className="tool-section-head">
-            <span className="tool-section-label">{zhCN.turn.toolOutput}</span>
+            <span className="tool-section-label">{copy.turn.toolOutput}</span>
             <span className="tool-section-actions">
               {outputCollapsible && (
                 <button
@@ -93,7 +93,7 @@ export function ToolCard({ item }: ToolCardProps) {
                   aria-expanded={outputOpen}
                   onClick={() => setOutputOpen((value) => !value)}
                 >
-                  {outputOpen ? zhCN.turn.collapse : zhCN.turn.expand}
+                  {outputOpen ? copy.turn.collapse : copy.turn.expand}
                 </button>
               )}
               <CopyButton text={outputText} iconOnly className="copy-btn-mini" />

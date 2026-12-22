@@ -1,12 +1,21 @@
+import { Hit } from "../../features/control/Rules.js";
+import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useState } from "react";
-import type { DispatchDecision, DispatchStrategy, IsolationMode } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../../i18n/zh-CN.js";
+import {
+  CAPABILITY_KEYS,
+  type CapabilityKey,
+  type DispatchDecision,
+  type DispatchStrategy,
+  type IsolationMode,
+} from "@nexuscore/contracts";
+import { fmt, copy } from "../../i18n/index.js";
 import { api, toApiError } from "../../lib/api.js";
 import { formatTokenCount, summarizeDecisionExclusions } from "../../lib/m4Logic.js";
 import type { TeamDetail } from "../../lib/teamState.js";
 import { taskStatusLabel } from "../../lib/teamFormat.js";
 import type { NexusHook } from "../../lib/useNexus.js";
 import type { TeamWorkspaceHook } from "../../lib/useTeamWorkspace.js";
+import { commonText } from "../../i18n/common.js";
 
 /**
  * 派单面板（M4-FE-02a）：团队派单/隔离策略表单 + 派单推荐预览 + 指派/自动重派。
@@ -40,7 +49,7 @@ export function TeamDispatchPanel({
 }: TeamDispatchPanelProps) {
   const { members, tasks, team } = detail;
   const readOnly = team.status === "archived" || team.status === "completed";
-  const copy = zhCN.team.m4;
+  const m4 = copy.team.m4;
 
   // ---- 策略 ----
   const [policyLoading, setPolicyLoading] = useState(true);
@@ -49,6 +58,7 @@ export function TeamDispatchPanel({
   const [isolationMode, setIsolationMode] = useState<IsolationMode>("auto");
   const [autoDefault, setAutoDefault] = useState(false);
   const [autoMerge, setAutoMerge] = useState(false);
+  const [noIsolationAck, setNoIsolationAck] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // ---- 推荐 ----
@@ -56,6 +66,8 @@ export function TeamDispatchPanel({
   const [overrideStrategy, setOverrideStrategy] = useState<"" | DispatchStrategy>("");
   const [decision, setDecision] = useState<DispatchDecision | null>(null);
   const [recommending, setRecommending] = useState(false);
+  const [requiredCapability, setRequiredCapability] = useState<"" | CapabilityKey>("");
+  const [allowUnverified, setAllowUnverified] = useState(false);
   const [acting, setActing] = useState(false);
 
   const memberName = useCallback(
@@ -69,9 +81,9 @@ export function TeamDispatchPanel({
   const reportError = useCallback(
     (cause: unknown): void => {
       const error = toApiError(cause);
-      notify({ kind: "error", title: copy.recommend.failed, message: error.message, hint: error.hint, code: error.code });
+      notify({ kind: "error", title: m4.recommend.failed, message: error.message, hint: error.hint, code: error.code });
     },
-    [notify, copy.recommend.failed],
+    [notify, m4.recommend.failed],
   );
 
   // 挂载 / teamId 变化：加载团队策略
@@ -108,12 +120,13 @@ export function TeamDispatchPanel({
         isolation_mode: isolationMode,
         default_auto_dispatch: autoDefault,
         auto_merge: autoMerge,
+        ...(isolationMode === "shared" ? { no_isolation_ack: noIsolationAck } : {}),
       });
       setStrategy(policy.strategy);
       setIsolationMode(policy.isolation_mode);
       setAutoDefault(policy.default_auto_dispatch);
       setAutoMerge(policy.auto_merge);
-      notify({ kind: "success", message: copy.policy.saved });
+      notify({ kind: "success", message: m4.policy.saved });
     } catch (cause) {
       reportError(cause);
     } finally {
@@ -129,6 +142,13 @@ export function TeamDispatchPanel({
         team_id: teamId,
         ...(taskId.length > 0 ? { task_id: taskId } : {}),
         ...(overrideStrategy.length > 0 ? { strategy: overrideStrategy as DispatchStrategy } : {}),
+        // A1：点名要的能力默认只有 verified 算满足，放行未验证必须是用户显式勾的。
+        ...(requiredCapability.length > 0
+          ? {
+              required_capabilities: [requiredCapability as CapabilityKey],
+              allow_unverified_capabilities: allowUnverified,
+            }
+          : {}),
       });
       setDecision(result);
       // 推荐后静默校准 detail（任务描述/状态可能已变化）
@@ -154,7 +174,7 @@ export function TeamDispatchPanel({
     try {
       const result = await applyAction(
         () => api.reassignTeamTask(teamId, taskId, { member_id: recommendedId }),
-        fmt(copy.recommend.reassigned, { name: recommendedName ?? recommendedId }),
+        fmt(m4.recommend.reassigned, { name: recommendedName ?? recommendedId }),
       );
       if (result !== null) setDecision(null);
     } catch (cause) {
@@ -174,12 +194,12 @@ export function TeamDispatchPanel({
             auto: true,
             ...(overrideStrategy.length > 0 ? { strategy: overrideStrategy as DispatchStrategy } : {}),
           }),
-        copy.recommend.autoReassigned,
+        m4.recommend.autoReassigned,
       );
       if (result === null) return;
       const blockers = result.task.dispatch?.blockers ?? [];
       if (result.decision === null || blockers.length > 0) {
-        notify({ kind: "info", message: copy.recommend.noAuto });
+        notify({ kind: "info", message: m4.recommend.noAuto });
       }
       if (result.decision !== null) setDecision(result.decision);
     } catch (cause) {
@@ -194,10 +214,10 @@ export function TeamDispatchPanel({
     budget === null
       ? ""
       : budget.hard_cap_tokens === null
-        ? `${copy.recommend.budgetUnlimited} · ${copy.recommend.budgetSummary}：${formatTokenCount(
+        ? `${m4.recommend.budgetUnlimited} · ${m4.recommend.budgetSummary}${commonText.colon}${formatTokenCount(
             budget.used_tokens,
           )}`
-        : fmt(copy.recommend.budgetLine, {
+        : fmt(m4.recommend.budgetLine, {
             hard: formatTokenCount(budget.hard_cap_tokens),
             used: formatTokenCount(budget.used_tokens),
             reserved: formatTokenCount(budget.reserved_tokens),
@@ -216,47 +236,47 @@ export function TeamDispatchPanel({
           void handleSavePolicy();
         }}
       >
-        <h3 className="field-label">{copy.policy.title}</h3>
+        <h3 className="field-label">{m4.policy.title}</h3>
         {policyLoading ? (
-          <p className="form-note">{zhCN.team.workspace.loading}</p>
+          <p className="form-note">{copy.team.workspace.loading}</p>
         ) : policyError !== null ? (
           <p className="team-error-text" data-testid="m4-policy-error">
-            {copy.policy.loadFailed}：{policyError}
+            {m4.policy.loadFailed}{commonText.colon}{policyError}
           </p>
         ) : null}
 
         <div className="m4-policy-grid">
           <label className="field">
-            <span className="field-label">{copy.policy.strategyLabel}</span>
+            <span className="field-label">{m4.policy.strategyLabel}</span>
             <select
               className="select"
               value={strategy}
               disabled={readOnly || saving || policyLoading}
               onChange={(event) => setStrategy(event.target.value as DispatchStrategy)}
-              aria-label={copy.policy.strategyLabel}
+              aria-label={m4.policy.strategyLabel}
               data-testid="m4-policy-strategy"
             >
               {STRATEGIES.map((item) => (
                 <option key={item} value={item}>
-                  {copy.policy.strategies[item]}
+                  {m4.policy.strategies[item]}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="field">
-            <span className="field-label">{copy.policy.isolationLabel}</span>
+            <span className="field-label">{m4.policy.isolationLabel}</span>
             <select
               className="select"
               value={isolationMode}
               disabled={readOnly || saving || policyLoading}
               onChange={(event) => setIsolationMode(event.target.value as IsolationMode)}
-              aria-label={copy.policy.isolationLabel}
+              aria-label={m4.policy.isolationLabel}
               data-testid="m4-policy-isolation"
             >
               {ISOLATIONS.map((item) => (
                 <option key={item} value={item}>
-                  {copy.policy.isolations[item]}
+                  {m4.policy.isolations[item]}
                 </option>
               ))}
             </select>
@@ -272,7 +292,7 @@ export function TeamDispatchPanel({
               onChange={(event) => setAutoDefault(event.target.checked)}
               data-testid="m4-policy-auto-default"
             />
-            <span>{copy.policy.autoDefaultLabel}</span>
+            <span>{m4.policy.autoDefaultLabel}</span>
           </label>
           <label className="m4-check">
             <input
@@ -282,13 +302,25 @@ export function TeamDispatchPanel({
               onChange={(event) => setAutoMerge(event.target.checked)}
               data-testid="m4-policy-auto-merge"
             />
-            <span>{copy.policy.autoMergeLabel}</span>
+            <span>{m4.policy.autoMergeLabel}</span>
           </label>
         </div>
 
+        {isolationMode === "shared" && (
+          <label className="m4-check team-error-text">
+            <input type="checkbox" checked={noIsolationAck}
+              disabled={readOnly || saving || policyLoading}
+              onChange={(e) => setNoIsolationAck(e.target.checked)}
+              data-testid="m4-policy-shared-ack" />
+            <span>{m4.policy.sharedAck}</span>
+          </label>
+        )}
+        <p className="form-note">
+          {m4.policy.autoMergeOffHint}
+        </p>
         {readOnly && (
           <p className="form-note" data-testid="m4-policy-readonly">
-            {copy.policy.readOnlyHint}
+            {m4.policy.readOnlyHint}
           </p>
         )}
 
@@ -296,55 +328,88 @@ export function TeamDispatchPanel({
           <button
             type="submit"
             className="btn btn-primary btn-sm"
-            disabled={readOnly || saving || policyLoading}
+            disabled={readOnly || saving || policyLoading || (isolationMode === "shared" && !noIsolationAck)}
             data-testid="m4-policy-save"
           >
-            {saving ? copy.policy.saving : copy.policy.save}
+            {saving ? m4.policy.saving : m4.policy.save}
           </button>
         </div>
       </form>
 
       {/* 派单推荐 */}
       <section className="card m4-recommend" data-testid="m4-recommend">
-        <h3 className="field-label">{copy.recommend.title}</h3>
+        <h3 className="field-label">{m4.recommend.title}</h3>
 
         <div className="m4-recommend-grid">
           <label className="field">
-            <span className="field-label">{copy.recommend.taskLabel}</span>
+            <span className="field-label">{m4.recommend.taskLabel}</span>
             <select
               className="select"
               value={taskId}
               disabled={recommending || acting}
               onChange={(event) => setTaskId(event.target.value)}
-              aria-label={copy.recommend.taskLabel}
+              aria-label={m4.recommend.taskLabel}
               data-testid="m4-recommend-task"
             >
-              <option value="">{copy.recommend.taskPlaceholder}</option>
+              <option value="">{m4.recommend.taskPlaceholder}</option>
               {tasks.map((task) => (
                 <option key={task.id} value={task.id}>
-                  {task.title}（{taskStatusLabel(task.status)}）
+                  {task.title}{commonText.openParen}{taskStatusLabel(task.status)}{commonText.closeParen}
                 </option>
               ))}
             </select>
           </label>
 
           <label className="field">
-            <span className="field-label">{copy.recommend.strategyLabel}</span>
+            <span className="field-label">{m4.recommend.strategyLabel}</span>
             <select
               className="select"
               value={overrideStrategy}
               disabled={recommending || acting}
               onChange={(event) => setOverrideStrategy(event.target.value as "" | DispatchStrategy)}
-              aria-label={copy.recommend.strategyLabel}
+              aria-label={m4.recommend.strategyLabel}
               data-testid="m4-recommend-strategy"
             >
-              <option value="">{copy.recommend.strategyDefault}</option>
+              <option value="">{m4.recommend.strategyDefault}</option>
               {STRATEGIES.map((item) => (
                 <option key={item} value={item}>
-                  {copy.policy.strategies[item]}
+                  {m4.policy.strategies[item]}
                 </option>
               ))}
             </select>
+          </label>
+        </div>
+
+        <div className="m4-recommend-grid">
+          <label className="field">
+            <span className="field-label">{inline.team.requiredCapability}</span>
+            <select
+              className="select"
+              value={requiredCapability}
+              disabled={recommending || acting}
+              onChange={(event) => setRequiredCapability(event.target.value as "" | CapabilityKey)}
+              data-testid="m4-recommend-required-capability"
+            >
+              <option value="">{inline.team.notSpecified}</option>
+              {CAPABILITY_KEYS.map((key) => (
+                <option key={key} value={key}>
+                  {copy.harnessDetail.capability[key]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            <span className="field-label">{inline.team.unverifiedCapability}</span>
+            <span className="form-note">
+              <input
+                type="checkbox"
+                checked={allowUnverified}
+                disabled={requiredCapability.length === 0}
+                onChange={(event) => setAllowUnverified(event.target.checked)}
+                data-testid="m4-recommend-allow-unverified"
+              />{" "}
+              {inline.team.allowUnverified}
+            </span>
           </label>
         </div>
 
@@ -356,20 +421,21 @@ export function TeamDispatchPanel({
             onClick={() => void handleRecommend()}
             data-testid="m4-recommend-run"
           >
-            {recommending ? copy.recommend.running : copy.recommend.run}
+            {recommending ? m4.recommend.running : m4.recommend.run}
           </button>
         </div>
 
         {decision === null ? (
           <p className="form-note" data-testid="m4-dispatch-empty">
-            {copy.recommend.empty}
+            {m4.recommend.empty}
           </p>
         ) : (
           <div className="m4-dispatch-result" data-testid="m4-dispatch-result">
+            <Hit decision={decision} />
             <p className="m4-dispatch-recommended-line">
-              {copy.recommend.recommended}：
+              {m4.recommend.recommended}{commonText.colon}
               <strong data-testid="m4-dispatch-recommended">
-                {recommendedName ?? copy.recommend.noCandidate}
+                {recommendedName ?? m4.recommend.noCandidate}
               </strong>
             </p>
 
@@ -377,7 +443,7 @@ export function TeamDispatchPanel({
               <span className="m4-dispatch-budget-line">{budgetLine}</span>
               {budget !== null && (
                 <span className="m4-dispatch-budget-note">
-                  {fmt(copy.recommend.wouldReserve, {
+                  {fmt(m4.recommend.wouldReserve, {
                     tokens: formatTokenCount(budget.would_reserve_tokens),
                   })}
                   {budget.reason !== null ? ` · ${budget.reason}` : ""}
@@ -386,10 +452,10 @@ export function TeamDispatchPanel({
             </div>
 
             <div className="m4-dispatch-group">
-              <p className="field-label">{copy.recommend.candidates}</p>
+              <p className="field-label">{m4.recommend.candidates}</p>
               <ul className="m4-dispatch-list" data-testid="m4-dispatch-candidates">
                 {decision.candidates.length === 0 ? (
-                  <li className="form-note">{copy.recommend.noCandidates}</li>
+                  <li className="form-note">{m4.recommend.noCandidates}</li>
                 ) : (
                   decision.candidates.map((candidate) => (
                     <li
@@ -402,17 +468,22 @@ export function TeamDispatchPanel({
                           {memberName(candidate.member_id) ?? candidate.name}
                         </span>
                         <span className="m4-badge">
-                          {fmt(copy.recommend.score, { score: candidate.score.toFixed(2) })}
+                          {fmt(m4.recommend.score, { score: candidate.score.toFixed(2) })}
                         </span>
                         <span className="m4-badge">
-                          {fmt(copy.recommend.wouldReserve, {
+                          {fmt(m4.recommend.wouldReserve, {
                             tokens: formatTokenCount(candidate.estimated.reserved_tokens),
                           })}
                         </span>
                       </span>
                       {candidate.reasons.length > 0 && (
                         <span className="m4-dispatch-reasons">
-                          {copy.recommend.reasons}：{candidate.reasons.join("；")}
+                          {m4.recommend.reasons}{commonText.colon}{candidate.reasons.join(commonText.semi)}
+                        </span>
+                      )}
+                      {(candidate.warnings ?? []).length > 0 && (
+                        <span className="m4-dispatch-blockers" data-testid="m4-dispatch-warnings">
+                          {inline.team.warnings((candidate.warnings ?? []).join(commonText.semi))}
                         </span>
                       )}
                     </li>
@@ -422,10 +493,10 @@ export function TeamDispatchPanel({
             </div>
 
             <div className="m4-dispatch-group">
-              <p className="field-label">{copy.recommend.excluded}</p>
+              <p className="field-label">{m4.recommend.excluded}</p>
               <ul className="m4-dispatch-list" data-testid="m4-dispatch-excluded">
                 {decision.excluded.length === 0 ? (
-                  <li className="form-note">{copy.recommend.noExcluded}</li>
+                  <li className="form-note">{m4.recommend.noExcluded}</li>
                 ) : (
                   summarizeDecisionExclusions(decision).map((item) => (
                     <li
@@ -437,7 +508,7 @@ export function TeamDispatchPanel({
                         {memberName(item.member_id) ?? item.name}
                       </span>
                       <span className="m4-dispatch-blockers">
-                        {copy.recommend.blockers}：{item.message}
+                        {m4.recommend.blockers}{commonText.colon}{item.message}
                       </span>
                     </li>
                   ))
@@ -454,7 +525,7 @@ export function TeamDispatchPanel({
                   onClick={() => void handleAssign()}
                   data-testid="m4-dispatch-assign"
                 >
-                  {copy.recommend.assign}
+                  {m4.recommend.assign}
                 </button>
                 <button
                   type="button"
@@ -463,11 +534,11 @@ export function TeamDispatchPanel({
                   onClick={() => void handleAutoReassign()}
                   data-testid="m4-dispatch-auto-reassign"
                 >
-                  {copy.recommend.autoReassign}
+                  {m4.recommend.autoReassign}
                 </button>
                 {!canAssign && (
                   <span className="form-note" data-testid="m4-dispatch-assign-hint">
-                    {copy.recommend.selectTaskHint}
+                    {m4.recommend.selectTaskHint}
                   </span>
                 )}
               </div>

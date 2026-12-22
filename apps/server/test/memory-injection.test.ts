@@ -231,7 +231,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
     await b.app.close();
   });
 
-  it("5. session 授权隔离：无授权为空；授权后只含 project scope", async () => {
+  it("5. session 授权隔离：C7 后普通会话零手工授权就有用户作用域，别的作用域仍要显式共享", async () => {
     const b = await boot();
     const project = b.app.memory.createScope(
       { kind: "owner" },
@@ -242,8 +242,10 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
 
     const session = await b.app.runtime.createSession({ harness: "mock", title: "注入隔离会话" });
     const before = buildInjection(b.app.memory, { kind: "session", id: session.id }, { sessionId: session.id });
-    assert.deepEqual(before.scopes, []);
-    assert.equal(before.index_text, "");
+    // 这正是 C7 修的 P0：以前这里是 []，canary 靠手工授权才过。
+    assert.deepEqual(before.scopes.map((scope) => scope.id), [USER_SCOPE]);
+    assert.ok(before.index_text.includes("用户条目 U"));
+    assert.ok(!before.index_text.includes("项目条目 P"), "没绑上的项目不许漏进来");
 
     b.app.memory.grantScope(
       { kind: "owner" },
@@ -252,11 +254,11 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
     );
     const after = buildInjection(b.app.memory, { kind: "session", id: session.id }, { sessionId: session.id });
     assert.deepEqual(
-      after.scopes.map((scope) => scope.id),
-      [project.id],
+      after.scopes.map((scope) => scope.id).sort(),
+      [USER_SCOPE, project.id].sort(),
     );
     assert.ok(after.index_text.includes("项目条目 P"));
-    assert.ok(!after.index_text.includes("用户条目 U"));
+    assert.ok(after.index_text.includes("用户条目 U"));
     await b.app.close();
   });
 
@@ -289,7 +291,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
       entryBody(USER_SCOPE, { body_md: "这条记忆正文里藏着 CANARY_SECRET_123 这个标记字符串。" }),
     );
 
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 201, JSON.stringify(run.json));
     const parsed = freshEyesRunResponseSchema.parse(run.json);
     assert.equal(parsed.review_run.status, "running");
@@ -322,7 +324,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
   it("8. 审查员记忆工具全拒（index / search / upsert）并留下 denied 审计", async () => {
     const b = await boot();
     const missionId = await createMission(b);
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 201);
     const reviewerId = run.json.reviewer_agent_id as string;
     const actor = { kind: "reviewer" as const, id: reviewerId };
@@ -354,7 +356,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
   it("9. 报告落盘：findings + completed + review.completed；重复提交 409 / 不存在 404", async () => {
     const b = await boot();
     const missionId = await createMission(b);
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 201);
     const reviewRunId = run.json.review_run.id as string;
 
@@ -433,7 +435,7 @@ describe("CT3-BE-05 会话注入清单 + Fresh-Eyes 零记忆", () => {
     const stopped = await api(b, "POST", `/api/v1/missions/${missionId}/stop`, {});
     assert.equal(stopped.status, 200);
 
-    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock" });
+    const run = await api(b, "POST", `/api/v1/missions/${missionId}/fresh-eyes/run`, { harness_id: "mock", prepare_only: true, allow_downgrade: true });
     assert.equal(run.status, 409);
     assert.equal(errorCode(run.json), ERROR_CODES.MISSION_INVALID_STATE);
 

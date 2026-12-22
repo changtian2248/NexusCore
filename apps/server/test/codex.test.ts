@@ -126,12 +126,12 @@ describe("codex describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.match(descriptor.unavailable_reason ?? "", /config\.json/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Codex/);
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
     assert.equal(descriptor.capabilities.resume, true);
-    assert.equal(descriptor.capabilities.models, false);
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high"]);
+    assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]); // A5 补 max
     assert.deepEqual(descriptor.capabilities.permission_modes, [
       "read-only",
       "workspace-write",
@@ -151,21 +151,21 @@ describe("codex describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
   });
 
   it("reads the version from a fake npm package without spawning", async () => {
     const dir = scratch();
     const pkg = join(dir.root, "npm", "node_modules", "@openai", "codex");
-    touch(join(pkg, "package.json"), JSON.stringify({ version: "9.9.9" }));
+    touch(join(pkg, "package.json"), JSON.stringify({ name: "@openai/codex", version: "9.9.9" }));
     touch(join(pkg, "bin", "codex.js"), "js");
     const adapter = new CodexAdapter({
       homeDir: dir.home,
       dataDir: dir.data,
       envPath: "",
       env: { APPDATA: join(dir.root) },
-      platform: "linux",
+      platform: "win32", // A10：APPDATA 是 Windows 布局，POSIX 走 lib/node_modules
     });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
@@ -311,7 +311,8 @@ describe("codex handshake", () => {
       params: Record<string, unknown>;
     };
     assert.equal(start.params["cwd"], dir.work);
-    assert.equal(start.params["sandbox"], "workspace-write");
+    // A7（BUG-A7-1）：裸调用没给解析好的权限就只读，不再默认能写能跑。
+    assert.equal(start.params["sandbox"], "read-only");
     assert.equal(start.params["approvalPolicy"], "never");
     const session = events.find((event) => event.type === "harness.session");
     assert.equal(dataOf(session)["harness_session_id"], "thread-9");
@@ -330,7 +331,7 @@ describe("codex handshake", () => {
       params: Record<string, unknown>;
     };
     assert.equal(resume.params["threadId"], "thread-old");
-    assert.equal(resume.params["sandbox"], "workspace-write");
+    assert.equal(resume.params["sandbox"], "read-only");
     assert.equal(resume.params["approvalPolicy"], "never");
   });
 
@@ -338,7 +339,7 @@ describe("codex handshake", () => {
     for (const [mode, expected] of [
       ["read-only", "read-only"],
       ["danger-full-access", "danger-full-access"],
-      [null, "workspace-write"],
+      [null, "read-only"],
     ] as const) {
       const dir = scratch();
       const exe = join(dir.bin, "codex.exe");
@@ -411,7 +412,7 @@ describe("codex events", () => {
     assert.equal(usage.reasoning_tokens, 2);
     assert.equal(usage.total_tokens, 23);
     assert.equal(usage.source, "provider");
-    assert.equal(usage.final, true);
+    assert.equal(usage.final, false); // 累计快照，取最新不求和
   });
 
   it("fails the turn but keeps the events emitted before the failure", async () => {
@@ -456,7 +457,7 @@ describe("codex events", () => {
       () => collect(adapter.run(input({ workspace_path: dir.work })).events),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_PROTOCOL_MISMATCH);
         assert.match(error.message, /退出码 0/);
         return true;
       },
@@ -618,6 +619,7 @@ describe("codex cancel", () => {
     const proc = fakeAppServer({ hang: true });
     let killCalls = 0;
     const spawnOptions: SpawnOptionsLike[] = [];
+    const taskkills: { command: string; args: readonly string[] }[] = [];
     const adapter = new CodexAdapter({
       dataDir: dir.data,
       exePath: exe,
@@ -628,6 +630,12 @@ describe("codex cancel", () => {
       },
       killProcess: () => {
         killCalls += 1;
+      },
+      // 注入假 taskkill：Linux 上不真 spawn（异步 ENOENT 会拖垮整文件），
+      // Windows 上也不真杀假 pid 4747，只断言命令与参数。
+      taskkillSpawn: (command, args) => {
+        taskkills.push({ command, args });
+        return { on: () => undefined };
       },
     });
     const run = adapter.run(input({ workspace_path: dir.work }));
@@ -645,6 +653,10 @@ describe("codex cancel", () => {
     assert.equal(spawnOptions.length, 1);
     assert.notEqual(spawnOptions[0]!.detached, true);
     assert.equal(killCalls, 0);
+    assert.ok(taskkills.length >= 1, "win32 取消必须走 taskkill");
+    for (const call of taskkills) {
+      assert.deepEqual(call, { command: "taskkill", args: ["/PID", "4747", "/T", "/F"] });
+    }
     assert.ok(sentMethods(proc).includes("turn/interrupt"));
   });
 });
@@ -715,8 +727,8 @@ describe("codex through the app", () => {
       ["mock", "cc-haha", "dsh", "mcode", "antigravity", "claude-code", "codex", "hermes"],
     );
     const codex = harnesses.find((item) => item.id === "codex")!;
-    assert.ok(["ready", "not_configured", "not_installed"].includes(codex.availability));
-    if (codex.availability === "ready") {
+    assert.ok(["unverified", "not_configured", "not_installed"].includes(codex.availability));
+    if (codex.availability === "unverified") {
       assert.equal(codex.version, "0.177.4");
       assert.equal(codex.auth_state, "configured");
     }
@@ -753,7 +765,7 @@ describe("codex slots", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "1.4.0");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.slots, true);
   });
 

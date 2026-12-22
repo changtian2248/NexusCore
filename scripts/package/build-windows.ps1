@@ -11,7 +11,7 @@
     - <OutputDir>\build-info.txt                             (UTC time, version, unsigned notice, SHA256)
   Installer/zip are optional through -SkipInstaller / -SkipPortable.
   The Tauri shell binary is read from .dispatch\cargo-target\release\nexuscore-desktop.exe
-  (produced by work order M6-BE-01).
+  (stamped after every real build; see -SkipBuild).
 
   NOTE: this file is intentionally ASCII-only. Windows PowerShell 5.1 reads BOM-less scripts
   as ANSI, so the non-ASCII manual file name is assembled from Unicode code points below.
@@ -21,7 +21,14 @@
 
 .PARAMETER SkipBuild
   Skip the pnpm and cargo build phases; reuse existing build outputs and the existing
-  .dispatch\cargo-target\release\nexuscore-desktop.exe.
+  .dispatch\cargo-target\release\nexuscore-desktop.exe. The outputs must carry a build
+  stamp matching the current workspace (scripts/package/build-info.mjs); a stale exe
+  paired with newer sources is refused, not packaged.
+
+.PARAMETER Offline
+  Force cargo --offline (a developer machine with a pre-warmed crate cache). The default
+  allows cargo to fetch crates, because a clean CI runner has no such cache and the old
+  offline default meant only one machine on earth could build this.
 
 .PARAMETER SkipInstaller
   Do not build the NSIS installer (portable staging + zip only).
@@ -30,7 +37,7 @@
   Do not create the portable zip.
 
 .PARAMETER NodeExe
-  node.exe bundled into resources\node\node.exe (default C:\Program Files\nodejs\node.exe, Node 24+).
+  node.exe bundled into resources\node\node.exe (default: node on PATH, Node 24+).
 
 .PARAMETER Makensis
   makensis.exe path (default C:\Program Files (x86)\NSIS\makensis.exe).
@@ -48,9 +55,10 @@ param(
   [ValidateSet('Release')]
   [string]$Configuration = 'Release',
   [switch]$SkipBuild,
+  [switch]$Offline,
   [switch]$SkipInstaller,
   [switch]$SkipPortable,
-  [string]$NodeExe = 'C:\Program Files\nodejs\node.exe',
+  [string]$NodeExe = '',
   [string]$Makensis = 'C:\Program Files (x86)\NSIS\makensis.exe',
   [string]$OutputDir = 'dist-package'
 )
@@ -58,7 +66,9 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$script:Version = '0.1.0'
+# One source for the version: the root package.json. Hardcoding it here (and in
+# the Linux script, and in the NSIS default) is how artifacts drift apart.
+$script:Version = $null
 $script:Prefix = '[build-windows]'
 
 function Write-Step {
@@ -124,6 +134,8 @@ try {
     Stop-Build ("repo root not found from script location: {0}" -f $PSScriptRoot)
   }
   Set-Location -LiteralPath $repoRoot
+  $script:Version = (& node (Join-Path $repoRoot 'scripts\package\build-info.mjs') version | Select-Object -First 1).Trim()
+  if ([string]::IsNullOrWhiteSpace($script:Version)) { Stop-Build 'could not read the product version from package.json' }
   Write-Step ("repo root: {0}" -f $repoRoot)
   Write-Step ("packaging NexusCore {0} (configuration {1}; unsigned build)" -f $script:Version, $Configuration)
 
@@ -167,7 +179,7 @@ try {
   # ---------------------------------------------------------------------------
   if (-not $SkipBuild) {
     if (-not (Test-Path -LiteralPath $tauriManifest -PathType Leaf)) {
-      Stop-Build ("missing Tauri shell manifest: {0}. Complete work order M6-BE-01 (apps\desktop\src-tauri) first, or pass -SkipBuild to reuse existing artifacts." -f $tauriManifest)
+      Stop-Build ("missing Tauri shell manifest: {0}. apps\desktop\src-tauri should be in the repo; check the checkout." -f $tauriManifest)
     }
 
     Invoke-Pnpm -Label '@nexuscore/contracts build' -Arguments @('--filter', '@nexuscore/contracts', 'build')
@@ -180,10 +192,14 @@ try {
       }
     }
 
-    Write-Step 'running cargo build --release --offline (Tauri shell; log: <OutputDir>\logs\cargo-build.log)'
     $cargoLog = Join-Path $logsDir 'cargo-build.log'
-    $env:CARGO_NET_OFFLINE = 'true'
-    $cargoCommand = 'set CARGO_NET_OFFLINE=true&& cargo build --release --offline --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
+    if ($Offline) {
+      Write-Step 'running cargo build --release --offline (Tauri shell; log: <OutputDir>\logs\cargo-build.log)'
+      $cargoCommand = 'set CARGO_NET_OFFLINE=true&& cargo build --release --offline --locked --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
+    } else {
+      Write-Step 'running cargo build --release --locked (Tauri shell, online fetch allowed; log: <OutputDir>\logs\cargo-build.log)'
+      $cargoCommand = 'cargo build --release --locked --manifest-path "apps\desktop\src-tauri\Cargo.toml" --target-dir ".dispatch\cargo-target" > "' + $cargoLog + '" 2>&1'
+    }
     & cmd.exe /d /s /c $cargoCommand
     $cargoExit = $LASTEXITCODE
     if ($cargoExit -ne 0) {
@@ -191,14 +207,18 @@ try {
         Write-Host ("{0} ---- last 30 lines of {1} ----" -f $script:Prefix, $cargoLog)
         Get-Content -LiteralPath $cargoLog -Tail 30 | ForEach-Object { Write-Host ("  {0}" -f $_) }
       }
-      Stop-Build ("cargo build failed with exit code {0}. The offline crate cache is probably incomplete (CARGO_NET_OFFLINE=true, --offline). Fill the local cargo cache, or build on a machine/CI that has the crates; full log: {1}" -f $cargoExit, $cargoLog)
+      Stop-Build ("cargo build failed with exit code {0}. With -Offline the local crate cache must be complete; without it cargo needs network access to crates.io. Full log: {1}" -f $cargoExit, $cargoLog)
     }
+    & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') stamp (Join-Path $repoRoot '.dispatch\cargo-target\release')
+    if ($LASTEXITCODE -ne 0) { Stop-Build 'could not stamp the build outputs' }
   } else {
-    Write-Step 'skipping build phases (-SkipBuild)'
+    Write-Step 'skipping build phases (-SkipBuild); verifying the outputs match this workspace'
+    & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') 'verify-stamp' (Join-Path $repoRoot '.dispatch\cargo-target\release')
+    if ($LASTEXITCODE -ne 0) { Stop-Build 'refusing to package stale build outputs (see above)' }
   }
 
   if (-not (Test-Path -LiteralPath $tauriExeSource -PathType Leaf)) {
-    Stop-Build ("Tauri shell binary not found: {0}. Complete M6-BE-01 (cargo build --release --offline) and run without -SkipBuild, or check that the offline cargo build succeeded." -f $tauriExeSource)
+    Stop-Build ("Tauri shell binary not found: {0}. Run without -SkipBuild, or check that the cargo build actually succeeded." -f $tauriExeSource)
   }
 
   # ---------------------------------------------------------------------------
@@ -221,11 +241,25 @@ try {
 
   # 3.1 Runtime: server dist + hoisted production node_modules + package.json
   Invoke-Pnpm -Label 'deploy @nexuscore/server -> resources\app\runtime' -Arguments @('--filter', '@nexuscore/server', 'deploy', '--prod', '--config.node-linker=hoisted', $runtimeDir)
-  foreach ($required in @((Join-Path $runtimeDir 'dist\main.js'), (Join-Path $runtimeDir 'node_modules\fastify\fastify.js'), (Join-Path $runtimeDir 'package.json'))) {
+  foreach ($required in @((Join-Path $runtimeDir 'dist\main.js'), (Join-Path $runtimeDir 'dist\cli\main.js'), (Join-Path $runtimeDir 'node_modules\fastify\fastify.js'), (Join-Path $runtimeDir 'package.json'))) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
       Stop-Build ("runtime deploy incomplete, missing: {0}" -f $required)
     }
   }
+
+  # D19: sources and tests stay out of the installer. The files whitelist in
+  # package.json governs the deploy; this asserts it, so a broken whitelist
+  # turns packaging red instead of shipping test/ to users.
+  foreach ($leaked in @('src', 'test', 'dist-test', 'node_modules\@nexuscore\contracts\src', 'node_modules\@nexuscore\contracts\test')) {
+    if (Test-Path -LiteralPath (Join-Path $runtimeDir $leaked)) {
+      Stop-Build ("runtime deploy leaked sources/tests into the package: {0}" -f (Join-Path $runtimeDir $leaked))
+    }
+  }
+
+  # Build info inside the package: server / CLI / About page all read it, so
+  # "which code is this user running" has one answer, the commit.
+  & node (Join-Path $repoRoot 'scripts\package\build-info.mjs') write (Join-Path $resourcesDir 'build-info.json') 'win-x64'
+  if ($LASTEXITCODE -ne 0) { Stop-Build 'could not write resources\build-info.json' }
 
   # 3.2 Gateway (single zero-dependency ESM file; gateway tests are not shipped)
   Copy-FileStrict -Source $gatewaySource -Destination (Join-Path $appDir 'gateway\server.mjs') -Label 'gateway (apps\desktop\gateway\server.mjs; produced by M6-BE-01)'
@@ -245,7 +279,14 @@ try {
     }
   }
 
-  # 3.4 Bundled node.exe (Node.js 24+)
+  # 3.4 Bundled node.exe (Node.js 24+). Default: the node on PATH, then the
+  # standard install location. The old default was one machine's absolute
+  # path, which a clean CI runner does not have.
+  if ([string]::IsNullOrWhiteSpace($NodeExe)) {
+    $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+    if ($null -ne $nodeCommand) { $NodeExe = $nodeCommand.Source }
+    else { $NodeExe = 'C:\Program Files\nodejs\node.exe' }
+  }
   if (-not (Test-Path -LiteralPath $NodeExe -PathType Leaf)) {
     Stop-Build ("node.exe not found: {0}. Install Node.js 24+ (https://nodejs.org) or pass -NodeExe <path to node.exe>." -f $NodeExe)
   }
@@ -260,11 +301,42 @@ try {
   Write-Step ("bundling node {0} from {1}" -f $nodeVersion, $NodeExe)
   Copy-FileStrict -Source $NodeExe -Destination (Join-Path $resourcesDir 'node\node.exe') -Label 'node.exe'
 
+  # A11: npm must ship with the bundle. The install engine runs npm and the
+  # target machine has no Node of its own, so a node-only bundle makes
+  # one-click install fail on every clean machine. Official Windows layout
+  # puts npm in node_modules\npm next to node.exe; the server looks there.
+  $nodeDir = Split-Path -Parent $NodeExe
+  $npmSource = $null
+  foreach ($candidate in @((Join-Path $nodeDir 'node_modules\npm'), (Join-Path $nodeDir '..\lib\node_modules\npm'))) {
+    if (Test-Path -LiteralPath (Join-Path $candidate 'bin\npm-cli.js') -PathType Leaf) { $npmSource = $candidate; break }
+  }
+  if ($null -eq $npmSource) {
+    Stop-Build ("npm not found next to node.exe ({0}). Install official Node.js (it bundles npm); a node-only runtime cannot ship." -f $NodeExe)
+  }
+  $npmDest = Join-Path $resourcesDir 'node\node_modules\npm'
+  New-Item -ItemType Directory -Force -Path (Split-Path -Parent $npmDest) | Out-Null
+  Copy-Item -LiteralPath $npmSource -Destination $npmDest -Recurse -Force
+  Write-Step ("bundling npm from {0}" -f $npmSource)
+  # Build assertion: node + npm present, and the bundled Node satisfies the
+  # engines intersection of the known harnesses (major >= 24 is not enough).
+  & $NodeExe (Join-Path $repoRoot 'scripts\package\check-bundled-runtime.mjs') (Join-Path $resourcesDir 'node') 'node.exe'
+  if ($LASTEXITCODE -ne 0) { Stop-Build "bundled runtime check failed (see above)" }
+
   # 3.5 Tauri shell -> NexusCore.exe
   Copy-FileStrict -Source $tauriExeSource -Destination (Join-Path $stagingDir 'NexusCore.exe') -Label 'Tauri shell (.dispatch\cargo-target\release\nexuscore-desktop.exe)'
 
+  # 3.5b CLI shim -> bin\nexuscore.cmd
+  # The installer puts <install>\bin on the user PATH, not the install root:
+  # NexusCore.exe lives in the root, and PATHEXT would pick the .exe over a
+  # .cmd of the same name every time. In bin\ there is nothing to shadow it.
+  Copy-FileStrict -Source (Join-Path $repoRoot 'packaging\windows\nexuscore.cmd') -Destination (Join-Path $stagingDir 'bin\nexuscore.cmd') -Label 'CLI shim (packaging\windows\nexuscore.cmd)'
+
   # 3.6 Documents
   Copy-FileStrict -Source $manualSource -Destination $manualDest -Label ('Chinese user manual (docs\' + $manualBase + '_zh-CN.md)')
+  Copy-FileStrict -Source (Join-Path $repoRoot 'docs\CLI_MANUAL_en.md') -Destination (Join-Path $resourcesDir 'docs\CLI_MANUAL_en.md') -Label 'docs\CLI_MANUAL_en.md'
+  $cliManualZh = Get-ChildItem -LiteralPath (Join-Path $repoRoot 'docs') -Filter 'CLI_*_zh-CN.md' | Select-Object -First 1
+  if ($null -eq $cliManualZh) { Stop-Build 'Chinese CLI manual not found under docs (CLI_*_zh-CN.md)' }
+  Copy-FileStrict -Source $cliManualZh.FullName -Destination (Join-Path $resourcesDir ('docs\' + $cliManualZh.Name)) -Label 'Chinese CLI manual'
   Copy-FileStrict -Source (Join-Path $repoRoot 'docs\LICENSES.md') -Destination (Join-Path $resourcesDir 'docs\LICENSES.md') -Label 'docs\LICENSES.md'
   $readmeSource = Join-Path $repoRoot 'README.md'
   if (Test-Path -LiteralPath $readmeSource -PathType Leaf) {
@@ -330,6 +402,10 @@ try {
   $lines.Add('=============================')
   $lines.Add(('built_at_utc: {0}' -f [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')))
   $lines.Add(('version: {0}' -f $script:Version))
+  $buildInfoJson = Get-Content -LiteralPath (Join-Path $resourcesDir 'build-info.json') -Raw | ConvertFrom-Json
+  $lines.Add(('commit: {0}' -f $buildInfoJson.commit))
+  $lines.Add(('dirty: {0}' -f $buildInfoJson.dirty))
+  $lines.Add(('toolchain: {0}' -f ($buildInfoJson.toolchain | ConvertTo-Json -Compress)))
   $lines.Add(('configuration: {0}' -f $Configuration))
   $lines.Add('platform: win-x64')
   $lines.Add('signed: false (installer and binaries are NOT code-signed; Windows SmartScreen may warn on first run)')

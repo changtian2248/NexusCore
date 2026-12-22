@@ -32,7 +32,7 @@ interface Boot {
   events: TeamEvent[];
 }
 
-function boot(): Boot {
+function boot(now?: () => string): Boot {
   const dir = mkdtempSync(join(tmpdir(), "team-tasks-"));
   roots.push(dir);
   const store = new Store(dir);
@@ -41,7 +41,7 @@ function boot(): Boot {
     registry.register(adapter);
   }
   const runtime = new SessionRuntime(store, registry);
-  const service = new TeamService({ store, dataDir: dir, runtime });
+  const service = new TeamService({ store, dataDir: dir, runtime, ...(now === undefined ? {} : { now }) });
   const events: TeamEvent[] = [];
   service.subscribe((event) => {
     events.push(event);
@@ -210,11 +210,15 @@ describe("TeamService 任务板（04b）", () => {
   });
 
   it("updateTask 改字段（含清空）与成员校验", async () => {
-    const b = boot();
+    // 可控时钟：断言 updated_at 推进不能靠真实时钟——创建和更新落在同一毫秒时
+    // （快慢机器都可能，D17 限单核复跑就撞到过）ISO 时间戳一模一样。
+    let clock = "2026-03-01T00:00:00.000Z";
+    const b = boot(() => clock);
     const { teamId, memberIds } = await makeTeam(b);
     const task = b.service.createTask(teamId, { title: "T", description: "d" });
     const before = b.store.getTeamTask(task.id);
     assert.ok(before !== undefined);
+    clock = "2026-03-01T00:00:01.000Z";
 
     const updated = b.service.updateTask(teamId, task.id, {
       title: "新标题",
@@ -232,6 +236,7 @@ describe("TeamService 任务板（04b）", () => {
     assert.equal(updated.max_attempts, 7);
     assert.equal(updated.assignee_member_id, memberIds[2]);
     assert.deepEqual(updated.writable_scope, ["src/b"]);
+    assert.equal(updated.updated_at, "2026-03-01T00:00:01.000Z");
     assert.notEqual(updated.updated_at, before.updated_at);
 
     const row = b.store.getTeamTask(task.id);

@@ -46,7 +46,7 @@ function scopeRow(id: string, over: Partial<MemoryScopeRow> = {}): MemoryScopeRo
     kind: "user",
     owner: "owner",
     name: id,
-    access_policy: "shared",
+    access_policy: "granted",
     created_at: "2026-01-01T00:00:00.000Z",
     updated_at: "2026-01-01T00:00:00.000Z",
     ...over,
@@ -151,7 +151,7 @@ describe("MemoryStore 迁移与表", () => {
       .prepare("SELECT version FROM memory_migrations")
       .all()
       .map((row) => Number((row as { version: number }).version));
-    assert.deepEqual(versions, [1, 2, 3]);
+    assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7]);
     const names = new Set(
       store.db
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -173,7 +173,7 @@ describe("MemoryStore 迁移与表", () => {
         .prepare("SELECT version FROM memory_migrations")
         .all()
         .map((row) => Number((row as { version: number }).version));
-      assert.deepEqual(versions, [1, 2, 3]);
+      assert.deepEqual(versions, [1, 2, 3, 4, 5, 6, 7]);
       assert.equal(second.getMemoryScope("scope_reopen")?.id, "scope_reopen");
       assert.equal(second.getMemoryEntry("e_reopen")?.title, "保留");
       second.close();

@@ -3,6 +3,7 @@ import {
   type HarnessAdapter,
   type HarnessDescriptor,
 } from "@nexuscore/contracts";
+import { applyHonestState } from "./honest-state.js";
 
 export interface RegisteredAdapter {
   adapter: HarnessAdapter;
@@ -18,6 +19,7 @@ function unsupported(id: string, reason: string): HarnessDescriptor {
     installed: false,
     version: null,
     auth_state: "unknown",
+    install_state: "unsupported",
     availability: "unsupported",
     unavailable_reason: reason,
     capabilities: {
@@ -69,12 +71,13 @@ export class AdapterRegistry {
   }
 
   async describe(entry: RegisteredAdapter): Promise<HarnessDescriptor> {
-    if (entry.fallback) return entry.fallback;
+    // A1：每条出站描述都过诚实状态收口，适配器自报的 ready/推荐一律不算数。
+    if (entry.fallback) return applyHonestState(entry.fallback);
     try {
-      return await entry.adapter.describe();
+      return applyHonestState(await entry.adapter.describe());
     } catch (error) {
       const message = error instanceof Error ? error.message : "describe() 失败";
-      return unsupported(entry.adapter.id, message);
+      return applyHonestState(unsupported(entry.adapter.id, message));
     }
   }
 }

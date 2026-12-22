@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "id": "nexus-theme-ember",
+  "name": "Ember",
+  "version": "1.0.0",
+  "author": "NexusCore",
+  "entry": "index.html",
+  "icon": "icon.png",
+  "ui_protocol": 1,
+  "theme_role": "theme",
+  "theme": {
+    "tokens": {
+      "--bg-app": "#07080A",
+      "--accent": "#FF7A29",
+      "--accent-end": "#FFC24D",
+      "--text-primary": "#F5EDE3"
+    }
+  },
+  "boot": {
+    "timeout_ms": 15000,
+    "background": "#07080A",
+    "asset": "boot/ember.mp4",
+    "poster": "boot/hold.webp",
+    "short_start_ms": 10800,
+    "hold_start_ms": 11000,
+    "end_ms": 12000
+  },
+  "meta": { "short_asset": "boot/tail.mp4" },
+  "audio": {
+    "skip_auto_boot": true,
+    "assets": {
+      "boot": "sounds/boot.ogg",
+      "click": "sounds/click.ogg",
+      "hover": "sounds/hover.ogg",
+      "notify": "sounds/notify.ogg",
+      "success": "sounds/success.ogg",
+      "error": "sounds/error.ogg",
+      "tab-switch": "sounds/tab-switch.ogg"
+    },
+    "fallbacks": {
+      "boot": "sounds/boot.mp3",
+      "click": "sounds/click.mp3",
+      "hover": "sounds/hover.mp3",
+      "notify": "sounds/notify.mp3",
+      "success": "sounds/success.mp3",
+      "error": "sounds/error.mp3",
+      "tab-switch": "sounds/tab-switch.mp3"
+    },
+    "bindings": {
+      "boot": "boot",
+      "click": "click",
+      "hover": "hover",
+      "notify": "notify",
+      "success": "success",
+      "error": "error",
+      "tab-switch": "tab-switch"
+    }
+  }
+}

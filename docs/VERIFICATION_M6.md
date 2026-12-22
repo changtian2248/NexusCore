@@ -67,7 +67,7 @@
 
 - **Windows 安装器与 exe 未签名**：`build-info.txt` 记录 `signed: false`；首次运行/安装可能触发 SmartScreen 提示；未做代码签名。
 - **无自动更新**：无更新服务器/签名校验/增量更新；0.1.0 升级为手动覆盖安装或解压新版便携包；数据目录独立保留；SQLite 迁移只向前（降级需先备份数据目录）。
-- **卸载清理边界**：新版交互卸载弹窗询问是否删除 `%USERPROFILE%\.nexuscore`（默认“是”），静默 `/S` 默认保留、`/S /PURGEDATA` 彻底删除；卸载同时清理 `%LOCALAPPDATA%\com.NexusCore.desktop`（旧版 WebView2 缓存）。通过 `NEXUSCORE_DATA_DIR` 自定义的数据目录不会被卸载器自动删除，需手动清理；交互弹窗未做 GUI 自动化点按（静默两种语义实测）；HiBit 等工具若按名称匹配到源码工作区 `C:\chang_tian_\NexusCore` 或开发期缓存（如 `claude-cli-nodejs` 缓存），不属于安装器产生的残留。
+- **卸载清理边界**：新版交互卸载弹窗询问是否删除 `%USERPROFILE%\.nexuscore`（默认“是”），静默 `/S` 默认保留、`/S /PURGEDATA` 彻底删除；卸载同时清理 `%LOCALAPPDATA%\com.NexusCore.desktop`（旧版 WebView2 缓存）。通过 `NEXUSCORE_DATA_DIR` 自定义的数据目录不会被卸载器自动删除，需手动清理；交互弹窗未做 GUI 自动化点按（静默两种语义实测）；HiBit 等工具若按名称匹配到源码工作区 `<开发机工作区>\NexusCore` 或开发期缓存（如 `claude-cli-nodejs` 缓存），不属于安装器产生的残留。
 - **Linux 包未在本机产出、CI 未实跑**：仅交付 `build-linux.sh`、`.desktop`、`build-linux.yml`（另可选 `build-windows.yml`）；原因见 §1.4（D-046 ④）；Linux 实机 `.deb`/AppImage 行为、依赖列表、glibc 兼容性未经实测。
 - **远程部署未在真实远程服务器验证**：systemd/Caddy/Nginx/远程脚本仅语法与静态审阅，网关远程模式仅自动化测试（见 `VERIFICATION_CT6.md`）。
 - **真实 harness 未打包**：`codex`/`cc-haha`/`dsh`/`mcode`/`claude-code`/`hermes`/`antigravity` 由用户本机安装与登录，安装包只带 NexusCore 运行时与 Node；未做真实模型端到端（CT3 canary 除外）。

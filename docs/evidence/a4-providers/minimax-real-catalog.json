@@ -1,0 +1,20 @@
+{
+  "recorded_at": "2026-12-20T11:19:01.420Z",
+  "method": "真实调用（青柠授权，输出硬上限 8000 万 token）：全新数据目录里建 MiniMax 国内供应商，从 ~/.nexuscore-secrets/minimax.env 导入凭据进口令加密库，再显式拉取模型目录。密钥只从文件进服务端内存和请求头，没打印、没进录制（末四位也不录）。",
+  "steps": [
+    { "step": "create_provider", "base_url": "https://api.minimaxi.com/v1", "credential_set": false },
+    { "step": "import_credential_from_env_file", "set": true, "last4": "<redacted>", "backend": "passphrase_vault", "warnings": [] },
+    {
+      "step": "fetch_real_model_catalog",
+      "endpoint": "GET https://api.minimaxi.com/v1/models",
+      "fetched": 11,
+      "model_ids": ["DeepSeek-Flash", "MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed", "MiniMax-M2.5", "MiniMax-M2.5-highspeed", "MiniMax-M2.1", "MiniMax-M2.1-highspeed", "MiniMax-M2"],
+      "target_present": true,
+      "usage": null,
+      "usage_note": "GET /models 不消耗输出 token，上游也不回 usage。这次输出消耗 0。"
+    },
+    { "step": "mcode_managed_config", "exists": true, "has_base_url": true, "has_model": true, "has_api_key_field": false },
+    { "step": "scan_data_dir_for_real_key", "hits": [] }
+  ],
+  "verdict": "凭据导入、加密库、带钥匙的真实上游认证、模型目录落库、mcode 受管配置生成，这一段是真的。经外部工具二进制发消息那步这条线没跑（A8 已用同一端点真调通 Claude Code 工具桥），不冒充。"
+}

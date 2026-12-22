@@ -6,11 +6,13 @@
 > 原则：每一步都能独立验证；安全、持久化、错误处理从第一阶段起设计，不等到打包时补做。
 > 每个里程碑结束必须产出 `docs/VERIFICATION_M<N>.md`：测试命令、环境、实际结果、证据位置、未覆盖项、下一步；关键测试由主控在最终代码版本上亲自复跑。
 
+> **A1 口径修正（2026-12-20）**：下面各阶段的「完成 / 工程闭环 / 全部完成」是当时的工程记录，不是当前验证结论。按 `docs/VERIFICATION_GOVERNANCE.md`，工程状态和验证轴分开记；七家真实执行器当前验证轴全部未验证，旧路径真实运行只算历史（原始证据没入库）。当前状态只认 `packages/contracts/src/capability-matrix.ts`，别引用本页的旧 ✅ 宣称任何真实链路已验证。
+
 ---
 
 ## 当前状态（2026-12-17 启动）
 
-- 工作区 `C:\chang_tian_\NexusCore`：从旧项目搬来的图纸（`docs/` 语义规范与反面教材、`scripts/verify-env/` 参考脚本）与任务书；**M0-A 静态事实已完成并通过主控复核**（`docs/HARNESS_SHAPES.md`、`docs/ENV_INVENTORY.md`、`scripts/probes/run_probe.py`，见 `docs/VERIFICATION_M0.md`）；M0-B 真实探测等用户指定账号/模型；产品代码自 M1-BE-01 起。
+- 工作区 `<开发机工作区>\NexusCore`：从旧项目搬来的图纸（`docs/` 语义规范与反面教材、`scripts/verify-env/` 参考脚本）与任务书；**M0-A 静态事实已完成并通过主控复核**（`docs/HARNESS_SHAPES.md`、`docs/ENV_INVENTORY.md`、`scripts/probes/run_probe.py`，见 `docs/VERIFICATION_M0.md`）；M0-B 真实探测等用户指定账号/模型；产品代码自 M1-BE-01 起。
 - 已落地的协调资产：`PROJECT_CHARTER.md`、`ROADMAP.md`、`DELEGATION_PROTOCOL.md`、`PRODUCT_DECISIONS.md`、`TASK_BOOK_v2.md`、`scripts/dispatch_grok47.py`（后端派单器，`--dry-run` 自检通过）。
 - 已确认决策（见 `PRODUCT_DECISIONS.md`）：D-015 TS 全栈 + Tauri 2 桌面壳；D-016 真测由用户主导/授权、场景要完整（如开发小游戏），开发期不花额度、用静态勘察 + mock 执行器；D-017 连续推进 + 阶段汇报。
 - 本机事实（只读核验）：Node v26.13.1（内置 `node:sqlite` 可用）、pnpm 12.26.0、npm 11.20.0、Python 3.14.10、cargo/rustc 1.100.1、WebView2 159 已装、C 盘约 53.6G 可用；cc-haha 已装（sidecar `cli` 入口，grok OAuth 文件存在，本地代理 7899 在监听）；codex、agy（1.5.32）在 PATH；mcode / dsh / hermes 不在 PATH；3456 端口当前未监听。git 已装但全局 user.name/email 未配置。

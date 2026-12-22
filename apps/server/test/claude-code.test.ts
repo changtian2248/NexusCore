@@ -94,12 +94,12 @@ describe("claude-code describe", () => {
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "missing");
     assert.equal(descriptor.availability, "not_installed");
-    assert.match(descriptor.unavailable_reason ?? "", /claude\.exe/);
+    assert.match(descriptor.unavailable_reason ?? "", /没找到 Claude Code/);
     assert.match(descriptor.unavailable_reason ?? "", /config\.json/);
     assert.deepEqual(descriptor.models, []);
     assert.equal(descriptor.capabilities.streaming, true);
-    assert.equal(descriptor.capabilities.models, false);
-    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "max", "auto"]);
+    assert.equal(descriptor.capabilities.models, true); // A5：吃模型参数，目录空也能手填
+    assert.deepEqual(descriptor.capabilities.efforts, ["low", "medium", "high", "xhigh", "max"]); // A5：auto 非法（静默降级）;
   });
 
   it("is ready when config.exe exists and credentials are non-empty", async () => {
@@ -113,7 +113,7 @@ describe("claude-code describe", () => {
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, null);
     assert.equal(descriptor.auth_state, "configured");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.unavailable_reason, null);
   });
 
@@ -145,6 +145,7 @@ describe("claude-code describe", () => {
       homeDir: dir.home,
       dataDir: dir.data,
       envPath: [decoy, dir.bin].join(delimiter),
+      platform: "win32", // A10：.cmd 是 Windows 形态，Linux 上不该认它
     });
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
@@ -155,6 +156,7 @@ describe("claude-code describe", () => {
       homeDir: dir.home,
       dataDir: dir.data,
       envPath: decoy,
+      platform: "win32",
     });
     const missed = await onlyDecoy.describe();
     assert.equal(missed.installed, false);
@@ -179,7 +181,7 @@ describe("claude-code describe", () => {
 });
 
 describe("claude-code argv", () => {
-  it("passes a short prompt inline for an exe", async () => {
+  it("keeps even a short prompt out of argv", async () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe);
@@ -208,7 +210,6 @@ describe("claude-code argv", () => {
     assert.equal(call.verbatim, undefined);
     assert.deepEqual(call.args, [
       "-p",
-      "列一下",
       "--verbose",
       "--output-format",
       "stream-json",
@@ -225,7 +226,7 @@ describe("claude-code argv", () => {
     assert.equal(call.cwd, dir.work);
   });
 
-  it("routes a cmd shim through cmd.exe and an @ file, then deletes the file", async () => {
+  it("routes a cmd shim through cmd.exe with the prompt on stdin", async () => {
     const dir = scratch();
     const shim = join(dir.bin, "claude.cmd");
     touch(shim);
@@ -234,14 +235,7 @@ describe("claude-code argv", () => {
     process.env["ComSpec"] = join(dir.bin, "cmd.exe");
     const prompt = "原文不要进命令行";
     let captured = "";
-    const spawn: SpawnImpl = (command, args, options) => {
-      const line = String(args[3] ?? "");
-      const match = /@("?)([^"\s]+)/.exec(line);
-      if (match?.[2]) captured = match[2];
-      assert.equal(captured !== "" && existsSync(captured), true);
-      assert.equal(readFileSync(captured, "utf8"), prompt);
-      return inner.spawn(command, args, options);
-    };
+    const spawn: SpawnImpl = (command, args, options) => inner.spawn(command, args, options);
     try {
       const adapter = new ClaudeCodeAdapter({
         homeDir: dir.home,
@@ -261,13 +255,11 @@ describe("claude-code argv", () => {
     assert.equal(call.verbatim, true);
     const line = call.args[3]!;
     assert.equal(line.includes("原文不要进命令行"), false);
-    assert.match(line, /-p @/);
-    assert.match(line, /claude-code-/);
-    assert.match(line, /\.prompt\.txt/);
-    assert.equal(existsSync(captured), false);
+    // A2 实测 -p @文件 不展开，模型只收到路径字符串。不许再出现。
+    assert.equal(line.includes("@"), false);
   });
 
-  it("writes an overlong exe prompt to a file and deletes it", async () => {
+  it("sends an overlong exe prompt over stdin", async () => {
     const dir = scratch();
     const exe = join(dir.bin, "claude.exe");
     touch(exe);
@@ -282,12 +274,7 @@ describe("claude-code argv", () => {
     const text = "长".repeat(16_001);
     await collect(adapter.run(input({ text, workspace_path: dir.work })).events);
     const args = rec.calls[0]!.args;
-    const prompt = args[args.indexOf("-p") + 1]!;
-    assert.equal(prompt.startsWith("@"), true);
-    const file = prompt.slice(1);
-    assert.match(file, /claude-code-/);
-    assert.equal(file.endsWith(".prompt.txt"), true);
-    assert.equal(existsSync(file), false);
+    assert.equal(args.some((a) => a.startsWith("@")), false);
     assert.equal(args.includes(text), false);
   });
 
@@ -308,7 +295,7 @@ describe("claude-code argv", () => {
     const cases: Partial<AdapterRunInput>[] = [
       { model: "claude sonnet" },
       { model: "a&b" },
-      { effort: "xhigh" },
+      { effort: "auto" }, // A2/A5：xhigh 合法，auto 才是非法（静默降级）
       { permission_mode: "yolo" },
       { harness_session_id: "id with space" },
       { harness_session_id: "../etc" },
@@ -358,6 +345,7 @@ describe("claude-code stream", () => {
         "item.tool_call",
         "item.tool_result",
         "usage",
+        "adapter.warning",
       ],
     );
     assert.equal(dataOf(events[0])["harness_session_id"], "sess-cc-1");
@@ -379,7 +367,7 @@ describe("claude-code stream", () => {
     assert.equal(usage.cache_read_tokens, 3);
     assert.equal(usage.cache_write_tokens, 2);
     assert.equal(usage.reasoning_tokens, null);
-    assert.equal(usage.total_tokens, null);
+    assert.equal(usage.total_tokens, 23, "官方不带 total，分量求和；以前恒 null，账本少一列");
     assert.equal(usage.source, "provider");
     assert.equal(usage.final, true);
     assert.equal(
@@ -417,7 +405,7 @@ describe("claude-code stream", () => {
       })(),
       (error: unknown) => {
         assert.ok(error instanceof NxcError);
-        assert.equal(error.code, ERROR_CODES.HARNESS_EXEC_FAILED);
+        assert.equal(error.code, ERROR_CODES.HARNESS_NOT_LOGGED_IN);
         assert.equal(error.message.includes("sk-"), false);
         assert.match(error.message, /Not logged in/);
         return true;
@@ -624,7 +612,7 @@ describe("claude-code 托管槽位", () => {
     const descriptor = await adapter.describe();
     assert.equal(descriptor.installed, true);
     assert.equal(descriptor.version, "1.0.7");
-    assert.equal(descriptor.availability, "ready");
+    assert.equal(descriptor.availability, "unverified");
     assert.equal(descriptor.capabilities.slots, true);
   });
 

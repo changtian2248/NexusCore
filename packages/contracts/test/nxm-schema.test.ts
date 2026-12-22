@@ -6,7 +6,9 @@ import {
   MEMORY_ACCESS_ACTIONS,
   MEMORY_SCOPE_ACCESS_POLICIES,
   MEMORY_SCOPE_KINDS,
+  MEMORY_TOOL_DEFINITIONS,
   NEXUS_MEMORY_TOOLS,
+  memoryToolsForAccess,
   createMemoryScopeBodySchema,
   forgetEntryBodySchema,
   freshEyesRunBodySchema,
@@ -75,7 +77,7 @@ const scope = {
   kind: "user",
   owner: "owner",
   name: "用户",
-  access_policy: "shared",
+  access_policy: "granted",
   created_at: NOW,
   updated_at: NOW,
 } as const;
@@ -122,7 +124,7 @@ const injection = {
 describe("nxm 枚举", () => {
   it("冻结长度与唯一性", () => {
     assert.equal(MEMORY_SCOPE_KINDS.length, 5);
-    assert.equal(MEMORY_SCOPE_ACCESS_POLICIES.length, 3);
+    assert.equal(MEMORY_SCOPE_ACCESS_POLICIES.length, 2); // C7 删掉没有授权语义的 shared
     assert.equal(MEMORY_ENTRY_TYPES.length, 4);
     assert.equal(NXM_ENTRY_STATUSES.length, 3);
     assert.equal(NEXUS_MEMORY_TOOLS.length, 6);
@@ -321,7 +323,40 @@ describe("nxm/tools", () => {
     assert.ok(memoryToolReadInputSchema.safeParse({ scope_id: "s1", entry_id: "e1" }).success);
     assert.equal(memoryToolReadInputSchema.safeParse({ scope_id: "s1" }).success, false);
 
-    assert.equal(memoryToolUpsertInputSchema, nxmCreateMemoryEntryBodySchema);
+    // C8：upsert 不再等于 create。带 entry_id 是更新，必须带 revision。
+    assert.notEqual(memoryToolUpsertInputSchema, nxmCreateMemoryEntryBodySchema);
+    assert.ok(memoryToolUpsertInputSchema.safeParse({ scope_id: "s", type: "user", title: "t", body_md: "b" }).success);
+    assert.ok(memoryToolUpsertInputSchema.safeParse({ scope_id: "s", entry_id: "e", expected_revision: 2, title: "新" }).success);
+    assert.equal(memoryToolUpsertInputSchema.safeParse({ scope_id: "s", entry_id: "e", title: "新" }).success, false);
+    assert.equal(memoryToolUpsertInputSchema.safeParse({ scope_id: "s", entry_id: "e", expected_revision: 2 }).success, false);
+    assert.equal(memoryToolUpsertInputSchema.safeParse({ scope_id: "s", title: "t" }).success, false);
+    assert.equal(memoryToolSearchInputSchema.parse({ scope_id: "s" }).offset, 0);
+    // 工具定义是唯一来源：名字齐全，JSON Schema 字段和 zod 字段对齐，
+    // 模板和 MCP 注册都从这里推，不许再各写一份。
+    assert.deepEqual(MEMORY_TOOL_DEFINITIONS.map((d) => d.name).sort(), [...NEXUS_MEMORY_TOOLS].sort());
+    const zodFields: Record<string, string[]> = {
+      "nexus_memory.index": Object.keys(memoryToolIndexInputSchema.shape),
+      "nexus_memory.search": Object.keys(memoryToolSearchInputSchema.shape),
+      "nexus_memory.read": Object.keys(memoryToolReadInputSchema.shape),
+      "nexus_memory.forget": Object.keys(memoryToolForgetInputSchema.shape),
+      "nexus_memory.propose_rule": Object.keys(memoryToolProposeRuleInputSchema.shape),
+    };
+    for (const def of MEMORY_TOOL_DEFINITIONS) {
+      assert.ok(def.description.length > 20, `${def.name} 描述太敷衍`);
+      assert.equal((def.input_schema as { additionalProperties?: unknown }).additionalProperties, false);
+      const expected = zodFields[def.name];
+      if (expected) {
+        assert.deepEqual(
+          Object.keys((def.input_schema as { properties: object }).properties).sort(),
+          [...expected].sort(),
+          `${def.name} 的 JSON Schema 和 zod 对不上`,
+        );
+      }
+    }
+    assert.deepEqual(memoryToolsForAccess({ read: false, write: false, forget: false }), []);
+    assert.ok(!memoryToolsForAccess({ read: true, write: false, forget: false }).includes("nexus_memory.upsert"));
+    assert.ok(!memoryToolsForAccess({ read: false, write: true, forget: true }).includes("nexus_memory.search"));
+    assert.ok(memoryToolsForAccess({ read: false, write: true, forget: true }).includes("nexus_memory.upsert"));
 
     assert.equal(
       memoryToolForgetInputSchema.parse({ scope_id: "s1", entry_id: "e1", reason: "r" }).mode,

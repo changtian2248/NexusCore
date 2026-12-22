@@ -91,8 +91,13 @@ describe("TeamService 04a", () => {
       assert.equal(m.harness_id, "mock");
       const session = runtime.getSession(m.session_id);
       assert.equal(session.harness, "mock");
-      assert.ok(session.title.includes("攻坚队"), `标题应含团队名: ${session.title}`);
-      assert.ok(session.title.includes(m.name), `标题应含成员名: ${session.title}`);
+      if (m.role === "lead") {
+        // B5：lead 就是父会话本人，不另开会话。
+        assert.equal(m.session_id, parent);
+      } else {
+        assert.ok(session.title.includes("攻坚队"), `标题应含团队名: ${session.title}`);
+        assert.ok(session.title.includes(m.name), `标题应含成员名: ${session.title}`);
+      }
     }
     assert.equal(store.listTeamMembers(team.id).length, 3);
     store.close();
@@ -107,11 +112,19 @@ describe("TeamService 04a", () => {
     const { team } = await service.createTeam(threeMemberBody(parent));
     assert.deepEqual(
       events.map((e) => e.type),
-      ["team.created", "member.created", "member.created", "member.created"],
+      [
+        "team.created",
+        "team.identity_issued",
+        "team.identity_issued",
+        "team.identity_issued",
+        "member.created",
+        "member.created",
+        "member.created",
+      ],
     );
 
     const rows = store.listTeamEvents(team.id, 0, 100);
-    assert.equal(rows.length, 4);
+    assert.equal(rows.length, 7);
     for (let i = 1; i < rows.length; i += 1) {
       assert.ok((rows[i]?.seq ?? 0) > (rows[i - 1]?.seq ?? 0), "seq 应递增");
     }
@@ -123,7 +136,7 @@ describe("TeamService 04a", () => {
     unsubscribe();
     const parent2 = await makeParent(runtime, "parent2");
     await service.createTeam({ name: "二队", parent_session_id: parent2, lead: { name: "lead", harness_id: "mock" } });
-    assert.equal(events.length, 4, "取消订阅后不再收到事件");
+    assert.equal(events.length, 7, "取消订阅后不再收到事件");
     store.close();
   });
 
@@ -207,16 +220,18 @@ describe("TeamService 04a", () => {
         service.createTeam({
           name: "dsh队",
           parent_session_id: parent,
-          lead: { name: "lead", harness_id: "dsh" },
+          lead: { name: "lead", harness_id: "mock" },
+          members: [{ name: "甲", harness_id: "dsh" }],
         }),
-      ERROR_CODES.HARNESS_NOT_LOGGED_IN,
+      ERROR_CODES.HARNESS_NOT_INSTALLED,
     );
     await expectCode(
       () =>
         service.createTeam({
           name: "ghost队",
           parent_session_id: parent,
-          lead: { name: "lead", harness_id: "ghost" },
+          lead: { name: "lead", harness_id: "mock" },
+          members: [{ name: "甲", harness_id: "ghost" }],
         }),
       ERROR_CODES.HARNESS_NOT_FOUND,
     );
@@ -263,7 +278,7 @@ describe("TeamService 04a", () => {
     assert.equal(runtime.getSession(added.session_id).harness, "mock");
     assert.deepEqual(
       events.map((e) => e.type),
-      ["member.created"],
+      ["team.identity_issued", "member.created"],
     );
 
     await expectCode(
@@ -348,7 +363,7 @@ describe("TeamService 04a", () => {
 
     await expectCode(
       () => service.patchMember(team.id, free.id, { harness_id: "dsh" }),
-      ERROR_CODES.HARNESS_NOT_LOGGED_IN,
+      ERROR_CODES.HARNESS_NOT_INSTALLED,
     );
     assert.equal(store.getTeamMember(free.id)?.harness_id, "mock");
     store.close();
@@ -392,8 +407,10 @@ describe("TeamService 并发与失败清理", () => {
     const teamId = (fulfilled[0] as PromiseFulfilledResult<{ team: { id: string } }>).value.team.id;
     const members = store.listTeamMembers(teamId);
     assert.equal(members.length, 3);
-    // 只有父会话 + 唯一团队的成员会话，失败请求不留孤儿。
-    assert.equal(runtime.listSessions().length, 1 + members.length);
+    // 普通列表只有父会话（成员不刷屏）；全量是父会话 + 两个成员会话，
+    // 失败请求不留孤儿。
+    assert.equal(runtime.listSessions().length, 1);
+    assert.equal(runtime.listAllSessions().length, members.length);
     store.close();
   });
 

@@ -1,4 +1,7 @@
+import { inline } from "../i18n/inline.js";
 import type {
+  ApprovalDecideBody,
+  ApprovalItem,
   AddTeamMemberBody,
   BudgetReservation,
   BudgetReservationStatus,
@@ -18,6 +21,9 @@ import type {
   PatchTeamMemberBody,
   PatchTeamPolicyBody,
   PatchTeamTaskBody,
+  PatchTeamBody,
+  AdjudicateTeamTaskBody,
+  CompleteTeamBody,
   ReassignTeamTaskBody,
   SendTeamMessageBody,
   SessionView,
@@ -33,7 +39,8 @@ import type {
   TeamPolicy,
   TeamTask,
 } from "@nexuscore/contracts";
-import { fmt, zhCN } from "../i18n/zh-CN.js";
+import { fmt, copy } from "../i18n/index.js";
+import { fetchWithLocale } from "../i18n/locale.js";
 
 /**
  * REST 客户端：只访问同源 `/api/v1/...`（开发期由 Vite 代理注入 token）。
@@ -99,7 +106,7 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
     const message =
       typeof rawMessage === "string" && rawMessage.length > 0
         ? rawMessage
-        : fmt(zhCN.errors.httpGeneric, { status });
+        : fmt(copy.errors.httpGeneric, { status });
     const hint = typeof rawHint === "string" && rawHint.length > 0 ? rawHint : null;
     if (isRecord(rawDetails)) {
       return { code, message, hint, status, details: rawDetails };
@@ -110,8 +117,8 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
   if (status === 502 || status === 504) {
     return {
       code: "NXC-CLIENT-LOCAL_SERVICE_UNAVAILABLE",
-      message: zhCN.errors.unavailable,
-      hint: zhCN.errors.unavailableHint,
+      message: copy.errors.unavailable,
+      hint: copy.errors.unavailableHint,
       status,
     };
   }
@@ -119,15 +126,15 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
   if (status === 0) {
     return {
       code: "NXC-CLIENT-NETWORK",
-      message: zhCN.errors.network,
-      hint: zhCN.errors.networkHint,
+      message: copy.errors.network,
+      hint: copy.errors.networkHint,
       status: 0,
     };
   }
 
   return {
     code: `NXC-CLIENT-HTTP_${status}`,
-    message: fmt(zhCN.errors.httpGeneric, { status }),
+    message: fmt(copy.errors.httpGeneric, { status }),
     hint: null,
     status,
   };
@@ -136,8 +143,8 @@ export function parseErrorEnvelope(body: unknown, status: number): ApiErrorShape
 function badResponseError(): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-BAD_RESPONSE",
-    message: zhCN.errors.badResponse,
-    hint: zhCN.errors.badResponseHint,
+    message: copy.errors.badResponse,
+    hint: copy.errors.badResponseHint,
     status: 200,
   });
 }
@@ -150,7 +157,7 @@ export function toApiError(error: unknown): ApiError {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-const defaultFetch: FetchLike = (input, init) => fetch(input, init);
+const defaultFetch: FetchLike = (input, init) => fetchWithLocale(input, init);
 
 export interface RequestOptions {
   readonly method?: "GET" | "POST" | "PATCH" | "DELETE";
@@ -170,8 +177,8 @@ function isAbortError(cause: unknown): boolean {
 function timeoutError(): ApiError {
   return new ApiError({
     code: "NXC-CLIENT-TIMEOUT",
-    message: "请求超时",
-    hint: "本地服务长时间没有响应，请稍后重试",
+    message: inline.api.timeout,
+    hint: inline.api.timeoutHint,
     status: 0,
   });
 }
@@ -451,13 +458,22 @@ export interface HealthInfo {
 }
 
 export interface PostMessageResult {
-  readonly turn_id: string;
-  readonly user_item_id: string;
+  /** 排队时没有轮次，turn_id 为 null——别把排队当坏响应。 */
+  readonly turn_id: string | null;
+  readonly user_item_id: string | null;
+  readonly queued: boolean;
   readonly session: SessionView;
 }
 
 export interface CancelResult {
   readonly turn_id: string;
+}
+
+export interface PermissionPresetsInfo {
+  harness: string;
+  default_preset: string;
+  approval_channel: string;
+  presets: { preset: string; label: string; degradation: string | null; unsupported: string | null }[];
 }
 
 export interface NexusApi {
@@ -466,9 +482,13 @@ export interface NexusApi {
   listSessions(): Promise<SessionView[]>;
   createSession(body: CreateSessionBody): Promise<SessionView>;
   patchSession(id: string, body: PatchSessionBody): Promise<SessionView>;
-  postMessage(id: string, text: string): Promise<PostMessageResult>;
+  postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }, attachmentIds?: readonly string[]): Promise<PostMessageResult>;
   cancelSession(id: string): Promise<CancelResult>;
-  listEvents(afterSeq: number, limit?: number): Promise<EventsPage>;
+  listEvents(afterSeq: number, limit?: number, sessionId?: string): Promise<EventsPage>;
+  // ---- A7 审批收件箱 ----
+  listApprovals(opts?: { status?: string; sessionId?: string }): Promise<ApprovalItem[]>;
+  decideApproval(id: string, body: ApprovalDecideBody): Promise<ApprovalItem>;
+  permissionPresets(harness: string): Promise<PermissionPresetsInfo>;
   // ---- 团队（M3）----
   listTeams(parentSessionId?: string): Promise<Team[]>;
   createTeam(body: CreateTeamBody): Promise<{ team: Team; members: TeamMember[] }>;
@@ -476,6 +496,12 @@ export interface NexusApi {
   pauseTeam(teamId: string): Promise<Team>;
   resumeTeam(teamId: string): Promise<Team>;
   archiveTeam(teamId: string): Promise<Team>;
+  patchTeam(teamId: string, body: PatchTeamBody): Promise<Team>;
+  completeTeam(teamId: string, body: CompleteTeamBody): Promise<{ team: Team; closeout: Record<string, unknown> }>;
+  adjudicateTeamTask(teamId: string, taskId: string, body: AdjudicateTeamTaskBody): Promise<TeamTask>;
+  removeTeamMember(teamId: string, memberId: string): Promise<TeamMember>;
+  listTeamApprovals(teamId: string): Promise<Array<Record<string, unknown>>>;
+  resolveTeamApproval(teamId: string, approvalId: string, approve: boolean): Promise<Record<string, unknown>>;
   addTeamMember(teamId: string, body: AddTeamMemberBody): Promise<TeamMember>;
   patchTeamMember(
     teamId: string,
@@ -538,6 +564,9 @@ export interface NexusApi {
     taskId: string,
     body?: { isolation_id?: string },
   ): Promise<{ isolation: TaskIsolation; rolled_back_files: string[] }>;
+  getTaskDiff(teamId: string, taskId: string): Promise<Record<string, unknown>>;
+  listTaskAcceptance(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>>;
+  listTaskHandoffs(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>>;
 }
 
 export interface CreateApiOptions {
@@ -588,22 +617,20 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
       return readSession(raw);
     },
 
-    async postMessage(id: string, text: string): Promise<PostMessageResult> {
+    async postMessage(id: string, text: string, secretScan?: { allow_fingerprints: string[]; remember?: boolean }, attachmentIds?: readonly string[]): Promise<PostMessageResult> {
       const raw = await request(
         `/api/v1/sessions/${encodeURIComponent(id)}/messages`,
-        { method: "POST", body: { text } },
+        { method: "POST", body: { text, ...(attachmentIds?.length ? { attachment_ids: [...attachmentIds] } : {}), ...(secretScan ? { secret_scan: secretScan } : {}) } },
       );
-      if (
-        !isRecord(raw) ||
-        typeof raw["turn_id"] !== "string" ||
-        typeof raw["user_item_id"] !== "string" ||
-        !isRecord(raw["session"])
-      ) {
+      if (!isRecord(raw) || !isRecord(raw["session"])) throw badResponseError();
+      const queued = raw["queued"] === true;
+      if (!queued && (typeof raw["turn_id"] !== "string" || typeof raw["user_item_id"] !== "string")) {
         throw badResponseError();
       }
       return {
-        turn_id: raw["turn_id"],
-        user_item_id: raw["user_item_id"],
+        turn_id: typeof raw["turn_id"] === "string" ? raw["turn_id"] : null,
+        user_item_id: typeof raw["user_item_id"] === "string" ? raw["user_item_id"] : null,
+        queued,
         session: raw["session"] as unknown as SessionView,
       };
     },
@@ -617,13 +644,39 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
       return { turn_id: raw["turn_id"] };
     },
 
-    async listEvents(afterSeq: number, limit = 500): Promise<EventsPage> {
+    async listEvents(afterSeq: number, limit = 500, sessionId?: string): Promise<EventsPage> {
       const params = new URLSearchParams({
         after_seq: String(Math.max(0, Math.trunc(afterSeq))),
         limit: String(limit),
+        // D13：服务端一直支持 session_id，界面之前没用，冷启动把所有会话全拉了。
+        ...(sessionId ? { session_id: sessionId } : {}),
       });
       const raw = await request(`/api/v1/events?${params.toString()}`);
       return readEventsPage(raw);
+    },
+
+    async listApprovals(opts: { status?: string; sessionId?: string } = {}): Promise<ApprovalItem[]> {
+      const params = new URLSearchParams();
+      if (opts.status) params.set("status", opts.status);
+      if (opts.sessionId) params.set("session_id", opts.sessionId);
+      const raw = await request(`/api/v1/approvals?${params.toString()}`);
+      if (!isRecord(raw) || !Array.isArray(raw["items"])) throw badResponseError();
+      return raw["items"] as ApprovalItem[];
+    },
+
+    async decideApproval(id: string, body: ApprovalDecideBody): Promise<ApprovalItem> {
+      const raw = await request(`/api/v1/approvals/${encodeURIComponent(id)}/decide`, {
+        method: "POST",
+        body,
+      });
+      if (!isRecord(raw) || !isRecord(raw["item"])) throw badResponseError();
+      return raw["item"] as unknown as ApprovalItem;
+    },
+
+    async permissionPresets(harness: string): Promise<PermissionPresetsInfo> {
+      const raw = await request(`/api/v1/harnesses/${encodeURIComponent(harness)}/permission-presets`);
+      if (!isRecord(raw) || !Array.isArray(raw["presets"])) throw badResponseError();
+      return raw as unknown as PermissionPresetsInfo;
     },
 
     // ---- 团队（M3）----
@@ -682,6 +735,31 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
         { method: "POST", body: {} },
       );
       return readTeam(raw);
+    },
+
+    async patchTeam(teamId: string, body: PatchTeamBody): Promise<Team> {
+      return readTeam(await request(`/api/v1/teams/${encodeURIComponent(teamId)}`, { method: "PATCH", body }));
+    },
+    async completeTeam(teamId: string, body: CompleteTeamBody) {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/complete`, { method: "POST", body });
+      if (!isRecord(raw) || !isRecord(raw["team"])) throw badResponseError();
+      return { team: raw["team"] as unknown as Team, closeout: (raw["closeout"] ?? {}) as Record<string, unknown> };
+    },
+    async adjudicateTeamTask(teamId: string, taskId: string, body: AdjudicateTeamTaskBody): Promise<TeamTask> {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/adjudicate`, { method: "POST", body });
+      if (!isRecord(raw) || !isRecord(raw["task"])) throw badResponseError();
+      return raw["task"] as unknown as TeamTask;
+    },
+    async removeTeamMember(teamId: string, memberId: string): Promise<TeamMember> {
+      return readTeamMember(await request(`/api/v1/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberId)}/remove`, { method: "POST", body: {} }));
+    },
+    async listTeamApprovals(teamId: string) {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/approvals`);
+      return isRecord(raw) && Array.isArray(raw["approvals"]) ? raw["approvals"] as Array<Record<string, unknown>> : [];
+    },
+    async resolveTeamApproval(teamId: string, approvalId: string, approve: boolean) {
+      const raw = await request(`/api/v1/teams/${encodeURIComponent(teamId)}/approvals/${encodeURIComponent(approvalId)}/${approve ? "approve" : "reject"}`, { method: "POST", body: {} });
+      return isRecord(raw) ? raw : {};
     },
 
     async addTeamMember(teamId: string, body: AddTeamMemberBody): Promise<TeamMember> {
@@ -967,6 +1045,23 @@ export function createApi(fetchImpl: FetchLike = defaultFetch, options: CreateAp
         { method: "POST", body: body ?? {} },
       );
       return readRollbackResult(raw);
+    },
+    async getTaskDiff(teamId: string, taskId: string): Promise<Record<string, unknown>> {
+      return (await request(
+        `/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/diff`,
+      )) as Record<string, unknown>;
+    },
+    async listTaskAcceptance(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>> {
+      const raw = (await request(
+        `/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/acceptance`,
+      )) as { runs?: Array<Record<string, unknown>> };
+      return raw.runs ?? [];
+    },
+    async listTaskHandoffs(teamId: string, taskId: string): Promise<Array<Record<string, unknown>>> {
+      const raw = (await request(
+        `/api/v1/teams/${encodeURIComponent(teamId)}/tasks/${encodeURIComponent(taskId)}/handoffs`,
+      )) as { handoffs?: Array<Record<string, unknown>> };
+      return raw.handoffs ?? [];
     },
   };
 }

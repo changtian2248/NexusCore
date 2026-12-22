@@ -86,3 +86,11 @@
   .upc-import-grid > button { width: 100%; }
   .upc-card-bottom { align-items: flex-start; flex-direction: column; }
 }
+.upc-capability-detail { margin: 10px 0; font-size: 13px; }
+.upc-capability-detail ul { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
+.upc-capability-detail li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.upc-risk { padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid currentColor; }
+.upc-risk.high { color: #e5484d; }
+.upc-risk.medium { color: #f5a524; }
+.upc-risk.low { color: #30a46c; }
+.upc-never { opacity: .75; }
