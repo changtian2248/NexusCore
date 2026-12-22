@@ -1,20 +1,40 @@
 #!/usr/bin/env bash
-# NexusCore Linux (x86_64) 打包脚本：生成 .deb（appimagetool 存在时另出 AppImage）。
-# 目标环境：Ubuntu 22.04 x86_64（GitHub Actions ubuntu-22.04 或本机 Linux）。
+# NexusCore Linux (x86_64 / arm64) 打包脚本：生成 .deb（appimagetool 存在时另出 AppImage）。
+# 目标环境：Ubuntu 22.04 x86_64 或 Ubuntu 24.04 arm64（GitHub Actions runner 或本机 Linux）。
 #
 # 重要说明：
 #   - 本脚本由 GitHub Actions 在干净 Ubuntu runner 上真跑：构建、真装 .deb、
-#     干净 HOME 里验 CLI、卸载（2026-12-21 首次全绿，run 50689918447）。
+#     干净 HOME 里验 CLI、卸载（x64 2026-12-21 首次全绿，run 50689918447）。
 #   - 默认允许 cargo 在需要时联网拉取依赖；设置 TAURI_OFFLINE=1 时追加 --offline 与
 #     CARGO_NET_OFFLINE=true（要求本机已有完整 crate 缓存）。
-#   - 产物：dist-package/linux/NexusCore-0.1.0-linux-x64.deb
-#           dist-package/linux/NexusCore-0.1.0-linux-x64.AppImage（可选，需要 appimagetool）
+#   - 产物：dist-package/linux/NexusCore-<ver>-linux-<x64|arm64>.deb
+#           dist-package/linux/NexusCore-<ver>-linux-<x64|arm64>.AppImage（可选，需要 appimagetool）
 #   - 安装布局：/opt/nexuscore（NexusCore + resources/）、/usr/bin/nexuscore（CLI，终端里直接能用）、
 #     /usr/bin/nexuscore-desktop（桌面启动脚本，.desktop 指它）、
 #     /usr/share/applications/nexuscore.desktop、/usr/share/icons/hicolor/128x128/apps/nexuscore.png。
 set -euo pipefail
 
-ARCH="amd64"
+ARCH=""
+PLATFORM_ARCH=""
+APPIMAGE_ARCH=""
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in
+  x86_64)
+    ARCH="amd64"
+    PLATFORM_ARCH="x64"
+    APPIMAGE_ARCH="x86_64"
+    ;;
+  aarch64|arm64)
+    ARCH="arm64"
+    PLATFORM_ARCH="arm64"
+    APPIMAGE_ARCH="aarch64"
+    ;;
+  *)
+    ARCH="unknown"
+    ;;
+esac
+PLATFORM="linux-${PLATFORM_ARCH}"
+CARGO_TARGET="${NEXUSCORE_CARGO_TARGET:-}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
@@ -26,7 +46,7 @@ die() { printf '[build-linux] ERROR: %s\n' "$*" >&2; exit 1; }
 
 # ---- 0. 环境检查 ----
 [ "$(uname -s)" = "Linux" ] || die "this script must run on Linux (got $(uname -s)); use scripts/package/build-windows.ps1 on Windows"
-[ "$(uname -m)" = "x86_64" ] || die "only x86_64 is supported (got $(uname -m))"
+[ "$ARCH" != "unknown" ] || die "only x86_64 and aarch64/arm64 are supported (got $(uname -m))"
 
 command -v node >/dev/null 2>&1 || die "node not found; install Node.js 24+"
 command -v pnpm >/dev/null 2>&1 || die "pnpm not found; install pnpm 12 (corepack enable, or npm i -g pnpm@12.26.0)"
@@ -47,8 +67,8 @@ OUT_DIR="$ROOT/dist-package/linux"
 STAGE="$OUT_DIR/stage"
 DEB_ROOT="$OUT_DIR/NexusCore"
 APPDIR="$OUT_DIR/NexusCore.AppDir"
-DEB_FILE="$OUT_DIR/NexusCore-${VERSION}-linux-x64.deb"
-APPIMAGE_FILE="$OUT_DIR/NexusCore-${VERSION}-linux-x64.AppImage"
+DEB_FILE="$OUT_DIR/NexusCore-${VERSION}-${PLATFORM}.deb"
+APPIMAGE_FILE="$OUT_DIR/NexusCore-${VERSION}-${PLATFORM}.AppImage"
 
 # 只清理本脚本自己的输出目录（全部位于 dist-package/linux 下）
 rm -rf "$STAGE" "$DEB_ROOT" "$APPDIR"
@@ -116,7 +136,7 @@ log "bundled npm from $NPM_SRC"
 node scripts/package/check-bundled-runtime.mjs "$RES/node" node
 
 # 构建信息进包：服务端 / CLI / 关于页都读它，用户装的是哪份代码能对齐到 commit。
-node scripts/package/build-info.mjs write "$RES/build-info.json" "linux-x64"
+node scripts/package/build-info.mjs write "$RES/build-info.json" "$PLATFORM"
 
 # ---- 4. 文档 ----
 cp "docs/使用手册_zh-CN.md" "$RES/docs/使用手册.md"
@@ -129,6 +149,9 @@ fi
 
 # ---- 5. 构建 Tauri 壳（cargo；默认允许联网，TAURI_OFFLINE=1 时强制离线） ----
 CARGO_ARGS=(build --release --manifest-path apps/desktop/src-tauri/Cargo.toml --target-dir "$CARGO_TARGET_DIR")
+if [ -n "$CARGO_TARGET" ]; then
+  CARGO_ARGS+=(--target "$CARGO_TARGET")
+fi
 if [ -f "apps/desktop/src-tauri/Cargo.lock" ]; then
   CARGO_ARGS+=(--locked)
 fi
@@ -140,7 +163,11 @@ else
   log "cargo build --release (online fetch allowed; set TAURI_OFFLINE=1 to force --offline)"
   cargo "${CARGO_ARGS[@]}"
 fi
-TAURI_BIN="$CARGO_TARGET_DIR/release/nexuscore-desktop"
+if [ -n "$CARGO_TARGET" ]; then
+  TAURI_BIN="$CARGO_TARGET_DIR/$CARGO_TARGET/release/nexuscore-desktop"
+else
+  TAURI_BIN="$CARGO_TARGET_DIR/release/nexuscore-desktop"
+fi
 [ -f "$TAURI_BIN" ] || die "Tauri shell binary not found: $TAURI_BIN"
 
 # ---- 6. 组装 deb 根目录 ----
@@ -235,7 +262,7 @@ fi
 exec "$HERE/opt/nexuscore/NexusCore" "$@"
 APPRUN
   chmod 0755 "$APPDIR/AppRun"
-  if ARCH=x86_64 appimagetool "$APPDIR" "$APPIMAGE_FILE"; then
+  if ARCH="$APPIMAGE_ARCH" appimagetool "$APPDIR" "$APPIMAGE_FILE"; then
     log "AppImage built: $APPIMAGE_FILE"
   else
     log "WARNING: appimagetool failed; AppImage skipped (.deb is still available)"
