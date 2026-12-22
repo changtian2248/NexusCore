@@ -1,3 +1,4 @@
+import { Mobile, useNarrow } from "./features/control/Mobile.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useThemedRoute } from "./themes/transition/route.js";
 import type { SessionView } from "@nexuscore/contracts";
@@ -117,6 +118,7 @@ export function App() {
 }
 
 export function Workbench({ theme, onReadyChange }: { theme: ThemeState; onReadyChange?: (ready: boolean) => void }) {
+  const narrow = useNarrow();
   const nexus = useNexus();
   useEffect(() => { onReadyChange?.(nexus.phase === "ready"); }, [nexus.phase, onReadyChange]);
   // 订阅语言：切换时整树重渲染，文案活代理随即落到新字典，不刷新页面。
@@ -236,6 +238,7 @@ export function Workbench({ theme, onReadyChange }: { theme: ThemeState; onReady
     if (missionFocusId !== null && workspace === "missions") setMissionFocusId(null);
   }, [missionFocusId, workspace]);
 
+  if (narrow) return <Mobile sessions={sessions} ready={connection.tone === "ok"} />;
   return (
     <div className="app-shell" data-phase={nexus.phase}>
       <Sidebar

@@ -1,3 +1,4 @@
+import { Hit } from "../../features/control/Rules.js";
 import { inline } from "../../i18n/inline.js";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -430,6 +431,7 @@ export function TeamDispatchPanel({
           </p>
         ) : (
           <div className="m4-dispatch-result" data-testid="m4-dispatch-result">
+            <Hit decision={decision} />
             <p className="m4-dispatch-recommended-line">
               {m4.recommend.recommended}{commonText.colon}
               <strong data-testid="m4-dispatch-recommended">

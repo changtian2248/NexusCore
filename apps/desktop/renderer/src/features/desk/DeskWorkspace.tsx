@@ -1,3 +1,5 @@
+import { Quota } from "../control/Quota.js";
+import { Rules } from "../control/Rules.js";
 /**
  * 工作台：D12 的信息架构落点。
  *
@@ -68,9 +70,9 @@ export function DeskWorkspace({ ctx: base, initialTab }: {
             : tab === "inbox" ? <InboxPanel ctx={ctx} />
             : tab === "running" ? <RunningPanel ctx={ctx} />
             : tab === "wakes" ? <WakesPanel ctx={ctx} />
-            : tab === "budget" ? <BudgetPanel ctx={ctx} />
+            : tab === "budget" ? <><Quota /><BudgetPanel ctx={ctx} /></>
             : tab === "extensions" ? <ExtensionsPanel ctx={ctx} />
-            : tab === "dispatch" ? <DispatchPanel ctx={ctx} />
+            : tab === "dispatch" ? <><Rules /><DispatchPanel ctx={ctx} /></>
             : <AuditPanel />}
         </ErrorBoundary>
       </div>

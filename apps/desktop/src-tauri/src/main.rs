@@ -1,4 +1,4 @@
-// NexusCore 桌面壳（Tauri 2）：只做三件事——
+// NexusCore 桌面壳（Tauri 2）：管理托盘和窗口，负责以下生命周期——
 //  1. 解析安装/开发布局，找到网关入口 app/gateway/server.mjs 与 node；
 //  2. 拉起本地同源网关（gateway）并等待 <dataDir>/runtime/gateway.json 就绪，然后打开主窗口
 //     加载一次性引导地址换桌面凭据 cookie（C1：直接访问网关端口不再放行）；
@@ -7,6 +7,7 @@
 // 没有自定义 Tauri command / IPC；WebView 里只有同源静态界面 + 同源 /api、/ws。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod tray;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -392,8 +393,17 @@ fn run() -> Result<(), String> {
                     webview_data_dir.display()
                 ));
             }
+            let origin = final_url.origin().ascii_serialization();
+            let script = include_str!("tray.js").replace("GATEWAY_ORIGIN", &format!("{origin:?}"));
             let mut window =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::External(final_url))
+                    .on_page_load(move |win, page| {
+                        if matches!(page.event(), tauri::webview::PageLoadEvent::Finished)
+                            && win.app_handle().tray_by_id("status").is_some()
+                        {
+                            let _ = win.eval(&script);
+                        }
+                    })
                     .title("NexusCore · 枢核工作台")
                     .inner_size(1280.0, 820.0)
                     .min_inner_size(960.0, 640.0)
@@ -401,8 +411,14 @@ fn run() -> Result<(), String> {
             if fresh {
                 window = window.initialization_script(include_str!("first-window.js"));
             }
-            if let Err(err) = window.build() {
-                fail(format!("创建主窗口失败：{err}"));
+            let window = window
+                .build()
+                .unwrap_or_else(|err| fail(format!("创建主窗口失败：{err}")));
+            if std::env::args_os().any(|arg| arg == "--minimized") {
+                let _ = window.minimize();
+            }
+            if let Err(err) = tray::mount(app.handle(), &window) {
+                eprintln!("托盘不可用，关闭窗口将退出：{err}");
             }
             Ok(())
         })
@@ -415,8 +431,13 @@ fn run() -> Result<(), String> {
         }
     };
 
-    app.run(move |_handle, event| match event {
-        // 关窗口就是停：NexusWake/托盘/自启还没拍板（A20），这里不偷偷驻留。
+    let status = tray::Status::default();
+    let mut updated = Instant::now();
+    app.run(move |handle, event| match event {
+        RunEvent::MainEventsCleared if updated.elapsed() >= Duration::from_secs(5) => {
+            updated = Instant::now();
+            status.refresh(handle);
+        }
         // 退出请求或最终退出：终止网关子进程（网关再终止自己拉起的 runtime）；其余事件忽略。
         RunEvent::ExitRequested { .. } | RunEvent::Exit => {
             shutdown_gateway(&state_for_run);
