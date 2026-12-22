@@ -1,3 +1,4 @@
+import { Verify } from "../../features/control/Identity.js";
 import { useRef, useState, type FormEvent } from "react";
 import type {
   SendTeamMessageBody,
@@ -275,6 +276,7 @@ export function TeamMessagesPanel({
                       </span>
                     )}
                   </p>
+                  <Verify teamId={teamId} id={message.id} />
                   <p className="team-msg-body">{excerpt(message.body, 120)}</p>
                 </article>
               ))}

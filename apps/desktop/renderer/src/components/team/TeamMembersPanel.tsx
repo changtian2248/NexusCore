@@ -1,3 +1,4 @@
+import { Identities } from "../../features/control/Identity.js";
 import { inline } from "../../i18n/inline.js";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ExecutorInstanceView, HarnessDescriptor, MemberInstanceBinding, TeamMember } from "@nexuscore/contracts";
@@ -94,6 +95,7 @@ export function TeamMembersPanel({
 
   return (
     <div className="team-panel" data-testid="team-tab-panel-members">
+      <Identities key={teamId} teamId={teamId} readOnly={readOnly} members={detail.members} />
       {detail.members.length === 0 ? (
         <p className="team-empty">{copy.team.members.empty}</p>
       ) : (

@@ -11,8 +11,8 @@ import { createGateway } from "../../gateway/server.mjs";
 import { findBrowser, headlessBrowserArgs, killTree, processGroupOptions } from "./_e2e-helpers.mjs";
 
 const root = fileURLToPath(new URL("../../../..", import.meta.url));
-const runtimeDir = path.join(root, "apps/server");
-const rendererDir = path.join(root, "apps/desktop/renderer/dist");
+const runtimeDir = process.env.NEXUSCORE_TEST_RUNTIME_DIR || path.join(root, "apps/server");
+const rendererDir = process.env.NEXUSCORE_TEST_RENDERER_DIR || path.join(root, "apps/desktop/renderer/dist");
 const deadline = (ms, detail) => delay(ms, undefined, { ref: false }).then(() => { throw new Error(detail); });
 
 export class Browser {
@@ -155,7 +155,7 @@ export class Browser {
   }
 }
 
-export async function testDesktop(run, { flags = [], setup, beforeOpen, beforeService } = {}) {
+export async function testDesktop(run, { flags = [], setup, beforeOpen, beforeService, firstRun = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nxc-theme-"));
   const dataDir = path.join(dir, "data");
   const home = path.join(dir, "home");
@@ -188,7 +188,7 @@ export async function testDesktop(run, { flags = [], setup, beforeOpen, beforeSe
       await delay(60);
     }
     if (first && !cold) {
-      cli("onboarding", "dismiss");
+      if (!firstRun) cli("onboarding", "dismiss");
       await setup?.(cli, dir);
     }
     browser = new Browser();

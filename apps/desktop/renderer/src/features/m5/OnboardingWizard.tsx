@@ -1,3 +1,6 @@
+import { ct } from "../control/strings.js";
+import { ThemePicker } from "./ThemePicker.js";
+import { InstancesPanel } from "./panels/InstancesPanel.js";
 import { LogoMark } from "../../components/Icons.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { InstallJob, InstallOverview, SessionView } from "@nexuscore/contracts";
@@ -49,6 +52,7 @@ function jobTone(job: InstallJob): "ok" | "warn" | "bad" | "muted" {
  * - 底部「完成并关闭」→ dismissOnboarding()（失败也关闭，错误经 onDone 交给上层提示）。
  */
 export function OnboardingWizard({ onDone, onSession }: OnboardingWizardProps) {
+  const [loginOpen, setLoginOpen] = useState(false);
   const [phase, setPhase] = useState<WizardPhase>("checking");
   const [step, setStep] = useState<WizardStep>(1);
   const [overview, setOverview] = useState<InstallOverview | null>(null);
@@ -330,6 +334,10 @@ export function OnboardingWizard({ onDone, onSession }: OnboardingWizardProps) {
 
         {step === 1 && (
           <div className="m5-ob-body">
+            <details onToggle={(event) => setLoginOpen(event.currentTarget.open)}>
+              <summary>{ct.signInExecutor}</summary>
+              {loginOpen && <InstancesPanel />}
+            </details>
             <div className="m5-section-head">
               <h3 className="m5-section-title">{onboardingText.localExecutorScan}</h3>
               <button
@@ -480,6 +488,7 @@ export function OnboardingWizard({ onDone, onSession }: OnboardingWizardProps) {
 
         {step === 2 && (
           <div className="m5-ob-body">
+            <ThemePicker />
             <div className="m5-section-head">
               <h3 className="m5-section-title">{onboardingText.starterSetupTheHonestVersion}</h3>
               <span className="m5-muted">
