@@ -72,6 +72,9 @@ import type { SchedulingServices } from "./scheduling/routes.js";
 import { WorkService } from "./work/service.js";
 import { DiagnosticsService, recordWorkerError } from "./diagnostics.js";
 import { DesktopLifecycleService } from "./desktop/service.js";
+import { NodeService } from "./nodes/service.js";
+import { NodeWsHub } from "./nodes/ws-hub.js";
+import { PhoneControlService } from "./phone-control/service.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -143,6 +146,12 @@ export interface AppHandle {
   work: WorkService;
   /** 托盘与开机自启后端地基（UI 本体归 Astra）。 */
   desktop: DesktopLifecycleService;
+  /** 阶段 1：多端节点通信协议与配对信任服务。 */
+  nodes: NodeService;
+  /** 阶段 1：/node/ws 双向版本化传输 Hub。 */
+  nodeWsHub: NodeWsHub;
+  /** 阶段 4：手机操控授权骨架服务。 */
+  phoneControl: PhoneControlService;
   close(): Promise<void>;
 }
 
@@ -913,6 +922,24 @@ async function createAppInner(
     quotaCenter.onBreakerOpened(state);
   });
   if (options?.missions?.startWorker !== false) quotaCenter.start(15_000);
+  let boundPort = config.port;
+  const nodes = new NodeService({
+    store,
+    identity,
+    audit: securityAudit,
+    defaultHost: () => config.host,
+    defaultPort: () => boundPort,
+    ...(clockNow !== undefined ? { now: clockNow } : {}),
+  });
+  const nodeWsHub = new NodeWsHub(nodes, identity, clockNow);
+  const phoneControl = new PhoneControlService({
+    store,
+    nodes,
+    audit: securityAudit,
+    emergencyStop,
+    wsHub: nodeWsHub,
+    ...(clockNow !== undefined ? { now: clockNow } : {}),
+  });
   let server: Awaited<ReturnType<typeof startServer>>;
   const safeStop = (fn?: () => unknown): void => {
     try { fn?.(); } catch { /* 单项关闭失败不挡其余资源与锁释放 */ }
@@ -945,8 +972,14 @@ async function createAppInner(
     quotaCenter,
     work,
     desktop,
+    nodes,
+    nodeWsHub,
+    phoneControl,
   });
+    const addr = server.app.server.address();
+    if (typeof addr === "object" && addr !== null) boundPort = addr.port;
   } catch (error) {
+    safeStop(() => nodeWsHub.close());
     safeStop(() => quotaCenter.stop());
     safeStop(() => { if (wakeTimer) clearInterval(wakeTimer); });
     safeStop(stopMissionWorker);
@@ -961,6 +994,7 @@ async function createAppInner(
   const closeApp = (): Promise<void> => {
     if (closePromise !== null) return closePromise;
     closePromise = (async () => {
+      safeStop(() => nodeWsHub.close());
       safeStop(() => quotaCenter.stop());
       safeStop(() => { if (wakeTimer) clearInterval(wakeTimer); });
       safeStop(stopMissionWorker);
@@ -1035,6 +1069,9 @@ async function createAppInner(
     scheduling,
     work,
     desktop,
+    nodes,
+    nodeWsHub,
+    phoneControl,
     close: closeApp,
   };
 }
