@@ -16,13 +16,17 @@ import { deskText as t } from "./strings.js";
 import { Card, Empty, PanelState, RawFields, Tag, useLoad } from "./ui.js";
 
 interface Option { id: string; label: string; description?: string | null }
+const detailOf = (item: ApprovalItem): Record<string, unknown> =>
+  item.detail && typeof item.detail === "object" && !Array.isArray(item.detail)
+    ? (item.detail as Record<string, unknown>)
+    : {};
 const optionsOf = (item: ApprovalItem): Option[] => {
-  const raw = (item.detail as Record<string, unknown>)["options"];
+  const raw = detailOf(item)["options"];
   return Array.isArray(raw) ? raw.filter((o): o is Option =>
     typeof o === "object" && o !== null && typeof (o as Option).id === "string") : [];
 };
 const str = (item: ApprovalItem, key: string): string | null => {
-  const v = (item.detail as Record<string, unknown>)[key];
+  const v = detailOf(item)[key];
   return typeof v === "string" && v ? v : null;
 };
 
@@ -38,7 +42,7 @@ export function ApprovalCard({ ctx, item, selected, onSelect, onDone }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const pending = item.status === "pending";
-  const requested = (item.detail as Record<string, unknown>)["cost_impact_tokens"];
+  const requested = detailOf(item)["cost_impact_tokens"];
   const missionKind = item.kind === "mission_decision" || item.kind === "budget_increase";
 
   const decide = async (decision: string) => {
@@ -91,9 +95,9 @@ export function ApprovalCard({ ctx, item, selected, onSelect, onDone }: {
       </p>
       {str(item, "background") && <p className="desk-body"><b>{t.inbox.background}</b> {str(item, "background")}</p>}
       {str(item, "why_now") && <p className="desk-body"><b>{t.inbox.whyNow}</b> {str(item, "why_now")}</p>}
-      {Array.isArray((item.detail as Record<string, unknown>)["risks"]) &&
-        ((item.detail as Record<string, unknown>)["risks"] as unknown[]).length > 0 && (
-        <p className="desk-body"><b>{t.inbox.risks}</b> {((item.detail as Record<string, unknown>)["risks"] as unknown[]).map(String).join(commonText.semi)}</p>
+      {Array.isArray(detailOf(item)["risks"]) &&
+        (detailOf(item)["risks"] as unknown[]).length > 0 && (
+        <p className="desk-body"><b>{t.inbox.risks}</b> {(detailOf(item)["risks"] as unknown[]).map(String).join(commonText.semi)}</p>
       )}
       {pending && options.length > 0 && (
         <fieldset className="desk-options">
@@ -205,6 +209,8 @@ export function InboxPanel({ ctx }: { ctx: DeskContext }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [batchMsg, setBatchMsg] = useState<string | null>(null);
   const pending = load.data?.pending ?? [];
+  const pendingIds = new Set(pending.map((i) => i.id));
+  const activePickedCount = [...picked].filter((id) => pendingIds.has(id)).length;
   const safe = pending.filter((i) => batchable(i.risk));
 
   const batch = async () => {
@@ -232,11 +238,11 @@ export function InboxPanel({ ctx }: { ctx: DeskContext }) {
               <span className="desk-inline">
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicked(new Set(safe.map((i) => i.id)))}>{t.inbox.selectAllSafe}</button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPicked(new Set())}>{t.inbox.clearSelection}</button>
-                <button type="button" className="btn btn-primary btn-sm" disabled={picked.size === 0} onClick={() => void batch()}>
-                  {t.inbox.batch}{picked.size ? ` (${picked.size})` : ""}</button>
+                <button type="button" className="btn btn-primary btn-sm" disabled={activePickedCount === 0} onClick={() => void batch()}>
+                  {t.inbox.batch}{activePickedCount ? ` (${activePickedCount})` : ""}</button>
               </span>
             ) : undefined}>
-            {safe.length > 0 && <p className="desk-meta">{t.inbox.batchNote(String(picked.size))}</p>}
+            {safe.length > 0 && <p className="desk-meta">{t.inbox.batchNote(String(activePickedCount))}</p>}
             {batchMsg && <p className="desk-meta" role="status">{batchMsg}</p>}
             {pending.length === 0 ? <Empty>{t.inbox.empty}</Empty> : (
               <div className="desk-stack">

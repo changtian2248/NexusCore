@@ -113,22 +113,25 @@ export function TeamBudgetPanel({ teamId, detail, notify }: TeamBudgetPanelProps
     }
     setFormError(null);
     setSaving(true);
+    const generation = generationRef.current;
     try {
       const next = await api.patchTeamBudget(teamId, {
         hard_cap_tokens: hard,
         soft_cap_tokens: soft,
         unknown_reserve_tokens: reserve,
       });
+      if (generation !== generationRef.current) return;
       setBudget(next);
       setHardCap(next.hard_cap_tokens === null ? "" : String(next.hard_cap_tokens));
       setSoftCap(next.soft_cap_tokens === null ? "" : String(next.soft_cap_tokens));
       setUnknownReserve(String(next.unknown_reserve_tokens));
       notify({ kind: "success", message: m4.saved });
     } catch (cause) {
+      if (generation !== generationRef.current) return;
       const apiError = toApiError(cause);
       notify({ kind: "error", title: m4.title, message: apiError.message, hint: apiError.hint, code: apiError.code });
     } finally {
-      setSaving(false);
+      if (generation === generationRef.current) setSaving(false);
     }
   };
 

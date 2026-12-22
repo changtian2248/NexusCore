@@ -74,4 +74,16 @@ describe("evolution offline helpers", () => {
     expect(body).not.toHaveProperty("reason");
     expect(body).not.toHaveProperty("session_id");
   });
+
+  it("accepts string and null session_id/team_member_id from activateAgent (B72 #1)", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      agent: { id: "agent-1", name: "Member", status: "active" },
+      session_id: "sess-1",
+      team_member_id: null,
+    }), { status: 200 }));
+    const api = createEvolutionApi(fetchImpl);
+    const res = await api.activateAgent("agent-1");
+    expect(res.session_id).toBe("sess-1");
+    expect(res.team_member_id).toBeNull();
+  });
 });

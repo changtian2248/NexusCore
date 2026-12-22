@@ -140,8 +140,9 @@ export function NewSessionPanel({
   const instance = instances.find((item) => item.id === instanceId) ?? null;
   const presetInfo = usePermissionPresets(instance?.harness ?? selectedHarnessId);
 
+  const hasOnAdopt = onAdopt !== undefined;
   useEffect(() => {
-    if (onAdopt === undefined) return;
+    if (!hasOnAdopt) return;
     let alive = true;
     Promise.all([a5Api.listInstances(), a5Api.listProviders(), a5Api.globalDefaults()])
       .then(([list, providerList, defaults]) => {
@@ -155,7 +156,7 @@ export function NewSessionPanel({
       })
       .catch(() => undefined);
     return () => { alive = false; };
-  }, [onAdopt]);
+  }, [hasOnAdopt]);
 
   useEffect(() => {
     setInstanceCaps(null); setInstanceCatalog(null); setInstanceModel(null);

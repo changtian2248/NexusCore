@@ -21,6 +21,9 @@ async function call<T>(path: string, body?: unknown, method = body === undefined
     const error = raw?.["error"] as Record<string, unknown> | undefined;
     throw new Error(typeof error?.["message"] === "string" ? `${String(error["code"] ?? response.status)}: ${error["message"]}` : `HTTP ${response.status}`);
   }
+  if (raw === null) {
+    throw new Error(`Invalid JSON response from ${path} (HTTP ${response.status})`);
+  }
   return raw as T;
 }
 

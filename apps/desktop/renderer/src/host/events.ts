@@ -26,9 +26,16 @@ export function createHostEventSource(options: HostEventSourceOptions): HostEven
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelay = 500;
+  let lastSeq = 0;
   const maxDelay = 8000;
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-  const url = `${protocol}//${window.location.host}/ws?after_seq=0`;
+  const url = () => `${protocol}//${window.location.host}/ws?after_seq=${lastSeq}`;
+
+  const advanceSeq = (candidate: unknown): void => {
+    if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > lastSeq) {
+      lastSeq = Math.trunc(candidate);
+    }
+  };
 
   function notifyStatus(status: "connecting" | "open" | "closed"): void {
     try {
@@ -53,7 +60,7 @@ export function createHostEventSource(options: HostEventSourceOptions): HostEven
     if (typeof WebSocket === "undefined") return;
     let ws: WebSocket;
     try {
-      ws = new WebSocket(url);
+      ws = new WebSocket(url());
     } catch {
       scheduleReconnect();
       return;
@@ -74,12 +81,16 @@ export function createHostEventSource(options: HostEventSourceOptions): HostEven
         const parsed: unknown = JSON.parse(raw);
         if (!isRecord(parsed)) return;
         const type = parsed["type"];
+        advanceSeq(parsed["seq"]);
+        advanceSeq(parsed["head_seq"]);
+        const payload = parsed["event"];
+        if (isRecord(payload)) advanceSeq(payload["seq"]);
         if (type === "event") {
-          options.onEvent("session", parsed["event"]);
+          options.onEvent("session", payload);
         } else if (type === "team.event") {
-          options.onEvent("team", parsed["event"]);
+          options.onEvent("team", payload);
         } else if (type === "mission.event") {
-          options.onEvent("mission", parsed["event"]);
+          options.onEvent("mission", payload);
         }
         // ready / pong / ack 等其它帧忽略
       } catch {

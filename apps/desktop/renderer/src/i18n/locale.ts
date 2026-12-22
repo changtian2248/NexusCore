@@ -172,8 +172,13 @@ function liveProxy<T extends object>(current: () => T): T {
     ownKeys: () => Reflect.ownKeys(current() as object),
     getOwnPropertyDescriptor: (_t, prop) => {
       const descriptor = Reflect.getOwnPropertyDescriptor(current() as object, prop);
-      // 代理目标是空壳，报 configurable:false 会被引擎当成撒谎直接抛。
-      return descriptor === undefined ? undefined : { ...descriptor, configurable: true };
+      if (descriptor === undefined) return undefined;
+      const targetDesc = Reflect.getOwnPropertyDescriptor(target, prop);
+      // 代理目标是空壳，但数组 target 的 length 本身不可配置，必须如实保持 configurable:false。
+      if (targetDesc !== undefined && !targetDesc.configurable) {
+        return { ...descriptor, configurable: false };
+      }
+      return { ...descriptor, configurable: true };
     },
   });
 }

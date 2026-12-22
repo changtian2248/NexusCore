@@ -100,12 +100,16 @@ function summarize(event: TeamEvent): string {
 
 export function TeamEventsPanel({ events, onRefresh }: TeamEventsPanelProps) {
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
 
   const handleRefresh = async (): Promise<void> => {
     if (refreshing) return;
     setRefreshing(true);
+    setRefreshError(null);
     try {
       await onRefresh();
+    } catch (error) {
+      setRefreshError(error instanceof Error ? error.message : String(error));
     } finally {
       setRefreshing(false);
     }
@@ -129,6 +133,9 @@ export function TeamEventsPanel({ events, onRefresh }: TeamEventsPanelProps) {
         </button>
       </div>
 
+      {refreshError !== null && (
+        <p className="team-error-text" role="alert">{refreshError}</p>
+      )}
       {ordered.length === 0 ? (
         <p className="team-empty" data-testid="team-events-empty">
           {copy.team.events.empty}

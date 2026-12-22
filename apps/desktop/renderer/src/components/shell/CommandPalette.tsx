@@ -139,7 +139,7 @@ export function CommandPalette(props: CommandsProps) {
       </div>
       {(missions === null || !current) && (
         <p className="nc-command-note" role="status">
-          {failed ? t.missionUnavailable : missions === null ? t.missionLoading : t.noResults}
+          {!current && missions !== null ? t.noResults : failed ? t.missionUnavailable : missions === null ? t.missionLoading : t.noResults}
         </p>
       )}
       <footer className="nc-command-footer">

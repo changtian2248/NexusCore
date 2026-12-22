@@ -37,7 +37,7 @@ function DecisionCard({ decision, disabled, respond }: {
 }) {
   const [optionId, setOptionId] = useState<string | null>(null);
   const [conditions, setConditions] = useState("");
-  const pending = decision.status === "pending";
+  const pending = decision.status === "pending" || decision.status === "proposed";
   const submit = (response: Reply) => {
     if (decision.options.length > 0 && optionId === null && response !== "defer") return;
     const body: DecisionRespondBody = { response, base_version: decision.version };
@@ -258,6 +258,9 @@ export function ReviewCenter(props: PanelProps & { rehearsal?: boolean | undefin
   const { missionId } = props;
   const runs = useCardData(useCallback(() => ct5Api.missionFreshEyes(missionId), [missionId]));
   const [runId, setRunId] = useState<string | null>(null);
+  useEffect(() => {
+    setRunId(null);
+  }, [missionId]);
   return (
     <section className="ct5-card" id="ct5-reviews">
       <div className="ct5-card-head">

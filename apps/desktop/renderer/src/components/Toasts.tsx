@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useInterfaceSound } from "../lib/interfaceSounds.js";
 import { copy } from "../i18n/index.js";
 import type { ToastItem } from "../lib/useNexus.js";
@@ -32,13 +32,17 @@ function ToastCard({
   readonly onDismiss: (id: number) => void;
 }) {
   const play = useInterfaceSound();
+  const playRef = useRef(play);
+  playRef.current = play;
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
   useEffect(() => {
-    play(toast.kind === "error" || toast.kind === "success" ? toast.kind : "notify");
-  }, [play, toast.id, toast.kind]);
+    playRef.current(toast.kind === "error" || toast.kind === "success" ? toast.kind : "notify");
+  }, [toast.id, toast.kind]);
   useEffect(() => {
-    const timer = setTimeout(() => onDismiss(toast.id), TOAST_DURATION_MS[toast.kind]);
+    const timer = setTimeout(() => onDismissRef.current(toast.id), TOAST_DURATION_MS[toast.kind]);
     return () => clearTimeout(timer);
-  }, [toast.id, toast.kind, onDismiss]);
+  }, [toast.id, toast.kind]);
 
   return (
     <div className={`toast toast-${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"} key={toast.id}>

@@ -47,6 +47,8 @@ export function LoginSection({ instance, provider, onNotice, onChanged }: {
   const [chosen, setChosen] = useState<string[]>([]);
   const [overwrite, setOverwrite] = useState(false);
   const timer = useRef<number | null>(null);
+  const activeAttemptId = useRef<string | null>(null);
+  const mounted = useRef(true);
 
   const refresh = useCallback(async () => {
     try {
@@ -55,7 +57,11 @@ export function LoginSection({ instance, provider, onNotice, onChanged }: {
     } catch (cause) { setError(m5ErrorMessage(cause)); }
   }, [instance.id, instance.harness]);
   useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => () => { if (timer.current !== null) window.clearInterval(timer.current); }, []);
+  useEffect(() => () => {
+    mounted.current = false;
+    activeAttemptId.current = null;
+    if (timer.current !== null) window.clearInterval(timer.current);
+  }, []);
 
   if (!provider.official) {
     return (
@@ -67,12 +73,16 @@ export function LoginSection({ instance, provider, onNotice, onChanged }: {
   }
   const oauth = methods.filter((m) => m.kind === "official_oauth");
   const poll = (id: string): void => {
+    activeAttemptId.current = id;
     if (timer.current !== null) window.clearInterval(timer.current);
     timer.current = window.setInterval(() => {
       void a5Api.loginAttempt(id).then((next) => {
+        if (!mounted.current || activeAttemptId.current !== id) return;
         setAttempt(next);
         if (["succeeded", "failed", "cancelled", "timed_out", "blocked"].includes(next.state)) {
           if (timer.current !== null) window.clearInterval(timer.current);
+          timer.current = null;
+          activeAttemptId.current = null;
           void refresh(); void onChanged();
         }
       }).catch(() => undefined);

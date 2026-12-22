@@ -292,18 +292,27 @@ function MemberInstancePicker({ member, readOnly }: { readonly member: TeamMembe
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    Promise.all([a5Api.listInstances(), a5Api.memberInstance(member.id)])
-      .then(([list, next]) => {
+    setError(null);
+    void Promise.allSettled([a5Api.listInstances(), a5Api.memberInstance(member.id)])
+      .then(([listRes, bindingRes]) => {
         if (!alive) return;
-        setInstances(list.filter((i) => i.harness === member.harness_id && i.enabled));
-        setBinding(next);
-      })
-      .catch(() => undefined);
+        if (listRes.status === "fulfilled") {
+          setInstances(listRes.value.filter((i) => i.harness === member.harness_id && i.enabled));
+        } else {
+          setError(m5ErrorMessage(listRes.reason));
+        }
+        if (bindingRes.status === "fulfilled") {
+          setBinding(bindingRes.value);
+        } else {
+          setError(m5ErrorMessage(bindingRes.reason));
+        }
+      });
     return () => { alive = false; };
   }, [member.id, member.harness_id]);
-  if (instances.length === 0 && binding?.instance_id == null) {
+  if (instances.length === 0 && binding?.instance_id == null && error === null) {
     return <p className="form-note">{inline.team.noInstanceYet}</p>;
   }
+  const boundMissing = binding?.instance_id != null && !instances.some((i) => i.id === binding.instance_id);
   return (
     <div className="field">
       <span className="field-label">{inline.team.instance}</span>
@@ -319,6 +328,9 @@ function MemberInstancePicker({ member, readOnly }: { readonly member: TeamMembe
           finally { setBusy(false); }
         })()}>
         <option value="">{inline.team.noInstance}</option>
+        {boundMissing && binding?.instance_id && (
+          <option value={binding.instance_id}>{binding.instance_id}</option>
+        )}
         {instances.map((instance) => (
           <option key={instance.id} value={instance.id}>{instance.name}{instance.slot ? inline.session.slotSuffix(instance.slot) : ""}</option>
         ))}

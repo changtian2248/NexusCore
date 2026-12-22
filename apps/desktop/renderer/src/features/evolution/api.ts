@@ -153,8 +153,14 @@ export function createEvolutionApi(fetchImpl: EvolutionFetch = defaultFetch): Ev
       });
       return {
         agent: field<Agent>(raw, "agent", apiLabel("启用 Agent")),
-        session_id: field<string | null>(raw, "session_id", apiLabel("启用 Agent")),
-        team_member_id: field<string | null>(raw, "team_member_id", apiLabel("启用 Agent")),
+        session_id:
+          isRecord(raw) && (typeof raw["session_id"] === "string" || raw["session_id"] === null)
+            ? raw["session_id"]
+            : (() => { throw fail(apiLabel("启用 Agent")); })(),
+        team_member_id:
+          isRecord(raw) && (typeof raw["team_member_id"] === "string" || raw["team_member_id"] === null)
+            ? raw["team_member_id"]
+            : (() => { throw fail(apiLabel("启用 Agent")); })(),
       };
     },
     async listSourceScopes(source) {

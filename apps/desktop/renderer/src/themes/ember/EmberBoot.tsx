@@ -35,6 +35,8 @@ export function EmberBoot({ audio, short, active, onEnd }: {
 }) {
   const [film] = useState(() => filmSource(active, short));
   const video = useRef<HTMLVideoElement>(null);
+  const onEndRef = useRef(onEnd);
+  onEndRef.current = onEnd;
   const [show, setShow] = useState<State>("loading");
   useEffect(() => {
     const node = video.current;
@@ -54,7 +56,7 @@ export function EmberBoot({ audio, short, active, onEnd }: {
       window.clearTimeout(guard);
       node.pause();
       setShow("hold");
-      onEnd();
+      onEndRef.current();
     };
     const fallback = () => {
       if (signal.aborted || finished || timer) return;
@@ -127,7 +129,7 @@ export function EmberBoot({ audio, short, active, onEnd }: {
       node.load();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [audio, film, onEnd]);
+  }, [audio, film]);
   return <div className="ember-film" aria-hidden="true" data-state={show} data-start-ms={film.start}>
     {!short && show === "loading" && <div className="ember-wait">
       <LogoMark size={58} /><span>{hostText.loadingTheInterface}</span>

@@ -95,7 +95,17 @@ export function Picker({
       const width = popup.offsetWidth;
       const start = align === "left" ? anchor.left : anchor.right - width;
       popup.style.left = `${Math.max(left, Math.min(start, right - width)) - anchor.left}px`;
-      popup.style.maxHeight = `${Math.max(0, Math.min(window.innerHeight, bounds.bottom) - anchor.bottom - 20)}px`;
+      const spaceBelow = Math.min(window.innerHeight, bounds.bottom) - anchor.bottom - 20;
+      const spaceAbove = anchor.top - Math.max(bounds.top, 0) - 20;
+      if (spaceBelow < 120 && spaceAbove > spaceBelow) {
+        popup.style.top = "auto";
+        popup.style.bottom = `${anchor.height + 6}px`;
+        popup.style.maxHeight = `${Math.max(80, spaceAbove)}px`;
+      } else {
+        popup.style.top = "";
+        popup.style.bottom = "";
+        popup.style.maxHeight = `${Math.max(80, spaceBelow)}px`;
+      }
     };
     place();
     if (typeof ResizeObserver === "undefined") return;

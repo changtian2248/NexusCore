@@ -15,7 +15,14 @@ async function req<T>(path: string, init: { method?: string; body?: unknown } = 
     ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
   });
   const text = await res.text();
-  const body = text ? (JSON.parse(text) as unknown) : {};
+  let body: unknown = {};
+  if (text) {
+    try {
+      body = JSON.parse(text) as unknown;
+    } catch {
+      body = undefined;
+    }
+  }
   if (!res.ok) {
     const error = new ApiError(parseErrorEnvelope(body, res.status));
     // 执行策略的 confirm 档要有真出口：把服务端的话原样问用户，
@@ -27,6 +34,14 @@ async function req<T>(path: string, init: { method?: string; body?: unknown } = 
       return req<T>(path, { ...init, body: { ...(init.body as Record<string, unknown>), confirm: true } });
     }
     throw error;
+  }
+  if (body === undefined) {
+    throw new ApiError({
+      code: "NXC-CLIENT-BAD_RESPONSE",
+      message: `Invalid JSON response (HTTP ${res.status})`,
+      hint: null,
+      status: res.status,
+    });
   }
   return body as T;
 }

@@ -17,8 +17,13 @@ export function TeamControlPanel({ teamId, detail, applyAction }: {
   const { team, members, tasks } = detail;
   const [approvals, setApprovals] = useState<Array<Record<string, unknown>>>([]);
   const [closeout, setCloseout] = useState<Record<string, unknown> | null>(null);
+  const discussionBudget = (team as unknown as Record<string, unknown>)["discussion_turn_budget"] ?? 40;
   const [messageCap, setMessageCap] = useState(String(team.max_messages));
-  const [budget, setBudget] = useState(String((team as unknown as Record<string, unknown>)["discussion_turn_budget"] ?? 40));
+  const [budget, setBudget] = useState(String(discussionBudget));
+  useEffect(() => {
+    setMessageCap(String(team.max_messages));
+    setBudget(String(discussionBudget));
+  }, [teamId, team.max_messages, discussionBudget]);
   const reload = () => { void api.listTeamApprovals(teamId).then(setApprovals).catch(() => setApprovals([])); };
   useEffect(reload, [teamId, team.updated_at]);
   const active = members.filter((m) => !(m as unknown as Record<string, unknown>)["removed_at"]);

@@ -152,6 +152,7 @@ export async function deskRequest<T>(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), init.timeoutMs ?? 15_000);
   let response: Response;
+  let text: string;
   try {
     response = await fetchImpl(path, {
       method: init.method ?? "GET",
@@ -160,16 +161,24 @@ export async function deskRequest<T>(
         ? { headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(init.body) }
         : { headers: { accept: "application/json" } }),
     });
+    text = await response.text();
   } catch {
     throw new ApiError(parseErrorEnvelope(undefined, 0));
   } finally {
     clearTimeout(timer);
   }
-  const text = await response.text().catch(() => "");
   let parsed: unknown;
   try { parsed = text ? JSON.parse(text) : undefined; } catch { parsed = undefined; }
   if (!response.ok) throw new ApiError(parseErrorEnvelope(parsed, response.status));
-  if (parsed === undefined) throw new ApiError(parseErrorEnvelope(undefined, response.status));
+  if (response.status === 204 || text.trim() === "") return undefined as T;
+  if (parsed === undefined) {
+    throw new ApiError({
+      code: "NXC-CLIENT-BAD_RESPONSE",
+      message: `Invalid JSON response (HTTP ${response.status})`,
+      hint: null,
+      status: response.status,
+    });
+  }
   return parsed as T;
 }
 
@@ -265,6 +274,8 @@ export async function downloadLedger(format: "csv" | "json", days: number): Prom
   const a = document.createElement("a");
   a.href = url;
   a.download = `nexuscore-ledger.${format}`;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

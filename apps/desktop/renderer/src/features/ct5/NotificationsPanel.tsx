@@ -118,12 +118,16 @@ export function NotificationsPanel({
   const [notifications, setNotifications] = useState<readonly NotificationView[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const lastUnread = useRef<number | undefined>(undefined);
+  const unreadEpoch = useRef(0);
   const playSound = useInterfaceSound();
-  const receiveCount = useCallback((count: number) => {
-    if (lastUnread.current !== undefined && count > lastUnread.current) playSound("notify");
+  const playSoundRef = useRef(playSound);
+  playSoundRef.current = playSound;
+  const receiveCount = useCallback((count: number, epoch?: number) => {
+    if (epoch !== undefined && epoch !== unreadEpoch.current) return;
+    if (lastUnread.current !== undefined && count > lastUnread.current) playSoundRef.current("notify");
     lastUnread.current = count;
     setUnreadCount(count);
-  }, [playSound]);
+  }, []);
   useEffect(() => {
     if (lastUnread.current !== undefined) lastUnread.current = unreadCount;
   }, [unreadCount]);
@@ -144,9 +148,10 @@ export function NotificationsPanel({
   useEffect(() => {
     let alive = true;
     const poll = async (): Promise<void> => {
+      const epoch = unreadEpoch.current;
       try {
         const res = await ct5Api.listNotifications({ limit: 1 });
-        if (alive) receiveCount(res.unread_count);
+        if (alive) receiveCount(res.unread_count, epoch);
       } catch {
         /* 未读轮询失败静默；打开面板时再显示错误 */
       }
@@ -169,13 +174,14 @@ export function NotificationsPanel({
   }, [receiveCount]);
 
   const loadList = useCallback(async (): Promise<void> => {
+    const epoch = unreadEpoch.current;
     setLoading(true);
     setError(null);
     try {
       const res = await ct5Api.listNotifications({ limit: LIST_LIMIT });
       if (!mountedRef.current) return;
       setNotifications(res.notifications);
-      receiveCount(res.unread_count);
+      receiveCount(res.unread_count, epoch);
     } catch (cause) {
       if (!mountedRef.current) return;
       setError(ct5ErrorMessage(cause));
@@ -198,6 +204,7 @@ export function NotificationsPanel({
         previous.map((entry) => (entry.id === updated.id ? updated : entry)),
       );
       if (item.status !== "read" && updated.status === "read") {
+        unreadEpoch.current += 1;
         setUnreadCount((count) => Math.max(0, count - 1));
       }
     } catch (cause) {
@@ -214,6 +221,7 @@ export function NotificationsPanel({
     try {
       const result = await ct5Api.markAllNotificationsRead();
       if (!mountedRef.current) return;
+      unreadEpoch.current += 1;
       setUnreadCount((count) => Math.max(0, count - result.updated));
       await loadList();
     } catch (cause) {

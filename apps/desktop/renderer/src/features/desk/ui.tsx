@@ -18,14 +18,28 @@ export function useLoad<T>(fetcher: () => Promise<T>, deps: readonly unknown[] =
   const [loading, setLoading] = useState(true);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
+  const seqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seqRef.current += 1;
+    };
+  }, []);
   const reload = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
       const next = await fetcherRef.current();
+      if (!mountedRef.current || seq !== seqRef.current) return;
       setData(next); setError(null);
     } catch (cause) {
+      if (!mountedRef.current || seq !== seqRef.current) return;
       const e = toApiError(cause);
       setError(e.hint ? `${e.message}${commonText.openParen}${e.hint}${commonText.closeParen}` : e.message);
-    } finally { setLoading(false); }
+    } finally {
+      if (mountedRef.current && seq === seqRef.current) setLoading(false);
+    }
   }, []);
   useEffect(() => { setLoading(true); void reload(); }, [reload, ...deps]);
   useEffect(() => {

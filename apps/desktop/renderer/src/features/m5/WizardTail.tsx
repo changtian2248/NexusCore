@@ -176,8 +176,7 @@ export function WizardTail({ step, installed, onStep, onSession, onSkip }: {
             onClick={() => void act(async () => {
               let provider = pendingProvider;
               if (provider === null) {
-                const key = form.apiKey.trim();
-                setForm((f) => ({ ...f, apiKey: "" }));
+                const key = form.protocol === "local" ? "" : form.apiKey.trim();
                 provider = await a5Api.createProvider({
                   name: form.name.trim(), protocol: form.protocol,
                   base_url: form.baseUrl.trim() === "" ? null : form.baseUrl.trim(),
@@ -185,6 +184,7 @@ export function WizardTail({ step, installed, onStep, onSession, onSkip }: {
                   ...(key ? { api_key: key } : {}),
                   ...(form.model.trim() ? { default_model: form.model.trim() } : {}),
                 });
+                setForm((f) => ({ ...f, apiKey: "" }));
                 setPendingProvider(provider);
               }
               const instance = await a5Api.createInstance({
