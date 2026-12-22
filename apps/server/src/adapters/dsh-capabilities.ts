@@ -22,14 +22,25 @@ export interface DshCapabilities {
   headlessEntryFound: boolean;
 }
 
-export const EMPTY_CAPABILITIES: DshCapabilities = {
+export const EMPTY_CAPABILITIES: DshCapabilities = Object.freeze({
   detected: false,
   headlessDir: null,
-  flags: { json: false, sessionId: false, permissionMode: false, approvalPolicy: false, addDir: false },
-  events: [],
+  flags: Object.freeze({ json: false, sessionId: false, permissionMode: false, approvalPolicy: false, addDir: false }),
+  events: Object.freeze([]) as unknown as string[],
   usageStyle: "unknown",
   headlessEntryFound: false,
-};
+});
+
+function emptyCapabilities(headlessDir: string | null = null): DshCapabilities {
+  return {
+    detected: false,
+    headlessDir,
+    flags: { json: false, sessionId: false, permissionMode: false, approvalPolicy: false, addDir: false },
+    events: [],
+    usageStyle: "unknown",
+    headlessEntryFound: false,
+  };
+}
 
 const CAMEL_KEYS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens", "reasoningTokens", "totalTokens"];
 const SNAKE_KEYS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens", "total_tokens"];
@@ -122,13 +133,13 @@ function eventTypesOf(text: string): string[] {
 export function detectDshCapabilities(rootDir: string): DshCapabilities {
   try {
     const headlessDir = findHeadlessDir(rootDir);
-    if (headlessDir === null) return { ...EMPTY_CAPABILITIES };
+    if (headlessDir === null) return emptyCapabilities();
     const libDir = join(headlessDir, "lib");
     const startupText = readText(join(libDir, "startup.js"));
     // A10：startup.js 缺失时以前照样报 detected:true 且全部旗为 false，
     // 好槽位会被误判成「不支持 --json」直接跳过。读不到旗表就老实报
     // 没读到，调用方按版本号保守推断。
-    if (startupText === null) return { ...EMPTY_CAPABILITIES, headlessDir };
+    if (startupText === null) return emptyCapabilities(headlessDir);
     const startup = startupText;
     const files = listJs(libDir);
     // 事件字面量扫整个 lib：`error` 写在 index.js / startup.js，其余在 json-stream-*.js。
@@ -148,6 +159,6 @@ export function detectDshCapabilities(rootDir: string): DshCapabilities {
       headlessEntryFound: fileStat(join(libDir, "index.js"))?.isFile() === true,
     };
   } catch {
-    return { ...EMPTY_CAPABILITIES };
+    return emptyCapabilities();
   }
 }

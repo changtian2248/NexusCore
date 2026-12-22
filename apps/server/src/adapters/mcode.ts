@@ -1,5 +1,5 @@
 import type { SpawnOptions } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { homedir, platform as osPlatform } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -169,8 +169,15 @@ export function ensureMcodeNativeMemoryOff(dataDir: string): string[] {
     [["memory", "v2", "recallEnabled"], ["    recallEnabled: false"]],
   ];
   for (const [path, lines] of switches) text = spliceYamlBlock(text, path, lines);
-  writeFileSync(file, text, { encoding: "utf8", mode: 0o600 });
-  try { chmodSync(file, 0o600); } catch { /* Windows ACL 是打包阶段的事 */ }
+  const tmpFile = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  try {
+    writeFileSync(tmpFile, text, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(tmpFile, 0o600); } catch { /* Windows ACL 是打包阶段的事 */ }
+    renameSync(tmpFile, file);
+  } catch (error) {
+    try { rmSync(tmpFile, { force: true }); } catch { /* 清理失败不掩盖原始错误 */ }
+    throw error;
+  }
   return ["memory.enabled=false", "memory.v2_enabled=false", "memory.v2.writeEnabled=false", "memory.v2.recallEnabled=false"];
 }
 
@@ -198,7 +205,11 @@ export function syncMcodeToolBridge(dataDir: string, channel: ToolChannelHandle 
       root = rec;
     }
   }
-  const servers = asRecord(root["mcpServers"]) ?? {};
+  const serversRaw = root["mcpServers"];
+  if (serversRaw !== undefined && asRecord(serversRaw) === null) {
+    throw new Error("mcp.json 的 mcpServers 不是对象，NexusCore 不会覆盖它");
+  }
+  const servers = asRecord(serversRaw) ?? {};
   if (channel) {
     servers[channel.server_name] = { command: channel.node_path, args: [channel.shim_path] };
   } else if (!("nexuscore" in servers)) {
@@ -208,8 +219,15 @@ export function syncMcodeToolBridge(dataDir: string, channel: ToolChannelHandle 
   }
   root["mcpServers"] = servers;
   mkdirSync(dataDir, { recursive: true });
-  writeFileSync(file, `${JSON.stringify(root, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  try { chmodSync(file, 0o600); } catch { /* 同上 */ }
+  const tmpFile = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  try {
+    writeFileSync(tmpFile, `${JSON.stringify(root, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    try { chmodSync(tmpFile, 0o600); } catch { /* 同上 */ }
+    renameSync(tmpFile, file);
+  } catch (error) {
+    try { rmSync(tmpFile, { force: true }); } catch { /* 清理失败不掩盖原始错误 */ }
+    throw error;
+  }
 }
 
 export class McodeAdapter implements HarnessAdapter {
@@ -312,6 +330,7 @@ export class McodeAdapter implements HarnessAdapter {
     };
 
     const cancel = async (): Promise<void> => {
+      if (state.settled) return;
       if (state.aborted) {
         state.finishAbort?.();
         return;
@@ -321,12 +340,16 @@ export class McodeAdapter implements HarnessAdapter {
       state.finishAbort?.();
     };
 
+    const onAbort = (): void => { void cancel(); };
     if (!input.signal.aborted) {
-      input.signal.addEventListener("abort", () => void cancel(), { once: true });
+      input.signal.addEventListener("abort", onAbort, { once: true });
     }
+    const cleanupAbort = (): void => {
+      input.signal.removeEventListener("abort", onAbort);
+    };
 
     return {
-      events: this.produce(input, state),
+      events: this.produce(input, state, cleanupAbort),
       cancel,
     };
   }
@@ -513,8 +536,10 @@ export class McodeAdapter implements HarnessAdapter {
     return yamlHasProviderApiKey(yaml);
   }
 
-  private async *produce(input: AdapterRunInput, state: RunState): AsyncGenerator<AdapterEvent> {
-    if (state.aborted) throw abortError();
+  private async *produce(input: AdapterRunInput, state: RunState, cleanupAbort: () => void): AsyncGenerator<AdapterEvent> {
+    let enteredLineLoop = false;
+    try {
+      if (state.aborted) throw abortError();
 
     const config = this.loadConfig();
     const entry = this.resolveForInput(input);
@@ -525,13 +550,15 @@ export class McodeAdapter implements HarnessAdapter {
         localized(loc("在安装中心一键安装 mcode 槽位，或手选安装目录", "One-click install an mcode slot in the install center, or pick the install directory by hand")),
       );
     }
+    const slotHome = entry.home ?? null;
+    const effectiveDir = input.instance_run?.home_path ?? slotHome ?? this.effectiveDataDir(config);
     const problem = this.dataDirProblem(config);
-    if (problem !== null && !input.instance_run?.home_path) {
+    if (problem !== null && !input.instance_run?.home_path && !slotHome) {
       throw new NxcError(ERROR_CODES.HARNESS_BLOCKED, problem, localized(loc("在安装中心改数据目录，或明确同意共用真实目录", "Change the data directory in the install center, or explicitly agree to share the real one")));
     }
     // A7：预设映射优先（只读/逐动作问在 runtime 就被拒绝了，这家
     // 表达不了）；裸调用没给时 smart 是它自己的默认判断，不是只读。
-    const permission = (input.permission ? input.permission.native_mode : input.permission_mode) ?? "smart";
+    const permission = input.permission?.native_mode ?? input.permission_mode ?? "smart";
     if (!PERMISSION_MODES.includes(permission)) {
       throw new NxcError(
         ERROR_CODES.HARNESS_NOT_SUPPORTED,
@@ -548,7 +575,6 @@ export class McodeAdapter implements HarnessAdapter {
     if (memoryText !== "") {
       state.systemPromptFile = writeRestrictedTemp(this.dataDirOf(), "mcode-memory.txt", memoryText);
     }
-    const effectiveDir = input.instance_run?.home_path ?? (input.harness_slot ? entry.home : null) ?? this.effectiveDataDir(config);
     let disabledSwitches: string[] = [];
     if (effectiveDir !== null && effectiveDir !== undefined) {
       try {
@@ -595,7 +621,7 @@ export class McodeAdapter implements HarnessAdapter {
     try {
       child = this.spawnImpl(entry.viaNode ? this.nodePath : entry.cli, args, childSpawnOptions(this.platform, {
         cwd,
-        env: this.runEnv(config, input, input.harness_slot ? entry.home : null),
+        env: this.runEnv(config, input, slotHome),
         stdio: ["pipe", "pipe", "pipe"],
       }));
     } catch (error) {
@@ -881,7 +907,7 @@ export class McodeAdapter implements HarnessAdapter {
       if (state.aborted) reject(abortError());
     });
     void abortWait.catch(() => undefined);
-    try {
+      enteredLineLoop = true;
       const outcome = yield* runLineChild(
         child,
         {
@@ -911,8 +937,12 @@ export class McodeAdapter implements HarnessAdapter {
       });
       if (failed) throw failed;
     } finally {
+      if (!enteredLineLoop && state.child !== null) {
+        killTree(state.child, this.platform);
+      }
       state.settled = true;
       state.finishAbort = null;
+      cleanupAbort();
       if (state.systemPromptFile) removeTempFile(this.dataDirOf(), state.systemPromptFile, "mcode memory prompt");
       state.systemPromptFile = null;
     }

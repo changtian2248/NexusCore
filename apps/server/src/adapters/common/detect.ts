@@ -294,7 +294,18 @@ export function detectionEnv(
   env: NodeJS.ProcessEnv | undefined,
   envPath: string | undefined,
 ): NodeJS.ProcessEnv {
-  if (envPath !== undefined) return { ...(env ?? {}), PATH: envPath };
+  if (envPath !== undefined) {
+    const clean: NodeJS.ProcessEnv = {};
+    const isolateHost = env === undefined;
+    for (const [k, v] of Object.entries(env ?? process.env)) {
+      const upper = k.toUpperCase();
+      if (upper === "PATH") continue;
+      if (isolateHost && (upper === "APPDATA" || upper === "NPM_CONFIG_PREFIX")) continue;
+      clean[k] = v;
+    }
+    clean["PATH"] = envPath;
+    return clean;
+  }
   const source = env ?? process.env;
   // {...process.env} 在 Windows 上保留宿主拼写 Path，普通对象上
   // env["PATH"] 就是 undefined，探测会当 PATH 是空的——工具明明在

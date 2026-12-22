@@ -59,9 +59,8 @@ export function fakeChild(options: {
     kill() {
       proc.killed = true;
       queueMicrotask(() => {
-        try {
-          stdout.push(null);
-        } catch { /* 已关 */ }
+        try { stdout.push(null); } catch { /* 已关 */ }
+        try { stderr.push(null); } catch { /* 已关 */ }
         exit(null, "SIGKILL");
       });
       return true;
@@ -74,6 +73,8 @@ export function fakeChild(options: {
   void (async () => {
     await Promise.resolve();
     if (options.spawnError) {
+      try { stdout.push(null); } catch { /* 已关 */ }
+      try { stderr.push(null); } catch { /* 已关 */ }
       emitter.emit("error", options.spawnError);
       return;
     }

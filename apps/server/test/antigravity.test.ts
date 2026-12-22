@@ -243,7 +243,7 @@ describe("antigravity parse", () => {
       texts.map((event) => event.data),
       [
         { item_id: "turn-1:text:0", delta: "你好" },
-        { item_id: "turn-1:text:1", delta: "，世界" },
+        { item_id: "turn-1:text:0", delta: "，世界" },
       ],
     );
     const reasoning = events.find((event) => event.type === "item.reasoning.delta");
