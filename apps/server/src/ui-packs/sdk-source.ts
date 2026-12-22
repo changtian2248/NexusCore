@@ -52,7 +52,10 @@ export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capa
   initTimer = setTimeout(function () {
     if (initSettled) return;
     initSettled = true;
-    initReject(new NexusUIError("NXC-UI_PACK-HOST_TIMEOUT", "宿主握手超时（15 秒内未收到 nexus:init）"));
+    var err = new NexusUIError("NXC-UI_PACK-HOST_TIMEOUT", "宿主握手超时（15 秒内未收到 nexus:init）");
+    initReject(err);
+    rejectPending(pendingRpc, err.code, err.message);
+    rejectPending(pendingStorage, err.code, err.message);
   }, 15000);
 
   function post(msg) {
@@ -151,6 +154,7 @@ export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capa
         var item = pendingStorage[m.id];
         if (!item) break;
         delete pendingStorage[m.id];
+        if (item.timer) clearTimeout(item.timer);
         if (m.ok === true) {
           item.resolve(m.value);
         } else {
@@ -160,8 +164,9 @@ export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capa
         break;
       }
       case "nexus:event": {
-        for (var i = 0; i < handlers.length; i++) {
-          var entry = handlers[i];
+        var snapshot = handlers.slice();
+        for (var i = 0; i < snapshot.length; i++) {
+          var entry = snapshot[i];
           var matched = false;
           for (var j = 0; j < entry.channels.length; j++) {
             if (entry.channels[j] === m.channel) {
@@ -312,7 +317,12 @@ export const NEXUS_UI_SDK_SOURCE = `/* NexusCore UI pack SDK. Packs get per-capa
   function storageRequest(op, key, value) {
     return new Promise(function (resolve, reject) {
       var id = "s" + (++seq) + "." + Date.now();
-      pendingStorage[id] = { resolve: resolve, reject: reject };
+      var timer = setTimeout(function () {
+        if (!pendingStorage[id]) return;
+        delete pendingStorage[id];
+        reject(new NexusUIError("NXC-UI_PACK-TIMEOUT", "存储操作超时（60000ms）"));
+      }, 60000);
+      pendingStorage[id] = { resolve: resolve, reject: reject, timer: timer };
       var msg = { type: "nexus:storage", id: id, op: op };
       if (key !== undefined) msg.key = key;
       if (op === "set") msg.value = value;

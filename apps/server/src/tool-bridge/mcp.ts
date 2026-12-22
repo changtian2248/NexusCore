@@ -102,7 +102,7 @@ export async function handleMcpMessage(
           : {};
       try {
         const value = await backend.callTool(name, args);
-        const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+        const text = typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "null");
         return result(id, {
           content: [{ type: "text", text }],
           ...(value !== null && typeof value === "object" && !Array.isArray(value)

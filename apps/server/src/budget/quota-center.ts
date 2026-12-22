@@ -210,6 +210,10 @@ export class QuotaCenterService {
     } else if (match.providerId) {
       clauses.push("provider_id = ?");
       params.push(match.providerId);
+      if (match.harness) {
+        clauses.push("harness = ?");
+        params.push(match.harness);
+      }
     } else if (match.harness) {
       clauses.push("harness = ?");
       params.push(match.harness);
@@ -266,8 +270,7 @@ export class QuotaCenterService {
         (c) =>
           (target.instance_id && c.instance_id === target.instance_id) ||
           (target.provider_id && !c.instance_id && c.provider_id === target.provider_id) ||
-          (target.harness && !c.instance_id && !c.provider_id && c.harness === target.harness) ||
-          (target.harness && c.harness === target.harness && c.instance_id === null),
+          (target.harness && !c.instance_id && !c.provider_id && c.harness === target.harness),
       ) ?? null
     );
   }
@@ -308,7 +311,7 @@ export class QuotaCenterService {
         provider_id: row.provider_id,
         harness: row.harness,
       });
-      coveredKeys.add(`${row.provider_id}:${row.instance_id ?? "-"}:${row.harness ?? "-"}`);
+      coveredKeys.add(`${row.provider_id}:${row.instance_id ?? "-"}:${row.harness ?? "unknown"}`);
       out.push({
         id: row.id,
         provider_id: row.provider_id,
@@ -490,7 +493,10 @@ export class QuotaCenterService {
     const cooldowns = this.listCooldowns();
     const summary = { official: 0, manual: 0, estimated: 0, unknown: 0 };
     for (const w of windows) summary[w.source] += 1;
-    const activeCooldownCount = cooldowns.filter((c) => c.state === "active").length;
+    const activeRow = this.store.db
+      .prepare("SELECT COUNT(*) AS n FROM quota_cooldowns WHERE state = 'active'")
+      .get() as { n: number };
+    const activeCooldownCount = Number(activeRow.n ?? 0);
     const pausedRow = this.store.db
       .prepare("SELECT COUNT(*) AS n FROM quota_cooldown_holds WHERE released_at IS NULL")
       .get() as { n: number };
@@ -596,11 +602,11 @@ export class QuotaCenterService {
     const untilMs = body.until_at
       ? Date.parse(body.until_at)
       : nowMs + (body.duration_seconds ?? 3600) * 1000;
-    if (!Number.isFinite(untilMs)) {
+    if (!Number.isFinite(untilMs) || untilMs <= nowMs) {
       throw new HttpError(
         ERROR_CODES.VALIDATION_INVALID_REQUEST,
-        loc("until_at 时间格式非法", "Invalid until_at timestamp"),
-        loc("传 ISO 时间字符串或 duration_seconds 正整数", "Pass an ISO timestamp or a positive integer duration_seconds"),
+        loc("until_at 必须是晚于当前时间的有效时间", "until_at must be a valid timestamp in the future"),
+        loc("传未来的 ISO 时间字符串或 duration_seconds 正整数", "Pass a future ISO timestamp or a positive integer duration_seconds"),
       );
     }
     const untilIso = new Date(untilMs).toISOString();
@@ -831,6 +837,9 @@ export class QuotaCenterService {
         loc(`冷却记录不存在：${id}`, `Cooldown record doesn't exist: ${id}`),
         loc("用 quota cooldowns 查看当前冷却记录", "Check cooldown records with `quota cooldowns`"),
       );
+    }
+    if (row.state !== "active") {
+      return { cooldown: this.cooldownView(row, this.now()), released: { already_released: true } };
     }
     const nowIso = new Date(this.now()).toISOString();
     const released = await this.releaseCooldown(row, "cleared", nowIso);

@@ -162,7 +162,7 @@ export function ledgerSummary(
   }
 
   const legacySum = (sql: string) =>
-    Number((store.db.prepare(sql).get() as { total: number }).total);
+    Number((store.db.prepare(sql).get(...params) as { total: number }).total);
   return ledgerSummarySchema.parse({
     from: range.from ?? null,
     to: range.to ?? null,
@@ -174,11 +174,11 @@ export function ledgerSummary(
     legacy: {
       team_reservations_settled_tokens: legacySum(
         `SELECT COALESCE(SUM(COALESCE(settled_tokens,0)),0) AS total FROM budget_reservations
-         WHERE status='settled' AND id NOT IN (SELECT id FROM usage_receipts)`,
+         WHERE status='settled' AND id NOT IN (SELECT id FROM usage_receipts)${where.length > 0 ? ` AND ${where.join(" AND ")}` : ""}`,
       ),
       mission_ledger_settled_tokens: legacySum(
         `SELECT COALESCE(SUM(COALESCE(settled_amount,0)),0) AS total FROM mission_usage_ledger
-         WHERE status='settled' AND kind != 'grant' AND id NOT IN (SELECT id FROM usage_receipts)`,
+         WHERE status='settled' AND kind != 'grant' AND id NOT IN (SELECT id FROM usage_receipts)${where.length > 0 ? ` AND ${where.join(" AND ")}` : ""}`,
       ),
     },
   });

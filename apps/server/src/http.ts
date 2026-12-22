@@ -172,7 +172,7 @@ export async function startServer(
   });
 
   await registerRoutes(app, runtime, config, options.install, options.backup, options.teams, options.m4, options.missions, options.ct2, options.nxm, options.ct4, options.uiPacks, options.ct5, options.ct6, { identity: options.identity, store: options.store, toolBridge: options.toolBridge, audit: options.security?.audit, security: options.security });
-  if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime); registerAuthRoutes(app, options.a4.auth); }
+  if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime, options.store); registerAuthRoutes(app, options.a4.auth); }
   if (options.settings) registerSettingsRoutes(app, options.settings);
   if (options.scheduling) registerSchedulingRoutes(app, options.scheduling);
   if (options.desktop) registerDesktopLifecycleRoutes(app, options.desktop);

@@ -305,11 +305,11 @@ export function usageInScope(store: Store, scope: UsageScope): ScopeUsage {
     }
     const from = scope.pool?.windowStart ?? scope.from;
     const to = scope.pool?.windowEnd ?? scope.to;
-    if (scope.legacy === "global" && from !== undefined) {
+    if (from !== undefined) {
       legacyWhere.push("created_at >= ?");
       legacyParams.push(from);
     }
-    if (scope.legacy === "global" && to !== undefined) {
+    if (to !== undefined) {
       legacyWhere.push("created_at < ?");
       legacyParams.push(to);
     }
@@ -526,7 +526,7 @@ export function attributionOfSession(store: Store, sessionId: string): SessionAt
   let missionId = session?.mission_id ?? null;
   if (missionId === null && member !== undefined) {
     const mission = store.db
-      .prepare("SELECT id FROM missions WHERE team_id = ?")
+      .prepare("SELECT id FROM missions WHERE team_id = ? ORDER BY created_at ASC LIMIT 1")
       .get(member.team_id) as { id: string } | undefined;
     missionId = mission?.id ?? null;
   }
@@ -543,7 +543,7 @@ export function attributionOfSession(store: Store, sessionId: string): SessionAt
 
 export function missionIdOfTeam(store: Store, teamId: string): string | null {
   const mission = store.db
-    .prepare("SELECT id FROM missions WHERE team_id = ?")
+    .prepare("SELECT id FROM missions WHERE team_id = ? ORDER BY created_at ASC LIMIT 1")
     .get(teamId) as { id: string } | undefined;
   return mission?.id ?? null;
 }

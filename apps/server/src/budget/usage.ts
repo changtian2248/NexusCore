@@ -96,16 +96,16 @@ export class UsageAccumulator {
     const mode = this.semantics.event_mode;
 
     if (mode === "cumulative_snapshots") {
-      // 累计快照取最新；回退的快照（重放旧行）不许把账改小。
+      // 累计快照取最新；回退的快照（重放旧行）不许把账改小，final 同样受 maxComponents 保护。
       if (this.snapshot !== null && print === this.lastFingerprint) {
         this.duplicates += 1;
-        if (raw.final) this.finalUsage = raw;
+        if (raw.final) this.finalUsage = { ...this.snapshot, final: true };
         return false;
       }
       this.snapshot = this.snapshot === null ? raw : maxComponents(this.snapshot, raw);
       this.lastFingerprint = print;
       this.source = raw.source;
-      if (raw.final) this.finalUsage = raw;
+      if (raw.final) this.finalUsage = { ...this.snapshot, final: true };
       return true;
     }
 

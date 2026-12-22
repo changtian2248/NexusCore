@@ -472,7 +472,7 @@ export class SessionRuntime {
 
   async patchSession(id: string, patch: PatchSessionInput): Promise<SessionView> {
     const row = this.requireSession(id);
-    if (row.status === "running" || this.live.has(id)) {
+    if (row.status === "running" || this.live.has(id) || this.posting.has(id)) {
       throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在运行，不能修改", "The session is running and can't be modified"), loc("等本轮结束或取消后再改", "Wait for this turn to end or cancel it, then change it"));
     }
     if (patch.permission_mode !== undefined && patch.permission_mode !== row.permission_mode) {
@@ -705,6 +705,9 @@ export class SessionRuntime {
     this.posting.add(id);
     let prepared: { context: InstanceRunContext; dispose(): void } | null = null;
     let handedOff = false;
+    let turnInserted = false;
+    let insertedTurnId = "";
+    let startError: unknown = null;
     let admittedReceiptId: string | null = null;
     let startedChannel: PreparedTurnChannel | null = null;
     try {
@@ -731,7 +734,8 @@ export class SessionRuntime {
         takeoverWarningCode = decision.warning_code;
       }
 
-      // 预检后重新读一次会话：await 期间可能被并发修改/启动。
+      // 预检后重新读一次会话：await 期间可能被并发修改/启动，或紧急停止被拉下。
+      new EmergencyStop(this.store).assertClear("这一轮模型调用");
       const fresh = this.requireSession(id);
       if (fresh.status === "running" || this.live.has(id)) {
         throw new HttpError(ERROR_CODES.SESSION_BUSY, loc("会话正在运行", "The session is running"), loc("等本轮结束或取消后再发", "Wait for this turn to end or cancel it, then send again"));
@@ -805,6 +809,8 @@ export class SessionRuntime {
           adapter_protocol_version: ADAPTER_PROTOCOL_VERSION,
         });
       });
+      turnInserted = true;
+      insertedTurnId = turnId;
 
       this.budgetGate.bindTurn(receiptId, turnId);
       // D5：运行前 Git 基线（分支/HEAD/脏文件哈希）。跑完靠它判产物
@@ -819,7 +825,8 @@ export class SessionRuntime {
         }
       }
       const session = this.viewOf(this.requireSession(id));
-      this.emit(id, null, "user.message", { item_id: userItemId, text,
+      // C5：事件库里存的始终是脱敏版，即使交互放行发给模型的是原文。
+      this.emit(id, null, "user.message", { item_id: userItemId, text: redactText(text),
         ...(preparedAttachments ? { attachments: preparedAttachments.views } : {}) }, now);
       this.emit(
         id,
@@ -970,6 +977,8 @@ export class SessionRuntime {
       const rulesHeld = (fresh.kind ?? "user_chat") === "internal"
         || this.store.findReviewRunByReviewerSession(fresh.id) !== undefined;
       const rules = !rulesHeld && (ordinal === 1 || handoff !== null) ? managedRulesText(this.store, fresh.workspace_path) : "";
+      // await bridge.prepareTurn 期间若触发了紧急停止，拒绝继续启动适配器。
+      new EmergencyStop(this.store).assertClear("这一轮模型调用");
       const run = entry.adapter.run({
         session_id: id,
         turn_id: turnId,
@@ -1024,8 +1033,24 @@ export class SessionRuntime {
       }).finally(() => toDispose?.dispose());
 
       return { turn_id: turnId, user_item_id: userItemId, session, budget_receipt_id: receiptId };
+    } catch (error) {
+      startError = error;
+      throw error;
     } finally {
       if (!handedOff) {
+        if (turnInserted) {
+          try {
+            this.finishTurn(id, insertedTurnId, "failed", toTurnError(startError), undefined);
+          } catch {
+            try {
+              const failedAt = new Date().toISOString();
+              this.store.updateTurn(insertedTurnId, { status: "failed", ended_at: failedAt });
+              this.store.updateSession(id, { status: "idle", updated_at: failedAt });
+            } catch {
+              // 兜底失败不掩盖原始错误。
+            }
+          }
+        }
         prepared?.dispose();
         // 过了闸但轮次没真启动（adapter.run 抛等）：预留当场释放，别等启动恢复扫。
         if (admittedReceiptId !== null) this.budgetGate.release(admittedReceiptId, "turn_start_failed");
@@ -1180,8 +1205,11 @@ export class SessionRuntime {
     // A7：先作废挂着的审批（promise 以拒绝解开），原生进程才不会
     // 在取消后还等一个永远不来的决定。
     this.approvals.cancelTurn(live.turnId, "轮次被取消，审批作废");
-    await live.cancel();
-    live.abort.abort();
+    try {
+      await live.cancel();
+    } finally {
+      live.abort.abort();
+    }
     return { turn_id: live.turnId };
   }
 
