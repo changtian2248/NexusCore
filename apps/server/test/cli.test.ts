@@ -726,6 +726,23 @@ describe("CLI 第七阶段线一（mock 执行器，验接线不是真模型）"
   const apps: TestApp[] = [];
   after(async () => { for (const app of apps) await app.close(); });
 
+  async function waitSessionSettled(
+    app: TestApp,
+    sessionId: string,
+    terminalStatuses: readonly string[] = ["idle"],
+    timeoutMs = 15_000,
+  ): Promise<string> {
+    const deadline = Date.now() + timeoutMs;
+    let status = "unknown";
+    while (Date.now() < deadline) {
+      const cur = sessionOf((await api(app, "GET", `/api/v1/sessions/${sessionId}`)).json);
+      status = cur.status;
+      if (terminalStatuses.includes(status)) return status;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.fail(`会话 ${sessionId} 在 ${timeoutMs}ms 内未进入 [${terminalStatuses.join(", ")}]（最后状态：${status}）`);
+  }
+
   it("项目、附件、草稿、队列、交接、搜索、生命周期、产物全走 CLI 正门", async () => {
     const writer: HarnessAdapter = {
       id: "writer",
@@ -796,6 +813,9 @@ describe("CLI 第七阶段线一（mock 执行器，验接线不是真模型）"
     const handed = await J("session handoff", ["session", "handoff", session.id, "--harness", "mock", "--note", "接着"]);
     await J("session handoffs", ["session", "handoffs", handed.json.session.id]);
     await J("session continue", ["session", "continue", handed.json.session.id]);
+    // session continue 走异步 HTTP 202：归档前必须等会话确定性回到 idle，
+    // 否则快跑时会在轮次未收尾前撞上 NXC-SESSION-BUSY（不靠固定 sleep）。
+    await waitSessionSettled(app, handed.json.session.id, ["idle"]);
 
     const found = await J("search", ["search", "红石比较器"]);
     assert.ok(found.json.hits.length >= 1);
@@ -827,11 +847,7 @@ describe("CLI 第七阶段线一（mock 执行器，验接线不是真模型）"
     const failSession = (await J("session create retry", ["session", "create", "--harness", "mock", "--title", "重试测试"])).json.session;
     await J("session send fail", ["session", "send", failSession.id, "--wait", "炸 [fail]"], { expect: 1 });
     await J("session retry", ["session", "retry", failSession.id]);
-    for (let i = 0; i < 120; i += 1) {
-      const cur = sessionOf((await api(app, "GET", `/api/v1/sessions/${failSession.id}`)).json);
-      if (cur.status === "idle") break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
+    await waitSessionSettled(app, failSession.id, ["idle", "error"]);
 
     await J("lifecycle show", ["lifecycle", "show"]);
     await J("lifecycle retention", ["lifecycle", "retention", "--orphan-days", "30"]);
