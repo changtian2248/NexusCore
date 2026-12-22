@@ -7,7 +7,12 @@ import { dirname, join } from "node:path";
  * 也得装出像样的东西：claude 的原生二进制、mcode 的原生绑定、
  * codex 的平台包、dsh 的 headless 包。
  */
-export function writeRealisticSlot(prefix: string, pkgName: string, version: string): void {
+export function writeRealisticSlot(
+  prefix: string,
+  pkgName: string,
+  version: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const shortName = pkgName.split("/").pop() ?? pkgName;
   const dir = join(prefix, "node_modules", ...pkgName.split("/"));
   const entryRel =
@@ -42,10 +47,10 @@ export function writeRealisticSlot(prefix: string, pkgName: string, version: str
     writeFileSync(join(binding, "better_sqlite3.node"), "native");
   }
   if (shortName === "codex") {
-    const platform = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
-    const bin = join(prefix, "node_modules", "@openai", `codex-${platform}-x64`, "vendor", "x86_64-test", "bin");
+    const osName = platform === "win32" ? "win32" : platform === "darwin" ? "darwin" : "linux";
+    const bin = join(prefix, "node_modules", "@openai", `codex-${osName}-x64`, "vendor", "x86_64-test", "bin");
     mkdirSync(bin, { recursive: true });
-    const exe = join(bin, process.platform === "win32" ? "codex.exe" : "codex");
+    const exe = join(bin, platform === "win32" ? "codex.exe" : "codex");
     writeFileSync(exe, "native");
     chmodSync(exe, 0o755);
   }
