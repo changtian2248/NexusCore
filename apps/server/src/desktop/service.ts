@@ -140,6 +140,9 @@ export class DesktopLifecycleService {
 
   setQuitHandler(handler: () => void): void {
     this.quitHandler = handler;
+    if (this.shuttingDown) {
+      setImmediate(() => handler());
+    }
   }
 
   private readPrefs(): StoredDesktopPrefs {
@@ -405,10 +408,14 @@ export class DesktopLifecycleService {
     const autostartNoteEn = autostart.enabled
       ? (autostart.os_registered ? "Autostart is enabled." : "Autostart is enabled in preferences but not yet applied to the OS.")
       : "Autostart is off by default.";
-    if (prefs.close_behavior === "hide_to_tray" && !this.trayHost.attached) {
+    if (prefs.close_behavior === "hide_to_tray" && (!this.trayHost.attached || !this.trayHost.tray_available)) {
       return localized(loc(
-        `托盘后端地基已就绪（等待桌面托盘 UI 挂载）：当前关闭窗口仍会干净退出并停止使命、团队与定时唤醒，不留孤儿；重启后漏跑按策略只补一次并去重或跳过。${autostartNoteZh}`,
-        `Tray backend foundation is ready (awaiting desktop tray UI): closing the window currently exits cleanly and stops missions, teams, and scheduled wakes with no orphans; missed wakes follow the misfire policy on reopen. ${autostartNoteEn}`,
+        this.trayHost.attached
+          ? `托盘宿主已挂载但当前系统托盘不可用：当前关闭窗口仍会干净退出并停止使命、团队与定时唤醒，不留孤儿；重启后漏跑按策略只补一次并去重或跳过。${autostartNoteZh}`
+          : `托盘后端地基已就绪（等待桌面托盘 UI 挂载）：当前关闭窗口仍会干净退出并停止使命、团队与定时唤醒，不留孤儿；重启后漏跑按策略只补一次并去重或跳过。${autostartNoteZh}`,
+        this.trayHost.attached
+          ? `Tray host is attached but system tray is unavailable: closing the window currently exits cleanly and stops missions, teams, and scheduled wakes with no orphans; missed wakes follow the misfire policy on reopen. ${autostartNoteEn}`
+          : `Tray backend foundation is ready (awaiting desktop tray UI): closing the window currently exits cleanly and stops missions, teams, and scheduled wakes with no orphans; missed wakes follow the misfire policy on reopen. ${autostartNoteEn}`,
       ));
     }
     return localized(loc(

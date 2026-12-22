@@ -72,14 +72,23 @@ export class GlobalPause {
     const raw = this.store.getKv(GLOBAL_PAUSE_KV_KEY);
     if (raw === undefined) return { ...IDLE };
     try {
-      const parsed = JSON.parse(raw) as Partial<GlobalPauseRecord>;
+      const parsed = JSON.parse(raw) as unknown;
+      if (
+        parsed === null ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        typeof (parsed as Record<string, unknown>)["paused"] !== "boolean"
+      ) {
+        return { ...IDLE, paused: true, reason: "global pause record invalid" };
+      }
+      const rec = parsed as Partial<GlobalPauseRecord>;
       return {
-        paused: parsed.paused === true,
-        paused_at: typeof parsed.paused_at === "string" ? parsed.paused_at : null,
-        paused_by: typeof parsed.paused_by === "string" ? parsed.paused_by : null,
-        reason: typeof parsed.reason === "string" ? parsed.reason : null,
-        resumed_at: typeof parsed.resumed_at === "string" ? parsed.resumed_at : null,
-        resumed_by: typeof parsed.resumed_by === "string" ? parsed.resumed_by : null,
+        paused: rec.paused === true,
+        paused_at: typeof rec.paused_at === "string" ? rec.paused_at : null,
+        paused_by: typeof rec.paused_by === "string" ? rec.paused_by : null,
+        reason: typeof rec.reason === "string" ? rec.reason : null,
+        resumed_at: typeof rec.resumed_at === "string" ? rec.resumed_at : null,
+        resumed_by: typeof rec.resumed_by === "string" ? rec.resumed_by : null,
       };
     } catch {
       return { ...IDLE, paused: true, reason: "global pause record unreadable" };

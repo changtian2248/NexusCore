@@ -132,7 +132,16 @@ export function listDatabaseSnapshots(databaseFile: string): DatabaseSnapshot[] 
       reason: m ? m[3]! : null,
     });
   }
-  out.sort((a, b) => (a.name < b.name ? 1 : -1));
+  out.sort((a, b) => {
+    const aTime = a.taken_at ? Date.parse(a.taken_at) : Number.NaN;
+    const bTime = b.taken_at ? Date.parse(b.taken_at) : Number.NaN;
+    if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) return bTime - aTime;
+    if (Number.isFinite(aTime) !== Number.isFinite(bTime)) return Number.isFinite(bTime) ? 1 : -1;
+    const aVer = a.schema_version ?? -1;
+    const bVer = b.schema_version ?? -1;
+    if (aVer !== bVer) return bVer - aVer;
+    return a.name < b.name ? 1 : a.name > b.name ? -1 : 0;
+  });
   return out;
 }
 
@@ -159,6 +168,7 @@ export function takeDatabaseSnapshot(
   db.exec(`VACUUM INTO '${path.replace(/'/g, "''")}'`);
   const all = listDatabaseSnapshots(databaseFile);
   for (const old of all.slice(SNAPSHOT_KEEP)) {
+    if (old.name === name) continue;
     try { rmSync(old.path, { force: true }); } catch { /* 轮转删不掉不挡迁移，下次再删 */ }
   }
   return listDatabaseSnapshots(databaseFile).find((s) => s.name === name)
@@ -460,11 +470,26 @@ export function restoreDatabaseSnapshot(file: string, snapshotName: string): { r
     probe.close();
   }
   let replaced: string | null = null;
-  if (existsSync(file)) {
+  const hasMain = existsSync(file);
+  const hasWal = existsSync(`${file}-wal`);
+  const hasShm = existsSync(`${file}-shm`);
+  if (hasMain || hasWal || hasShm) {
     replaced = `${file}.replaced-${stamp(new Date())}`;
-    renameSync(file, replaced);
-    for (const suffix of ["-wal", "-shm"]) {
-      if (existsSync(`${file}${suffix}`)) renameSync(`${file}${suffix}`, `${replaced}${suffix}`);
+    const moved: Array<[string, string]> = [];
+    try {
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const src = `${file}${suffix}`;
+        if (!existsSync(src)) continue;
+        const dst = `${replaced}${suffix}`;
+        renameSync(src, dst);
+        moved.push([src, dst]);
+      }
+    } catch (error) {
+      for (let i = moved.length - 1; i >= 0; i -= 1) {
+        const [src, dst] = moved[i]!;
+        try { renameSync(dst, src); } catch { /* 回滚失败不掩盖原始错误 */ }
+      }
+      throw databaseError(error, file);
     }
   }
   // 复制而不是挪：快照留着，回退错了还能再选。

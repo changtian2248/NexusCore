@@ -19,7 +19,24 @@ let closing = false;
 const shutdown = (): void => {
   if (closing) return;
   closing = true;
-  void app.close().then(() => process.exit(0));
+  const forceExit = setTimeout(() => {
+    process.stderr.write("[nexuscore] shutdown timed out, forcing exit\n");
+    process.exit(1);
+  }, 10_000);
+  forceExit.unref();
+  void app.close().then(
+    () => {
+      clearTimeout(forceExit);
+      process.exit(0);
+    },
+    (error) => {
+      clearTimeout(forceExit);
+      process.stderr.write(
+        `[nexuscore] shutdown failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}\n`,
+      );
+      process.exit(1);
+    },
+  );
 };
 app.desktop.setQuitHandler(shutdown);
 process.on("SIGINT", shutdown);

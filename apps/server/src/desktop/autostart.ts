@@ -84,13 +84,14 @@ export function escapeDesktopExecArg(arg: string): string {
   if (/[\r\n\0]/.test(arg)) {
     throw new AutostartValidationError("Desktop entry argument must not contain control characters");
   }
-  if (!/[\s"'\\`$;&|<>()!*?#~]/.test(arg)) return arg;
-  const escaped = arg
+  const fieldEscaped = arg.replace(/%/g, "%%");
+  if (!/[\s"'\\`$;&|<>()!*?#~]/.test(arg)) return fieldEscaped;
+  // Desktop Entry spec: escape quote, backtick, dollar, and backslash inside quotes.
+  const escaped = fieldEscaped
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')
     .replace(/`/g, "\\`")
-    .replace(/\$/g, "\\$")
-    .replace(/%/g, "%%");
+    .replace(/\$/g, "\\$");
   return `"${escaped}"`;
 }
 
@@ -316,22 +317,32 @@ export class AutostartManager {
     if (kind === "xdg_desktop") {
       const file = linuxAutostartPath(this.env, this.home);
       if (!existsSync(file)) return { registered: false, note: `XDG autostart entry absent (${file})` };
-      const parsed = parseLinuxDesktopEntry(readFileSync(file, "utf8"));
-      return {
-        registered: parsed.enabled,
-        note: parsed.enabled ? `XDG autostart entry enabled (${file})` : `XDG autostart entry disabled (${file})`,
-      };
+      try {
+        const parsed = parseLinuxDesktopEntry(readFileSync(file, "utf8"));
+        return {
+          registered: parsed.enabled,
+          note: parsed.enabled ? `XDG autostart entry enabled (${file})` : `XDG autostart entry disabled (${file})`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { registered: false, note: `XDG autostart entry unreadable (${file}): ${msg}`, error: msg };
+      }
     }
     if (kind === "launch_agent") {
       const file = macosLaunchAgentPath(this.home);
       if (!existsSync(file)) return { registered: false, note: `LaunchAgent plist absent (${file})` };
-      const parsed = parseMacosLaunchAgentPlist(readFileSync(file, "utf8"));
-      return {
-        registered: parsed.enabled,
-        note: parsed.enabled
-          ? `LaunchAgent plist written (${file}); login execution requires macOS verification`
-          : `LaunchAgent plist present but disabled (${file})`,
-      };
+      try {
+        const parsed = parseMacosLaunchAgentPlist(readFileSync(file, "utf8"));
+        return {
+          registered: parsed.enabled,
+          note: parsed.enabled
+            ? `LaunchAgent plist written (${file}); login execution requires macOS verification`
+            : `LaunchAgent plist present but disabled (${file})`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { registered: false, note: `LaunchAgent plist unreadable (${file}): ${msg}`, error: msg };
+      }
     }
     if (kind === "windows_registry") {
       if (process.platform !== "win32" && this.regRunner === defaultRegRunner) {
@@ -425,6 +436,10 @@ export class AutostartManager {
         // reg delete returns non-zero when value doesn't already exist — treat absent as clean disable.
         if (res.error) {
           return { ...this.status(pref), applied: false, error: res.error };
+        }
+        const combined = `${res.stdout}\n${res.stderr}`;
+        if (res.status !== 0 && !/unable to find|not found|找不到|不存在/i.test(combined)) {
+          return { ...this.status(pref), applied: false, error: res.stderr.trim() || `reg delete exited ${res.status}` };
         }
         return { ...this.status(pref), applied: true };
       }
