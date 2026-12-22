@@ -343,7 +343,7 @@ export function cacheHitRate(usage: UsageComponents, harness?: string | null): n
   if (usage.cache_read_tokens === null) return null;
   const effectiveInput = effectiveInputTokens(usage, harness);
   if (effectiveInput === null || effectiveInput <= 0) return null;
-  return Math.min(1, usage.cache_read_tokens / effectiveInput);
+  return Math.max(0, Math.min(1, usage.cache_read_tokens / effectiveInput));
 }
 
 /** 五个模型调用入口，外加盲审（它经普通会话路由进来，归属靠库里反查）。 */

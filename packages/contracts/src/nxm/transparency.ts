@@ -40,7 +40,16 @@ export const resolveMemoryViewEditBodySchema = z
     /** import 时必填：你看 diff 时库里的 revision，变了就冲突不覆盖。 */
     expected_revision: z.number().int().min(1).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.action === "import" && data.expected_revision === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "import 时必须提供 expected_revision",
+        path: ["expected_revision"],
+      });
+    }
+  });
 export type ResolveMemoryViewEditBody = z.infer<typeof resolveMemoryViewEditBodySchema>;
 
 /** 逐家注入账。bytes 是真字节数，token 是估计，缓存来自账本收据。 */

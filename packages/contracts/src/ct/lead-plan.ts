@@ -28,6 +28,7 @@ export const leadAssessmentSchema = z
           })
           .strict(),
       )
+      .max(50)
       .default([]),
   })
   .strict();
@@ -46,7 +47,7 @@ export const leadTaskPlanSchema = z
     assignee_member_id: z.string().min(1).max(120).nullable().optional(),
     /** B11：派给本周期新建的成员时写 new_members 里的 key，服务端解析。 */
     assignee_key: z.string().min(1).max(40).nullable().optional(),
-    writable_scope: z.array(z.string().min(1)).max(32).nullable().optional(),
+    writable_scope: z.array(z.string().min(1).max(500)).max(32).nullable().optional(),
     max_attempts: z.number().int().min(1).max(10).optional(),
     /**
      * B12：主 Agent 在周期额度内自由分配的东西。budget_tokens 是这
@@ -72,7 +73,7 @@ export const leadMemoryUpdateSchema = z
     title: z.string().min(1).max(200),
     summary: z.string().min(1).max(500),
     body_md: z.string().min(1).max(20000),
-    tags: z.array(z.string()).default([]),
+    tags: z.array(z.string().max(80)).max(32).default([]),
     experience: nxmExperienceSchema.nullable().optional(),
   })
   .strict();
@@ -102,9 +103,9 @@ export const leadNewMemberSchema = z
     brief: z.string().min(1).max(4000),
     instance_id: z.string().min(1).optional(),
     harness_id: z.string().min(1).max(80).optional(),
-    model: z.string().nullable().optional(),
-    effort: z.string().nullable().optional(),
-    permission_mode: z.string().nullable().optional(),
+    model: z.string().max(120).nullable().optional(),
+    effort: z.string().max(60).nullable().optional(),
+    permission_mode: z.string().max(60).nullable().optional(),
     /** C2：成员自己的项目目录。父/团队工作区之外要用户审批，凭据目录直接拒。 */
     workspace_path: z.string().min(1).max(1000).nullable().optional(),
   })
@@ -120,9 +121,9 @@ export const leadRebindRequestSchema = z
   .object({
     member_id: z.string().min(1).max(120),
     harness_id: z.string().min(1).max(80),
-    model: z.string().nullable().optional(),
-    effort: z.string().nullable().optional(),
-    permission_mode: z.string().nullable().optional(),
+    model: z.string().max(120).nullable().optional(),
+    effort: z.string().max(60).nullable().optional(),
+    permission_mode: z.string().max(60).nullable().optional(),
     instance_id: z.string().min(1).optional(),
     reason: z.string().min(1).max(1000),
   })
