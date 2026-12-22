@@ -1,3 +1,4 @@
+import { LogoMark } from "../../../components/Icons.js";
 import { useEffect, useState } from "react";
 import {
   ABOUT_SHORTCUTS,
@@ -45,7 +46,7 @@ export function AboutPanel() {
 
       <div className="m5-card-grid">
         <article className="m5-card">
-          <h4 className="m5-card-title">NexusCore {build?.version ?? ABOUT_VERSION}</h4>
+          <h4 className="m5-card-title m5-about-brand"><LogoMark size={32} /> NexusCore {build?.version ?? ABOUT_VERSION}</h4>
           <p className="m5-text">
             {aboutText.aLocalFirstDesktopApp}
           </p>

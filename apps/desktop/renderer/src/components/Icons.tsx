@@ -1,3 +1,4 @@
+import mark from "../assets/nexus.png";
 import type { ReactNode } from "react";
 
 export interface IconProps {
@@ -30,33 +31,9 @@ function IconShell({ size = 16, className, children, strokeWidth = 1.75 }: IconS
   );
 }
 
-/** 品牌标志：六边形枢核 + 轨道节点。 */
+/** 采用启动片定版帧的橙白 N，深色底在明暗主题下保持一致。 */
 export function LogoMark({ size = 24, className }: IconProps) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-      focusable="false"
-      className={className}
-    >
-      <path
-        d="M16 3.4 27 9.75v12.5L16 28.6 5 22.25V9.75L16 3.4Z"
-        stroke="currentColor"
-        strokeWidth="1.9"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M16 9.6 21.5 12.8v6.4L16 22.4l-5.5-3.2v-6.4L16 9.6Z"
-        fill="currentColor"
-        opacity="0.16"
-      />
-      <circle cx="16" cy="16" r="2.7" fill="currentColor" />
-      <circle cx="26.2" cy="10.2" r="1.8" fill="var(--accent)" />
-    </svg>
-  );
+  return <img src={mark} width={size} height={size} alt="" aria-hidden="true" draggable={false} className={className} />;
 }
 
 export function PlusIcon(props: IconProps) {

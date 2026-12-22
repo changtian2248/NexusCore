@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createGateway } from "../../gateway/server.mjs";
 import { findBrowser, headlessBrowserArgs, killTree, processGroupOptions } from "./_e2e-helpers.mjs";
 
@@ -26,7 +26,7 @@ export class Browser {
     const binary = findBrowser();
     if (!binary) throw new Error("Set NEXUSCORE_BROWSER to a Chromium executable.");
     this.process = spawn(binary, [
-      "--headless=new", ...headlessBrowserArgs(), "--disable-background-networking", "--disable-extensions",
+      ...(process.env.NEXUSCORE_SHOW_WINDOW ? [] : ["--headless=new"]), ...headlessBrowserArgs(), "--disable-background-networking", "--disable-extensions",
       "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=0", "--window-size=1440,960",
       `--user-data-dir=${profile}`, ...flags, "about:blank",
     ], { stdio: ["ignore", "ignore", "pipe"], ...processGroupOptions() });
@@ -155,7 +155,7 @@ export class Browser {
   }
 }
 
-export async function testDesktop(run, { flags = [], setup, beforeOpen } = {}) {
+export async function testDesktop(run, { flags = [], setup, beforeOpen, beforeService } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nxc-theme-"));
   const dataDir = path.join(dir, "data");
   const home = path.join(dir, "home");
@@ -170,13 +170,24 @@ export async function testDesktop(run, { flags = [], setup, beforeOpen } = {}) {
     try { await browser?.close(); } finally { await gateway?.close(); }
   };
   const open = async (first = false) => {
-    gateway = createGateway({ rendererDir, runtimeDir, dataDir, gatewayPort: 0, env, log: () => {} });
+    const cold = first && beforeService;
+    const release = path.join(dir, "service.start");
+    const entry = path.join(dir, "delayed-service.mjs");
+    if (cold) {
+      // 只延迟槽位中的真实服务启动，不替换网络请求或响应。
+      const runtime = pathToFileURL(path.join(runtimeDir, "dist/main.js")).href;
+      fs.writeFileSync(entry, `import { existsSync } from "node:fs";
+        import { setTimeout as delay } from "node:timers/promises";
+        while (!existsSync(${JSON.stringify(release)})) await delay(30);
+        await import(${JSON.stringify(runtime)});`);
+    }
+    gateway = createGateway({ rendererDir, runtimeDir, dataDir, ...(cold ? { runtimeEntry:entry } : {}), gatewayPort: 0, env, log: () => {} });
     await gateway.listen();
-    for (let i = 0; !fs.existsSync(path.join(dataDir, "runtime/server.json")); i++) {
+    for (let i = 0; !cold && !fs.existsSync(path.join(dataDir, "runtime/server.json")); i++) {
       if (i > 300) throw new Error("Server did not start");
       await delay(60);
     }
-    if (first) {
+    if (first && !cold) {
       cli("onboarding", "dismiss");
       await setup?.(cli, dir);
     }
@@ -185,6 +196,10 @@ export async function testDesktop(run, { flags = [], setup, beforeOpen } = {}) {
     await beforeOpen?.(browser, first);
     // 单次引导仅在这个临时网关的生命周期内有效，URL 不进日志或测试产物。
     await browser.send("Page.navigate", { url: gateway.url + "/__desktop/bootstrap?token=" + gateway.bootstrapToken });
+    if (cold) {
+      await beforeService(browser);
+      fs.writeFileSync(release,"");
+    }
     await browser.wait("document.querySelector('.app-shell[data-phase=ready]') && document.querySelector('.host-root[data-bridge-status=ready]') && !document.querySelector('.host-overlay')");
     await browser.settle();
     return browser;

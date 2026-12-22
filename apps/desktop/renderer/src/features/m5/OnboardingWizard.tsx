@@ -1,3 +1,4 @@
+import { LogoMark } from "../../components/Icons.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { InstallJob, InstallOverview, SessionView } from "@nexuscore/contracts";
 import { deskText } from "../desk/strings.js";
@@ -271,7 +272,7 @@ export function OnboardingWizard({ onDone, onSession }: OnboardingWizardProps) {
       >
         <header className="m5-modal-head m5-onboarding-head">
           <div className="m5-onboarding-brand">
-            <span className="m5-onboarding-mark" aria-hidden="true">N</span>
+            <LogoMark className="m5-onboarding-mark" size={42} />
             <div>
               <span className="m5-eyebrow">NEXUSCORE · QUICK START</span>
               <h2 className="m5-modal-title" id="m5-onboarding-title">

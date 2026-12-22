@@ -13,7 +13,7 @@ interface AudioPack {
 const LIMITS: Record<UiPackSoundKey, number> = {
   boot: .7, click: .35, hover: .1, "tab-switch": .35, notify: .7, success: .7, error: .7,
 };
-type Channel = { key: UiPackSoundKey; node: HTMLMediaElement; video: boolean };
+type Channel = { key: UiPackSoundKey; node: HTMLMediaElement; video: boolean; policyMuted?: boolean };
 
 export function packFileUrl(pack: AudioPack, path: string): string {
   const encoded = path.split("/").map(encodeURIComponent).join("/");
@@ -35,15 +35,16 @@ export class AudioEngine {
   ) {}
 
   activate(pack: AudioPack, settings: AudioSettings): void {
-    this.dispose();
+    // 全新桌面首次播放可先于活动包响应。此时保留已有的视频通道。
+    if (this.pack) this.dispose();
     this.pack = pack;
     this.update(settings);
   }
 
   private gain(key: UiPackSoundKey): number {
     const { soundEnabled, hoverSound, soundVolume } = this.settings;
-    if (!this.pack || !soundEnabled || (key === "hover" && !hoverSound)) return 0;
-    const gain = soundVolume * (this.pack.audio?.volume ?? 1);
+    if (!soundEnabled || (key === "hover" && !hoverSound)) return 0;
+    const gain = soundVolume * (this.pack?.audio?.volume ?? 1);
     return Number.isFinite(gain) ? LIMITS[key] * Math.max(0, Math.min(1, gain)) : 0;
   }
 
@@ -52,7 +53,7 @@ export class AudioEngine {
     if (this.pending && !this.gain(this.pending)) this.pending = null;
     for (const channel of this.channels) {
       const gain = this.gain(channel.key);
-      if (channel.video) channel.node.muted = !gain;
+      if (channel.video) channel.node.muted = !gain || !!channel.policyMuted;
       if (!gain && !channel.video) this.release(channel);
       else channel.node.volume = gain;
     }
@@ -65,6 +66,13 @@ export class AudioEngine {
     this.channels.add(channel);
     this.update(this.settings);
     return () => { this.channels.delete(channel); };
+  }
+
+  silenceVideo(node: HTMLVideoElement): void {
+    for (const channel of this.channels) {
+      if (channel.node === node) channel.policyMuted = true;
+    }
+    node.muted = true;
   }
 
   ready(): void {
@@ -95,7 +103,12 @@ export class AudioEngine {
     const channel = { key, node, video: false };
     this.channels.add(channel);
     node.volume = gain;
-    node.onended = () => this.release(channel);
+    // ended 表示媒体时钟到头，输出设备仍可能在排空缓冲区。此时直接
+    // 清理引用，让浏览器正常收尾。中途静音、切包和跳过仍走强制停止。
+    node.onended = () => {
+      node.onended = null;
+      this.channels.delete(channel);
+    };
     const attempt = (file: string, fallback?: string) => {
       const failed = (error: unknown) => {
         if (!this.channels.has(channel)) return;

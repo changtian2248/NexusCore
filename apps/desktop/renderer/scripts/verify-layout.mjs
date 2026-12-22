@@ -99,7 +99,7 @@ await testDesktop(async ({ browser: b }) => {
       await shot(id + ws);
     }
   };
-  for (const scheme of skin === "plain" ? ["light", "dark"] : ["dark"]) {
+  capture: for (const scheme of skin === "plain" ? ["light", "dark"] : ["dark"]) {
     await b.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
     await b.wait(`document.documentElement.dataset.theme==="${scheme}"`);
     for (const locale of ["zh-CN", "en"]) {
@@ -109,7 +109,7 @@ await testDesktop(async ({ browser: b }) => {
       }
       for (const width of [1280, 1440]) {
         await pages(locale, scheme, width);
-        if (process.env.NEXUSCORE_QUICK) return;
+        if (process.env.NEXUSCORE_QUICK) break capture;
       }
     }
   }

@@ -22,3 +22,11 @@ it("plays the long intro once per animated theme, and never over a static prefer
   expect(introVariant("abyss", { ...data, bootMode:"off" })).toBeNull();
   expect(introVariant("ember", { ...data, intensity: 0 })).toBeNull();
 });
+
+it("links the Ember scan to both legs, omitting the scan and then the transform as motion is reduced", () => {
+  const edge = { transform:"scale(.98)", filter:"blur(2px)" };
+  expect(routePlan("ember", 3)).toEqual({ duration:280, exit:120, effect:"scan", old:edge, next:edge });
+  expect(routePlan("ember", 2)).toEqual(routePlan("ember", 3));
+  expect(routePlan("ember", 1)?.effect).toBeUndefined();
+  expect(routePlan("ember", 0)).toEqual({ duration:120, exit:60, old:{}, next:{} });
+});

@@ -1,3 +1,4 @@
+import mark from "../../assets/nexus.png";
 import { LogoMark, PlusIcon, ShellEvolutionIcon, ShellMissionIcon, ShellSearchIcon, ShellTeamIcon } from "../Icons.js";
 import { copy } from "../../i18n/index.js";
 import type { Workspace } from "./WorkspaceBar.js";
@@ -26,9 +27,7 @@ export function WelcomeView({ onNewSession, onNewTeam, onNewMission, onNavigate,
               <ellipse cx="140" cy="110" rx="111" ry="37" transform="rotate(-28 140 110)" />
               <ellipse cx="140" cy="110" rx="83" ry="59" transform="rotate(36 140 110)" />
               <ellipse cx="140" cy="110" rx="106" ry="28" transform="rotate(82 140 110)" />
-              <path d="m140 76 30 17v34l-30 17-30-17V93l30-17Z" className="nc-core-shell" />
-              <path d="m140 90 17 10v20l-17 10-17-10v-20l17-10Z" className="nc-core-inner" />
-              <circle cx="140" cy="110" r="6" className="nc-core-dot" />
+              <image href={mark} x="106" y="76" width="68" height="68" />
               <circle cx="46" cy="73" r="4" className="nc-node" /><circle cx="223" cy="61" r="3.5" className="nc-node-violet" />
               <circle cx="205" cy="158" r="4" className="nc-node" /><circle cx="91" cy="176" r="2.5" className="nc-node-violet" />
               <path d="M26 188h45m138-157h42M33 44h22m176 133h18" className="nc-orbit-guide" />

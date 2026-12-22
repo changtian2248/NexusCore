@@ -55,6 +55,17 @@ describe("宿主音频引擎", () => {
     engine.play("notify");
     expect(nodes).toHaveLength(2);
   });
+  it("短音自然结束时释放名额，不用 load 清掉正在输出的尾音", () => {
+    const { engine, nodes } = setup();
+    engine.play("hover");
+    const hover = nodes[0]!;
+    hover.onended?.(new Event("ended"));
+    engine.dispose();
+    expect(hover.onended).toBeNull();
+    expect(hover.pause).not.toHaveBeenCalled();
+    expect(hover.load).not.toHaveBeenCalled();
+    expect(hover.removeAttribute).not.toHaveBeenCalled();
+  });
   it("默认悬停关，启动只响一次，视频可禁自动启动音", () => {
     const { engine, pack, advance, nodes } = setup();
     engine.update(parseAppearance(null));
@@ -101,4 +112,27 @@ describe("宿主音频引擎", () => {
     engine.play("click");
     expect(nodes).toHaveLength(1);
   });
+});
+
+it("全新安装先播视频，激活和音量更新不重播，被策略拒绝后一直保留静音", () => {
+  const engine = new AudioEngine();
+  const video = { pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn() } as unknown as HTMLVideoElement;
+  engine.update(enabled);
+  engine.attachVideo(video);
+  expect(video.muted).toBe(false);
+  expect(video.volume).toBeCloseTo(.7);
+  engine.activate({ id: "nexus-theme-ember", generation: 1, audio: { ...audio, skip_auto_boot:true } }, enabled);
+  engine.ready();
+  expect(video.pause).not.toHaveBeenCalled();
+  engine.update({ ...enabled, soundEnabled:false });
+  expect(video.muted).toBe(true);
+  engine.update(enabled);
+  expect(video.muted).toBe(false);
+  engine.silenceVideo(video);
+  engine.update({ ...enabled, soundVolume:.8 });
+  expect(video.muted).toBe(true);
+  expect(video.volume).toBeCloseTo(.56);
+  engine.stopIntro();
+  engine.dispose();
+  expect(video.pause).toHaveBeenCalledOnce();
 });

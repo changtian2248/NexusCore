@@ -61,6 +61,7 @@
 }
 .brand-logo { width: 30px; height: 30px; margin-right: 4px; border-radius: var(--radius-sm); background: var(--accent-soft); }
 .brand-logo-inner { display: grid; place-items: center; }
+.brand-logo-inner img { display: block; }
 .brand-text { flex: 1; gap: 5px; white-space: nowrap; color: var(--text-tertiary); font-size: var(--fs-xs); }
 .brand-text b { color: var(--text-primary); font-size: var(--fs-md); letter-spacing: -.02em; }
 .brand-text i { font-style: normal; }
@@ -390,9 +391,7 @@
 .nc-orbit-mark svg { width: 100%; max-height: 100%; overflow: visible; }
 .nc-orbit-mark ellipse { stroke: var(--accent-border); stroke-width: 1.1; }
 .nc-orbit-mark ellipse:nth-child(2) { stroke: var(--tone-violet); opacity: .5; }
-.nc-core-shell { fill: var(--surface-1); stroke: var(--accent); stroke-width: 1.5; }
-.nc-core-inner { fill: var(--accent-soft-strong); stroke: var(--accent); }
-.nc-core-dot, .nc-node { fill: var(--accent); }
+.nc-node { fill: var(--accent); }
 .nc-node-violet { fill: var(--tone-violet); }
 .nc-orbit-guide { stroke: var(--border-strong); }
 .nc-orbit-short { stroke: var(--accent-border); }

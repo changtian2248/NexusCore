@@ -9,6 +9,7 @@
 import { useThemedRoute } from "../../themes/transition/route.js";
 import { type KeyboardEvent } from "react";
 import { Orbit } from "../../themes/abyss/Orbit.js";
+import { SignalMark } from "../../themes/ember/SignalMark.js";
 import { useSkin } from "../../lib/themePack.js";
 import { ErrorBoundary } from "../../components/ErrorBoundary.js";
 import { AuditPanel, DispatchPanel } from "./DispatchAudit.js";
@@ -48,6 +49,7 @@ export function DeskWorkspace({ ctx: base, initialTab }: {
     <div className="desk" data-testid="desk-workspace">
       <header className="desk-head">
         {skin === "abyss" && <Orbit />}
+        {skin === "ember" && <SignalMark />}
         <div className="desk-head-line" aria-hidden="true"><i /></div>
         <h2>{t.title}</h2>
         <nav className="desk-tabs" role="tablist" aria-label={t.title}>

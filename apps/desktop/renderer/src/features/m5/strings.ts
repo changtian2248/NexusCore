@@ -315,7 +315,7 @@ export const m5Notes = localized(
     backupSessions: "包含会话记录会增大归档体积。私有会话和关了记忆的会话默认不进备份，除非你在下面显式勾选。",
     backupSecrets: "带 API Key 必须设密码，整包加密。OAuth 登录态永远不进包，恢复后走官方登录。无损换机迁移是当前按推荐默认推进的覆盖面，还待青柠最终点头。",
     backupRestoreConfirm: "确认恢复该备份？恢复前会自动快照，失败整体回滚；使命和唤醒恢复后一律暂停",
-    aboutTheme: "主题模式可在设置的界面与 UI 包页切换；强调色、舒适/紧凑密度与减少动效会即时应用并独立保存在本机。",
+    aboutTheme: "在「设置 → 界面与 UI 包」中切换主题，或调整界面密度、动效和声音。更改即时生效并保存在本机。",
     aboutDataDir: "数据目录默认是 ~/.nexuscore（可通过环境变量 NEXUSCORE_DATA_DIR 覆盖）；会话、使命、团队、记忆、备份与运行期文件都保存在该目录内。",
     knownLimits: [
       "真实 npm 联网安装与真实 registry 拉取、真实 harness 槽位启动仍待联网与授权验证（见 docs/VERIFICATION_M2.5.md）。",
@@ -344,7 +344,7 @@ export const m5Notes = localized(
     backupSessions: "Including sessions makes the archive bigger. Private sessions and sessions with memory off stay out by default, unless you tick them in below.",
     backupSecrets: "Anything carrying API keys needs a password, and the whole archive gets encrypted. OAuth sign-ins never go into the package — after a restore you sign in again through the official flow. Lossless machine-to-machine migration is the recommended scope we built to; it still awaits Qingning's final sign-off.",
     backupRestoreConfirm: "Restore this backup? NexusCore snapshots the current state first and rolls everything back if the restore fails; missions and wake-ups always come back paused",
-    aboutTheme: "Switch the theme under Settings → Interface & UI packs. Accent color, comfortable/compact density, and reduced motion apply immediately and stay saved on this machine.",
+    aboutTheme: "Go to Settings → Interface & UI packs to switch themes or adjust density, motion, and sound. Changes apply immediately and stay on this device.",
     aboutDataDir: "The data directory defaults to ~/.nexuscore (override it with NEXUSCORE_DATA_DIR). Sessions, missions, teams, memory, backups, and runtime files all live there.",
     knownLimits: [
       "Real npm installs over the network, real registry fetches, and launching real executor slots still need networked, authorized verification (see docs/VERIFICATION_M2.5.md).",
