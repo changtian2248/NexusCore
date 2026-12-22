@@ -141,6 +141,9 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
           );
         }
         const session = deps.store.getSession(ctx.credential.session_id);
+        if (session === undefined) {
+          throw invalid(loc("父会话不存在，无法派生新成员", "Parent session doesn't exist; can't spawn a member"));
+        }
         if (session === undefined) throw invalid(loc("会话不存在", "The session doesn't exist"));
         if ((session.kind ?? "user_chat") === "team_member" || (session.kind ?? "") === "internal") {
           throw forbidden(loc("成员/内部会话不能再建队", "Member and internal sessions can't create teams"), loc("建队是主会话的事", "Creating teams is the main session's job"));
@@ -194,6 +197,9 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const actor = actorOf(ctx);
         leadOnly(actor, "加成员");
         const session = deps.store.getSession(ctx.credential.session_id);
+        if (session === undefined) {
+          throw invalid(loc("父会话不存在，无法派生新成员", "Parent session doesn't exist; can't spawn a member"));
+        }
         const inheritedInstance =
           str(args, "instance_id") ??
           (str(args, "harness_id") === undefined
@@ -362,7 +368,9 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         if (task === undefined || task.team_id !== actor.team.id) {
           throw new HttpError(ERROR_CODES.TEAM_TASK_NOT_FOUND, loc(`找不到任务 ${taskId}`, `Task ${taskId} not found`), loc("先 status 看名单", "Run status first to see the roster"));
         }
-        const mine = task.assignee_member_id === actor.member.id || task.created_by_member_id === actor.member.id;
+        const mine =
+          task.assignee_member_id === actor.member.id ||
+          (task.assignee_member_id === null && task.created_by_member_id === actor.member.id);
         const assigneeRaw = typeof args["assignee"] === "string" ? (args["assignee"] as string) : undefined;
         let assignee: string | null | undefined;
         if (assigneeRaw !== undefined) {
@@ -594,7 +602,7 @@ export function teamToolDefinitions(deps: TeamToolsDeps): ToolDefinition[] {
         const to = toRef
           ? resolveMember(actor.team.id, toRef)
           : deps.store.getTeamMember(actor.team.lead_member_id ?? "");
-        if (to === undefined || to.id === actor.member.id) {
+        if (to === undefined || to.removed_at !== null || to.id === actor.member.id) {
           throw invalid(loc("找不到求助对象（你自己是 lead 的话直接问用户或指定成员）", "No one to ask for help (if you're the lead, ask the user or name a member)"));
         }
         const result = service().sendMessage(

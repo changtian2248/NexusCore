@@ -57,15 +57,19 @@ export function gitStatus(path: string, withHashes = true): GitStatus {
   const branch = git(path, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const head = git(path, ["rev-parse", "HEAD"]);
   const remote = git(path, ["remote", "get-url", "origin"]);
-  const st = git(path, ["status", "--porcelain=v1", "-uall"]);
+  const st = git(path, ["-c", "core.quotePath=false", "status", "--porcelain=v1", "-uall", "-z"]);
   const dirty: GitStatus["dirty"] = [];
   if (st.ok && st.out) {
-    for (const line of st.out.split("\n").slice(0, 2000)) {
-      if (line.length < 4) continue;
-      const status = line.slice(0, 2);
-      let rel = line.slice(3).trim();
-      if (rel.includes(" -> ")) rel = rel.split(" -> ")[1] ?? rel;
-      rel = rel.replace(/^"|"$/g, "");
+    const entries = st.out.split("\0");
+    for (let i = 0; i < entries.length && dirty.length < 2000; i += 1) {
+      const entry = entries[i]!;
+      if (entry.length < 4) continue;
+      const status = entry.slice(0, 2);
+      const rel = entry.slice(3);
+      // -z 下重命名/复制后紧跟一条旧路径，跳过它，保留新路径。
+      if (status[0] === "R" || status[0] === "C" || status[1] === "R" || status[1] === "C") {
+        i += 1;
+      }
       let sha: string | null = null;
       if (withHashes) {
         try {

@@ -450,8 +450,17 @@ export class TeamService {
         },
         { ...origin, allowNotConfigured: true },
       );
-      this.instances.bindSession(session.id, instance.id);
-      return { session: this.runtime.getSession(session.id), instanceId: instance.id };
+      try {
+        this.instances.bindSession(session.id, instance.id);
+        return { session: this.runtime.getSession(session.id), instanceId: instance.id };
+      } catch (error) {
+        try {
+          this.store.deleteSession(session.id);
+        } catch {
+          // 清理失败不影响原始错误冒泡。
+        }
+        throw error;
+      }
     }
     const session = await this.runtime.createSession(
       {
@@ -568,6 +577,9 @@ export class TeamService {
     this.creatingParents.add(parentId);
     /** 已成功创建的成员会话 id，失败时回滚删除。 */
     const createdSessionIds: string[] = [];
+    let teamId = "";
+    let memberRows: TeamMemberRow[] = [];
+    let dbCommitted = false;
     try {
       // 4. B5 灵魂一条：lead 就是父会话主模型本人，不建新会话。
       // 以前这里给 lead 另开一个会话——用户跟主模型聊了半天，组队后
@@ -608,7 +620,7 @@ export class TeamService {
       const teamWorkspace = body.workspace_path !== undefined
         ? assertWorkspaceDir(body.workspace_path)
         : (parent.workspace_path ?? null);
-      const teamId = this.newId();
+      teamId = this.newId();
       const now = this.now();
       const built: Array<{ session: SessionView; instanceId: string | null }> = [];
       for (const spec of memberSpecs) {
@@ -666,7 +678,7 @@ export class TeamService {
         created_at: now,
         updated_at: now,
       };
-      const memberRows: TeamMemberRow[] = [
+      memberRows = [
         leadRow,
         ...memberSpecs.map((spec, index) => {
           const { session, instanceId } = built[index] as { session: SessionView; instanceId: string | null };
@@ -717,6 +729,7 @@ export class TeamService {
         }
         throw error;
       }
+      dbCommitted = true;
 
       const latestTeam = this.requireTeam(teamId);
       this.emitEvent(teamId, "team.created", { team: teamView(latestTeam) });
@@ -735,7 +748,23 @@ export class TeamService {
 
       return { team: teamView(this.requireTeam(teamId)), members: views };
     } catch (error) {
-      // 中途失败：删除本次已建但未挂到团队上的会话，避免留孤儿。
+      // 中途失败：若事务已提交但后续发证/发事件出错，一并回滚团队与成员行，避免留死锁活跃团队。
+      if (dbCommitted) {
+        try {
+          this.store.transaction(() => {
+            for (const row of memberRows) {
+              this.store.db.prepare("DELETE FROM identity_credentials WHERE principal_kind = ? AND principal_id = ?")
+                .run(TEAM_IDENTITY_PRINCIPAL_KIND, teamIdentityPrincipalId(teamId, row.id));
+            }
+            this.store.db.prepare("DELETE FROM team_events WHERE team_id = ?").run(teamId);
+            this.store.db.prepare("DELETE FROM team_members WHERE team_id = ?").run(teamId);
+            this.store.db.prepare("DELETE FROM teams WHERE id = ?").run(teamId);
+          });
+        } catch {
+          // 尽力回滚不影响原始错误冒泡。
+        }
+      }
+      // 删除本次已建但未挂到团队上的会话，避免留孤儿。
       for (const sid of createdSessionIds) {
         try {
           this.store.deleteSession(sid);
@@ -751,7 +780,7 @@ export class TeamService {
 
   listTeams(parentSessionId?: string): Team[] {
     const counts = new Map((this.store.db.prepare(
-      "SELECT team_id, COUNT(*) AS n FROM team_members GROUP BY team_id",
+      "SELECT team_id, COUNT(*) AS n FROM team_members WHERE removed_at IS NULL GROUP BY team_id",
     ).all() as unknown as { team_id: string; n: number }[]).map((r) => [r.team_id, r.n]));
     return this.store.listTeams(parentSessionId).map((row) => ({ ...teamView(row), member_count: counts.get(row.id) ?? 0 }));
   }
@@ -806,7 +835,22 @@ export class TeamService {
       missionId !== null ? { missionId, kind: "mission_member" } : { kind: "team_member" },
     );
 
+    let memberIdInserted: string | null = null;
     try {
+      // await 期间团队可能被归档或并发加人，落库前复查可变态、上限和重名。
+      const latestTeam = this.requireTeam(teamId);
+      this.assertTeamMutable(latestTeam);
+      const latestActive = this.store.listTeamMembers(teamId).filter((m) => !m.removed_at);
+      if (opts.bypassLimit !== true && latestActive.length >= (latestTeam.max_members ?? 8)) {
+        throw new HttpError(
+          ERROR_CODES.TEAM_LIMIT_EXCEEDED,
+          loc(`团队成员已达上限（${latestTeam.max_members ?? 8}）`, `The team has reached its member cap (${latestTeam.max_members ?? 8})`),
+          loc("在团队设置里调大 max_members，或先移除不用的成员", "Raise max_members in the team settings, or remove members you don't use first"),
+        );
+      }
+      if (this.store.findTeamMemberByName(teamId, spec.name) !== undefined) {
+        throw duplicateName(spec.name);
+      }
       const now = this.now();
       const scope = normalizeScope(spec.writable_scope);
       const row: TeamMemberRow = {
@@ -821,7 +865,7 @@ export class TeamService {
         effort: session.effort,
         permission_mode: session.permission_mode,
         writable_scope_json: scope === null ? null : JSON.stringify(scope),
-        status: team.status === "paused" ? "suspended" : "idle",
+        status: latestTeam.status === "paused" ? "suspended" : "idle",
         session_id: session.id,
         last_error_json: null,
         instance_id: instanceId,
@@ -831,7 +875,15 @@ export class TeamService {
         created_at: now,
         updated_at: now,
       };
-      this.store.insertTeamMember(row);
+      try {
+        this.store.insertTeamMember(row);
+      } catch (err) {
+        if (err instanceof Error && /UNIQUE/i.test(err.message)) {
+          throw duplicateName(spec.name);
+        }
+        throw err;
+      }
+      memberIdInserted = row.id;
 
       const { identity: issued } = this.identity
         ? this.identity.issueTeamIdentity(teamId, row.id, "member")
@@ -841,7 +893,19 @@ export class TeamService {
       this.emitEvent(teamId, "member.created", { member: view });
       return view;
     } catch (error) {
-      // 成员行没落库：删除刚建的会话，避免留孤儿。
+      // 若成员行已写入但后续发证/发事件出错，一并清掉成员行和凭据，避免留悬挂成员。
+      if (memberIdInserted !== null) {
+        try {
+          this.store.transaction(() => {
+            this.store.db.prepare("DELETE FROM identity_credentials WHERE principal_kind = ? AND principal_id = ?")
+              .run(TEAM_IDENTITY_PRINCIPAL_KIND, teamIdentityPrincipalId(teamId, memberIdInserted!));
+            this.store.db.prepare("DELETE FROM team_members WHERE id = ?").run(memberIdInserted!);
+          });
+        } catch {
+          // 清理失败不影响原始错误冒泡。
+        }
+      }
+      // 成员行没落库/已回滚：删除刚建的会话，避免留孤儿。
       try {
         this.store.deleteSession(session.id);
       } catch {
@@ -878,6 +942,12 @@ export class TeamService {
       patch.permission_mode !== undefined;
 
     if (sessionFields) {
+      if (member.role === "lead") {
+        throw invalidTeamState(
+          loc("lead 就是父会话本人，不能通过团队接口改它的执行器/模型/权限", "The lead is the parent session itself; its executor, model, or permission preset can't be changed through the team API"),
+          loc("请直接修改父会话设置", "Edit the parent session settings directly"),
+        );
+      }
       if (patch.harness_id !== undefined && patch.harness_id !== member.harness_id) {
         const session = this.runtime.getSession(member.session_id);
         // 锁的时机改到了拿到原生 ID / 轮次成功（BUG-A3-4），所以正在跑
@@ -991,8 +1061,12 @@ export class TeamService {
     const task = this.store.getTeamTask(taskId);
     if (task === undefined || task.team_id !== teamId) return null;
     const from = task.status as TeamTaskStatus;
+    if (opts.from !== undefined && !opts.from.includes(from)) return null;
     if (from === to) {
-      if (Object.keys(extra).length > 0) this.store.updateTeamTask(taskId, { ...extra, updated_at: this.now() });
+      if (Object.keys(extra).length > 0) {
+        const ok = this.store.transitionTeamTask(taskId, opts.from ?? [from], { ...extra, updated_at: this.now() });
+        if (!ok) return null;
+      }
       return this.store.getTeamTask(taskId) ?? task;
     }
     try {
@@ -1052,7 +1126,7 @@ export class TeamService {
           const latest = this.store.getTeamTask(id) ?? row;
           this.emitEvent(teamId, "task.status", { task: taskView(latest), from: row.status, to: "blocked" });
         }
-      } else if (row.status_reason !== reason) {
+      } else if (row.status === "blocked" && row.status_reason !== reason) {
         this.store.updateTeamTask(id, { status_reason: reason, updated_at: this.now() });
         changed.push(id);
         const latest = this.store.getTeamTask(id) ?? row;
@@ -1285,6 +1359,13 @@ export class TeamService {
           newStatus = derived;
           columns.status = derived;
         }
+        if (derived === "blocked") {
+          const projected = [...others, { ...task, depends_on_json: JSON.stringify(deps), status: derived }].map(taskView);
+          const failureReason = computeFailureBlocked(projected).get(taskId);
+          columns.status_reason = failureReason ?? null;
+        } else if (oldStatus === "blocked") {
+          columns.status_reason = null;
+        }
       }
     }
 
@@ -1359,13 +1440,19 @@ export class TeamService {
       } catch {
         // 会话可能已不在运行，忽略。
       }
-      this.store.updateTeamAttempt(attempt.id, { status: "cancelled", ended_at: now });
-      this.emitEvent(teamId, "attempt.status", {
-        attempt_id: attempt.id,
-        task_id: taskId,
-        member_id: attempt.member_id,
-        status: "cancelled",
-      });
+      const updated = this.store.transitionTeamAttempt(
+        attempt.id,
+        ["queued", "starting", "running"],
+        { status: "cancelled", ended_at: now },
+      );
+      if (updated) {
+        this.emitEvent(teamId, "attempt.status", {
+          attempt_id: attempt.id,
+          task_id: taskId,
+          member_id: attempt.member_id,
+          status: "cancelled",
+        });
+      }
     }
 
     // 条件迁移：await 取消期间任务可能已经成功，那就不许再改成 cancelled。

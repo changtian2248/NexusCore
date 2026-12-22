@@ -2990,6 +2990,28 @@ export class Store {
     updateRow(this.db, "team_attempts", id, patch, TEAM_ATTEMPT_PATCH_COLUMNS);
   }
 
+  /** 条件更新 attempt：仅当前状态在 allowed 中时生效，防取消与成功收尾竞态覆写。 */
+  transitionTeamAttempt(
+    id: string,
+    allowed: readonly string[],
+    patch: Partial<
+      Omit<TeamAttemptRow, "id" | "task_id" | "team_id" | "attempt_no" | "created_at">
+    >,
+  ): boolean {
+    if (allowed.length === 0) return false;
+    const entries = Object.entries(patch).filter(
+      ([k, v]) => TEAM_ATTEMPT_PATCH_COLUMNS.has(k) && v !== undefined,
+    );
+    if (entries.length === 0) return false;
+    const sets = entries.map(([k]) => `${k} = ?`).join(", ");
+    const values = entries.map(([, v]) => v);
+    const placeholders = allowed.map(() => "?").join(", ");
+    const info = this.db
+      .prepare(`UPDATE team_attempts SET ${sets} WHERE id = ? AND status IN (${placeholders})`)
+      .run(...(values as SqlValue[]), id, ...allowed);
+    return Number(info.changes) > 0;
+  }
+
   insertTeamMessage(row: TeamMessageRow): void {
     insertRow(this.db, "team_messages", TEAM_MESSAGE_COLUMNS, {
       ...row,

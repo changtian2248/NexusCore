@@ -18,17 +18,24 @@ import { HttpError } from "../errors.js";
 
 /** 范围条目规整：相对、正斜杠、不许 .. 和绝对路径。写错当场拒，不猜。 */
 export function normalizeScopeEntry(raw: string): string {
-  let v = raw.trim().replaceAll("\\", "/");
-  while (v.startsWith("./")) v = v.slice(2);
-  if (v.length > 1) v = v.replace(/\/+$/, "");
-  if (v === "" || v === ".") return "**";
-  if (v.startsWith("/") || /^[a-zA-Z]:/.test(v) || v.split("/").includes("..")) {
+  const replaced = raw.trim().replaceAll("\\", "/");
+  if (replaced.startsWith("/") || /^[a-zA-Z]:/.test(replaced)) {
     throw new HttpError(
       ERROR_CODES.TEAM_INVALID_TASK,
       loc(`可写范围「${raw}」不是项目内的相对路径`, `Writable scope “${raw}” isn't a relative path inside the project`),
       loc("写相对路径或 glob，比如 src、src/*.ts、docs/**；绝对路径和 .. 不收", "Write a relative path or glob, like src, src/*.ts or docs/**; absolute paths and .. aren't accepted"),
     );
   }
+  const parts = replaced.split("/");
+  if (parts.includes("..")) {
+    throw new HttpError(
+      ERROR_CODES.TEAM_INVALID_TASK,
+      loc(`可写范围「${raw}」不是项目内的相对路径`, `Writable scope “${raw}” isn't a relative path inside the project`),
+      loc("写相对路径或 glob，比如 src、src/*.ts、docs/**；绝对路径和 .. 不收", "Write a relative path or glob, like src, src/*.ts or docs/**; absolute paths and .. aren't accepted"),
+    );
+  }
+  const v = parts.filter((seg) => seg !== "" && seg !== ".").join("/");
+  if (v === "") return "**";
   return v;
 }
 

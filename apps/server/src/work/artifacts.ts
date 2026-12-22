@@ -10,7 +10,7 @@
  * 版本、验收证据），不另养一份会和隔离表打架的副本。
  */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { extname, join, relative, resolve, sep } from "node:path";
 import { ERROR_CODES, loc } from "@nexuscore/contracts";
 import type { SessionRow, Store } from "../db.js";
@@ -73,8 +73,11 @@ export function recordTurnArtifacts(store: Store, sessionId: string, turnId: str
       const r = git(base.workspace_path, ["diff", `${base.head}..${now.head}`]);
       if (r.ok && r.out) diffs.push(r.out);
     }
-    const wt = git(base.workspace_path, ["diff", "HEAD"]);
-    if (wt.ok && wt.out) diffs.push(wt.out);
+    const trackedChanged = changed.filter((c) => c.status !== "??").map((c) => c.path);
+    if (trackedChanged.length > 0) {
+      const wt = git(base.workspace_path, ["diff", "HEAD", "--", ...trackedChanged.slice(0, 200)]);
+      if (wt.ok && wt.out) diffs.push(wt.out);
+    }
     const untracked = changed.filter((c) => c.status === "??").map((c) => c.path);
     for (const p of untracked.slice(0, 50)) {
       const r = git(base.workspace_path, ["diff", "--no-index", "--", process.platform === "win32" ? "NUL" : "/dev/null", p]);
@@ -127,15 +130,43 @@ export function previewArtifact(store: Store, row: ArtifactRow): Record<string, 
   if (!existsSync(absolute)) {
     return { artifact: view, preview: null, note: localized(loc("文件已经不在磁盘上了（可能被后面的改动删了）；产物记录和本轮 diff 还在", "The file is gone from disk (a later change may have deleted it); the artifact record and this turn's diff remain")) };
   }
-  const buf = readFileSync(absolute);
-  const ext = extname(row.path).toLowerCase() || extname(absolute).toLowerCase();
-  if (IMAGE_EXT[ext] && buf.length <= 5 * 1024 * 1024) {
-    return { artifact: view, preview: { kind: "image", media_type: IMAGE_EXT[ext], base64: buf.toString("base64") } };
+  let size: number;
+  try {
+    const st = statSync(absolute);
+    if (!st.isFile()) {
+      return { artifact: view, preview: null, note: localized(loc("这不是普通文件，不做预览", "Not a regular file; skipping preview")) };
+    }
+    size = st.size;
+  } catch {
+    return { artifact: view, preview: null, note: localized(loc("文件已经不在磁盘上了（可能被后面的改动删了）；产物记录和本轮 diff 还在", "The file is gone from disk (a later change may have deleted it); the artifact record and this turn's diff remain")) };
   }
-  if (row.kind === "diff" || TEXT_EXT.has(ext) || !buf.includes(0)) {
-    const text = buf.toString("utf8");
+  const ext = extname(row.path).toLowerCase() || extname(absolute).toLowerCase();
+  if (IMAGE_EXT[ext]) {
+    if (size <= 5 * 1024 * 1024) {
+      const buf = readFileSync(absolute);
+      return { artifact: view, preview: { kind: "image", media_type: IMAGE_EXT[ext], base64: buf.toString("base64") } };
+    }
+    return { artifact: view, preview: null, note: localized(loc("图片超过 5 MB 上限，不做内联预览；可以导出或在文件管理器里定位", "Image exceeds the 5 MB inline preview limit; export it or reveal it in your file manager")) };
+  }
+  const READ_CAP = 800_000;
+  const toRead = Math.min(size, READ_CAP + 4);
+  const buf = Buffer.allocUnsafe(toRead);
+  let bytesRead = 0;
+  const fd = openSync(absolute, "r");
+  try {
+    while (bytesRead < toRead) {
+      const n = readSync(fd, buf, bytesRead, toRead - bytesRead, bytesRead);
+      if (n <= 0) break;
+      bytesRead += n;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  const slice = buf.subarray(0, bytesRead);
+  if (row.kind === "diff" || TEXT_EXT.has(ext) || !slice.includes(0)) {
+    const text = slice.toString("utf8");
     return { artifact: view, preview: { kind: ext === ".md" ? "markdown" : row.kind === "diff" ? "diff" : "text",
-      text: text.slice(0, 200_000), truncated: text.length > 200_000 } };
+      text: text.slice(0, 200_000), truncated: size > bytesRead || text.length > 200_000 } };
   }
   return { artifact: view, preview: null, note: localized(loc("二进制文件不做预览；可以导出，或者在文件管理器里定位", "Binaries don't preview; export it, or reveal it in your file manager")) };
 }

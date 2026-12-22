@@ -31,7 +31,13 @@ export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runt
     let name = "attachment"; let data: Buffer; let confirm = confirmedQ(r);
     if (Buffer.isBuffer(r.body)) {
       data = r.body;
-      name = decodeURIComponent(String(r.headers["x-filename"] ?? q(r)["name"] ?? "attachment"));
+      const rawName = String(r.headers["x-filename"] ?? q(r)["name"] ?? "attachment");
+      try {
+        name = decodeURIComponent(rawName);
+      } catch {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          loc("附件文件名编码无效", "Invalid URL encoding in attachment filename"), null);
+      }
     } else {
       const b = body(r) as unknown as { name?: string; base64?: string; text?: string; confirm?: boolean };
       confirm = confirm || b.confirm === true;
@@ -85,7 +91,8 @@ export function registerWorkRoutes(app: FastifyInstance, work: WorkService, runt
       .header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(out.filename)}`)
       .send(out.body);
   });
-  app.get("/api/v1/search", async (r) => work.search(q(r)["q"] ?? "", Math.min(Number(q(r)["limit"] ?? 30) || 30, 100)));
+  app.get("/api/v1/search", async (r) =>
+    work.search(q(r)["q"] ?? "", Math.min(Math.max(Math.trunc(Number(q(r)["limit"] ?? 30)) || 30, 1), 100)));
   app.get("/api/v1/lifecycle", async () => work.lifecycle());
   app.put("/api/v1/lifecycle/retention", async (r) => work.setRetention(body(r)));
   app.get("/api/v1/lifecycle/cleanup-preview", async () => work.cleanupPreview());

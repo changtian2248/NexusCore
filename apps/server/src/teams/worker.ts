@@ -77,8 +77,8 @@ export function concurrencyLimits(store: Store): ConcurrencyLimits {
         ? Math.trunc(v.per_pool_default)
         : null;
     return {
-      global: Math.max(1, Math.trunc(v.global ?? 4)),
-      per_harness: Math.max(1, Math.trunc(v.per_harness ?? 3)),
+      global: Math.max(1, Math.trunc(typeof v.global === "number" && Number.isFinite(v.global) ? v.global : 4)),
+      per_harness: Math.max(1, Math.trunc(typeof v.per_harness === "number" && Number.isFinite(v.per_harness) ? v.per_harness : 3)),
       per_pool_default: perPoolDefault,
       per_pool: perPool,
     };
@@ -713,13 +713,16 @@ export class TeamWorker {
         message: overMax ? "超过最大执行时限" : "无输出超时",
         hint: "检查成员会话或调大时限",
       };
+      const timedOutTask = this.store.getTeamTask(attempt.task_id);
+      const isUnknownOutcome = timedOutTask !== undefined && timedOutTask.task_kind !== "exploration";
+      const finalAttemptStatus = isUnknownOutcome ? "unknown" : "failed";
       this.store.updateTeamAttempt(attempt.id, {
-        status: "failed",
+        status: finalAttemptStatus,
         error_json: JSON.stringify(error),
         usage_json: turn.usage_json,
         ended_at: now,
       });
-      this.emitAttemptStatus(team.id, attempt, "failed");
+      this.emitAttemptStatus(team.id, attempt, finalAttemptStatus);
       // 超时也是 attempt 终态：按现有 usage 结算（无 usage 保守按预留额）。
       if (attempt.reservation_id) {
         this.budgetService?.settleReservation(
@@ -729,9 +732,7 @@ export class TeamWorker {
       }
       // D10：超时取消和崩溃同理——工具可能已经写了一半。写任务进
       // review 带隔离区等裁决，不自动重跑；探索任务没副作用，照常重排。
-      const timedOutTask = this.store.getTeamTask(attempt.task_id);
-      if (timedOutTask !== undefined && timedOutTask.task_kind !== "exploration") {
-        this.store.updateTeamAttempt(attempt.id, { status: "unknown" });
+      if (isUnknownOutcome) {
         this.moveTask(team.id, timedOutTask, "review", {
           status_reason: `任务${overMax ? "超过最大执行时限" : "长时间无输出"}被取消，结果未知${attempt.isolation_id ? `（隔离区 ${attempt.isolation_id}）` : ""}。确认隔离区 diff 后再裁决重跑，系统没自动重跑。`,
         });
@@ -739,6 +740,33 @@ export class TeamWorker {
         this.requeueTask(team.id, timedOutTask, retryActionOf(error).action);
       }
       await this.finalizeIsolation(attempt.isolation_id, "keep", timedOutTask?.title ?? null);
+    } else {
+      // 消息唤醒轮次超时无 attempt：将本轮 delivered 投递退回 pending 并排冷却，避免永久卡死。
+      const staleDeliveries = this.store
+        .listTeamDeliveries(team.id, { recipientMemberId: member.id })
+        .filter((d) => d.delivered_turn_id === turn.id && d.status === "delivered" && !d.acknowledged_at);
+      const retryAt = new Date(Date.parse(now) + this.backoffBaseMs).toISOString();
+      for (const d of staleDeliveries) {
+        this.store.transitionTeamDelivery(d.id, ["delivered"], {
+          status: "pending",
+          claimed_at: null,
+          delivered_at: null,
+          delivered_turn_id: null,
+          next_attempt_at: retryAt,
+          last_error_json: JSON.stringify({
+            code: ERROR_CODES.TEAM_TIMEOUT,
+            message: overMax ? "消息唤醒超过最大执行时限" : "消息唤醒无输出超时",
+            hint: "已退回待投递队列重试",
+          }),
+        });
+      }
+      if (staleDeliveries.length > 0) {
+        const liveTeam = this.store.getTeam(team.id) ?? team;
+        this.store.updateTeam(team.id, {
+          discussion_turns_used: Math.max(0, (liveTeam.discussion_turns_used ?? 0) - 1),
+          updated_at: now,
+        });
+      }
     }
 
     this.setMemberStatus(team.id, this.store.getTeamMember(member.id) ?? member, "idle");
@@ -788,8 +816,16 @@ export class TeamWorker {
       ?? this.isolationService?.activeIsolation(taskId)?.id ?? null;
     const inspected = this.isolationService?.inspect(isolationId)
       ?? { row: null, cwd: null, changedFiles: [], effectiveScope: null };
-    const result = task.result_json ? (JSON.parse(task.result_json) as Record<string, unknown>) : null;
-    const checks = (task.acceptance_checks_json ? JSON.parse(task.acceptance_checks_json) : []) as AcceptanceCheck[];
+    const safeJson = <T>(raw: string | null | undefined, fallback: T): T => {
+      if (!raw) return fallback;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return fallback;
+      }
+    };
+    const result = safeJson<Record<string, unknown> | null>(task.result_json, null);
+    const checks = safeJson<AcceptanceCheck[]>(task.acceptance_checks_json, []);
     const gate = await runAcceptanceGate({
       store: this.store, teamId, taskId,
       attemptId: attempt?.id ?? null, isolationId,
@@ -967,109 +1003,111 @@ export class TeamWorker {
   /** 轮次终态收尾：任务驱动 → 推进 attempt 与任务；消息驱动 → 自动回复（防环）。 */
   private async finalizeTurn(team: TeamRow, member: TeamMemberRow, turn: TurnRow): Promise<void> {
     const teamId = team.id;
-    const attempt = this.store
-      .listTeamAttemptsByStatus(teamId, ["starting", "running"])
-      .find((a) => a.turn_id === turn.id);
+    try {
+      const attempt = this.store
+        .listTeamAttemptsByStatus(teamId, ["starting", "running"])
+        .find((a) => a.turn_id === turn.id);
 
-    if (attempt !== undefined) {
-      const task = this.store.getTeamTask(attempt.task_id);
-      const now = this.now();
-      const reservationId = attempt.reservation_id ?? null;
-      if (turn.status === "succeeded") {
-        const text = this.resultTextOf(turn.id, member.session_id);
-        this.store.updateTeamAttempt(attempt.id, { result_text: text, usage_json: turn.usage_json });
-        const freshTask = task === undefined ? undefined : this.store.getTeamTask(task.id);
-        if (freshTask !== undefined && freshTask.status === "waiting" && (freshTask.gate_pending ?? 0) !== 1) {
-          // 成员把问题发出去等回复了。这一轮结束不等于任务完成，
-          // 隔离区也原样活着（B6 以前这里按检查点合并，成员回来
-          // 脚下的地换了）——回复到了它在同一个 worktree 继续。
-          this.store.updateTeamAttempt(attempt.id, { status: "succeeded", ended_at: now });
-          this.emitAttemptStatus(teamId, attempt, "succeeded");
-          await this.finalizeIsolation(attempt.isolation_id, "keep", freshTask.title);
-        } else if (freshTask !== undefined) {
-          // B7：exit 成功只是轮次结束。验收门真跑检查、核对范围、
-          // 处理合并，attempt 和任务的终态都由它定。
-          await this.runGateForTask(team, freshTask.id, {
-            attemptId: attempt.id, isolationId: attempt.isolation_id ?? null,
-            modelText: text, memberId: member.id,
-          });
-        }
-      } else if (turn.status === "failed") {
-        const error = parseTurnError(turn.error_json);
-        this.store.updateTeamAttempt(attempt.id, {
-          status: "failed",
-          error_json: JSON.stringify(error),
-          // B7-2：失败的 usage 也写进 attempt，画像均值不许只算成功样本。
-          usage_json: turn.usage_json,
-          ended_at: now,
-        });
-        this.emitAttemptStatus(teamId, attempt, "failed");
-        await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
-        if (task !== undefined && this.degradedToFreshSession(member.session_id, error)) {
-          // 续接连败到上限，runtime 刚清了旧 ID 排好交接。任务的
-          // attempt 上限要是正好也在这轮用尽，交接就永远投不出去；
-          // 给全新会话补一次 attempt，历史 attempt 一行不少。
-          const consumed = consumedAttempts(this.store.listTeamAttempts(task.id));
-          const freshTask = this.store.getTeamTask(task.id) ?? task;
-          if (consumed >= freshTask.max_attempts) {
-            this.store.updateTeamTask(task.id, { max_attempts: consumed + 1, updated_at: now });
-            this.service.emitEvent(teamId, "task.updated", {
-              task: taskView(this.store.getTeamTask(task.id) ?? freshTask),
-              reason: "native_session_lost_handoff",
-              note: "原生会话续不上了，已带结构化交接新建；给全新会话补一次尝试",
+      if (attempt !== undefined) {
+        const task = this.store.getTeamTask(attempt.task_id);
+        const now = this.now();
+        const reservationId = attempt.reservation_id ?? null;
+        if (turn.status === "succeeded") {
+          const text = this.resultTextOf(turn.id, member.session_id);
+          this.store.updateTeamAttempt(attempt.id, { result_text: text, usage_json: turn.usage_json });
+          const freshTask = task === undefined ? undefined : this.store.getTeamTask(task.id);
+          if (freshTask !== undefined && freshTask.status === "waiting" && (freshTask.gate_pending ?? 0) !== 1) {
+            // 成员把问题发出去等回复了。这一轮结束不等于任务完成，
+            // 隔离区也原样活着（B6 以前这里按检查点合并，成员回来
+            // 脚下的地换了）——回复到了它在同一个 worktree 继续。
+            this.store.updateTeamAttempt(attempt.id, { status: "succeeded", ended_at: now });
+            this.emitAttemptStatus(teamId, attempt, "succeeded");
+            await this.finalizeIsolation(attempt.isolation_id, "keep", freshTask.title);
+          } else if (freshTask !== undefined) {
+            // B7：exit 成功只是轮次结束。验收门真跑检查、核对范围、
+            // 处理合并，attempt 和任务的终态都由它定。
+            await this.runGateForTask(team, freshTask.id, {
+              attemptId: attempt.id, isolationId: attempt.isolation_id ?? null,
+              modelText: text, memberId: member.id,
             });
           }
+        } else if (turn.status === "failed") {
+          const error = parseTurnError(turn.error_json);
+          this.store.updateTeamAttempt(attempt.id, {
+            status: "failed",
+            error_json: JSON.stringify(error),
+            // B7-2：失败的 usage 也写进 attempt，画像均值不许只算成功样本。
+            usage_json: turn.usage_json,
+            ended_at: now,
+          });
+          this.emitAttemptStatus(teamId, attempt, "failed");
+          await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
+          if (task !== undefined && this.degradedToFreshSession(member.session_id, error)) {
+            // 续接连败到上限，runtime 刚清了旧 ID 排好交接。任务的
+            // attempt 上限要是正好也在这轮用尽，交接就永远投不出去；
+            // 给全新会话补一次 attempt，历史 attempt 一行不少。
+            const consumed = consumedAttempts(this.store.listTeamAttempts(task.id));
+            const freshTask = this.store.getTeamTask(task.id) ?? task;
+            if (consumed >= freshTask.max_attempts) {
+              this.store.updateTeamTask(task.id, { max_attempts: consumed + 1, updated_at: now });
+              this.service.emitEvent(teamId, "task.updated", {
+                task: taskView(this.store.getTeamTask(task.id) ?? freshTask),
+                reason: "native_session_lost_handoff",
+                note: "原生会话续不上了，已带结构化交接新建；给全新会话补一次尝试",
+              });
+            }
+          }
+          this.requeueTask(teamId, task, retryActionOf(error).action);
+        } else if (turn.status === "cancelled") {
+          this.store.updateTeamAttempt(attempt.id, { status: "cancelled", usage_json: turn.usage_json, ended_at: now });
+          this.emitAttemptStatus(teamId, attempt, "cancelled");
+          await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
+          this.requeueTask(teamId, task);
+        } else if (turn.status === "interrupted") {
+          // 与 recover() 保持一致：interrupted 副作用未知，不自动重排，进 review 等裁决。
+          this.store.updateTeamAttempt(attempt.id, { status: "unknown", usage_json: turn.usage_json, ended_at: now });
+          this.emitAttemptStatus(teamId, attempt, "unknown");
+          await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
+          if (task !== undefined) this.moveTask(teamId, task, "review", { status_reason: "轮次被中断，副作用未知，确认隔离区后再裁决" });
+        } else {
+          this.store.updateTeamAttempt(attempt.id, { status: "unknown", usage_json: turn.usage_json, ended_at: now });
+          this.emitAttemptStatus(teamId, attempt, "unknown");
+          await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
+          if (task !== undefined) this.moveTask(teamId, task, "review");
         }
-        this.requeueTask(teamId, task, retryActionOf(error).action);
-      } else if (turn.status === "cancelled" || turn.status === "interrupted") {
-        this.store.updateTeamAttempt(attempt.id, { status: turn.status, usage_json: turn.usage_json, ended_at: now });
-        this.emitAttemptStatus(teamId, attempt, turn.status);
-        await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
-        this.requeueTask(teamId, task);
-      } else {
-        this.store.updateTeamAttempt(attempt.id, { status: "unknown", usage_json: turn.usage_json, ended_at: now });
-        this.emitAttemptStatus(teamId, attempt, "unknown");
-        await this.finalizeIsolation(attempt.isolation_id, "keep", task?.title ?? null);
-        if (task !== undefined) this.moveTask(teamId, task, "review");
+        // 预算结算：每个 attempt 只结算一次（状态已转终态，下轮不再匹配）。
+        if (reservationId !== null) {
+          this.budgetService?.settleReservation(reservationId, usageTotalTokens(turn.usage_json));
+        }
+        return;
       }
-      // 预算结算：每个 attempt 只结算一次（状态已转终态，下轮不再匹配）。
-      if (reservationId !== null) {
-        this.budgetService?.settleReservation(reservationId, usageTotalTokens(turn.usage_json));
-      }
-      this.setMemberStatus(teamId, this.store.getTeamMember(member.id) ?? member, "idle");
-      return;
-    }
 
-    // B5：消息轮次到此为止，worker 不再代发任何东西。
-    //
-    // 以前这里把成员整轮文本截 20000 字塞回去当「自动回复」，自动回复
-    // 永不触发回复、lead 还被排除在外——讨论一跳就熄火（B5-1/2/3）。
-    // 现在成员想说什么自己用 nexus_team_send_message 写，选收件人、
-    // 决定不回、中途提问、找第三个人都行；lead 和成员完全一样。
-    // 没接通工具桥的执行器这轮就只是看完了消息，提示词里明说了降级，
-    // 不让模型口头答应。
-    const deliveries = this.store
-      .listTeamDeliveries(teamId, { recipientMemberId: member.id })
-      .filter((d) => d.delivered_turn_id === turn.id && d.status === "delivered");
-    if (turn.status === "succeeded") {
-      for (const d of deliveries) {
-        // 确认：模型真看完这一轮了，游标这才往前走。重试账清掉，
-        // 它记的是「这条还没投出去时摔了几次」，投到了就没意义了。
-        this.store.updateTeamDelivery(d.id, {
-          acknowledged_at: this.now(),
-          wake_attempts: 0,
-          next_attempt_at: null,
-          last_error_json: null,
-        });
+      // B5：消息轮次到此为止，worker 不再代发任何东西。
+      const deliveries = this.store
+        .listTeamDeliveries(teamId, { recipientMemberId: member.id })
+        .filter((d) => d.delivered_turn_id === turn.id && d.status === "delivered");
+      if (turn.status === "succeeded") {
+        for (const d of deliveries) {
+          // 确认：模型真看完这一轮了，游标这才往前走。重试账清掉，
+          // 它记的是「这条还没投出去时摔了几次」，投到了就没意义了。
+          this.store.updateTeamDelivery(d.id, {
+            acknowledged_at: this.now(),
+            wake_attempts: 0,
+            next_attempt_at: null,
+            last_error_json: null,
+          });
+        }
+      } else if (deliveries.length > 0) {
+        this.rescheduleWake(team, member, turn, deliveries);
       }
-    } else if (deliveries.length > 0) {
-      this.rescheduleWake(team, member, turn, deliveries);
+      // 消息轮次的账由闸事前预留、runtime 核销。这里不再补记。
+      this.store.updateTeamMember(member.id, { last_seen_at: this.now() });
+    } finally {
+      // 兜底把仍处 running 的成员落回 idle，防收尾中途抛错导致成员永久卡死。
+      // 停手的那类错误已经把成员标 failed 了，别在这里盖回 idle。
+      const current = this.store.getTeamMember(member.id) ?? member;
+      if (current.status === "running") this.setMemberStatus(teamId, current, "idle");
     }
-    // 消息轮次的账由闸事前预留、runtime 核销。这里不再补记。
-    this.store.updateTeamMember(member.id, { last_seen_at: this.now() });
-    // 停手的那类错误已经把成员标 failed 了，别在这里盖回 idle。
-    const current = this.store.getTeamMember(member.id) ?? member;
-    if (current.status === "running") this.setMemberStatus(teamId, current, "idle");
   }
 
   /**
@@ -1415,6 +1453,14 @@ export class TeamWorker {
         updated_at: this.now(),
       });
       if (error instanceof HttpError && error.code === ERROR_CODES.BUDGET_EXCEEDED) {
+        // 设置退避冷却，避免每 tick（250ms）重复撞预算闸并刷爆事件流。
+        const cooldownAt = new Date(Date.parse(this.now()) + Math.max(this.backoffBaseMs, 30_000)).toISOString();
+        for (const row of claimed) {
+          this.store.updateTeamDelivery(row.id, {
+            next_attempt_at: cooldownAt,
+            last_error_json: JSON.stringify(toTurnError(error)),
+          });
+        }
         this.service.emitEvent(teamId, "team.budget", {
           reason: "hard_limit",
           member_id: fresh.id,
@@ -1453,13 +1499,17 @@ export class TeamWorker {
 
     const liveMember = this.store.getTeamMember(fresh.id);
     if (this.store.getTeam(teamId)?.status !== "active" || liveMember?.status !== "idle") {
-      // await 期间被暂停/归档：取消轮次，投递回 pending 待重投。
+      // await 期间被暂停/归档：取消轮次，投递回 pending 待重投，并退回预扣的讨论轮次。
       try {
         await this.runtime.cancel(fresh.session_id);
       } catch {
         // 忽略。
       }
       unclaim();
+      this.store.updateTeam(teamId, {
+        discussion_turns_used: Math.max(0, (this.store.getTeam(teamId)?.discussion_turns_used ?? 1) - 1),
+        updated_at: this.now(),
+      });
       return;
     }
 

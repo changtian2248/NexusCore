@@ -219,9 +219,10 @@ export class WorkService {
 
   deleteAttachment(sessionId: string, id: string): Record<string, unknown> {
     const [row] = getAttachments(this.store, sessionId, [id]);
+    if (!row) throw notFound("附件", id);
     this.store.db.prepare("DELETE FROM attachments WHERE id = ?").run(id);
     this.store.db.prepare("DELETE FROM turn_attachments WHERE attachment_id = ?").run(id);
-    rmSync(join(this.store.dataDir, row!.stored_rel), { force: true });
+    rmSync(join(this.store.dataDir, row.stored_rel), { force: true });
     return { id, deleted: true };
   }
 
@@ -553,6 +554,15 @@ export class WorkService {
     // 路由层已经要过 confirm:true 并把预览摆在前面，这里的 confirmed
     // 是那次真确认，不是替用户点头。
     gateExecution(this.store, { action: "data_cleanup", actor: "owner", confirmed, detail: { kinds } });
+    // 先全量校验类别，避免执行前几项删除后遇到未知类别抛错导致半完成。
+    const allowedKinds = new Set(["orphan_attachments", "tmp", "failed_queue", "empty_drafts"]);
+    for (const kind of kinds) {
+      if (!allowedKinds.has(kind)) {
+        throw new HttpError(ERROR_CODES.VALIDATION_INVALID_REQUEST,
+          loc(`不认识的清理类别：${kind}`, `Unknown cleanup category: ${kind}`),
+          loc("先看清理预览，类别以那里为准", "Check the cleanup preview; its categories are the list"));
+      }
+    }
     const preview = this.cleanupPreview();
     const done: Record<string, unknown>[] = [];
     for (const kind of kinds) {

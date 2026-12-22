@@ -36,16 +36,30 @@ export function indexTurn(store: Store, sessionId: string, turnId: string, priv:
 
 export function backfillSearch(store: Store, priv: PrivateSessionsFn = nonePrivate): number {
   const mark = store.getKv("search.backfill_turn_rowid");
-  // turns 没有自增列，用 started_at+id 的简单全量差集：已索引的跳过。
+  // turns 没有自增列：用 (started_at, id) 游标分页扫过全部历史终态轮次，避免 >20000 条后卡在最旧一批。
   const indexed = new Set((store.db.prepare("SELECT turn_id FROM search_fts").all() as unknown as { turn_id: string }[]).map((r) => r.turn_id));
-  const rows = store.db.prepare(
-    "SELECT id, session_id FROM turns WHERE status IN ('succeeded','failed','cancelled','interrupted') ORDER BY started_at LIMIT 20000",
-  ).all() as unknown as { id: string; session_id: string }[];
+  const pageStmt = store.db.prepare(
+    `SELECT id, session_id, started_at FROM turns
+      WHERE status IN ('succeeded','failed','cancelled','interrupted')
+        AND (? IS NULL OR started_at > ? OR (started_at = ? AND id > ?))
+      ORDER BY started_at, id LIMIT 5000`,
+  );
+  let lastStartedAt: string | null = null;
+  let lastId = "";
   let n = 0;
-  for (const row of rows) {
-    if (indexed.has(row.id)) continue;
-    indexTurn(store, row.session_id, row.id, priv);
-    n += 1;
+  for (;;) {
+    const rows = pageStmt.all(lastStartedAt, lastStartedAt, lastStartedAt, lastId) as unknown as { id: string; session_id: string; started_at: string }[];
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      if (!indexed.has(row.id)) {
+        indexTurn(store, row.session_id, row.id, priv);
+        n += 1;
+      }
+    }
+    const tail = rows[rows.length - 1]!;
+    lastStartedAt = tail.started_at;
+    lastId = tail.id;
+    if (rows.length < 5000) break;
   }
   if (mark === undefined || n > 0) store.setKv("search.backfill_turn_rowid", new Date().toISOString(), new Date().toISOString());
   return n;
@@ -67,9 +81,10 @@ export function searchSessions(store: Store, query: string, limit = 30, privFn: 
   }
   if (rows.length === 0) {
     method = [...q].length >= 3 ? "like_fallback" : "like_short_query";
+    const escaped = q.replace(/[\\%_]/g, "\\$&");
     rows = store.db.prepare(
-      "SELECT session_id, turn_id, title, body FROM search_fts WHERE body LIKE ? OR title LIKE ? LIMIT ?",
-    ).all(`%${q}%`, `%${q}%`, limit * 3) as unknown as typeof rows;
+      "SELECT session_id, turn_id, title, body FROM search_fts WHERE body LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\' LIMIT ?",
+    ).all(`%${escaped}%`, `%${escaped}%`, limit * 3) as unknown as typeof rows;
   }
   const hits: Record<string, unknown>[] = [];
   const seen = new Set<string>();

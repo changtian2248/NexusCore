@@ -96,7 +96,7 @@ const SEEDS: Record<string, SeedProfile> = {
 
 /** 取某个 harness 的默认种子；未知 harness 回退中性默认值。 */
 export function seedForHarness(harnessId: string): SeedProfile {
-  return SEEDS[harnessId] ?? defaultProfile(harnessId);
+  return Object.hasOwn(SEEDS, harnessId) ? SEEDS[harnessId]! : defaultProfile(harnessId);
 }
 
 /** 空观测统计（全 0 / 空 / null）。 */

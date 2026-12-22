@@ -231,20 +231,24 @@ export function quarantineDelivery(
   fileRel: string,
 ): boolean {
   if (!isPlainFileName(fileRel)) return false;
-  const dir = mailboxDir(dataDir, teamId, memberId);
-  const src = join(dir, fileRel);
-  if (!existsSync(src)) return false;
-  const qdir = quarantineDir(dataDir, teamId, memberId);
-  mkdirSync(qdir, { recursive: true });
-  renameSync(src, join(qdir, fileRel));
-  return true;
+  try {
+    const dir = mailboxDir(dataDir, teamId, memberId);
+    const src = join(dir, fileRel);
+    if (!existsSync(src)) return false;
+    const qdir = quarantineDir(dataDir, teamId, memberId);
+    mkdirSync(qdir, { recursive: true });
+    renameSync(src, join(qdir, fileRel));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-/** 列出隔离区所有文件名（字典序；目录不存在/为空返回 []）。 */
+/** 列出隔离区所有文件名（字典序；目录不存在/为空/路径段非法返回 []）。 */
 export function listQuarantined(dataDir: string, teamId: string, memberId: string): string[] {
-  const qdir = quarantineDir(dataDir, teamId, memberId);
-  if (!existsSync(qdir)) return [];
   try {
+    const qdir = quarantineDir(dataDir, teamId, memberId);
+    if (!existsSync(qdir)) return [];
     return readdirSync(qdir, { withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => entry.name)
@@ -265,16 +269,26 @@ export function repairMailbox(
 ): { repaired: string[]; remaining: string[] } {
   const names = listQuarantined(dataDir, teamId, memberId);
   if (names.length === 0) return { repaired: [], remaining: [] };
-  const dir = mailboxDir(dataDir, teamId, memberId);
-  const qdir = quarantineDir(dataDir, teamId, memberId);
+  let dir: string;
+  let qdir: string;
+  try {
+    dir = mailboxDir(dataDir, teamId, memberId);
+    qdir = quarantineDir(dataDir, teamId, memberId);
+  } catch {
+    return { repaired: [], remaining: names.sort() };
+  }
   const repaired: string[] = [];
   const remaining: string[] = [];
   for (const name of names) {
     const result = readPayloadFile(join(qdir, name));
     if (result.ok) {
-      mkdirSync(dir, { recursive: true });
-      renameSync(join(qdir, name), join(dir, name));
-      repaired.push(name);
+      try {
+        mkdirSync(dir, { recursive: true });
+        renameSync(join(qdir, name), join(dir, name));
+        repaired.push(name);
+      } catch {
+        remaining.push(name);
+      }
     } else {
       remaining.push(name);
     }
