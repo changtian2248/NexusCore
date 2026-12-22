@@ -702,8 +702,8 @@ test("8. 真实 renderer/dist：/ 跳转 host.html、哈希资源 immut 缓存�
   const html = await host.text();
   assert.match(html, /<div id="host-root">/);
 
-  const assetMatch = html.match(/(?:src|href)="(\/assets\/[^"]+)"/);
-  assert.ok(assetMatch, "host.html 应引用 /assets/* 资源");
+  const assetMatch = html.match(/(?:src|href)="(\/assets\/[^"]+\.(?:js|css))"/);
+  assert.ok(assetMatch, "host.html 应引用 /assets/* JS/CSS 资源");
   const asset = await fetch(`${gw.url}${assetMatch[1]}`);
   assert.equal(asset.status, 200);
   assert.ok(
@@ -711,11 +711,19 @@ test("8. 真实 renderer/dist：/ 跳转 host.html、哈希资源 immut 缓存�
       "text/javascript; charset=utf-8",
       "text/css; charset=utf-8",
       "image/svg+xml",
+      "image/png",
       "application/json; charset=utf-8",
     ].includes(asset.headers.get("content-type")),
     `资源 Content-Type 异常：${asset.headers.get("content-type")}`,
   );
   assert.equal(asset.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  const iconMatch = html.match(/href="(\/assets\/[^"]+\.png)"/);
+  if (iconMatch) {
+    const icon = await fetch(`${gw.url}${iconMatch[1]}`);
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers.get("content-type"), "image/png");
+    assert.equal(icon.headers.get("cache-control"), "public, max-age=31536000, immutable");
+  }
 
   assert.equal((await rawRequest({ port: gw.port, path: "/assets/" })).status, 404);
   assert.equal((await rawRequest({ port: gw.port, path: "/assets/missing-xyz.js" })).status, 404);

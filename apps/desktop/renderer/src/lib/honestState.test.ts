@@ -70,7 +70,7 @@ describe("A1 界面诚实状态", () => {
     expect(pickDefaultRealHarness([mock, codex], "mock")).toBe("codex");
   });
 
-  it("假 agy：已安装、登录未知、未验证，能试但不打勾", () => {
+  it("假 agy：已安装、登录未知、整家未验证，能试且能力标签如实分级", () => {
     const agy = harness({
       id: "antigravity",
       auth_state: "unknown",
@@ -81,7 +81,16 @@ describe("A1 界面诚实状态", () => {
     expect(installAxisLabel(agy)).toContain("登录状态未知");
     expect(verificationAxisLabel(agy)).toBe("未验证");
     expect(isRunnable(agy)).toBe(true);
-    expect(capabilityClaimTags(agy).every((tag) => !tag.verified)).toBe(true);
+    const tags = capabilityClaimTags(agy);
+    expect(tags.find((tag) => tag.key === "streaming")!.verified).toBe(true);
+    expect(tags.find((tag) => tag.key === "resume")!.verified).toBe(true);
+    expect(tags.find((tag) => tag.key === "cancel")!.verified).toBe(true);
+    expect(tags.find((tag) => tag.key === "tool_bridge")!.verified).toBe(true);
+    expect(tags.find((tag) => tag.key === "memory_takeover")!.verified).toBe(false);
+    expect(tags.find((tag) => tag.key === "usage")!.verified).toBe(false);
+    // 没有任何 verified 声明的执行器（例如尚未实跑的 codex）全部标签都不得打勾。
+    const codex = harness({ id: "codex" });
+    expect(capabilityClaimTags(codex).every((tag) => !tag.verified)).toBe(true);
   });
 
   it("能力标签带等级和原因，只有 verified 才算真支持", () => {
