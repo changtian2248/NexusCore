@@ -1,0 +1,92 @@
+# NexusCore Android 构建工作流（Ubuntu 22.04 + JDK 21 + Android SDK 35）
+# 产出：debug APK（nexuscore-android-debug-apk artifact），并先执行 testDebugUnitTest。
+#
+# 说明（诚实标注）：
+#   - 云端构建机无法启动 Gradle daemon，因此 Android 工程的真实编译、单元测试与 APK 打包
+#     由此工作流在 GitHub 托管 runner 上执行。
+#   - apps/android 当前未提交 gradlew wrapper，因此通过 gradle/actions/setup-gradle@v4
+#     安装 Gradle 8.11.1（与本地工具链 env.sh 一致，兼容 AGP 8.7.3 与 JDK 21）。
+#   - 本工作流仅产出未签名 debug APK（assembleDebug），不包含 release 签名与上架流程。
+name: Build Android
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+  pull_request:
+    paths:
+      - 'apps/android/**'
+      - '.github/workflows/build-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-debug:
+    name: Build Android (debug APK)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK (API 35, Build-Tools 35.0.0)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found: $SDK_ROOT"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::Android sdkmanager not found (ANDROID_HOME=$SDK_ROOT)"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          # yes 会因 sdkmanager 提前关闭管道收到 SIGPIPE，局部关闭 pipefail 但校验 sdkmanager 退出码。
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+          LIC_RC=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$LIC_RC" -eq 0
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run unit tests and assemble debug APK
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+
+      - name: Verify debug APK output
+        run: |
+          set -euo pipefail
+          APKS=(app/build/outputs/apk/debug/*.apk)
+          test -f "${APKS[0]}"
+          ls -lh "${APKS[@]}"
+          sha256sum "${APKS[@]}"
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuscore-android-debug-apk
+          if-no-files-found: error
+          path: apps/android/app/build/outputs/apk/debug/*.apk
