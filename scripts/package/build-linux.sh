@@ -108,6 +108,8 @@ pnpm --filter @nexuscore/server deploy --prod --config.node-linker=hoisted "$APP
 for leaked in "$APP/runtime/src" "$APP/runtime/test" "$APP/runtime/dist-test" "$APP/runtime/node_modules/@nexuscore/contracts/src" "$APP/runtime/node_modules/@nexuscore/contracts/test"; do
   [ ! -e "$leaked" ] || die "runtime deploy leaked sources/tests into the package: $leaked"
 done
+# 打包瘦身：运行时不依赖 source map 和 TypeScript 声明文件（开发目录仍保留）。
+find "$APP/runtime/dist" "$APP/runtime/node_modules/@nexuscore/contracts/dist" -type f \( -name '*.js.map' -o -name '*.d.ts' \) -delete 2>/dev/null || true
 
 # ---- 3. 网关 / 渲染界面 / 随包 Node ----
 cp "apps/desktop/gateway/server.mjs" "$APP/gateway/server.mjs"

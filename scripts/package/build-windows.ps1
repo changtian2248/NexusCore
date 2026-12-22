@@ -301,6 +301,14 @@ try {
       Stop-Build ("runtime deploy leaked sources/tests into the package: {0}" -f (Join-Path $runtimeDir $leaked))
     }
   }
+  # Strip source maps and TypeScript declaration files from packaged runtime (dev dist keeps them).
+  foreach ($stripDir in @((Join-Path $runtimeDir 'dist'), (Join-Path $runtimeDir 'node_modules\@nexuscore\contracts\dist'))) {
+    if (Test-Path -LiteralPath $stripDir) {
+      Get-ChildItem -LiteralPath $stripDir -Recurse -File |
+        Where-Object { $_.Name -like '*.js.map' -or $_.Name -like '*.d.ts' } |
+        Remove-Item -Force
+    }
+  }
 
   # Build info inside the package: server / CLI / About page all read it, so
   # "which code is this user running" has one answer, the commit.

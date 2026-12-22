@@ -42,9 +42,13 @@ function measure([a,b,c,d]: Curve) {
     points.push({ x, y, distance:length });
   }
   const at = (distance: number) => {
-    let hi = 1;
-    while (hi < 100 && points[hi]!.distance < distance) hi++;
-    const p = points[hi-1]!, q = points[hi]!;
+    let lo = 1, hi = 100;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (points[mid]!.distance < distance) lo = mid + 1;
+      else hi = mid;
+    }
+    const p = points[lo-1]!, q = points[lo]!;
     const f = (distance-p.distance) / Math.max(.01,q.distance-p.distance);
     return { x: p.x+(q.x-p.x)*f, y: p.y+(q.y-p.y)*f };
   };
@@ -67,21 +71,41 @@ function signal(curve: Curve, i: number, low: boolean, dpr: number) {
   if (!ctx) return;
   ctx.setLineDash([tail, length+tail]);
   ctx.lineWidth = 1.5;
+  let lastLeft = Number.NaN, lastTop = Number.NaN, hadContent = false;
+  let lastGreen = -1, midStop = "";
   const draw = (elapsed: number, light: Light) => {
     const progress = (phase + elapsed/period) % 1;
+    const alpha = Math.min(1, progress*8, (1-progress)*8) * light.strength * (low ? .42 : .66);
+    if (alpha <= .004) {
+      if (hadContent) {
+        ctx.setTransform(dpr,0,0,dpr,0,0);
+        ctx.clearRect(0,0,edge,edge);
+        hadContent = false;
+      }
+      return;
+    }
     const distance = progress * (length + tail);
     const lead = at(distance), start = at(distance-tail);
     const left = Math.round((start.x + lead.x - edge) / 2);
     const top = Math.round((start.y + lead.y - edge) / 2);
-    canvas.style.transform = `translate3d(${left}px,${top}px,0)`;
+    if (left !== lastLeft || top !== lastTop) {
+      lastLeft = left;
+      lastTop = top;
+      canvas.style.transform = `translate3d(${left}px,${top}px,0)`;
+    }
     ctx.setTransform(dpr,0,0,dpr,0,0);
-    ctx.clearRect(0,0,edge,edge);
+    if (hadContent) ctx.clearRect(0,0,edge,edge);
+    hadContent = true;
     ctx.translate(-left,-top);
+    if (light.green !== lastGreen) {
+      lastGreen = light.green;
+      midStop = `rgba(255,${light.green},41,.58)`;
+    }
     const g = ctx.createLinearGradient(start.x,start.y,lead.x,lead.y);
     g.addColorStop(0, "rgba(255,98,20,0)");
-    g.addColorStop(.74, `rgba(255,${light.green},41,.58)`);
+    g.addColorStop(.74, midStop);
     g.addColorStop(1, "#ffc24d");
-    ctx.globalAlpha = Math.min(1, progress*8, (1-progress)*8) * light.strength * (low ? .42 : .66);
+    ctx.globalAlpha = alpha;
     ctx.lineDashOffset = tail-distance;
     ctx.strokeStyle = g;
     drawPath(ctx, curve);
@@ -179,7 +203,13 @@ export function renderField(motion: Motion) {
     if (previous) time += (now-previous) * light.speed;
     previous = now;
     for (const beam of beams) beam.draw(time,light);
-    timer = window.setTimeout(() => { raf = requestAnimationFrame(frame); }, low ? 108 : 28);
+    if (low) {
+      // 双核/省电低频模式保持原有 ~124ms（108ms 定时 + 16ms 帧等待）视觉节奏，
+      // 改为单次定时以消除 setTimeout + rAF 双重唤醒。
+      timer = window.setTimeout(() => frame(performance.now()), 124);
+    } else {
+      timer = window.setTimeout(() => { raf = requestAnimationFrame(frame); }, 28);
+    }
   };
   const pause = () => {
     window.clearTimeout(timer);
