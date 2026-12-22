@@ -17,7 +17,7 @@
 | 受管配置流水线（预览/漂移/回滚） | **语义冻结，形状以 providers.ts 为准** | A4 真落地且 D21-03 双供应商不串 Key 与重启生效已证；Hermes 1.0.6 `config.yaml` 格式经验证完全兼容，真正根因 `~/.local/bin/hermes` shim 覆盖 `HERMES_HOME` 已修复并通过 D18 复跑。 |
 | 供应商/实例/模型目录 | **部分冻结（`providers.ts`）** | `modelCatalogEntrySchema` 与实例模型已冻结。**未冻结缺口**：UI `ProfilesPanel.tsx:276` 仍留 `providerOptional` 旧文本框（归 Astra 清理）。 |
 | 事件尾页与 `before_seq` + 扩展通知 | **已冻结（`30b8a1b`）** | `/events`、`team/:id/events`、`mission/:id/events` 补齐 `tail` / `before_seq`，通知类型扩充并支持 `kind` 前缀过滤。 |
-| 跨家 Usage 缓存口径归一化 | **部分冻结（缺 Codex 真样本）** | `packages/contracts/src/budget.ts` 已新增 `total_includes_cache`、`effectiveInputTokens`、`normalizedUsageTotals`，按 D18/D21-08 真实样本回填 `dsh`/`mcode`/`claude-code`/`cc-haha`（`input_includes_cache=false, total_includes_cache=true`）、`hermes`（`input_includes_cache=true, total_includes_cache=true`）、`antigravity`（`input_includes_cache=false, total_includes_cache=false, output_includes_reasoning=true`）。解锁条件：Ember 完成后补 Codex 真实样本复核并正式冻结。 |
+| 跨家 Usage 缓存口径归一化 | **已冻结（七家样本齐）** | `packages/contracts/src/budget.ts` 已新增 `total_includes_cache`、`effectiveInputTokens`、`normalizedUsageTotals`。2026-12-22 补齐 Codex `0.164.0-alpha.9`（`gpt-6-luna`）4 轮真实样本（`docs/evidence/stage9-codex-live/`），证实 OpenAI 口径（`input_includes_cache=true, total_includes_cache=true, output_includes_reasoning=true`）；七家真实口径全部有实证收据对账。 |
 | 有效配置快照（四级解析） | **未冻结** | 设置解析仍在服务端内部，未形成跨适配器契约。解锁条件：需要多级可视化与跨适配器统一读取时升版本立契约。 |
 | 附件 | **未冻结** | mcode/DSH 图片与文本正门真跑通过（`docs/evidence/stage7-attachments/`），Claude/cc-haha 为桩捕获，`agy`/Codex 未测。解锁条件：补齐 Claude/cc-haha/`agy`/Codex 真模型图片验收。 |
 | v2 新增诊断事件（`context.compacted` / `model.replaced` / `adapter.unknown_event`） | **已冻结（契约与适配器落地）** | 与 `contract-v2.ts` 共享唯一 schema 并提升至 `packages/contracts/src/events.ts` 一等事件；`mcode` 发 `model.replaced`（`runtime.ts` 回填 `modelActual`）、`claude-code` `compact_boundary` 发 `context.compacted`、七家统一通过 `RunDiagnostics.unknownEventItems()` 发去重脱敏的 `adapter.unknown_event`。 |
@@ -32,7 +32,7 @@
 - **mcode 0.8.9**：`cancel` 已在 D18（`permission_mode=full` 隔离沙箱）升 `verified`；真账号登录未跑，自定义供应商仍需 MiniMax 登录或官方 Key 打底。
 - **Hermes 1.0.6（v1.0.8 CLI）**：shim 覆盖 `HERMES_HOME` 已修复，D18 `streaming`/`resume`/`usage` 全绿并建带版本格（`hermes-recheck-2026-12-21.json`）；常驻 gateway 取消与工具桥仍故意不接。
 - **Antigravity 1.6.1**：`streaming`/`resume`/`cancel`（流式）及 `tool_bridge`（会话级 `--settings` 精确白名单，只读+写入双通）已升 `verified`；`usage` 原始 `total=in+out` 不含 `cache_read`（已在契约层用 `normalizedUsageTotals` 统一可比总量）；工具子进程树取消未单独验；原生记忆自动回忆无开关。
-- **Codex 0.179.0**：按约定跳过真跑（额度留给 Ember），整家零 `verified` 格。解锁条件：Ember 完工且额度余量确认后经产品正门跑 D18/D21。
+- **Codex 0.164.0-alpha.9（`gpt-6-luna`）**：2026-12-22 经产品正门跑通 5 轮短会话（`docs/evidence/stage9-codex-live/`），`streaming`/`resume`/`cancel`（流式）/`usage` 升 `verified`；`tool_bridge` 因宿主 `/opt/hatch-image/bin/codex` 缺同级二进制 `codex-code-mode-host` fail closed 阻塞（`nexuscore` MCP server 本身已握手至 `status=ready`），解锁条件：换用含 `codex-code-mode-host` 的完整发行包复跑。
 
 ## 冻结之后怎么改
 
@@ -41,9 +41,9 @@
 3. `contract-v2.ts` 保留作历史与在用 schema 指针，禁止继续追加草案形状。
 
 ## 仍未闭环的基础缺口（含解锁条件）
-1. **Codex 真样本对账与 Usage 口径正式冻结**（解锁：Ember 完成后补 Codex 真实样本）。
+1. **Codex 工具桥宿主依赖**（解锁：换用含 `codex-code-mode-host` 的完整发行包复跑 `nexus_status.session`；`streaming`/`resume`/`cancel`/`usage` 与跨家 Usage 口径已于 2026-12-22 收口）。
 2. **旁路表版本化**（供应商/设置/工具桥 `CREATE TABLE IF NOT EXISTS` 纳入主迁移版本链）。
 3. **真机与发行包**（解锁：Windows 10/11 真机/VM、Ubuntu 干净 `.deb` 实装、Linux CI `appimagetool`/Rust/`libwebkit2gtk`）。
-4. **B14 托盘/自启范围拍板**（解锁：青柠决定进核心还是保持关窗口即停）。
+4. **B14 托盘/自启（服务端地基已落地）**：青柠已拍板托盘与默认关闭自启；托盘 UI 本体归 Astra，Windows/macOS 真实登录自启待对应平台验证。
 5. **UI 遗留清理（归 Astra）**（`ProfilesPanel.tsx:276` `providerOptional` 旧文本框）。
 6. **`cc-haha` 真 `providers.json`**（解锁：提供真实配置文件与账号后实测）。

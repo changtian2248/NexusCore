@@ -351,8 +351,9 @@ describe("A1 调度能力筛选", () => {
   it("未验证能力默认不算满足，显式放行带警告，模拟候选也带警告", async () => {
     // 先验纯函数口径。
     const claims = CAPABILITY_MATRIX["codex"]!.claims;
-    assert.equal(capabilitySatisfied(claims, "streaming", false).satisfied, false);
-    const allowed = capabilitySatisfied(claims, "streaming", true);
+    assert.equal(capabilitySatisfied(claims, "streaming", false).satisfied, true);
+    assert.equal(capabilitySatisfied(claims, "tool_bridge", false).satisfied, false);
+    const allowed = capabilitySatisfied(claims, "tool_bridge", true);
     assert.equal(allowed.satisfied, true);
     assert.match(allowed.warning ?? "", /显式放行/);
     assert.equal(capabilitySatisfied(claims, "profiles", true).satisfied, false);

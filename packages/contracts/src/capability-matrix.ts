@@ -95,21 +95,20 @@ const MATRIX: Readonly<Record<string, MatrixDeclaration>> = {
   codex: {
     kind: "real",
     verification: unverified(
-      loc("历史：2026-12-18 旧路径（用户 ~/.codex 登录态、codex 0.177.4）跑过真实团队任务链，记录见 docs/VERIFICATION_REAL_TEST_1.md；原始证据未入库，且 D-042 后改走受管 CODEX_HOME，当前代码路径未真测", "History: on 2026-12-18 the old path (the user's ~/.codex login, codex 0.177.4) ran a real team task chain, recorded in docs/VERIFICATION_REAL_TEST_1.md. The raw evidence never entered the repository, and after D-042 the code goes through a managed CODEX_HOME, so the current path hasn't been run for real"),
+      loc("历史：2026-12-18 旧路径（codex 0.177.4）跑过团队任务链，证据未入库。2026-12-22 在 codex 0.164.0-alpha.9（gpt-6-luna）经产品正门真跑 5 轮短会话（证据 docs/evidence/stage9-codex-live/）：streaming/resume/cancel/usage 已升 verified；tool_bridge 因宿主二进制缺 codex-code-mode-host fail closed 阻塞，整家验证轴暂不抬", "History: on 2026-12-18 the old path (codex 0.177.4) ran a team chain without committed evidence. On 2026-12-22, 5 short front-door sessions ran on codex 0.164.0-alpha.9 (gpt-6-luna; docs/evidence/stage9-codex-live/): streaming, resume, cancel, and usage are verified, while tool_bridge is blocked by missing codex-code-mode-host on the host binary, so the whole-executor axis stays unverified"),
     ),
     claims: {
-      streaming: impl,
-      resume: limited(loc("thread/resume 已实现，真实续聊没测过", "thread/resume is implemented; a real resumed conversation hasn't been tested")),
-      cancel: impl,
-      models: { level: "limited", reason: loc("官方目录没登录也能现拉（model/list，0.179.0 实测 12 个），手填仍能用。目录在不等于能跑，真链路等账号", "The official catalog fetches without sign-in (model/list; 12 models on 0.179.0), and hand-entry still works. A catalog is not a working chain — real turns wait on an account") },
+      streaming: { level: "verified", reason: loc("2026-12-22 codex 0.164.0-alpha.9（gpt-6-luna）正门真跑：item/agentMessage/delta 逐片流式返回，证据 docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json", "2026-12-22 codex 0.164.0-alpha.9 (gpt-6-luna) front-door run: item/agentMessage/delta streamed piece by piece; evidence in docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json") },
+      resume: { level: "verified", reason: loc("2026-12-22 真实关闭并重启服务端后，同原生 thread_id（01a29bef-a6af-7d02-9ab6-c508f8c8d7da）精准召回暗号，证据 docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json", "2026-12-22 after closing and restarting the server, resumed the same native thread_id and recalled the canary verbatim; evidence in docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json") },
+      cancel: { level: "verified", reason: loc("2026-12-22 流式输出 3.26s 干净取消（收据诚实记 usage_source=unknown）；工具子进程树取消未单独验，证据 docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json", "2026-12-22 streaming turn cancelled cleanly in 3.26s (receipt honestly recorded as usage_source=unknown); tool subprocess-tree cancel not separately verified; evidence in docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json") },
+      models: { level: "limited", reason: loc("官方目录没登录也能现拉（model/list，0.179.0 实测 12 个），手填仍能用。本次真跑模型为 gpt-6-luna", "The official catalog fetches without sign-in (model/list; 12 models on 0.179.0), and hand-entry still works. Live turns ran on gpt-6-luna") },
       slots: impl,
       profiles: unsupported(),
-      // A7：审批 RPC 真接回收件箱（预设决定 approvalPolicy，决定真回原生
-      // 进程）。没有 OpenAI 账号，真模型链路没跑过，所以不标 verified。
-      tool_approval: { level: "implemented_unverified", reason: loc("app-server 审批 RPC 已接通收件箱，协议级测试覆盖批/拒/超时；真模型链路等账号", "The app-server approval RPC reaches the inbox, and protocol-level tests cover approve, reject, and timeout; the real-model chain waits on an account") },
-      tool_bridge: { level: "implemented_unverified", reason: loc("-c mcp_servers 握手和工具列举真验过，真模型调用等账号登录", "The -c mcp_servers handshake and tool listing ran for real; a real model call waits on an account") },
-      memory_takeover: takeoverImpl(loc("开关齐了（含默认开着的 external_agent_memory_import），工具桥没接、canary 要真凭据；活状态见接管 API", "The switches are all there (including external_agent_memory_import, which defaults on), but the tool bridge isn't connected and the canary needs real credentials; live status is in the takeover API")),
-      usage: impl,
+      // A7：审批 RPC 真接回收件箱（预设决定 approvalPolicy，决定真回原生进程）。本批未触发审批 RPC，所以不标 verified。
+      tool_approval: { level: "implemented_unverified", reason: loc("app-server 审批 RPC 已接通收件箱，协议级测试覆盖批/拒/超时；真模型触发审批 RPC 尚未实测（等账号/场景复跑）", "The app-server approval RPC reaches the inbox, and protocol-level tests cover approve, reject, and timeout; a live model-triggered approval RPC has not been run yet") },
+      tool_bridge: { level: "implemented_unverified", reason: loc("2026-12-22 真测确认 nexuscore MCP server 握手并达 status=ready，但宿主 /opt/hatch-image/bin/codex（0.164.0-alpha.9）缺同级二进制 codex-code-mode-host（默认与 features.code_mode_host=false 均 fail closed 拒调用）；待换完整发行包复跑", "2026-12-22 live check confirmed nexuscore MCP reached status=ready, but /opt/hatch-image/bin/codex (0.164.0-alpha.9) lacks sibling binary codex-code-mode-host (both default and features.code_mode_host=false fail closed); rerun against a full official release package") },
+      memory_takeover: takeoverImpl(loc("开关齐了（含默认开着的 external_agent_memory_import），工具桥受宿主缺 codex-code-mode-host 阻塞、canary 未过；活状态见接管 API", "The switches are all there (including external_agent_memory_import, which defaults on), but the tool bridge is blocked by missing codex-code-mode-host and canary has not passed; live status is in the takeover API")),
+      usage: { level: "verified", reason: loc("2026-12-22 四轮真实结算证实 OpenAI 口径（total=input+output，input 含 cache_read，output 含 reasoning），证据 docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json", "2026-12-22 four settled real turns confirmed OpenAI semantics (total=input+output, input includes cache_read, output includes reasoning); evidence in docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json") },
     },
   },
   "cc-haha": {

@@ -74,10 +74,16 @@ describe("A19 证据对账", () => {
     assert.equal(CAPABILITY_MATRIX["mcode"]!.claims.cancel.level, "verified");
   });
 
-  it("unknown 格子都有解锁条件，Codex 一格 verified 都没有，agy 与 hermes 1.0.6 按新实证对齐", () => {
+  it("unknown 格子都有解锁条件，Codex/agy/hermes 按最新实证分级对齐", () => {
     for (const unknown of CONFORMANCE_UNKNOWNS) assert.ok(unknown.unlock.length > 10);
-    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex"));
-    assert.ok(Object.values(CAPABILITY_MATRIX["codex"]!.claims).every((c) => c.level !== "verified"));
+    // 2026-12-22：Codex 0.164.0-alpha.9 正门短会话已证 streaming/resume/cancel/usage；tool_bridge 因宿主缺 codex-code-mode-host 阻塞。
+    for (const cap of ["streaming", "resume", "cancel", "usage"] as const) {
+      assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === cap), `codex.${cap}`);
+      assert.equal(CAPABILITY_MATRIX["codex"]!.claims[cap].level, "verified", `codex.${cap}`);
+    }
+    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === "tool_bridge"));
+    assert.notEqual(CAPABILITY_MATRIX["codex"]!.claims.tool_bridge.level, "verified");
+    assert.notEqual(CAPABILITY_MATRIX["codex"]!.claims.tool_approval.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.streaming.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.resume.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.cancel.level, "verified");

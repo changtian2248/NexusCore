@@ -179,8 +179,8 @@ export const USAGE_SEMANTICS: Record<string, UsageSemantics> = {
     total_includes_cache: true,
     output_includes_reasoning: true,
     final_guaranteed: false,
-    evidence: "pending_real_call",
-    note: "A9：适配器拿 tokenUsage.total（线程累计）减轮次基线，发本轮累计快照，取最新不求和。按约定跳过真跑，待 Ember 后真样本复核。",
+    evidence: "adapter_code",
+    note: "2026-12-22 D18/D21 codex 0.164.0-alpha.9（gpt-6-luna）4 轮真实样本证实 OpenAI 口径：input_tokens 含 cache_read_tokens，output_tokens 含 reasoning_tokens，total=input+output（44689+281=44970、36577+143=36720、14406+16=14422、56766+147=56913）。证据 docs/evidence/stage9-codex-live/。",
   },
   dsh: {
     event_mode: "steps_then_final",

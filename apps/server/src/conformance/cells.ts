@@ -40,6 +40,7 @@ const D18 = "docs/evidence/d18-fixtures/conformance-real-2026-12-21.json";
 const HERMES_RECHECK = "docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.json";
 const CANCEL_RECHECK = "docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json";
 const AGY_BRIDGE_OK = "docs/evidence/stage8-real-chain/agy-bridge-whitelist-result.json";
+const CODEX_S9 = "docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json";
 
 export const CONFORMANCE_CELLS: ConformanceCell[] = [
   // Claude Code 2.1.353
@@ -74,13 +75,16 @@ export const CONFORMANCE_CELLS: ConformanceCell[] = [
   { harness: "antigravity", capability: "resume", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["antigravity_resume", "restart_antigravity"], note: "同 conversation_id 续接与服务端重启后均原样召回暗号" },
   { harness: "antigravity", capability: "cancel", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["antigravity_cancel"], expect: { antigravity_cancel: "cancelled" }, note: "纯文本流式长回答 3.6s 真取消；工具子进程树取消未单独验证" },
   { harness: "antigravity", capability: "tool_bridge", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: AGY_BRIDGE_OK, steps: [], note: "经会话级 --settings permissions.allow 精确放行 mcp(nexuscore/<tool>)（不改用户 settings.json，不用通配），实跑只读 nexus_status.session 与写入 nexus_memory.upsert（agy-bridge-write-result.json）均 tool_bridge_audit=ok" },
+  // Codex 0.164.0-alpha.9（gpt-6-luna）：产品正门 5 轮短会话实证；tool_bridge 因宿主缺 codex-code-mode-host fail closed 阻塞。
+  { harness: "codex", capability: "streaming", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_first"], note: "逐片 item/agentMessage/delta；实录夹具 docs/evidence/d18-fixtures/codex-0.164.0-alpha.9-conformance.ndjson" },
+  { harness: "codex", capability: "resume", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_resume"], note: "真实关闭并重启服务端后同 thread_id 精准召回暗号" },
+  { harness: "codex", capability: "cancel", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_cancel"], expect: { codex_cancel: "cancelled" }, note: "流式长回答 3.26s 干净取消（收据诚实记 usage_source=unknown）；工具子进程树取消未单独验" },
+  { harness: "codex", capability: "usage", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_first", "codex_resume", "codex_usage_followup"], note: "4/4 成功轮次证实 OpenAI 口径：input_includes_cache=true、total_includes_cache=true、output_includes_reasoning=true" },
 ];
 
 /** 没跑成的格子：unknown + 解锁条件。它们不挡语义冻结，但谁也不许把它们说成通的。 */
 export const CONFORMANCE_UNKNOWNS: { harness: string; capability: string; unlock: string; evidence?: string }[] = [
-  { harness: "codex", capability: "streaming", unlock: "补验线用青柠本人登录的 Codex 跑真链路（读+写/续接/取消/重启），额度留给 Ember 完成后再建格", evidence: S6 },
-  { harness: "codex", capability: "resume", unlock: "同上；A2 录制里只有 rpc-thread-resume-unknown 的失败形状" },
-  { harness: "codex", capability: "cancel", unlock: "补验线 Codex 真链路同批跑" },
+  { harness: "codex", capability: "tool_bridge", unlock: "宿主 /opt/hatch-image/bin/codex（0.164.0-alpha.9）缺同级二进制 codex-code-mode-host 导致 fail closed；换用含 codex-code-mode-host 的官方完整包复跑 nexus_status.session", evidence: CODEX_S9 },
   { harness: "codex", capability: "tool_approval", unlock: "真模型触发审批 RPC；协议级测试已覆盖批/拒/超时" },
   { harness: "antigravity", capability: "usage", unlock: "契约层已新增 total_includes_cache=false 与 normalizedUsageTotals 统一可比总量；待补全 Codex 样本后统一评估升 verified", evidence: D18 },
   { harness: "hermes", capability: "cancel", unlock: "证明常驻 gateway 守护进程里的任务立刻停，或接守护进程的取消通道", evidence: S6 },

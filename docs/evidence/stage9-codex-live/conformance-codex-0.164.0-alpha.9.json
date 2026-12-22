@@ -1,0 +1,69 @@
+{
+  "recorded_at": "2026-12-22T04:10:52.450Z",
+  "executor_version": "0.164.0-alpha.9",
+  "model": "gpt-6-luna",
+  "codex_home_note": "external existing login (auth.json never read or logged)",
+  "source_receipts": [
+    "docs/evidence/stage9-codex-live/result.json",
+    "docs/evidence/stage9-codex-live/followup-mcp-cancel.json"
+  ],
+  "fixture": "docs/evidence/d18-fixtures/codex-0.164.0-alpha.9-conformance.ndjson",
+  "steps": [
+    {
+      "step": "codex_first",
+      "status": "succeeded",
+      "duration_ms": 12325,
+      "native_session_id": "01a29bef-a6af-7d02-9ab6-c508f8c8d7da",
+      "usage": {
+        "input_tokens": 44689,
+        "cache_read_tokens": 41442,
+        "output_tokens": 281,
+        "reasoning_tokens": 174,
+        "total_tokens": 44970,
+        "source": "provider"
+      },
+      "note": "Streaming item/agentMessage/delta succeeded; nexuscore MCP reached status=ready, but host binary lacks /opt/hatch-image/bin/codex-code-mode-host so MCP tool calls failed closed."
+    },
+    {
+      "step": "codex_resume",
+      "status": "succeeded",
+      "duration_ms": 3908,
+      "native_session_id": "01a29bef-a6af-7d02-9ab6-c508f8c8d7da",
+      "recalled_nonce": true,
+      "restarted_server": true,
+      "usage": {
+        "input_tokens": 36577,
+        "cache_read_tokens": 29895,
+        "output_tokens": 143,
+        "reasoning_tokens": 104,
+        "total_tokens": 36720,
+        "source": "provider"
+      }
+    },
+    {
+      "step": "codex_usage_followup",
+      "status": "succeeded",
+      "duration_ms": 7514,
+      "usage": {
+        "input_tokens": 56766,
+        "cache_read_tokens": 40214,
+        "output_tokens": 147,
+        "reasoning_tokens": 44,
+        "total_tokens": 56913,
+        "source": "provider"
+      },
+      "note": "4/4 settled provider turns confirm OpenAI usage semantics: input_includes_cache=true, total_includes_cache=true, output_includes_reasoning=true."
+    },
+    {
+      "step": "codex_cancel",
+      "status": "cancelled",
+      "duration_ms": 3261,
+      "usage_source": "unknown",
+      "note": "Streaming turn cancelled cleanly in 3.26s; shell/tool subprocess tree cancel not separately verified."
+    }
+  ],
+  "tool_bridge_status": "blocked_missing_codex_code_mode_host",
+  "tool_bridge_blocker": "/opt/hatch-image/bin/codex (0.164.0-alpha.9) lacks sibling binary /opt/hatch-image/bin/codex-code-mode-host; both default and features.code_mode_host=false fail closed.",
+  "total_output_tokens_settled": 587,
+  "key_scan_hits": []
+}
