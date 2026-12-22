@@ -1,0 +1,359 @@
+{
+  "recorded_at": "2026-12-22T08:12:11.439Z",
+  "host": {
+    "node": "v24.22.1",
+    "platform": "linux",
+    "arch": "x64",
+    "cpus": 4,
+    "commit": "d405d8c"
+  },
+  "sections": {
+    "bundle": {
+      "renderer_dist": {
+        "files": 16,
+        "total_bytes": 4014691,
+        "total_mb": 3.829,
+        "runtime_bytes": 4014691,
+        "runtime_mb": 3.829,
+        "by_ext_bytes": {
+          ".html": 2418,
+          ".css": 193979,
+          ".js": 1546927,
+          ".woff2": 67160,
+          ".mp4": 2148054,
+          ".webp": 39458,
+          ".png": 16695
+        }
+      },
+      "server_dist": {
+        "files": 568,
+        "total_bytes": 9851048,
+        "total_mb": 9.395,
+        "runtime_bytes": 6474486,
+        "runtime_mb": 6.175,
+        "by_ext_bytes": {
+          ".d.ts": 574019,
+          ".js": 3620098,
+          ".js.map": 2802543,
+          ".png": 20238,
+          ".html": 170355,
+          ".json": 3375,
+          ".wav": 17728,
+          ".mp3": 177866,
+          ".ogg": 142708,
+          ".woff2": 67160,
+          ".txt": 14397,
+          ".mp4": 2201103,
+          ".webp": 39458
+        }
+      },
+      "contracts_dist": {
+        "files": 141,
+        "total_bytes": 2225218,
+        "total_mb": 2.122,
+        "runtime_bytes": 428245,
+        "runtime_mb": 0.408,
+        "by_ext_bytes": {
+          ".d.ts": 1465010,
+          ".js": 428245,
+          ".js.map": 331963
+        }
+      },
+      "gateway_bytes": 35768,
+      "themes": {
+        "nexus-theme-abyss": {
+          "files": 22,
+          "total_bytes": 334950,
+          "total_mb": 0.319,
+          "runtime_bytes": 334950,
+          "runtime_mb": 0.319,
+          "by_ext_bytes": {
+            ".png": 6746,
+            ".html": 62186,
+            ".json": 1355,
+            ".mp3": 136602,
+            ".ogg": 97536,
+            ".woff2": 26124,
+            ".txt": 4401
+          }
+        },
+        "nexus-theme-ember": {
+          "files": 25,
+          "total_bytes": 2471769,
+          "total_mb": 2.357,
+          "runtime_bytes": 2471769,
+          "runtime_mb": 2.357,
+          "by_ext_bytes": {
+            ".png": 6746,
+            ".html": 85537,
+            ".json": 1457,
+            ".mp3": 41264,
+            ".ogg": 45172,
+            ".woff2": 41036,
+            ".txt": 9996,
+            ".mp4": 2201103,
+            ".webp": 39458
+          }
+        },
+        "nexus-theme-plain": {
+          "files": 5,
+          "total_bytes": 47669,
+          "total_mb": 0.045,
+          "runtime_bytes": 47669,
+          "runtime_mb": 0.045,
+          "by_ext_bytes": {
+            ".png": 6746,
+            ".html": 22632,
+            ".json": 563,
+            ".wav": 17728
+          }
+        }
+      },
+      "combined_app_total_bytes": 16126725,
+      "combined_app_total_mb": 15.38,
+      "combined_app_runtime_only_bytes": 10953190,
+      "combined_app_runtime_only_mb": 10.446
+    },
+    "cli": {
+      "version_json": {
+        "runs_ms": [
+          218.22,
+          139.87,
+          135.23,
+          132.67,
+          135.11
+        ],
+        "median_ms": 135.23,
+        "min_ms": 132.67,
+        "max_ms": 218.22
+      },
+      "help": {
+        "runs_ms": [
+          140.03,
+          143.35,
+          158.47,
+          140.35,
+          144.52
+        ],
+        "median_ms": 143.35,
+        "min_ms": 140.03,
+        "max_ms": 158.47
+      },
+      "server_status_stopped": {
+        "runs_ms": [
+          140.81,
+          134.46,
+          141.46,
+          138.47,
+          138.08
+        ],
+        "median_ms": 138.47,
+        "min_ms": 134.46,
+        "max_ms": 141.46
+      }
+    },
+    "themes_dual_core": {
+      "browser_real_fps_status": "BLOCKED: /opt/meta-chromium/chrome fails with 'Hatch WebGL domain policy is required for browser startup'; no system chromium/firefox installed",
+      "methodology": "mock DOM + virtual 10s clock; navigator.hardwareConcurrency=2; motionIntensity=2; powerSaver=false; 1280x820 DPR=1",
+      "plain": {
+        "theme": "nexus-theme-plain",
+        "render_mode": "static",
+        "virtual_seconds": 10,
+        "style_transform_writes": 0,
+        "style_transform_noop_writes": 0,
+        "canvas_created": 0,
+        "canvas_pixels_total": 0,
+        "clear_rect_calls": 0,
+        "create_linear_gradient_calls": 0,
+        "create_radial_gradient_calls": 0,
+        "stroke_calls": 0,
+        "fill_calls": 0,
+        "arc_calls": 0,
+        "to_data_url_calls": 0,
+        "timer_wakeups": 0,
+        "raf_wakeups": 0,
+        "style_writes_per_sec": 0,
+        "noop_transform_writes_per_sec": 0,
+        "gradients_per_sec": 0,
+        "strokes_per_sec": 0,
+        "wakeups_per_sec": 0
+      },
+      "abyss": {
+        "theme": "nexus-theme-abyss",
+        "render_mode": "low",
+        "virtual_seconds": 10,
+        "style_transform_writes": 20,
+        "style_transform_noop_writes": 0,
+        "canvas_created": 1,
+        "canvas_pixels_total": 1000000,
+        "clear_rect_calls": 0,
+        "create_linear_gradient_calls": 0,
+        "create_radial_gradient_calls": 0,
+        "stroke_calls": 0,
+        "fill_calls": 80,
+        "arc_calls": 80,
+        "to_data_url_calls": 1,
+        "timer_wakeups": 19,
+        "raf_wakeups": 0,
+        "style_writes_per_sec": 2,
+        "noop_transform_writes_per_sec": 0,
+        "gradients_per_sec": 0,
+        "strokes_per_sec": 0,
+        "wakeups_per_sec": 1.9
+      },
+      "ember": {
+        "theme": "nexus-theme-ember",
+        "render_mode": "low",
+        "virtual_seconds": 10,
+        "style_transform_writes": 242,
+        "style_transform_noop_writes": 0,
+        "canvas_created": 4,
+        "canvas_pixels_total": 1071437,
+        "clear_rect_calls": 240,
+        "create_linear_gradient_calls": 245,
+        "create_radial_gradient_calls": 2,
+        "stroke_calls": 245,
+        "fill_calls": 4,
+        "arc_calls": 459,
+        "to_data_url_calls": 0,
+        "timer_wakeups": 80,
+        "raf_wakeups": 1,
+        "style_writes_per_sec": 24.2,
+        "noop_transform_writes_per_sec": 0,
+        "gradients_per_sec": 24.7,
+        "strokes_per_sec": 24.5,
+        "wakeups_per_sec": 8.1
+      }
+    },
+    "db": {
+      "rows": {
+        "sessions": 2000,
+        "events": 6000,
+        "usage_receipts": 10000
+      },
+      "db_mb": 14.64,
+      "plans": {
+        "sessions_user_chat": [
+          "SEARCH sessions USING INDEX sessions_kind_updated_idx (kind=?)"
+        ],
+        "sessions_all": [
+          "SCAN sessions USING INDEX sessions_updated_idx"
+        ],
+        "sessions_by_mission": [
+          "SEARCH sessions USING INDEX sessions_mission_updated_idx (mission_id=?)"
+        ],
+        "receipts_recent": [
+          "SCAN usage_receipts USING INDEX usage_receipts_created_desc_idx"
+        ],
+        "receipts_status": [
+          "SEARCH usage_receipts USING INDEX usage_receipts_status_created_idx (status=?)"
+        ],
+        "receipts_session": [
+          "SEARCH usage_receipts USING INDEX usage_receipts_session_created_idx (session_id=?)"
+        ],
+        "receipts_mission": [
+          "SEARCH usage_receipts USING INDEX usage_receipts_mission_created_idx (mission_id=?)"
+        ]
+      },
+      "sql": {
+        "sessions_user_chat": {
+          "avg_ms": 5.23,
+          "p95_ms": 10.837,
+          "max_ms": 10.837
+        },
+        "sessions_all": {
+          "avg_ms": 5.92,
+          "p95_ms": 8.486,
+          "max_ms": 8.486
+        },
+        "sessions_by_mission": {
+          "avg_ms": 0.322,
+          "p95_ms": 0.372,
+          "max_ms": 0.372
+        },
+        "receipts_recent_100": {
+          "avg_ms": 0.761,
+          "p95_ms": 1.319,
+          "max_ms": 1.319
+        },
+        "receipts_status_100": {
+          "avg_ms": 0.792,
+          "p95_ms": 1.728,
+          "max_ms": 1.728
+        },
+        "receipts_session_100": {
+          "avg_ms": 0.112,
+          "p95_ms": 0.151,
+          "max_ms": 0.151
+        },
+        "receipts_mission_100": {
+          "avg_ms": 0.755,
+          "p95_ms": 0.902,
+          "max_ms": 0.902
+        },
+        "receipts_view_100": {
+          "avg_ms": 4.965,
+          "p95_ms": 6.69,
+          "max_ms": 6.69
+        },
+        "usage_in_scope_mission": {
+          "avg_ms": 0.869,
+          "p95_ms": 1.083,
+          "max_ms": 1.083
+        },
+        "ledger_summary": {
+          "avg_ms": 18.518,
+          "p95_ms": 19.406,
+          "max_ms": 19.406
+        }
+      },
+      "http": {
+        "sessions_list": {
+          "avg_ms": 37.066,
+          "p95_ms": 69.892,
+          "payload_bytes": 669070
+        },
+        "sessions_all": {
+          "avg_ms": 27.763,
+          "p95_ms": 51.539,
+          "payload_bytes": 896131
+        },
+        "budget_ledger": {
+          "avg_ms": 24.315,
+          "p95_ms": 26.201,
+          "payload_bytes": 7026
+        },
+        "budget_receipts_100": {
+          "avg_ms": 5.308,
+          "p95_ms": 5.796,
+          "payload_bytes": 89958
+        }
+      }
+    },
+    "server": {
+      "runs": [
+        {
+          "listening_ms": 747.11,
+          "health_ms": 806.45
+        },
+        {
+          "listening_ms": 767.3,
+          "health_ms": 778.18
+        },
+        {
+          "listening_ms": 761.71,
+          "health_ms": 775.6
+        }
+      ],
+      "median_listening_ms": 761.71,
+      "median_health_ms": 778.18,
+      "idle": {
+        "sample_seconds": 2.5,
+        "idle_cpu_pct_single_core": 0.4,
+        "rss_mb": 145.88,
+        "peak_rss_mb": 145.88
+      }
+    }
+  },
+  "updated_at": "2026-12-22T08:13:37.143Z"
+}
