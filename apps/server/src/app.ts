@@ -71,6 +71,7 @@ import { BudgetFaceService } from "./scheduling/budget-face.js";
 import type { SchedulingServices } from "./scheduling/routes.js";
 import { WorkService } from "./work/service.js";
 import { DiagnosticsService, recordWorkerError } from "./diagnostics.js";
+import { DesktopLifecycleService } from "./desktop/service.js";
 
 /** 读取事件 data 的嵌套对象字段（仅用于通知摘要提取；不触碰任何正文/密钥）。 */
 function nestedField(data: Record<string, unknown>, key: string, field: string): unknown {
@@ -140,6 +141,8 @@ export interface AppHandle {
   scheduling: SchedulingServices;
   /** 第七阶段线一：项目/输入/交接/生命周期/产物。 */
   work: WorkService;
+  /** 托盘与开机自启后端地基（UI 本体归 Astra）。 */
+  desktop: DesktopLifecycleService;
   close(): Promise<void>;
 }
 
@@ -827,8 +830,25 @@ async function createAppInner(
   });
   // D5：旧会话/团队/使命按真实目录归组。目录没了的留 null。
   work.backfill();
+  const desktop = new DesktopLifecycleService({
+    store,
+    audit: securityAudit,
+    instanceLockFile: instanceLock?.file ?? null,
+    ...(clockNow !== undefined ? { now: clockNow } : {}),
+    getActiveCounts: () => {
+      const activeMissions = store.listMissions({}).filter((m) => !["archived", "completed", "draft"].includes(m.status));
+      const activeWakes = scheduling.wakes.list({ status: "active" });
+      const nextWakeAt = activeWakes.find((w) => w.next_wake_at)?.next_wake_at ?? null;
+      return {
+        active_missions: activeMissions.length,
+        active_wakes: activeWakes.length,
+        active_turns: runtime.liveSessionIds().length,
+        next_wake_at: nextWakeAt,
+      };
+    },
+  });
   const scheduling: SchedulingServices = {
-    wakes: new WakeService(store, runtime, clockNow),
+    wakes: new WakeService(store, runtime, clockNow, undefined, () => desktop.presenceOverlay()),
     extensions: new ExtensionService(store),
     ops: new OpsService(store, runtime),
     budgetFace: new BudgetFaceService(store),
@@ -919,6 +939,41 @@ async function createAppInner(
     scheduling,
     quotaCenter,
     work,
+    desktop,
+  });
+  let closePromise: Promise<void> | null = null;
+  const closeApp = (): Promise<void> => {
+    if (closePromise !== null) return closePromise;
+    closePromise = (async () => {
+      quotaCenter.stop();
+      if (wakeTimer) clearInterval(wakeTimer);
+      stopMissionWorker?.();
+      stopWorker?.();
+      stopAutomationWorker?.();
+      memoryAutomationWorker.stop();
+      // B13-4 / B14：退出前取消全部活跃轮次并短等进程树清理，防止子进程变孤儿继续烧额度。
+      try {
+        await runtime.cancelAll();
+        const drainDeadline = Date.now() + 3000;
+        while (runtime.liveSessionIds().length > 0 && Date.now() < drainDeadline) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+      } catch {
+        // 清理失败不阻断后续关库与释放单实例锁。
+      }
+      // 即使 server.close 抛异常也要关闭 SQLite（主库与记忆库），避免句柄泄漏。
+      try {
+        await server.close();
+      } finally {
+        store.close();
+        memory.close();
+        instanceLock?.release();
+      }
+    })();
+    return closePromise;
+  };
+  desktop.setQuitHandler(() => {
+    void closeApp();
   });
   return {
     server,
@@ -963,32 +1018,8 @@ async function createAppInner(
     emergencyStop,
     scheduling,
     work,
-    close: async () => {
-      quotaCenter.stop();
-      if (wakeTimer) clearInterval(wakeTimer);
-      stopMissionWorker?.();
-      stopWorker?.();
-      stopAutomationWorker?.();
-      memoryAutomationWorker.stop();
-      // B13-4 / B14：退出前取消全部活跃轮次并短等进程树清理，防止子进程变孤儿继续烧额度。
-      try {
-        await runtime.cancelAll();
-        const drainDeadline = Date.now() + 3000;
-        while (runtime.liveSessionIds().length > 0 && Date.now() < drainDeadline) {
-          await new Promise((r) => setTimeout(r, 50));
-        }
-      } catch {
-        // 清理失败不阻断后续关库与释放单实例锁。
-      }
-      // 即使 server.close 抛异常也要关闭 SQLite（主库与记忆库），避免句柄泄漏。
-      try {
-        await server.close();
-      } finally {
-        store.close();
-        memory.close();
-        instanceLock?.release();
-      }
-    },
+    desktop,
+    close: closeApp,
   };
 }
 

@@ -49,6 +49,8 @@ import { registerWorkRoutes } from "./work/routes.js";
 import type { WorkService } from "./work/service.js";
 import type { SettingsService } from "./settings/service.js";
 import type { SecurityServices } from "./security/routes.js";
+import { registerDesktopLifecycleRoutes } from "./desktop/routes.js";
+import type { DesktopLifecycleService } from "./desktop/service.js";
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -104,6 +106,7 @@ export async function startServer(
     scheduling?: SchedulingServices;
     quotaCenter?: QuotaCenterService;
     work?: WorkService;
+    desktop?: DesktopLifecycleService;
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -172,6 +175,7 @@ export async function startServer(
   if (options.a4) { registerProviderRoutes(app, options.a4.providers, options.a4.credentials, runtime); registerAuthRoutes(app, options.a4.auth); }
   if (options.settings) registerSettingsRoutes(app, options.settings);
   if (options.scheduling) registerSchedulingRoutes(app, options.scheduling);
+  if (options.desktop) registerDesktopLifecycleRoutes(app, options.desktop);
   if (options.quotaCenter) registerQuotaCenterRoutes(app, options.quotaCenter);
   if (options.work) registerWorkRoutes(app, options.work, runtime);
 

@@ -21,5 +21,6 @@ const shutdown = (): void => {
   closing = true;
   void app.close().then(() => process.exit(0));
 };
+app.desktop.setQuitHandler(shutdown);
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

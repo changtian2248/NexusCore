@@ -102,6 +102,7 @@ export class WakeService {
     private readonly runtime: WakeRuntimePort,
     private readonly now: () => string = () => new Date().toISOString(),
     private readonly newId: () => string = () => randomUUID(),
+    private readonly presenceOverlay?: () => Record<string, unknown>,
   ) {}
 
   private bad(zh: string, en: string, hintZh = "检查唤醒参数", hintEn = "Check the wake parameters"): HttpError {
@@ -351,7 +352,7 @@ export class WakeService {
     const activeMissions = this.store.listMissions({}).filter((m) => !["archived", "completed", "draft"].includes(m.status));
     const wakes = this.list({ status: "active" });
     const next = wakes.find((w) => w.next_wake_at)?.next_wake_at ?? null;
-    return {
+    const base: Record<string, unknown> = {
       background_service: false,
       tray: false,
       autostart: false,
@@ -367,5 +368,6 @@ export class WakeService {
         "NexusCore has no background service or tray yet (pending decision): closing the window or quitting stops missions, teams, and scheduled wakes, and active child processes are cancelled cleanly with no orphans. On reopen, missed wakes follow the misfire policy (catch up once with dedupe, or skip). To let it work overnight, keep the program open.",
       )),
     };
+    return this.presenceOverlay ? { ...base, ...this.presenceOverlay() } : base;
   }
 }

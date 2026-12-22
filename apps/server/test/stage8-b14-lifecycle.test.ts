@@ -97,8 +97,11 @@ test("B14: app.close() cleanly terminates active child harness process with zero
     const presence = (await pres.json()) as Record<string, unknown>;
     assert.equal(presence["background_service"], false);
     assert.equal(presence["tray"], false);
+    assert.equal(presence["tray_backend_ready"], true);
+    assert.equal(presence["tray_status"], "ready_backend_awaiting_ui");
     assert.equal(presence["autostart"], false);
-    assert.equal(presence["tray_status"], "pending_decision");
+    assert.equal(presence["autostart_status"], "disabled");
+    assert.equal(presence["effective_close_behavior"], "quit");
     assert.equal(presence["clean_shutdown"], true);
 
     const sRes = await fetch(`${app.server.url}/api/v1/sessions`, {
