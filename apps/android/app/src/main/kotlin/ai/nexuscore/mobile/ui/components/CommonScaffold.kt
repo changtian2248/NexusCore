@@ -145,7 +145,7 @@ fun NexusAppRoot(
                     NodesScreen(state = state, actions = actions)
                 }
                 composable(AppDestination.SESSIONS.route) {
-                    SessionsScreen(state = state)
+                    SessionsScreen(state = state, actions = actions)
                 }
                 composable(AppDestination.TASKS.route) {
                     TasksScreen(state = state, actions = actions)
@@ -157,7 +157,7 @@ fun NexusAppRoot(
                     TerminalScreen(state = state, actions = actions)
                 }
                 composable(AppDestination.FILES.route) {
-                    FilesScreen(state = state)
+                    FilesScreen(state = state, actions = actions)
                 }
                 composable(AppDestination.SETTINGS.route) {
                     SettingsScreen(state = state, actions = actions)
