@@ -88,14 +88,14 @@ describe("A1 界面诚实状态", () => {
     expect(tags.find((tag) => tag.key === "tool_bridge")!.verified).toBe(true);
     expect(tags.find((tag) => tag.key === "memory_takeover")!.verified).toBe(false);
     expect(tags.find((tag) => tag.key === "usage")!.verified).toBe(false);
-    // Codex 0.164.0-alpha.9 已实证 streaming/resume/cancel/usage，工具桥与审批仍未打勾。
+    // Codex 0.164.0-alpha.9 已实证 streaming/resume/cancel/usage，0.179.0 已实证 tool_bridge/streaming/usage，审批仍未打勾。
     const codex = harness({ id: "codex" });
     const codexTags = capabilityClaimTags(codex);
     expect(codexTags.find((tag) => tag.key === "streaming")!.verified).toBe(true);
     expect(codexTags.find((tag) => tag.key === "resume")!.verified).toBe(true);
     expect(codexTags.find((tag) => tag.key === "cancel")!.verified).toBe(true);
     expect(codexTags.find((tag) => tag.key === "usage")!.verified).toBe(true);
-    expect(codexTags.find((tag) => tag.key === "tool_bridge")!.verified).toBe(false);
+    expect(codexTags.find((tag) => tag.key === "tool_bridge")!.verified).toBe(true);
     expect(codexTags.find((tag) => tag.key === "tool_approval")!.verified).toBe(false);
     // 没有任何 verified 声明的执行器（例如 mock）全部标签都不得打勾。
     expect(capabilityClaimTags(mock).every((tag) => !tag.verified)).toBe(true);
@@ -108,7 +108,7 @@ describe("A1 界面诚实状态", () => {
     // A7：审批 RPC 接通了，但本批短会话未触发审批 RPC，所以是 implemented_unverified 不是 verified。
     expect(approval.level).toBe("implemented_unverified");
     expect(approval.reason).toContain("未实测");
-    expect(tags.find((tag) => tag.key === "tool_bridge")!.level).toBe("implemented_unverified");
+    expect(tags.find((tag) => tag.key === "tool_bridge")!.level).toBe("verified");
   });
 
   it("旧服务端没给两条轴时按最保守口径：未验证、不推荐", () => {

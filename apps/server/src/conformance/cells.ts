@@ -41,6 +41,7 @@ const HERMES_RECHECK = "docs/evidence/d18-fixtures/hermes-recheck-2026-12-21.jso
 const CANCEL_RECHECK = "docs/evidence/d18-fixtures/cancel-recheck-2026-12-21.json";
 const AGY_BRIDGE_OK = "docs/evidence/stage8-real-chain/agy-bridge-whitelist-result.json";
 const CODEX_S9 = "docs/evidence/stage9-codex-live/conformance-codex-0.164.0-alpha.9.json";
+const CODEX_S9_0179 = "docs/evidence/stage9-codex-live/conformance-codex-0.179.0.json";
 
 export const CONFORMANCE_CELLS: ConformanceCell[] = [
   // Claude Code 2.1.353
@@ -76,15 +77,22 @@ export const CONFORMANCE_CELLS: ConformanceCell[] = [
   { harness: "antigravity", capability: "cancel", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: D18, steps: ["antigravity_cancel"], expect: { antigravity_cancel: "cancelled" }, note: "纯文本流式长回答 3.6s 真取消；工具子进程树取消未单独验证" },
   { harness: "antigravity", capability: "tool_bridge", executor_version: "1.6.1", date: "2026-12-21", peer: "real_model", evidence: AGY_BRIDGE_OK, steps: [], note: "经会话级 --settings permissions.allow 精确放行 mcp(nexuscore/<tool>)（不改用户 settings.json，不用通配），实跑只读 nexus_status.session 与写入 nexus_memory.upsert（agy-bridge-write-result.json）均 tool_bridge_audit=ok" },
   // Codex 0.164.0-alpha.9（gpt-6-luna）：产品正门 5 轮短会话实证；tool_bridge 因宿主缺 codex-code-mode-host fail closed 阻塞。
+  // 因 0.179.0 协议新增 skills/changed 通知及多项字段，能力格按版本分开记，不混用。
   { harness: "codex", capability: "streaming", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_first"], note: "逐片 item/agentMessage/delta；实录夹具 docs/evidence/d18-fixtures/codex-0.164.0-alpha.9-conformance.ndjson" },
   { harness: "codex", capability: "resume", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_resume"], note: "真实关闭并重启服务端后同 thread_id 精准召回暗号" },
   { harness: "codex", capability: "cancel", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_cancel"], expect: { codex_cancel: "cancelled" }, note: "流式长回答 3.26s 干净取消（收据诚实记 usage_source=unknown）；工具子进程树取消未单独验" },
   { harness: "codex", capability: "usage", executor_version: "0.164.0-alpha.9", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9, steps: ["codex_first", "codex_resume", "codex_usage_followup"], note: "4/4 成功轮次证实 OpenAI 口径：input_includes_cache=true、total_includes_cache=true、output_includes_reasoning=true" },
+  // Codex 0.179.0（gpt-6-luna）：完整发行包（同级含 codex-code-mode-host）单轮复跑 tool_bridge，同时实证 streaming 与 usage；resume/cancel 未在 0.179.0 复跑。
+  { harness: "codex", capability: "tool_bridge", executor_version: "0.179.0", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9_0179, steps: ["codex_tool_bridge"], note: "完整包含同级 codex-code-mode-host；真模型经 mcp_stdio 调通 nexus_status.session（tool_bridge_audit=ok，mcpToolCall 5ms，回复 OK CODEX_MCP_9280）；夹具 docs/evidence/d18-fixtures/codex-0.179.0-conformance.ndjson" },
+  { harness: "codex", capability: "streaming", executor_version: "0.179.0", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9_0179, steps: ["codex_tool_bridge"], note: "逐片 item/agentMessage/delta；实录夹具 docs/evidence/d18-fixtures/codex-0.179.0-conformance.ndjson（协议新增 skills/changed 与多项字段）" },
+  { harness: "codex", capability: "usage", executor_version: "0.179.0", date: "2026-12-22", peer: "real_model", evidence: CODEX_S9_0179, steps: ["codex_tool_bridge"], note: "单轮结算证实 OpenAI 口径（45826+83=45909，cache_read=39909，reasoning=0，source=provider）" },
 ];
 
 /** 没跑成的格子：unknown + 解锁条件。它们不挡语义冻结，但谁也不许把它们说成通的。 */
 export const CONFORMANCE_UNKNOWNS: { harness: string; capability: string; unlock: string; evidence?: string }[] = [
-  { harness: "codex", capability: "tool_bridge", unlock: "宿主 /opt/hatch-image/bin/codex（0.164.0-alpha.9）缺同级二进制 codex-code-mode-host 导致 fail closed；换用含 codex-code-mode-host 的官方完整包复跑 nexus_status.session", evidence: CODEX_S9 },
+  { harness: "codex", capability: "tool_bridge@0.164.0-alpha.9", unlock: "仅宿主 /opt/hatch-image/bin/codex（0.164.0-alpha.9）缺同级二进制 codex-code-mode-host 仍 fail closed；0.179.0 完整发行包已验证通过，不在 0.164 混记", evidence: CODEX_S9 },
+  { harness: "codex", capability: "resume@0.179.0", unlock: "resume 仅在 0.164.0-alpha.9 实证过；0.179.0 协议有差异，待用 0.179.0 补跑重启后 thread/resume 召回暗号", evidence: CODEX_S9_0179 },
+  { harness: "codex", capability: "cancel@0.179.0", unlock: "cancel 仅在 0.164.0-alpha.9 实证过；0.179.0 协议有差异，待用 0.179.0 补跑流式/工具子进程取消", evidence: CODEX_S9_0179 },
   { harness: "codex", capability: "tool_approval", unlock: "真模型触发审批 RPC；协议级测试已覆盖批/拒/超时" },
   { harness: "antigravity", capability: "usage", unlock: "契约层已新增 total_includes_cache=false 与 normalizedUsageTotals 统一可比总量；待补全 Codex 样本后统一评估升 verified", evidence: D18 },
   { harness: "hermes", capability: "cancel", unlock: "证明常驻 gateway 守护进程里的任务立刻停，或接守护进程的取消通道", evidence: S6 },
@@ -99,14 +107,23 @@ export function cellsFor(harness: string): ConformanceCell[] {
 
 /**
  * 版本失效判定。installed 为空/未知时不降（探测不到版本不等于
- * 版本变了）；格子没记版本时不降但套件会点名。真对不上才降。
+ * 版本变了）；格子没记版本时不降但套件会点名。同一能力若按版本
+ * 拆了多格，只要任一格匹配本机版本就不降；全部不匹配才降。
  */
 export function staleCapabilities(harness: string, installedVersion: string | null | undefined): Map<string, ConformanceCell> {
   const stale = new Map<string, ConformanceCell>();
   if (!installedVersion) return stale;
+  const byCapability = new Map<string, ConformanceCell[]>();
   for (const cell of cellsFor(harness)) {
     if (cell.executor_version === "") continue;
-    if (!installedVersion.includes(cell.executor_version)) stale.set(cell.capability, cell);
+    const list = byCapability.get(cell.capability) ?? [];
+    list.push(cell);
+    byCapability.set(cell.capability, list);
+  }
+  for (const [capability, cells] of byCapability) {
+    if (!cells.some((c) => installedVersion.includes(c.executor_version))) {
+      stale.set(capability, cells[cells.length - 1]!);
+    }
   }
   return stale;
 }

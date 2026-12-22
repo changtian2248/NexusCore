@@ -76,13 +76,19 @@ describe("A19 证据对账", () => {
 
   it("unknown 格子都有解锁条件，Codex/agy/hermes 按最新实证分级对齐", () => {
     for (const unknown of CONFORMANCE_UNKNOWNS) assert.ok(unknown.unlock.length > 10);
-    // 2026-12-22：Codex 0.164.0-alpha.9 正门短会话已证 streaming/resume/cancel/usage；tool_bridge 因宿主缺 codex-code-mode-host 阻塞。
+    // 2026-12-22：Codex 按版本分开登记——0.164.0-alpha.9 证 streaming/resume/cancel/usage（tool_bridge 阻塞）；
+    // 0.179.0 完整发行包（含 codex-code-mode-host）证 tool_bridge/streaming/usage（resume/cancel 未在 0.179.0 复跑）。
     for (const cap of ["streaming", "resume", "cancel", "usage"] as const) {
-      assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === cap), `codex.${cap}`);
+      assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === cap && c.executor_version === "0.164.0-alpha.9"), `codex.${cap}@0.164.0-alpha.9`);
       assert.equal(CAPABILITY_MATRIX["codex"]!.claims[cap].level, "verified", `codex.${cap}`);
     }
-    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === "tool_bridge"));
-    assert.notEqual(CAPABILITY_MATRIX["codex"]!.claims.tool_bridge.level, "verified");
+    for (const cap of ["tool_bridge", "streaming", "usage"] as const) {
+      assert.ok(CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === cap && c.executor_version === "0.179.0"), `codex.${cap}@0.179.0`);
+      assert.equal(CAPABILITY_MATRIX["codex"]!.claims[cap].level, "verified", `codex.${cap}`);
+    }
+    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === "tool_bridge" && c.executor_version === "0.164.0-alpha.9"));
+    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === "resume" && c.executor_version === "0.179.0"));
+    assert.ok(!CONFORMANCE_CELLS.some((c) => c.harness === "codex" && c.capability === "cancel" && c.executor_version === "0.179.0"));
     assert.notEqual(CAPABILITY_MATRIX["codex"]!.claims.tool_approval.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.streaming.level, "verified");
     assert.equal(CAPABILITY_MATRIX["antigravity"]!.claims.resume.level, "verified");
@@ -147,5 +153,22 @@ describe("A19 版本失效", () => {
     assert.equal(staleCapabilities("hermes", "1.0.6").size, 0, "Hermes 1.0.6 验过版本保持 verified");
     assert.deepEqual([...staleCapabilities("hermes", "9.9.9").keys()].sort(), ["resume", "streaming", "usage"], "Hermes 1.0.6 已记版本，升版本后三格降回未验证");
     assert.equal(staleCapabilities("hermes", null).size, 0, "Hermes 版本未知时不乱降");
+
+    // Codex 多版本分格：0.164.0-alpha.9 与 0.179.0 各自只保留本版实证格，不跨版混用。
+    const codexDescriptor = (version: string | null) => ({
+      id: "codex", label: "Codex", installed: true, version, version_source: "cli",
+      availability: "ready", auth_state: "configured",
+      capabilities: { streaming: true, resume: true, cancel: true, models: true, slots: true, profiles: false },
+    }) as never;
+    assert.deepEqual([...staleCapabilities("codex", "0.164.0-alpha.9").keys()].sort(), ["tool_bridge"]);
+    assert.equal(applyHonestState(codexDescriptor("0.164.0-alpha.9")).capability_claims!.tool_bridge.level, "implemented_unverified");
+    assert.equal(applyHonestState(codexDescriptor("0.164.0-alpha.9")).capability_claims!.resume.level, "verified");
+    assert.deepEqual([...staleCapabilities("codex", "0.179.0").keys()].sort(), ["cancel", "resume"]);
+    assert.equal(applyHonestState(codexDescriptor("0.179.0")).capability_claims!.tool_bridge.level, "verified");
+    assert.equal(applyHonestState(codexDescriptor("0.179.0")).capability_claims!.streaming.level, "verified");
+    assert.equal(applyHonestState(codexDescriptor("0.179.0")).capability_claims!.usage.level, "verified");
+    assert.equal(applyHonestState(codexDescriptor("0.179.0")).capability_claims!.resume.level, "implemented_unverified");
+    assert.equal(applyHonestState(codexDescriptor("0.179.0")).capability_claims!.cancel.level, "implemented_unverified");
+    assert.deepEqual([...staleCapabilities("codex", "9.9.9").keys()].sort(), ["cancel", "resume", "streaming", "tool_bridge", "usage"]);
   });
 });

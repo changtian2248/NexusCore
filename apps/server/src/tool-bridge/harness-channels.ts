@@ -42,7 +42,7 @@ export const HARNESS_TOOL_CHANNELS: readonly HarnessToolChannel[] = [
     transport: "mcp_stdio",
     form: "app-server 启动参数 -c mcp_servers.nexuscore.command/args/env，不污染 config.toml；mcpServerStatus/list 真连上并列出工具",
     evidence: "binary_handshake",
-    next: "真模型经桥调用等 OpenAI 账号登录",
+    next: "2026-12-22 codex 0.179.0 完整发行包（含同级 codex-code-mode-host）已真跑通 nexus_status.session（tool_bridge_audit=ok，证据 docs/evidence/stage9-codex-live/conformance-codex-0.179.0.json）；宿主 0.164.0-alpha.9 缺同级二进制仍 fail closed",
   },
   {
     harness: "antigravity",

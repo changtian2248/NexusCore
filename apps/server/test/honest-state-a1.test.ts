@@ -154,12 +154,12 @@ describe("A1 干净数据目录（BUG-A1-2）", () => {
             "claude-code": ["tool_bridge", "tool_approval", "streaming", "resume", "cancel"],
             "cc-haha": ["streaming", "resume", "cancel", "tool_bridge"],
             // 第六阶段 stage6-adapters + D18 真测 + 2026-12-21 复跑（hermes-recheck / cancel-recheck / agy-bridge-whitelist）挣来的；
-            // Hermes 取消/工具桥、agy 用量、Codex 工具桥与审批仍未进；Codex streaming/resume/cancel/usage 由 2026-12-22 stage9-codex-live 挣来。
+            // Hermes 取消/工具桥、agy 用量、Codex 审批仍未进；Codex streaming/resume/cancel/usage（0.164.0-alpha.9）与 tool_bridge/streaming/usage（0.179.0）由 stage9-codex-live 挣来。
             dsh: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
             mcode: ["streaming", "resume", "cancel", "tool_bridge", "usage"],
             hermes: ["streaming", "resume", "usage"],
             antigravity: ["streaming", "resume", "cancel", "tool_bridge"],
-            codex: ["streaming", "resume", "cancel", "usage"],
+            codex: ["streaming", "resume", "cancel", "usage", "tool_bridge"],
           };
           const earned = (earnedBy[harness.id] ?? []).includes(key);
           if (!earned) assert.notEqual(claim.level, "verified", `${harness.id}.${key} 无证据标 verified`);
@@ -353,8 +353,9 @@ describe("A1 调度能力筛选", () => {
     // 先验纯函数口径。
     const claims = CAPABILITY_MATRIX["codex"]!.claims;
     assert.equal(capabilitySatisfied(claims, "streaming", false).satisfied, true);
-    assert.equal(capabilitySatisfied(claims, "tool_bridge", false).satisfied, false);
-    const allowed = capabilitySatisfied(claims, "tool_bridge", true);
+    assert.equal(capabilitySatisfied(claims, "tool_bridge", false).satisfied, true);
+    assert.equal(capabilitySatisfied(claims, "tool_approval", false).satisfied, false);
+    const allowed = capabilitySatisfied(claims, "tool_approval", true);
     assert.equal(allowed.satisfied, true);
     assert.match(allowed.warning ?? "", /显式放行/);
     assert.equal(capabilitySatisfied(claims, "profiles", true).satisfied, false);

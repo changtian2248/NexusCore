@@ -32,7 +32,7 @@
 - **mcode 0.8.9**：`cancel` 已在 D18（`permission_mode=full` 隔离沙箱）升 `verified`；真账号登录未跑，自定义供应商仍需 MiniMax 登录或官方 Key 打底。
 - **Hermes 1.0.6（v1.0.8 CLI）**：shim 覆盖 `HERMES_HOME` 已修复，D18 `streaming`/`resume`/`usage` 全绿并建带版本格（`hermes-recheck-2026-12-21.json`）；常驻 gateway 取消与工具桥仍故意不接。
 - **Antigravity 1.6.1**：`streaming`/`resume`/`cancel`（流式）及 `tool_bridge`（会话级 `--settings` 精确白名单，只读+写入双通）已升 `verified`；`usage` 原始 `total=in+out` 不含 `cache_read`（已在契约层用 `normalizedUsageTotals` 统一可比总量）；工具子进程树取消未单独验；原生记忆自动回忆无开关。
-- **Codex 0.164.0-alpha.9（`gpt-6-luna`）**：2026-12-22 经产品正门跑通 5 轮短会话（`docs/evidence/stage9-codex-live/`），`streaming`/`resume`/`cancel`（流式）/`usage` 升 `verified`；`tool_bridge` 因宿主 `/opt/hatch-image/bin/codex` 缺同级二进制 `codex-code-mode-host` fail closed 阻塞（`nexuscore` MCP server 本身已握手至 `status=ready`），解锁条件：换用含 `codex-code-mode-host` 的完整发行包复跑。
+- **Codex 0.164.0-alpha.9 / 0.179.0（`gpt-6-luna`）**：2026-12-22 按版本分开登记（`docs/evidence/stage9-codex-live/`）：`0.164.0-alpha.9` 验过 `streaming`/`resume`/`cancel`（流式）/`usage`，宿主 `/opt/hatch-image/bin/codex` 缺同级 `codex-code-mode-host` 阻塞 `tool_bridge`；`0.179.0` 完整发行包单轮复跑已证 `tool_bridge`（`nexus_status.session`，`tool_bridge_audit=ok`）/`streaming`/`usage`（`45826+83=45909`），`0.179.0` 协议新增 `skills/changed` 与多项字段，故能力格不混记，`0.179.0` 的 `resume`/`cancel` 待补跑。
 
 ## 冻结之后怎么改
 
@@ -41,7 +41,7 @@
 3. `contract-v2.ts` 保留作历史与在用 schema 指针，禁止继续追加草案形状。
 
 ## 仍未闭环的基础缺口（含解锁条件）
-1. **Codex 工具桥宿主依赖**（解锁：换用含 `codex-code-mode-host` 的完整发行包复跑 `nexus_status.session`；`streaming`/`resume`/`cancel`/`usage` 与跨家 Usage 口径已于 2026-12-22 收口）。
+1. **Codex 跨版本补齐**（`tool_bridge` 已在 `0.179.0` 完整包收口；宿主 `0.164.0-alpha.9` 缺 `codex-code-mode-host` 仍阻塞；待在 `0.179.0` 补跑 `resume`/`cancel`；`streaming`/`usage` 两版均已证，跨家 Usage 口径已于 2026-12-22 收口）。
 2. **旁路表版本化**（供应商/设置/工具桥 `CREATE TABLE IF NOT EXISTS` 纳入主迁移版本链）。
 3. **真机与发行包**（解锁：Windows 10/11 真机/VM、Ubuntu 干净 `.deb` 实装、Linux CI `appimagetool`/Rust/`libwebkit2gtk`）。
 4. **B14 托盘/自启（服务端地基已落地）**：青柠已拍板托盘与默认关闭自启；托盘 UI 本体归 Astra，Windows/macOS 真实登录自启待对应平台验证。
