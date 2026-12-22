@@ -497,10 +497,13 @@ async function main() {
       const deskDump = dumpDomWithHeadlessBrowser(browserPath);
       const deskDom = deskDump.dom;
       saveDomDump("smoke-desk.html", deskDom);
+      // de59941 将执行器健康副文案改为「安装与验证分开显示。展开状态可查看原因。」
+      // （绿点诚实逻辑仍在 Overview.tsx / desk.test.tsx）；154d616 接入 desktop.presenceOverlay()
+      // 后关窗警告改为「关闭窗口…」（三分支均含「关闭窗口」）。
       const deskCheck = domCheck(deskDom, {
         includes: ['data-testid="desk-workspace"', 'data-desk-panel="overview"',
           "现在在跑", "等你处理", "过去 24 小时消耗", "下一次唤醒", "执行器健康",
-          "未验证不打绿点", "关掉", 'data-desk="inbox"', 'data-desk="audit"'],
+          "安装与验证分开显示。展开状态可查看原因。", "关闭窗口", 'data-desk="inbox"', 'data-desk="audit"'],
         excludes: ["这一块崩了", "读取失败"],
       });
       check("冷启动第一屏是工作台总览（在跑/花了/等批/健康，关窗警告在）", deskCheck.ok, deskCheck.detail);

@@ -5,7 +5,8 @@
  * 数据是夹具，只证明接线和呈现，不证明服务端。
  */
 import { readFile, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ApprovalItem, HarnessDescriptor, SessionView } from "@nexuscore/contracts";
@@ -245,7 +246,7 @@ describe("边界", () => {
   });
 
   it("紧急停止：端点只出现在 api 定义里，开关组件全界面一个", async () => {
-    const root = new URL("../../", import.meta.url).pathname;
+    const root = fileURLToPath(new URL("../../", import.meta.url));
     const files: string[] = [];
     const walk = async (dir: string): Promise<void> => {
       for (const e of await readdir(dir, { withFileTypes: true })) {
@@ -257,14 +258,15 @@ describe("边界", () => {
     const offenders: string[] = [];
     let innerHtml = 0;
     for (const file of files) {
+      const rel = relative(root, file).replace(/\\/g, "/");
       const s = await readFile(file, "utf8");
       if (/dangerouslySetInnerHTML\s*=/.test(s)) innerHtml += 1;  // 注释里提一句不算
-      if (s.includes("/security/emergency-stop") && !file.endsWith("features/desk/api.ts")) {
-        offenders.push(file.slice(root.length));
+      if (s.includes("/security/emergency-stop") && rel !== "features/desk/api.ts") {
+        offenders.push(rel);
       }
       if (/(engage|release)EmergencyStop\(/.test(s)
-        && !file.endsWith("EmergencyStopControl.tsx") && !file.endsWith("features/desk/api.ts")) {
-        offenders.push(`${file.slice(root.length)} (calls the switch)`);
+        && rel !== "features/desk/EmergencyStopControl.tsx" && rel !== "features/desk/api.ts") {
+        offenders.push(`${rel} (calls the switch)`);
       }
     }
     expect(offenders).toEqual([]);

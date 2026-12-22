@@ -5,7 +5,7 @@
  *  2. 经代理 GET /api/v1/health → 502 + 错误信封；WS 升级被拒绝；
  *  3. 无头浏览器加载页面 → 渲染「未连接到本地服务」兜底页（不白屏、不抛堆栈）；
  *  4. 再启动后端（同 dataDir，非默认端口，自动生成 server.json）→ 代理自动恢复 200、
- *     WS 收到 ready；浏览器重新加载后进入正常界面（本地服务 · 已连接、欢迎页、侧栏执行器列表对 API 真值）。
+ *     WS 收到 ready；浏览器重新加载后进入正常界面（本地服务 · 已连接、工作台总览、侧栏执行器列表对 API 真值）。
  *
  * 用法（仓库根目录）：node apps/desktop/renderer/scripts/smoke-offline.mjs
  * 状态（D17）：跨平台，进 CI 的 smoke 步骤；没装浏览器时浏览器校验明确 SKIP。
@@ -326,12 +326,19 @@ async function main() {
     if (browserPath !== null) {
       const domOnline = dumpDom(browserPath);
       saveDomDump("smoke-offline-recovered.html", domOnline);
-      // 旧断言三处过期：A1 把 mock 移出正式列表、未验证不写「就绪」，
-      // 欢迎页标题在 UI 改版后换成了「今天，想从哪里开始？」（zhCN.app.welcomeTitle
-      // 那串已经没人用了）。执行器那半边改成对 API 真值对账，不写死 runner 装了什么。
+      // 旧断言过期：D12（bc246a8）后冷启动默认进入工作台总览（#desk/overview），
+      // 欢迎页「今天，想从哪里开始？」仅在切到 #sessions 且无选中会话时显示。
+      // 执行器那半边继续对 API 真值对账，不写死 runner 装了什么。
       const recovered = domCheck(domOnline, {
-        includes: ["本地服务 · 已连接", "今天，想从哪里开始？"],
-        excludes: ["界面每 2 秒自动重试，无需刷新页面", "执行器列表加载失败", "模拟执行器 (Mock)"],
+        includes: [
+          "本地服务 · 已连接",
+          'data-testid="desk-workspace"',
+          'data-desk-panel="overview"',
+          "现在在跑",
+          "等你处理",
+          "执行器健康",
+        ],
+        excludes: ["界面每 2 秒自动重试，无需刷新页面", "执行器列表加载失败", "模拟执行器 (Mock)", "这一块崩了", "读取失败"],
       });
       check("重新加载页面后进入正常界面（不再显示离线兜底）", recovered.ok, recovered.detail);
       const harnessList = await call("GET", "/api/v1/harnesses");
