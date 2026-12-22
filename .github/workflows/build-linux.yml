@@ -79,6 +79,27 @@ jobs:
           test ! -e /usr/bin/nexuscore
           test ! -e /usr/bin/nexuscore-desktop
 
+      - name: Sign and verify Linux release artifacts (Ed25519)
+        env:
+          NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY}" ]; then
+            echo "::notice::NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY not configured; artifacts remain unsigned (signed: false)."
+            exit 0
+          fi
+          VERSION="$(node -p "require('./package.json').version")"
+          COMMIT="$(git rev-parse --short HEAD)"
+          node scripts/package/sign-release.mjs sign-release \
+            --dir dist-package/linux \
+            --version "$VERSION" \
+            --platform linux-x64 \
+            --commit "$COMMIT" \
+            --private-key-env NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY
+          node scripts/package/sign-release.mjs verify-release \
+            --dir dist-package/linux \
+            --public-key packaging/signing/release-ed25519.pub
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -87,5 +108,7 @@ jobs:
           path: |
             dist-package/linux/*.deb
             dist-package/linux/*.AppImage
+            dist-package/linux/*.sig.json
+            dist-package/linux/update-manifest.json
             dist-package/linux/SHA256SUMS
             dist-package/linux/build-info.txt

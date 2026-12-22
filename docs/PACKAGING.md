@@ -57,16 +57,13 @@ version 并断言构建 commit 在包里 → 中英 help → 服务端没起时 
 | Linux .deb | 2026-12-21 首次全绿（run 50689918447；983eca8 复跑 run 50699032412，验收 13/13、SHA256 校验过、dirty=false）：干净 runner 构建、真装、卸载后 `/usr/bin` 干净。此前这份脚本只做过 `bash -n`。 |
 | Windows NSIS | 2026-12-21 首次全绿（run 50697384199，983eca8）：门禁 → Tauri 壳 cargo 真编译 → NSIS 真编译（安装器 29.21 MB、便携 zip 47.22 MB）→ 静默真装 → 注册表用户 PATH 有 `bin\`、没根目录 → 只用注册表组 PATH，`nexuscore` 解析到 `bin\nexuscore.cmd` → 干净 HOME 验收 13/13 → 静默卸载后 PATH 干净。此前 workflow 从没跑过一次，首跑连拆四颗雷：CLI 判死忙服务端、runner 没预装 NSIS、随包检查吃不了 Windows 绝对路径、验收脚本没给带空格参数加引号。 |
 
-## 签名方案（8.4）
+## 签名方案（8.4 / 阶段 9）
 
-- **当前制品状态**：CI 产出的 `.deb` / NSIS 仍为未签名制品（`signed: false`），旁边附 `SHA256SUMS`。
-- **统一分离签名工具**：新增 [sign-release.mjs](../scripts/package/sign-release.mjs)（Node 内置 Ed25519，零外部依赖）：
-  - `node scripts/package/sign-release.mjs keygen <out-dir>` 生成发布密钥对（私钥权限 `0600`、严禁入库；只输出 16 位公钥指纹）。
-  - `sign <priv> <file>...` 产出 `<file>.sig.json`（含 `algorithm`、`sha256`、`signer_fingerprint`、`signature_base64`、`signed_at`）。
-  - `verify <pub> <file>...` 同时校验哈希、指纹和 Ed25519 签名，任意篡改即退出码 `1`。
-- **后续平台原生签名路径**：
-  - Linux：GPG detached signature（`gpg --armor --detach-sign`）或 CI OIDC/cosign，配合上述 Ed25519 `.sig.json` 双轨验证。
-  - Windows：正式发版前申请代码签名证书走 `signtool` / Azure Trusted Signing（需付费证书，未申请前如实标未签名）。
+- **全流程文档与公钥保管**：见 [RELEASE_SIGNING.md](./RELEASE_SIGNING.md)；公开验签公钥已入库 [release-ed25519.pub](../packaging/signing/release-ed25519.pub)（指纹 `c3a37179642a7e88`），私钥绝不进仓库不进日志。
+- **统一发布签名工具**：[sign-release.mjs](../scripts/package/sign-release.mjs)（Node 内置 Ed25519，零外部依赖）支持 `keygen`（拒绝写入 Git 工作树）、`fingerprint`、`sign`、`verify`、`sign-release`（自动生成确定性 `SHA256SUMS`、逐包 `.sig.json` 与签名版 `update-manifest.json` 并自验）和 `verify-release`。支持 `--private-key-env` 供 CI 从 Secret 内存读取私钥。
+- **CI 接线**：`build-linux.yml` 与 `build-windows.yml` 均已接 Ed25519 签名与库内公钥复验；`build-windows.yml` 同时预留可选 `signtool` Authenticode 签名步。
+- **Windows 代码签名证书（Authenticode）**：**阻塞**（无商业 OV/EV 证书或 Azure Trusted Signing 账号），解锁条件见 [RELEASE_SIGNING.md](./RELEASE_SIGNING.md)。
+- **当前历史 CI 包状态**：历史 run 产物尚未补签（仍标 `signed: false`），配置 `NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY` Secret 后新构建自动签名。
 
 ## 还没验的（如实）
 

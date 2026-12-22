@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-22T04:05:58.382Z",
+  "commit": "154d616",
+  "checked_in_public_key": "packaging/signing/release-ed25519.pub",
+  "private_key_location_note": "outside repo, chmod 0600 (never logged or committed)",
+  "file_mode_sign_status": 0,
+  "file_mode_verify": {
+    "ok": true,
+    "version": "0.1.0",
+    "platform": "linux-x64",
+    "commit": "154d616",
+    "signer_fingerprint": "c3a37179642a7e88",
+    "checks": [
+      {
+        "target": "update-manifest.json",
+        "ok": true,
+        "reason": "ok"
+      },
+      {
+        "target": "NexusCore-0.1.0-linux-x64-update.tar.gz",
+        "kind": "update",
+        "ok": true,
+        "reason": "ok"
+      },
+      {
+        "target": "NexusCore-0.1.0-linux-x64.deb",
+        "kind": "installer",
+        "ok": true,
+        "reason": "ok"
+      },
+      {
+        "target": "SHA256SUMS",
+        "kind": "checksums",
+        "ok": true,
+        "reason": "ok"
+      },
+      {
+        "target": "SHA256SUMS:NexusCore-0.1.0-linux-x64-update.tar.gz",
+        "ok": true,
+        "reason": "ok"
+      },
+      {
+        "target": "SHA256SUMS:NexusCore-0.1.0-linux-x64.deb",
+        "ok": true,
+        "reason": "ok"
+      }
+    ]
+  },
+  "env_mode_sign_status": 0,
+  "env_mode_verify_ok": true,
+  "tampered_update_exit": 1,
+  "tampered_update_ok": false,
+  "private_key_leak_scan_hits": 0,
+  "windows_authenticode": "blocked (no EV/OV certificate or Azure Trusted Signing)"
+}
