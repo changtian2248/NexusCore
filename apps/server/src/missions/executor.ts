@@ -249,9 +249,12 @@ export function validatePlan(
 
   // B11/B12：新成员 key、任务证据、配额总和、探索策略、换绑目标。
   const memberKeys = new Set<string>();
+  const memberNames = new Set<string>();
   for (const member of plan.new_members) {
     if (memberKeys.has(member.key)) errors.push(`new_members key 重复: ${member.key}`);
     memberKeys.add(member.key);
+    if (memberNames.has(member.name)) errors.push(`new_members 内部名字重复: ${member.name}`);
+    memberNames.add(member.name);
     if (members.some((m) => m.name === member.name)) errors.push(`新成员名字和现有成员重复: ${member.name}`);
   }
   for (const task of plan.tasks) {
@@ -459,7 +462,7 @@ export class MissionCycleExecutor {
       this.provisioner.ensureMissionScopes(mission, {
         leadAgentId: lead.agent.id,
         leadAgentName: lead.agent.name,
-        leadSessionId: lead.binding.session_id,
+        leadSessionId,
         teamId: teamInfo.team.id,
         teamMemberSessionIds: teamDetail.members.map((member) => member.session_id),
       });
@@ -609,42 +612,71 @@ export class MissionCycleExecutor {
       }
       if (attempt === 1) break;
       if (!this.assertStillRunning(mission.id, cycle.id)) return;
+      const retryReserve = this.budget.reserve(mission.id, {
+        tokens: this.leadPlanReserveTokens,
+        agentId: lead.agent.id,
+        cycleId: cycle.id,
+        source: "unknown",
+        entry: "mission_planning",
+        sessionId: leadSessionId,
+      });
+      if (!retryReserve.ok) break;
       try {
         const retry = await this.runtime.postMessage(leadSessionId,
           `你这轮的计划没过校验：${lastPlanError.slice(0, 1000)}\n不要调用工具。只重交改好的 JSON 代码块（NEXUSCORE_LEAD_PLAN_V1 的同一格式），意图别变，只修被指出的地方：可选字段没值就整个删掉，不要写 null；不要加格式里没有的键；精益策略下 task_kind 只能是 work。`,
-          { entry: "mission_planning", missionId: mission.id, agentId: lead.agent.id, cycleId: cycle.id });
+          { entry: "mission_planning", missionId: mission.id, agentId: lead.agent.id, cycleId: cycle.id, receiptId: retryReserve.entry.id });
         const retryOutcome = await this.awaitTurn(leadSessionId, retry.turn_id);
+        this.settleReserve(
+          mission.id,
+          retryReserve.entry.id,
+          usageTotalTokens(retryOutcome.turn?.usage_json ?? null),
+          usageSourceOf(retryOutcome.turn?.usage_json ?? null),
+        );
         if (retryOutcome.timedOut || retryOutcome.turn?.status !== "succeeded") break;
         text = await this.collectTurnText(leadSessionId, retry.turn_id);
-      } catch { break; }
+      } catch {
+        this.budget.release(mission.id, retryReserve.entry.id);
+        break;
+      }
     }
     if (plan === null) {
       this.finishFailure(mission.id, cycle.id, contract, "lead_plan_invalid", lastPlanError);
       return;
     }
 
-    // 11. planned 检查点。
-    this.service.checkpointCycle(cycle.id, {
-      phase: "planned",
-      cycle_id: cycle.id,
-      cycle_no: cycle.cycle_no,
-      trigger_kind: trigger.kind,
-      contract_version: mission.current_version,
-      plan_summary: plan.summary,
-      assessment: plan.assessment,
-      task_keys: plan.tasks.map((task) => task.key),
-      decisions_count: plan.decisions.length,
-      memory_updates_count: plan.memory_updates.length,
-      complete: plan.complete,
-    });
+    // 11. planned 检查点（恢复自 applied 时绝不回退覆盖 phase）。
+    if (!alreadyApplied) {
+      this.service.checkpointCycle(cycle.id, {
+        phase: "planned",
+        cycle_id: cycle.id,
+        cycle_no: cycle.cycle_no,
+        trigger_kind: trigger.kind,
+        contract_version: mission.current_version,
+        plan_summary: plan.summary,
+        assessment: plan.assessment,
+        task_keys: plan.tasks.map((task) => task.key),
+        decisions_count: plan.decisions.length,
+        memory_updates_count: plan.memory_updates.length,
+        complete: plan.complete,
+      });
+    }
 
-    // 12/13. 应用计划（已 applied 的周期只做收尾，不重复创建实体）。
+    // 12/13. 应用计划（已 applied 的周期只做收尾，不重复创建实体，同时恢复计数）。
     let budgetDecisionId: string | null =
       alreadyApplied && typeof cpBefore?.["budget_decision_id"] === "string"
         ? (cpBefore["budget_decision_id"] as string)
-        : null;
+        : (this.appliedEntity(cycle.id, "budget", "increase") || null);
 
-    const appliedCounts = { tasks: 0, members: 0, approvals: 0, decisions: 0, memory: 0, deferred: 0 };
+    const appliedCounts = alreadyApplied
+      ? {
+          tasks: Array.isArray(cpBefore?.["task_ids"]) ? cpBefore["task_ids"].length : 0,
+          members: Array.isArray(cpBefore?.["member_ids"]) ? cpBefore["member_ids"].length : 0,
+          approvals: Array.isArray(cpBefore?.["approval_ids"]) ? cpBefore["approval_ids"].length : 0,
+          decisions: Array.isArray(cpBefore?.["decision_ids"]) ? cpBefore["decision_ids"].length : 0,
+          memory: Array.isArray(cpBefore?.["memory_entry_ids"]) ? cpBefore["memory_entry_ids"].length : 0,
+          deferred: 0,
+        }
+      : { tasks: 0, members: 0, approvals: 0, decisions: 0, memory: 0, deferred: 0 };
     if (!alreadyApplied) {
       const memoryEntryIds: string[] = [];
       const skippedMemory: Array<{ index: number; title: string; code: string }> = [];
@@ -744,19 +776,24 @@ export class MissionCycleExecutor {
       }
       if (!this.assertStillRunning(mission.id, cycle.id)) return;
 
-      // b. budget_increase_request
+      // b. budget_increase_request（与幂等账同事务，防崩溃重复建）
       if (plan.budget_increase_request !== null && this.appliedEntity(cycle.id, "budget", "increase") === null) {
         try {
-          const decision = this.budget.requestIncrease(
-            mission.id,
-            {
-              amount_tokens: plan.budget_increase_request.amount_tokens,
-              reason: plan.budget_increase_request.reason,
-            },
-            lead.agent.id,
+          const decision = this.applyOnce(
+            cycle.id,
+            "budget",
+            "increase",
+            () => this.budget.requestIncrease(
+              mission.id,
+              {
+                amount_tokens: plan.budget_increase_request!.amount_tokens,
+                reason: plan.budget_increase_request!.reason,
+              },
+              lead.agent.id,
+            ),
+            (d) => ({ entityId: d.id }),
           );
           budgetDecisionId = decision.id;
-          this.recordApplied(cycle.id, "budget", "increase", decision.id);
         } catch (error) {
           this.finishFailure(
             mission.id,
@@ -770,7 +807,7 @@ export class MissionCycleExecutor {
       }
       if (!this.assertStillRunning(mission.id, cycle.id)) return;
 
-      // c. decisions
+      // c. decisions（与幂等账同事务）
       const decisionIds: string[] = [];
       for (let di = 0; di < plan.decisions.length; di += 1) {
         const decisionBody = plan.decisions[di]!;
@@ -785,20 +822,30 @@ export class MissionCycleExecutor {
               decisionBody.cost_impact_tokens > 0
                 ? decisionBody.cost_impact_tokens
                 : 1;
-            const created = this.budget.requestIncrease(
-              mission.id,
-              { amount_tokens: requested, reason: decisionBody.background || decisionBody.title },
-              lead.agent.id,
+            const created = this.applyOnce(
+              cycle.id,
+              "decision",
+              String(di),
+              () => this.budget.requestIncrease(
+                mission.id,
+                { amount_tokens: requested, reason: decisionBody.background || decisionBody.title },
+                lead.agent.id,
+              ),
+              (c) => ({ entityId: c.id }),
             );
             decisionIds.push(created.id);
-            this.recordApplied(cycle.id, "decision", String(di), created.id);
           } else {
-            const created = this.decisions.createDecision(mission.id, {
-              ...decisionBody,
-              requested_by_agent_id: lead.agent.id,
-            });
+            const created = this.applyOnce(
+              cycle.id,
+              "decision",
+              String(di),
+              () => this.decisions.createDecision(mission.id, {
+                ...decisionBody,
+                requested_by_agent_id: lead.agent.id,
+              }),
+              (c) => ({ entityId: c.id }),
+            );
             decisionIds.push(created.id);
-            this.recordApplied(cycle.id, "decision", String(di), created.id);
           }
         } catch (error) {
           this.finishFailure(
@@ -818,13 +865,26 @@ export class MissionCycleExecutor {
       // 批准真建人（B5 spawn_member）。任务先挂着，不假装派上了。
       const keyToMemberId = new Map<string, string>();
       const pendingMemberKeys = new Set<string>();
+      const deniedMemberKeys = new Set<string>();
       const memberApprovalIds: string[] = [];
       const leadDefaults = this.leadSpec?.(mission.id) ?? { rehearsal: false };
       const spawnVerdict = gate("team_member_create", "new_members");
       for (const member of plan.new_members) {
         if (!this.assertStillRunning(mission.id, cycle.id)) return;
         const done = this.appliedEntity(cycle.id, "member", member.key);
-        if (done !== null) { if (done) keyToMemberId.set(member.key, done); else pendingMemberKeys.add(member.key); continue; }
+        if (done !== null) {
+          if (done) {
+            keyToMemberId.set(member.key, done);
+          } else {
+            const detailRow = this.store.db
+              .prepare("SELECT detail_json FROM mission_plan_applications WHERE cycle_id = ? AND kind = 'member' AND key = ?")
+              .get(cycle.id, member.key) as { detail_json: string | null } | undefined;
+            const detail = parseCheckpoint(detailRow?.detail_json ?? null);
+            if (detail?.["denied"] === true) deniedMemberKeys.add(member.key);
+            else pendingMemberKeys.add(member.key);
+          }
+          continue;
+        }
         const spec = {
           name: member.name.slice(0, 40),
           harness_id: member.harness_id ?? leadDefaults.harness_id ?? "",
@@ -851,7 +911,7 @@ export class MissionCycleExecutor {
         });
         if (child.action === "deny" || spawnVerdict.decision === "deny") {
           policyDenied.push({ action: "team_member_create", key: member.key, reasons: child.action === "deny" ? child.reasons : spawnVerdict.reasons });
-          pendingMemberKeys.add(member.key);
+          deniedMemberKeys.add(member.key);
           this.recordApplied(cycle.id, "member", member.key, null, { denied: true });
           continue;
         }
@@ -917,7 +977,21 @@ export class MissionCycleExecutor {
       const budgetNow = this.budget.getView(mission.id);
       for (const task of plan.tasks) {
         const doneTask = this.appliedEntity(cycle.id, "task", task.key);
-        if (doneTask !== null) { if (doneTask) { keyToTaskId.set(task.key, doneTask); taskIds.push(doneTask); } continue; }
+        if (doneTask !== null) {
+          if (doneTask) {
+            keyToTaskId.set(task.key, doneTask);
+            taskIds.push(doneTask);
+          } else {
+            const detailRow = this.store.db
+              .prepare("SELECT detail_json FROM mission_plan_applications WHERE cycle_id = ? AND kind = 'task' AND key = ?")
+              .get(cycle.id, task.key) as { detail_json: string | null } | undefined;
+            const detail = parseCheckpoint(detailRow?.detail_json ?? null);
+            if (typeof detail?.["approval_id"] === "string") {
+              taskApprovalByKey.set(task.key, detail["approval_id"]);
+            }
+          }
+          continue;
+        }
         if (!this.assertStillRunning(mission.id, cycle.id)) return;
         try {
           const resolvedDeps: string[] = [];
@@ -925,7 +999,13 @@ export class MissionCycleExecutor {
             const depId = keyToTaskId.get(depKey);
             if (depId !== undefined) resolvedDeps.push(depId);
           }
+          const deniedAssignee = task.assignee_key !== null && task.assignee_key !== undefined && deniedMemberKeys.has(task.assignee_key);
           const pendingAssignee = task.assignee_key !== null && task.assignee_key !== undefined && pendingMemberKeys.has(task.assignee_key);
+          if (deniedAssignee) {
+            policyDenied.push({ action: "task_create", key: task.key, reasons: [`指派的新成员 ${task.assignee_key} 已被策略拒绝`] });
+            this.recordApplied(cycle.id, "task", task.key, null, { denied: true, reason: "assignee_denied" });
+            continue;
+          }
           if (taskVerdict.decision === "deny") {
             policyDenied.push({ action: "task_create", key: task.key, reasons: taskVerdict.reasons });
             this.recordApplied(cycle.id, "task", task.key, null, { denied: true });
@@ -1004,6 +1084,10 @@ export class MissionCycleExecutor {
       }
       if (!this.assertStillRunning(mission.id, cycle.id)) return;
 
+      // 反馈在写入 applied 检查点前标消费，消除崩溃窗口导致重复消费。
+      for (const feedbackId of loopInput.feedbackIds) {
+        this.store.updateFeedbackItem(feedbackId, { status: "consumed", consumed_cycle_id: cycle.id, consumed_at: this.now(), updated_at: this.now() });
+      }
       // e. applied 检查点
       this.service.checkpointCycle(cycle.id, {
         phase: "applied",
@@ -1022,10 +1106,6 @@ export class MissionCycleExecutor {
       });
       appliedCounts.decisions = decisionIds.length;
       appliedCounts.memory = memoryEntryIds.length;
-      // 反馈只在计划真应用后标消费：周期失败下轮还递，不丢话。
-      for (const feedbackId of loopInput.feedbackIds) {
-        this.store.updateFeedbackItem(feedbackId, { status: "consumed", consumed_cycle_id: cycle.id, consumed_at: this.now(), updated_at: this.now() });
-      }
     }
 
     // 14. 目标评估与完成策略（确定性）。
@@ -1073,7 +1153,18 @@ export class MissionCycleExecutor {
     };
     const createOutcomeDecision = (body: CreateDecisionBody): void => {
       try {
-        const created = this.decisions.createDecision(mission.id, body);
+        const existingId = this.appliedEntity(cycle.id, "outcome_decision", outcome);
+        if (existingId !== null) {
+          if (existingId) outcomeDecisionState.ids.push(existingId);
+          return;
+        }
+        const created = this.applyOnce(
+          cycle.id,
+          "outcome_decision",
+          outcome,
+          () => this.decisions.createDecision(mission.id, body),
+          (c) => ({ entityId: c.id }),
+        );
         outcomeDecisionState.ids.push(created.id);
       } catch (error) {
         outcomeDecisionState.error = errorMessage(error);
@@ -1169,6 +1260,10 @@ export class MissionCycleExecutor {
       this.service.appendEvent(mission.id, "review.completed", { note: reviewNote }, { cycleId: cycle.id });
     }
 
+    if (!this.assertStillRunning(mission.id, cycle.id)) return;
+    const latestMissionAfterReview = this.store.getMission(mission.id);
+    if (latestMissionAfterReview === undefined) return;
+    mission = latestMissionAfterReview;
     const summary = `[${outcome}] ${plan.summary}${emptyStreak > 0 ? `（连着 ${emptyStreak} 个周期没实质进展，已降频休眠）` : ""}${reviewNote ? `；${reviewNote}` : ""}`.slice(0, 500);
     this.service.checkpointCycle(cycle.id, {
       phase: "assessed",
@@ -1327,20 +1422,31 @@ export class MissionCycleExecutor {
     }
   }
 
-  /** 分页收集本轮 assistant 文本（item.text.delta，最多 20 页）。 */
+  /** 从尾部倒序分页收集本轮 assistant 文本（item.text.delta），不受会话总长度 20000 条限制。 */
   private async collectTurnText(sessionId: string, turnId: string): Promise<string> {
-    let text = "";
-    let afterSeq = 0;
-    for (let pageNo = 0; pageNo < 20; pageNo += 1) {
-      const page = this.runtime.eventsPage(afterSeq, 1000, sessionId);
+    const chunks: string[] = [];
+    let beforeSeq: number | undefined;
+    let sawTurn = false;
+    for (let pageNo = 0; pageNo < 200; pageNo += 1) {
+      const page = this.runtime.eventsPage(0, 1000, sessionId, beforeSeq === undefined ? { tail: true } : { beforeSeq });
+      if (page.events.length === 0) break;
+      let pageHasTurn = false;
+      let pageText = "";
       for (const event of page.events) {
-        afterSeq = Math.max(afterSeq, event.seq);
-        if (event.type !== "item.text.delta" || event.turn_id !== turnId) continue;
-        text += String(event.data["delta"] ?? "");
+        if (event.turn_id !== turnId) continue;
+        pageHasTurn = true;
+        if (event.type === "item.text.delta") pageText += String(event.data["delta"] ?? "");
       }
-      if (!page.has_more || page.events.length === 0) break;
+      if (pageHasTurn) {
+        sawTurn = true;
+        if (pageText !== "") chunks.push(pageText);
+      } else if (sawTurn) {
+        break;
+      }
+      if (!page.has_more || page.first_seq === null) break;
+      beforeSeq = page.first_seq;
     }
-    return text;
+    return chunks.reverse().join("");
   }
 
   private assertStillRunning(missionId: string, cycleId: string): boolean {

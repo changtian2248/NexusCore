@@ -67,7 +67,7 @@ export class SecurityAudit {
           input.objectId ?? null,
           input.result,
           input.authorization ?? null,
-          detail.length > 2000 ? JSON.stringify({ truncated: true }) : detail,
+          detail.length > 2000 ? JSON.stringify({ truncated: true, preview: detail.slice(0, 1800) }) : detail,
         );
     } catch (error) {
       console.error("[security-audit] 写入失败", error instanceof Error ? error.message : error);
@@ -111,14 +111,40 @@ export class SecurityAudit {
   merged(query: { limit?: number; actor?: string; action?: string; result?: string; objectId?: string } = {}): SecurityAuditEntry[] {
     const limit = Math.min(Math.max(query.limit ?? 100, 1), 500);
     const entries = this.list({ ...query, limit });
-    // 带了 actor/action 过滤时，另两张表按各自字段尽力对齐；对不齐的过滤不硬凑。
+    // 带了过滤条件时把能对齐的字段下推到 SQL，防止较早的命中记录被 LIMIT 截掉。
     try {
+      const aw: string[] = ["decided_at IS NOT NULL"];
+      const ap: unknown[] = [];
+      if (query.actor) {
+        if (query.actor === "owner") {
+          aw.push("(decided_by = 'owner' OR decided_by IS NULL OR decided_by = '')");
+        } else {
+          aw.push("decided_by = ?");
+          ap.push(query.actor);
+        }
+      }
+      if (query.action) {
+        if (query.action.startsWith("approval.")) {
+          aw.push("kind = ?");
+          ap.push(query.action.slice("approval.".length));
+        } else {
+          aw.push("1 = 0");
+        }
+      }
+      if (query.result) {
+        aw.push("status = ?");
+        ap.push(query.result);
+      }
+      if (query.objectId) {
+        aw.push("(mission_id = ? OR (mission_id IS NULL AND session_id = ?))");
+        ap.push(query.objectId, query.objectId);
+      }
       const approvals = this.store.db
         .prepare(
           `SELECT id, kind, status, session_id, mission_id, summary, decided_at, decision, decided_by, decision_reason
-             FROM approval_items WHERE decided_at IS NOT NULL ORDER BY decided_at DESC LIMIT ?`,
+             FROM approval_items WHERE ${aw.join(" AND ")} ORDER BY decided_at DESC LIMIT ?`,
         )
-        .all(limit) as unknown as Record<string, unknown>[];
+        .all(...(ap as never[]), limit) as unknown as Record<string, unknown>[];
       for (const row of approvals) {
         const entry: SecurityAuditEntry = {
           id: `approval:${String(row["id"])}`,
@@ -140,12 +166,46 @@ export class SecurityAudit {
       }
     } catch { /* 老库没有表时不拖垮审计查询 */ }
     try {
+      const tw: string[] = [];
+      const tp: unknown[] = [];
+      if (query.actor) {
+        if (query.actor === "tool:unknown") {
+          tw.push("session_id IS NULL");
+        } else if (query.actor.startsWith("tool:")) {
+          const rest = query.actor.slice("tool:".length);
+          const sep = rest.indexOf(":");
+          if (sep >= 0) {
+            tw.push("session_id = ? AND COALESCE(turn_id, '') = ?");
+            tp.push(rest.slice(0, sep), rest.slice(sep + 1));
+          } else {
+            tw.push("1 = 0");
+          }
+        } else {
+          tw.push("1 = 0");
+        }
+      }
+      if (query.action) {
+        if (query.action.startsWith("tool.")) {
+          tw.push("tool = ?");
+          tp.push(query.action.slice("tool.".length));
+        } else {
+          tw.push("1 = 0");
+        }
+      }
+      if (query.result) {
+        tw.push("result = ?");
+        tp.push(query.result);
+      }
+      if (query.objectId) {
+        tw.push("session_id = ?");
+        tp.push(query.objectId);
+      }
       const tools = this.store.db
         .prepare(
           `SELECT id, ts, session_id, turn_id, tool, result, error_code, transport
-             FROM tool_bridge_audit ORDER BY ts DESC LIMIT ?`,
+             FROM tool_bridge_audit ${tw.length ? `WHERE ${tw.join(" AND ")}` : ""} ORDER BY ts DESC LIMIT ?`,
         )
-        .all(limit) as unknown as Record<string, unknown>[];
+        .all(...(tp as never[]), limit) as unknown as Record<string, unknown>[];
       for (const row of tools) {
         const entry: SecurityAuditEntry = {
           id: `tool:${String(row["id"])}`,

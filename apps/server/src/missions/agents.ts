@@ -295,7 +295,7 @@ export class AgentService {
     this.store.updateMission(mission.id, {
       lead_mode: spec.mode,
       lead_config_json: JSON.stringify(config),
-      workspace_path: config.workspace_path ?? null,
+      workspace_path: config.workspace_path ?? mission.workspace_path ?? null,
       updated_at: ts,
     });
     this.provisioner.ensureMissionScopes(this.store.getMission(mission.id) ?? mission, {
@@ -576,6 +576,7 @@ export class AgentService {
         ...(leadChat ? { lead_mode: "lead_chat" } : {}),
         lead_config_json: JSON.stringify({
           ...(config ?? { mode: mission.lead_mode ?? "derived", rehearsal: false }),
+          mode: leadChat ? "lead_chat" : (config?.mode ?? mission.lead_mode ?? "derived"),
           session_id: session.id,
           harness_id: session.harness,
           ...(instanceId !== null ? { instance_id: instanceId } : {}),
@@ -682,13 +683,13 @@ export class AgentService {
       if (error instanceof HttpError && error.code === ERROR_CODES.TEAM_ALREADY_ACTIVE) {
         const fallbackRow = this.store.activeTeamsForParent(parentSessionId)[0];
         if (fallbackRow !== undefined) {
-          this.store.updateMission(mission.id, {
-            team_id: fallbackRow.id,
-            updated_at: this.now(),
-          });
           const detail = teams.getTeamDetail(fallbackRow.id);
           const leadMemberId = this.pickLeadMemberId(detail.team, detail.members);
           if (leadMemberId !== null) {
+            this.store.updateMission(mission.id, {
+              team_id: fallbackRow.id,
+              updated_at: this.now(),
+            });
             return { team: detail.team, leadMemberId };
           }
         }

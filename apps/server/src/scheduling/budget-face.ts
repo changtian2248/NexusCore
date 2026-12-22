@@ -200,12 +200,21 @@ export class BudgetFaceService {
     };
     const total = Object.values(components).reduce((a, b) => a + b, 0);
     const threshold = opts.threshold_tokens ?? 120_000;
-    // 池子余量：全局池 + 这个会话归属的团队/使命（有就给）。
-    const pools = this.store.db.prepare("SELECT * FROM resource_pools WHERE metric='tokens'").all() as unknown as Array<Record<string, unknown>>;
+    // 池子余量：全局池 + 这个会话归属的使命池（resource_pools 表只有 scope 与 mission_id，无 team_id 列）。
+    const missionId = session.mission_id ?? null;
+    const pools = this.store.db
+      .prepare(
+        `SELECT * FROM resource_pools
+         WHERE metric='tokens' AND (
+           scope = 'global'
+           OR (scope = 'mission' AND mission_id IS NOT NULL AND mission_id = ?)
+         )`,
+      )
+      .all(missionId) as unknown as Array<Record<string, unknown>>;
     const poolViews = pools.map((p) => {
       const used = this.store.db.prepare(
-        `SELECT COALESCE(SUM(COALESCE(r.total_tokens, r.settled_tokens,0)),0) AS used,
-                COALESCE(SUM(CASE WHEN r.settled_at IS NULL THEN r.reserved_tokens ELSE 0 END),0) AS reserved
+        `SELECT COALESCE(SUM(CASE WHEN r.status='settled' OR r.settled_at IS NOT NULL THEN COALESCE(r.total_tokens, r.settled_tokens,0) ELSE 0 END),0) AS used,
+                COALESCE(SUM(CASE WHEN r.status='reserved' AND r.settled_at IS NULL THEN r.reserved_tokens ELSE 0 END),0) AS reserved
          FROM usage_receipt_pools rp JOIN usage_receipts r ON r.id=rp.receipt_id
          WHERE rp.pool_id=? AND r.status NOT IN ('denied','released')`,
       ).get(String(p["id"])) as Record<string, unknown>;
@@ -304,7 +313,12 @@ export class BudgetFaceService {
       .reduce((a, r) => a + Number(r["total_tokens"] ?? r["settled_tokens"] ?? 0), 0);
     if (format === "json") return { content_type: "application/json", body: JSON.stringify({ since, total_tokens: total, receipts: rows }, null, 2), rows: rows.length, total_tokens: total };
     const cols = rows.length ? Object.keys(rows[0]!) : ["id"];
-    const esc = (v: unknown) => v === null || v === undefined ? "" : /[",\n]/.test(String(v)) ? `"${String(v).replaceAll('"', '""')}"` : String(v);
+    const esc = (v: unknown) => {
+      if (v === null || v === undefined) return "";
+      let s = String(v);
+      if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+    };
     return { content_type: "text/csv", body: [cols.join(","), ...rows.map((r) => cols.map((c) => esc(r[c])).join(","))].join("\n"), rows: rows.length, total_tokens: total };
   }
 

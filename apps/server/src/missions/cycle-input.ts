@@ -70,9 +70,10 @@ export function buildCycleInput(
     .listMissionCycles(mission.id)
     .filter((row) => row.status === "completed" && row.id !== cycle.id);
   const { streak, lastOutcome } = emptyStreakOf(completed);
-  const lastStartedAt = completed[completed.length - 1]?.started_at ?? null;
+  const prevCycle = completed[completed.length - 1];
+  const lastBoundaryAt = prevCycle?.ended_at ?? prevCycle?.started_at ?? null;
   const isNew = (iso: string | null | undefined): boolean =>
-    lastStartedAt === null || (iso !== null && iso !== undefined && iso >= lastStartedAt);
+    lastBoundaryAt === null || (iso !== null && iso !== undefined && iso > lastBoundaryAt);
 
   // ── 模式：replan/maintain 不是标签，输入真不同（B12-3） ──
   if (lastOutcome === "replan") {
@@ -134,9 +135,21 @@ export function buildCycleInput(
   }
 
   // ── 审查发现：报告先落盘，这里真进上下文讨论处置（S2-12） ──
-  const runs = store.listReviewRuns(mission.id).slice(-3);
+  const allRuns = store.listReviewRuns(mission.id);
+  const runs = allRuns.slice(-3);
+  const olderRuns = allRuns.slice(0, Math.max(0, allRuns.length - 3));
   let unreviewed = 0;
+  let olderUnreviewed = 0;
+  for (const run of olderRuns) {
+    for (const finding of store.listReviewFindings(run.id)) {
+      if (finding.disposition === "unreviewed") olderUnreviewed += 1;
+    }
+  }
+  unreviewed += olderUnreviewed;
   const reviewLines: string[] = [];
+  if (olderUnreviewed > 0) {
+    reviewLines.push(`- （更早的 ${olderRuns.length} 次审查里还有 ${olderUnreviewed} 条未处置发现，未逐条展开）`);
+  }
   for (const run of runs) {
     const isolation = parseJson(run.isolation_json);
     reviewLines.push(

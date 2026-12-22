@@ -166,11 +166,11 @@ export class DecisionService {
       updated_at: ts,
       resolved_at: null,
     };
-    this.store.insertDecision(row);
-    // B10 一个收件箱：使命决策和增额申请同 id 镜像进 approval_items，
-    // 和工具审批、团队超授权、MCP 启用排一个队。decisions 表仍是
-    // 状态机和回流的事实源，收件箱决定会真调 respondDecision。
-    {
+    this.store.transaction(() => {
+      this.store.insertDecision(row);
+      // B10 一个收件箱：使命决策和增额申请同 id 镜像进 approval_items，
+      // 和工具审批、团队超授权、MCP 启用排一个队。decisions 表仍是
+      // 状态机和回流的事实源，收件箱决定会真调 respondDecision。
       const detail = { decision_id: id, kind: body.kind, title: body.title, background: body.background,
         why_now: body.why_now, options, recommended_option_id: body.recommended_option_id ?? null,
         risks: body.risks, reversibility: body.reversibility, cost_impact_tokens: body.cost_impact_tokens ?? null,
@@ -186,7 +186,7 @@ export class DecisionService {
         createHash("sha256").update(JSON.stringify(detail)).digest("hex"),
         body.reversibility === "irreversible" ? "high" : "medium",
         ts, body.expires_at ?? new Date(Date.parse(ts) + 30 * 86_400_000).toISOString());
-    }
+    });
 
     const latest = this.requireRow(row.id);
     const view = decisionView(latest);
@@ -248,9 +248,14 @@ export class DecisionService {
     }
 
     const ts = this.now();
-    // 过期检查（T05：过期批准不可重放）。
+    // 过期检查（T05：过期批准不可重放）。同步把收件箱镜像置为 expired。
     if (row.expires_at !== null && Date.parse(ts) >= Date.parse(row.expires_at)) {
-      this.store.updateDecision(row.id, { status: "expired", updated_at: ts });
+      this.store.transaction(() => {
+        this.store.updateDecision(row.id, { status: "expired", updated_at: ts });
+        this.store.db
+          .prepare("UPDATE approval_items SET status='expired', decided_by='timeout', decision_reason='决策已过期', decided_at=?, consumed_at=? WHERE id=? AND status='pending'")
+          .run(ts, ts, row.id);
+      });
       throw new HttpError(
         ERROR_CODES.DECISION_EXPIRED,
         loc("决策已过期", "The decision has expired"),
