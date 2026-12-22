@@ -71,6 +71,7 @@ node scripts/package/sign-release.mjs verify-release \
 | 阻塞项 | 当前状态 | 解锁条件 |
 |---|---|---|
 | Windows Authenticode（SmartScreen 信任） | **阻塞** | 采购商业 OV/EV 代码签名证书（PFX base64 + 密码写入 `NEXUSCORE_WIN_CERT_PFX_BASE64` / `NEXUSCORE_WIN_CERT_PASSWORD`）或接入 Azure Trusted Signing，并在 Windows 构建 workflow 实跑验证 `signtool verify /pa /all` |
+| macOS Developer ID 签名与公证（Gatekeeper 信任） | **阻塞** | 开通 Apple Developer Program（$99/年），生成 Developer ID Application 证书（配置 `APPLE_CERTIFICATE_P12_BASE64`、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_SIGNING_IDENTITY`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`），并在 `build-macos.yml` 实跑验证 `notarytool` 公证 + `stapler validate`；当前无证书默认 ad-hoc 签名并诚实标注 Gatekeeper 提示 |
 | GitHub Actions 托管正式发布私钥 | 待配置 | 将（或轮换后的）私钥填入受保护 Release 环境的 `NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY` Secret 并触发一次 tag/manual build 复验产物 |
 | 桌面端自动更新器下载应用 | 待接入 | Astra/后续更新器实现按 `update-manifest.json` + 内置公钥验签后安装（本仓库已完成签名与验签格式/工具链） |
 | Linux GPG / cosign 双轨签名 | 可选后续 | 需发行版 apt 源或外部信标时再叠加 |

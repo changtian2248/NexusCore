@@ -1,0 +1,177 @@
+# NexusCore macOS 构建工作流（Apple Silicon arm64 + Intel x86_64）
+# 产出：.dmg 与 -app.zip（以及 SHA256SUMS / build-info.txt / 可选 Ed25519 签名清单）。
+#
+# 说明（诚实标注）：
+#   - Apple 已退休 macos-13，Intel x86_64 使用 GitHub 过渡托管 runner `macos-15-intel`
+#     （预计 2027 年秋退休）；Apple Silicon arm64 使用 `macos-15`。
+#   - 若未配置 Apple Developer ID 证书 Secret，build-macos.sh 执行 ad-hoc 签名
+#     （满足 Apple Silicon AMFI 启动要求），但会在下载后触发 Gatekeeper 提示。
+#     解锁正式分发需：Apple Developer Program（$99/年）、Developer ID Application 证书
+#     与 notarytool 公证 + stapler 装订。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: Build macOS (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-15
+            rust_target: aarch64-apple-darwin
+            macho_arch: arm64
+          - arch: x64
+            os: macos-15-intel
+            rust_target: x86_64-apple-darwin
+            macho_arch: x86_64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm (12.26.0, matches packageManager)
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Setup Rust stable (${{ matrix.rust_target }})
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Verify host architecture matches target
+        run: |
+          set -euo pipefail
+          HOST_ARCH="$(uname -m)"
+          NODE_ARCH="$(node -p 'process.arch')"
+          echo "uname -m = $HOST_ARCH, node process.arch = $NODE_ARCH, expected = ${{ matrix.macho_arch }}"
+          test "$HOST_ARCH" = "${{ matrix.macho_arch }}"
+          test "$NODE_ARCH" = "${{ matrix.arch }}"
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: CI 门禁（typecheck + 全部测试 + 构建）
+        run: pnpm check
+
+      - name: Optional import Apple Developer ID certificate into temporary keychain
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_CERTIFICATE_P12_BASE64}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD}" ] || [ -z "${APPLE_SIGNING_IDENTITY}" ]; then
+            echo "::notice::Apple Developer ID certificate secrets not configured; build will use ad-hoc signing (Gatekeeper will warn on downloaded copies). Unlock: Apple Developer Program + Developer ID Application cert + notarytool."
+            exit 0
+          fi
+          KEYCHAIN_PATH="$RUNNER_TEMP/nexuscore-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/nexuscore-cert.p12"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+          echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+          echo "APPLE_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Build macOS packages (.dmg and -app.zip)
+        run: bash scripts/package/build-macos.sh --arch "${{ matrix.arch }}" --target "${{ matrix.rust_target }}"
+
+      - name: Optional notarize and staple .dmg (requires Apple Developer ID secrets)
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ] || [ -z "${APPLE_ID}" ] || [ -z "${APPLE_APP_SPECIFIC_PASSWORD}" ] || [ -z "${APPLE_TEAM_ID}" ]; then
+            echo "::notice::Apple notarization skipped (missing Developer ID or notary credentials)."
+            exit 0
+          fi
+          DMG="$(ls -1 dist-package/macos/NexusCore-*-darwin-${{ matrix.arch }}.dmg | head -n 1)"
+          xcrun notarytool submit "$DMG" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          ( cd dist-package/macos && shasum -a 256 ./*.dmg ./*.zip | sed 's/ \*/  /' > SHA256SUMS )
+
+      - name: Mount .dmg and verify Mach-O arch, signature, and CLI from clean home
+        run: |
+          set -euo pipefail
+          DMG="$(ls -1 dist-package/macos/NexusCore-*-darwin-${{ matrix.arch }}.dmg | head -n 1)"
+          (cd dist-package/macos && shasum -a 256 -c SHA256SUMS)
+          MOUNT_DIR="$(mktemp -d "$RUNNER_TEMP/nxc-dmg-XXXX")"
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          trap 'hdiutil detach "$MOUNT_DIR" -quiet || true; rmdir "$MOUNT_DIR" || true' EXIT
+          test -d "$MOUNT_DIR/NexusCore.app"
+          lipo -archs "$MOUNT_DIR/NexusCore.app/Contents/MacOS/NexusCore" | grep -qw "${{ matrix.macho_arch }}"
+          lipo -archs "$MOUNT_DIR/NexusCore.app/Contents/Resources/node/node" | grep -qw "${{ matrix.macho_arch }}"
+          codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/NexusCore.app"
+          BIN_DIR="$(mktemp -d "$RUNNER_TEMP/nxc-bin-XXXX")"
+          NEXUSCORE_CLI_INSTALL_DIR="$BIN_DIR" sh "$MOUNT_DIR/NexusCore.app/Contents/Resources/install-cli.sh"
+          PATH="$BIN_DIR:$PATH" node scripts/package/verify-cli-install.mjs
+          rm -rf "$BIN_DIR"
+
+      - name: Cleanup temporary signing keychain
+        if: always()
+        run: |
+          if [ -n "${APPLE_KEYCHAIN_PATH:-}" ] && [ -f "$APPLE_KEYCHAIN_PATH" ]; then
+            security delete-keychain "$APPLE_KEYCHAIN_PATH" || true
+          fi
+          rm -f "$RUNNER_TEMP/nexuscore-cert.p12"
+
+      - name: Sign and verify macOS release artifacts (Ed25519)
+        env:
+          NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY}" ]; then
+            echo "::notice::NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY not configured; macOS artifacts remain Ed25519-unsigned."
+            exit 0
+          fi
+          VERSION="$(node -p "require('./package.json').version")"
+          COMMIT="$(git rev-parse --short HEAD)"
+          node scripts/package/sign-release.mjs sign-release \
+            --dir dist-package/macos \
+            --version "$VERSION" \
+            --platform "darwin-${{ matrix.arch }}" \
+            --commit "$COMMIT" \
+            --private-key-env NEXUSCORE_RELEASE_ED25519_PRIVATE_KEY
+          node scripts/package/sign-release.mjs verify-release \
+            --dir dist-package/macos \
+            --public-key packaging/signing/release-ed25519.pub
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexuscore-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist-package/macos/*.dmg
+            dist-package/macos/*.zip
+            dist-package/macos/*.sig.json
+            dist-package/macos/update-manifest.json
+            dist-package/macos/SHA256SUMS
+            dist-package/macos/build-info.txt

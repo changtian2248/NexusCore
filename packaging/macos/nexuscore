@@ -1,0 +1,18 @@
+#!/bin/sh
+# NexusCore CLI shim for macOS app bundle (NexusCore.app/Contents/Resources/bin/nexuscore).
+#
+# Desktop and CLI share ~/.nexuscore and the bundled Node 24+ runtime inside the .app.
+# Set NEXUSCORE_APP_DIR to point at Contents/Resources when running from a non-/Applications path.
+set -eu
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DEFAULT_RES="$(cd "$SCRIPT_DIR/.." && pwd)"
+if [ -n "${NEXUSCORE_APP_DIR:-}" ]; then
+  RES_DIR="$NEXUSCORE_APP_DIR"
+elif [ -f "$DEFAULT_RES/app/runtime/dist/cli/main.js" ]; then
+  RES_DIR="$DEFAULT_RES"
+else
+  RES_DIR="/Applications/NexusCore.app/Contents/Resources"
+fi
+export NEXUSCORE_DATA_DIR="${NEXUSCORE_DATA_DIR:-$HOME/.nexuscore}"
+export NEXUSCORE_NODE_EXE="${NEXUSCORE_NODE_EXE:-$RES_DIR/node/node}"
+exec "$RES_DIR/node/node" "$RES_DIR/app/runtime/dist/cli/main.js" "$@"
