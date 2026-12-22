@@ -40,8 +40,7 @@
   应用本体在 `/opt/nexuscore`。
 - 桌面和 CLI 共用数据目录和服务端。服务端没起时 CLI 自己拉起；服务端忙着
   （同步重活堵事件循环）时 CLI 会重试探测，不会把它判死再另拉一个。
-- 关掉桌面窗口就是停：服务端和正在跑的使命一起停。现在不驻留托盘、
-  不开机自启（等拍板）；想让任务继续跑，在终端里用 `nexuscore` 拉起服务端。
+- 桌面窗口现已接入原生系统托盘与三平台开机自启（**默认关闭**），以及可恢复的全局暂停（托盘菜单「暂停全部 / 恢复全部」与设置页共用，不取消在跑轮次）；关闭主窗口的行为取决于托盘是否可用与用户偏好（`hide_to_tray` 或 `quit`），未挂载托盘时关闭即退出。想让任务在无窗口时继续跑，可在终端用 `nexuscore` 拉起服务端或启用托盘驻留。
 
 ## 验收真跑了什么
 
@@ -75,7 +74,10 @@ version 并断言构建 commit 在包里 → 中英 help → 服务端没起时 
   没人看过窗口长什么样，单实例聚焦也没在真机上双击验过。
 - 两个带 tag 的构建之间覆盖安装和迁移失败回退，还没走过（单库 v19→v22 升级与快照回滚已在 9.8 `stage9-upgrade-uninstall.test.ts` 验证）。
 - AppImage：本地云端容器无 `appimagetool`、`cargo`/`rustc` 和 `libwebkit2gtk`，无法在此真打出最终 `.AppImage`；`build-linux.sh` 已通过 `bash -n` 语法检查，待 Linux CI runner 装入 `appimagetool` 后实跑产出。
-- 正式发布密钥尚未生成/托管到 CI Secrets，当前未对历史 CI 包补签。
+- 仓库外初始自签私钥（`~/.nexuscore-secrets/nexuscore-release/release-ed25519.key`，`0600`）已于 2026-12-22 与库内公钥（指纹 `c3a37179642a7e88`）完成复验（`sign-release` exit 0、`verify-release` exit 0 / 6 checks、1 字节篡改 exit 1、零私钥泄露）；正式托管到 CI Secrets 与历史 CI 包补签仍待处理。
+- **2026-12-22 打包脚本修复与本机容器阻塞**：
+  - 修复 `scripts/package/build-linux.sh` 两处隐患：① `DEBIAN/control` 未加引号 heredoc 中的 `` `nexuscore` `` 反引号改为普通文本（避免构建机 PATH 存在 `nexuscore` 时误执行）；② AppImage 分支未定义 `$ICON_SRC`（`set -u` 下必崩）改为 `apps/desktop/src-tauri/icons/icon.png`。
+  - 本机容器无法打出新 `.deb` / `.AppImage` / Windows NSIS：缺 `pnpm`、`libwebkit2gtk-4.1-dev` / `libgtk-3-dev`（运行时重启后 `/tmp/nxc-deps` 已清空）、`appimagetool`、`makensis` 与 Windows 宿主；且容器 `/usr/bin/node` 为 `v24.22.1`，低于 `dsh 0.3` 交集下限 `^24.22.3`（`npm` 亦位于 `/opt/hatch-image/bin/npm` 而非 `node` 同级目录）。本次收口未推送远端，故未触发新 HEAD 的 CI 打包；历史全绿 CI run（`50699032412` / `50697384199`）仍对应 `983eca8`。
 
 版本策略：语义化版本 + `v*` tag + `CHANGELOG.md`，tag 构建的 build-info
 commit 应该等于 tag 指向的 commit。首个正式 tag 还没打，版本号和首发口径

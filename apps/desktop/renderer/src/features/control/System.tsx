@@ -1,7 +1,7 @@
 import { deskRequest } from "../desk/api.js";
 import { lazy } from "../../i18n/locale.js";
 import { ct } from "./strings.js";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Card, PanelState, useLoad } from "../desk/ui.js";
 import { usePanel, read } from "./shared.js";
 const profiles: Record<string, string> = lazy(() => ({
@@ -70,15 +70,93 @@ type Desktop = {
 export function DesktopSettings() {
   const presence = useLoad(() => read<{ tray_backend_ready?: boolean }>("runtime/presence"));
   return (
-    <PanelState load={presence}>
-      {presence.data?.tray_backend_ready ? (
-        <DesktopControls />
-      ) : (
-        <Card title={ct.systemTrayAndStartup}>
-          <p className="m5-hint">{ct.trayUnavailable}</p>
-        </Card>
-      )}
-    </PanelState>
+    <>
+      <GlobalPauseCard />
+      <PanelState load={presence}>
+        {presence.data?.tray_backend_ready ? (
+          <DesktopControls />
+        ) : (
+          <Card title={ct.systemTrayAndStartup}>
+            <p className="m5-hint">{ct.trayUnavailable}</p>
+          </Card>
+        )}
+      </PanelState>
+    </>
+  );
+}
+export type GlobalPauseView = {
+  paused: boolean;
+  paused_at: string | null;
+  reason: string | null;
+  in_flight_turns: number;
+  emergency_stop_engaged: boolean;
+  note: string;
+};
+function GlobalPauseCard() {
+  const load = useLoad(() => read<GlobalPauseView>("runtime/pause"), []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const onChanged = () => void load.reload();
+    window.addEventListener("nc-global-pause-changed", onChanged);
+    return () => window.removeEventListener("nc-global-pause-changed", onChanged);
+  }, [load.reload]);
+  async function toggle(currentlyPaused: boolean) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await deskRequest(currentlyPaused ? "/api/v1/runtime/resume" : "/api/v1/runtime/pause", {
+        method: "POST",
+        body: currentlyPaused ? {} : { reason: "desktop_settings" },
+      });
+      await load.reload();
+      window.dispatchEvent(new Event("nc-tray-refresh"));
+      window.dispatchEvent(new Event("nc-global-pause-changed"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : ct.actionFailed);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const data = load.data;
+  return (
+    <Card title={ct.globalPauseTitle}>
+      <PanelState load={load}>
+        {data && (
+          <div className="nc-control">
+            <div className="nc-line">
+              <b>{data.paused ? ct.globalPausePaused : ct.globalPauseRunning}</b>
+              <button
+                type="button"
+                data-testid="global-pause-toggle"
+                disabled={busy}
+                onClick={() => void toggle(data.paused)}
+              >
+                {data.paused ? ct.globalResumeAction : ct.globalPauseAction}
+              </button>
+              {data.in_flight_turns > 0 && (
+                <small>
+                  {ct.globalPauseInFlight}
+                  {data.in_flight_turns}
+                </small>
+              )}
+            </div>
+            <small>{ct.globalPauseScopeHint}</small>
+            {data.emergency_stop_engaged && (
+              <p role="alert" className="desk-error">
+                {ct.globalPauseEstopWarning}
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="desk-error">
+                {error}
+              </p>
+            )}
+          </div>
+        )}
+      </PanelState>
+    </Card>
   );
 }
 function DesktopControls() {

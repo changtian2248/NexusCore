@@ -5,7 +5,7 @@ same server and the same data, so the budget gate, approvals and memory
 enforcement exist exactly once and the two surfaces cannot disagree.
 
 This manual only documents commands whose success path **actually runs in the
-test suite** (376 of them). Commands that exist without that
+test suite** (379 of them). Commands that exist without that
 evidence live in [CLI_COVERAGE.md](CLI_COVERAGE.md), with the blocker named.
 `scripts/cli-docs.mjs` generates this file from the command table, so it and
 `nexuscore --help` can never drift apart.
@@ -5190,6 +5190,46 @@ Deletes or rewrites state; non-interactive use needs `--yes`.
 
 ```sh
 nexuscore runtime quit --yes --reason owner_cli
+```
+
+#### `nexuscore runtime pause-status`
+
+Show reversible global pause state and scope (does not cancel running turns).
+
+```sh
+nexuscore runtime pause-status
+```
+
+```sh
+nexuscore runtime pause-status
+```
+
+#### `nexuscore runtime pause`
+
+Enable reversible global pause (holds background workers and auto-drain without cancelling in-flight turns).
+
+```sh
+nexuscore runtime pause [options]
+```
+
+| Option | Value | Meaning |
+| --- | --- | --- |
+| `--reason <string>` |  | Pause reason |
+
+```sh
+nexuscore runtime pause --reason review
+```
+
+#### `nexuscore runtime resume`
+
+Resume background scheduling and auto-drain (does not lift emergency stop).
+
+```sh
+nexuscore runtime resume
+```
+
+```sh
+nexuscore runtime resume
 ```
 
 

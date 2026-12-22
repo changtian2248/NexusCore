@@ -331,6 +331,8 @@ fn run() -> Result<(), String> {
     });
     let state_for_setup = Arc::clone(&state);
     let state_for_run = Arc::clone(&state);
+    let status = tray::Status::default();
+    let status_for_setup = status.clone();
 
     // A20 单实例：插件在 Builder::build 里初始化，比下面的 setup 早。
     // 网关也因此只能在 setup 里拉——以前在 build 之前拉，第二次双击会先
@@ -417,7 +419,7 @@ fn run() -> Result<(), String> {
             if std::env::args_os().any(|arg| arg == "--minimized") {
                 let _ = window.minimize();
             }
-            if let Err(err) = tray::mount(app.handle(), &window) {
+            if let Err(err) = tray::mount(app.handle(), &window, &status_for_setup) {
                 eprintln!("托盘不可用，关闭窗口将退出：{err}");
             }
             Ok(())
@@ -431,7 +433,6 @@ fn run() -> Result<(), String> {
         }
     };
 
-    let status = tray::Status::default();
     let mut updated = Instant::now();
     app.run(move |handle, event| match event {
         RunEvent::MainEventsCleared if updated.elapsed() >= Duration::from_secs(5) => {

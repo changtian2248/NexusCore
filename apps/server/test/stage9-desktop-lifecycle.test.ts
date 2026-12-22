@@ -13,6 +13,7 @@ import {
 } from "@nexuscore/contracts";
 import { killTree, markRealChild } from "../src/adapters/common/process.js";
 import { createApp } from "../src/app.js";
+import { GLOBAL_PAUSE_KV_KEY } from "../src/desktop/global-pause.js";
 import {
   AUTOSTART_REG_KEY,
   AUTOSTART_REG_VALUE,
@@ -406,6 +407,171 @@ test("Desktop lifecycle HTTP API: default off, single instance, tray hide/restor
   } finally {
     if (prevXdg === undefined) delete process.env["XDG_CONFIG_HOME"];
     else process.env["XDG_CONFIG_HOME"] = prevXdg;
+    await app.close().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Global pause API: reversible, non-cancelling, freezes background ticks & auto-drain, independent from emergency stop, fail-closed on corrupt KV", async () => {
+  const dir = tempDir("nxc-global-pause-");
+  const token = "global-pause-token-12345";
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  let releaseTurn!: () => void;
+  const turnGate = new Promise<void>((r) => { releaseTurn = r; });
+  let turnCancelled = false;
+  let turnStarted!: () => void;
+  const startedPromise = new Promise<void>((r) => { turnStarted = r; });
+  let callIndex = 0;
+  const slowAdapter: HarnessAdapter = {
+    id: "mock",
+    protocol_version: ADAPTER_PROTOCOL_VERSION,
+    async describe() {
+      return {
+        id: "mock",
+        name: "mock",
+        description: "global pause test",
+        availability: "ready",
+        auth_state: "configured",
+        install_state: "configured",
+        installed: true,
+        version: "1.0.0",
+        unavailable_reason: null,
+        capabilities: { streaming: true, resume: false, cancel: true, models: false, slots: false, profiles: false, efforts: [], permission_modes: [] },
+        models: [],
+      };
+    },
+    run(input: AdapterRunInput): AdapterRun {
+      const idx = ++callIndex;
+      const cancel = async () => { turnCancelled = true; releaseTurn(); };
+      input.signal.addEventListener("abort", () => { void cancel(); }, { once: true });
+      async function* events(): AsyncGenerator<AdapterEvent> {
+        if (idx === 1) {
+          turnStarted();
+          await turnGate;
+          yield { type: "item.text.delta", data: { item_id: "i1", delta: "finished-naturally" } };
+        } else {
+          yield { type: "item.text.delta", data: { item_id: `i${idx}`, delta: "ok" } };
+        }
+      }
+      return { events: events(), cancel };
+    },
+  };
+  const app = await createApp({
+    NEXUSCORE_DATA_DIR: dir,
+    NEXUSCORE_HOST: "127.0.0.1",
+    NEXUSCORE_PORT: "0",
+    NEXUSCORE_AUTH_TOKEN: token,
+    NEXUSCORE_CREDENTIAL_BACKEND: "passphrase_vault",
+    NEXUSCORE_VAULT_PASSPHRASE: "global-pause-passphrase",
+  }, [slowAdapter], {
+    teams: { startWorker: false },
+    missions: { startWorker: false },
+    nxmAutomation: { startWorker: false },
+  });
+  try {
+    const init = (await (await fetch(`${app.server.url}/api/v1/runtime/pause`, { headers: { authorization: `Bearer ${token}` } })).json()) as Record<string, unknown>;
+    assert.equal(init["paused"], false);
+    assert.equal(init["reversible"], true);
+    assert.equal(init["cancels_running_turns"], false);
+    assert.equal(init["emergency_stop_engaged"], false);
+
+    // 校验非法 reason 返回 400
+    const badPause = await fetch(`${app.server.url}/api/v1/runtime/pause`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reason: 123 }),
+    });
+    assert.equal(badPause.status, 400);
+
+    // 起一轮正在运行的回合，再按下全局暂停：不能取消在跑轮次，必须自然完成。
+    const sRes = await fetch(`${app.server.url}/api/v1/sessions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ harness: "mock", title: "pause-session" }),
+    });
+    const sessId = ((await sRes.json()) as { session: { id: string } }).session.id;
+    await fetch(`${app.server.url}/api/v1/sessions/${sessId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: "long turn" }),
+    });
+    await startedPromise;
+
+    const paused = (await (await fetch(`${app.server.url}/api/v1/runtime/pause`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ reason: "review_window" }),
+    })).json()) as Record<string, unknown>;
+    assert.equal(paused["paused"], true);
+    assert.equal(paused["reason"], "review_window");
+    assert.equal(paused["in_flight_turns"], 1);
+    assert.deepEqual(paused["cancelled_turns"], []);
+    assert.equal(turnCancelled, false);
+
+    // 暂停期间：wakes.tick / quotaCenter.tick / drainQueue(auto) 全部冻结；桌面状态透出 global_paused。
+    const desktopState = (await (await fetch(`${app.server.url}/api/v1/runtime/desktop`, { headers: { authorization: `Bearer ${token}` } })).json()) as Record<string, unknown>;
+    assert.equal(desktopState["global_paused"], true);
+
+    const wakeTick = await app.scheduling.wakes.tick();
+    assert.equal(wakeTick.global_paused, true);
+    assert.equal(wakeTick.fired, 0);
+
+    const quotaTick = await app.quotaCenter.tick();
+    assert.equal(quotaTick.global_paused, true);
+    assert.equal(quotaTick.resumed_cooldowns, 0);
+
+    // 排队一条消息：自动 drainQueue 被冻结；显式 explicit: true 仍放行。
+    const autoDrain = await app.runtime.drainQueue(sessId);
+    assert.deepEqual(autoDrain, { sent: null, reason: "global_paused" });
+
+    // 让在跑轮次自然完成（证明没有被取消）
+    releaseTurn();
+    for (let i = 0; i < 40 && app.runtime.liveSessionIds().length > 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(turnCancelled, false);
+
+    // 后台 worker tick 在暂停期间安全返回不派单。
+    await app.worker.tick();
+    await app.missionWorker.tick();
+    await app.memoryAutomation.tick();
+
+    // 显式人工交互发消息在全局暂停期间仍不受影响。
+    const interactiveRes = await fetch(`${app.server.url}/api/v1/sessions/${sessId}/messages`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: "interactive-while-paused" }),
+    });
+    assert.equal(interactiveRes.status, 202);
+    for (let i = 0; i < 40 && app.runtime.liveSessionIds().length > 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+
+    // 与紧急停止相互独立：开启紧急停止后恢复全局暂停，紧急停止仍处于开启状态。
+    await app.emergencyStop.engage({ by: "owner", reason: "test_estop", cancelAll: async () => ({ cancelled: [], failed: [] }) });
+    const resumed = (await (await fetch(`${app.server.url}/api/v1/runtime/resume`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    })).json()) as Record<string, unknown>;
+    assert.equal(resumed["paused"], false);
+    assert.equal(resumed["emergency_stop_engaged"], true);
+    assert.equal(app.emergencyStop.engaged(), true);
+    app.emergencyStop.release("owner");
+
+    // 记录损坏时按安全方向失败关闭（paused: true）。
+    app.store.setKv(GLOBAL_PAUSE_KV_KEY, "{broken-json", new Date().toISOString());
+    const corrupt = (await (await fetch(`${app.server.url}/api/v1/runtime/pause`, { headers: { authorization: `Bearer ${token}` } })).json()) as Record<string, unknown>;
+    assert.equal(corrupt["paused"], true);
+    const recovered = (await (await fetch(`${app.server.url}/api/v1/runtime/resume`, { method: "POST", headers, body: "{}" })).json()) as Record<string, unknown>;
+    assert.equal(recovered["paused"], false);
+
+    // 审计留痕检查
+    const pauseAudit = app.store.db.prepare("SELECT action FROM security_audit WHERE action LIKE 'runtime.global_%'").all() as { action: string }[];
+    assert.ok(pauseAudit.some((a) => a.action === "runtime.global_pause"));
+    assert.ok(pauseAudit.some((a) => a.action === "runtime.global_resume"));
+  } finally {
+    releaseTurn();
     await app.close().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }

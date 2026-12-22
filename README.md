@@ -5,6 +5,11 @@
 把多个 AI 编程执行器（harness）收进一个工作台，统一会话、事件和调度。
 后端已接入模拟执行器、cc-haha、dsh、minimax-code、antigravity、claude-code、codex 与 hermes；桌面端前端已重做为全新工作台界面：5 个工作空间（会话 / 使命 / 记忆 / 演化 / 设置）、命令面板、UI 包中心与外观设置（见下文「UI 重做」，2026-12-20）。七家真实 harness 当前验证轴全部未验证（`codex`/`cc-haha` 在旧路径上有真实运行记录，原始证据没入库，只算历史，见下文「当前状态」和 `docs/VERIFICATION_GOVERNANCE.md`）。
 
+> **2026-12-22 阶段 8/9 收口更新（未发布，当前版本 `0.1.0`，待拍板正式版本号）**：
+> - 已合入视图线（额度中心、分工规则、团队身份指纹与消息核验、进程沙箱与金丝雀核验、后台资源档位、原生系统托盘 UI、≤680px 手机只读视图、首次引导向导及 Plain / Ember / Abyss 三主题），并补齐**可恢复的全局暂停**（`GET/POST /api/v1/runtime/pause`、`POST /api/v1/runtime/resume`、CLI `runtime pause-status|pause|resume`、托盘菜单「暂停全部 / 恢复全部」与设置页卡片）。全局暂停不取消在跑轮次，只冻结后台调度与自动续跑，与 C6 紧急停止相互独立。
+> - CLI 覆盖与双语手册已重生成：**404 条命令（A 379 / B 11 / C 14）、394 条 `/api/v1` 路由（仅 4 条刻意未覆盖）**。
+> - Ed25519 发布签名与验签全流程已打通（公开验签公钥 [release-ed25519.pub](packaging/signing/release-ed25519.pub)，指纹 `c3a37179642a7e88`）；Windows Authenticode 代码签名仍因缺少商业 EV/OV 证书或 Azure Trusted Signing **阻塞**。发布说明草稿见 [RELEASE_NOTES_DRAFT.md](docs/RELEASE_NOTES_DRAFT.md)。
+>
 > **2026-12-20 C9/C1 更新**：会话记忆现在有四个由服务端强制的模式（默认 / 本次不读取 `no_read` / 本次不生成 `read_only` / 完全无记忆），私有和关了记忆的会话默认不进备份，删会话会连带清事件、记忆来源和带原文的任务。身份上，记忆工具要求服务端签发的每会话凭据（自报头不再算数，无凭据就是 401），网关要求桌面凭据并校验 Host/Origin，同一个数据目录只能有一个运行时。**远程模式已禁用**，下面 M6/CT6 段落里关于远程和 13 条网关测试的描述是当时的历史记录，不是当前可用功能；见使用手册 §2.6 和 §7.1。
 
 ## 环境

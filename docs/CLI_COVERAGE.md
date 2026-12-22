@@ -13,15 +13,15 @@
 仓库里唯一叫 CLI 的东西是 `apps/server/src/tool-bridge/cli.ts`，那是轮次内
 工具桥，靠轮次 capability 提供 `list` / `call`，不是产品 CLI。
 
-现在服务端有 **391 条 `/api/v1` 路由注册**，命令表有
-**401 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
+现在服务端有 **394 条 `/api/v1` 路由注册**，命令表有
+**404 条命令**。CLI 不直连 SQLite，它和 UI 调同一套服务端
 REST，所以预算闸、审批、记忆强制和单实例锁只有一份实现。服务端没起时
 CLI 自己拉起一个；桌面开着时它读数据目录里的 `runtime/server.json` 接上
 同一个实例。
 
 | 等级 | 条数 | 意思 |
 | --- | ---: | --- |
-| A | 376 | 成功路径在测试里真跑过，进了命令手册 |
+| A | 379 | 成功路径在测试里真跑过，进了命令手册 |
 | B | 11 | 只测到服务端明确拒绝（退出码对、错误码对），没测到成功 |
 | C | 14 | 命令在，证据不在 |
 
@@ -359,6 +359,9 @@ B 不冒充 A。执行器用的是 mock，供应商上游是本机小 HTTP 服�
 | `nexuscore runtime tray-attach` | 桌面托盘宿主挂载/卸载登记（供 Tauri 托盘 UI 接入） | `POST /api/v1/runtime/tray/attach` | A |  |
 | `nexuscore runtime window-event` | 上报窗口生命周期事件（close_requested/hidden_to_tray/restored/quit_requested）并获取裁决 | `POST /api/v1/runtime/window-event` | A |  |
 | `nexuscore runtime quit` | 干净退出 runtime（先停后台 worker 再取消活跃子进程，不留孤儿） | `POST /api/v1/runtime/quit` | A |  |
+| `nexuscore runtime pause-status` | 查看可恢复的全局暂停状态与覆盖范围（不取消在跑轮次） | `GET /api/v1/runtime/pause` | A |  |
+| `nexuscore runtime pause` | 开启可恢复的全局暂停（冻结后台调度与自动续跑，不取消在跑轮次） | `POST /api/v1/runtime/pause` | A |  |
+| `nexuscore runtime resume` | 解除全局暂停并恢复后台调度与自动续跑（不解除紧急停止） | `POST /api/v1/runtime/resume` | A |  |
 | `nexuscore user-request record` | 记一条明确的用户请求（会话唤醒绑定用） | `POST /api/v1/user-requests` | A |  |
 | `nexuscore extension list` | MCP/Skills/插件/规则统一清单，含内置工具桥和每家注入是否真接 | `GET /api/v1/extensions` | A |  |
 | `nexuscore extension native-dirs` | 扫描已登记实例及可选工作区里的原生 skills/plugins 目录（只读元数据） | `GET /api/v1/extensions/native-dirs` | A |  |

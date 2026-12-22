@@ -26,6 +26,7 @@ import { HttpError } from "../errors.js";
 import { localized } from "../locale.js";
 import type { ProviderService } from "../providers/service.js";
 import { EmergencyStop } from "../security/emergency-stop.js";
+import { GlobalPause } from "../desktop/global-pause.js";
 import { periodWindow } from "./ledger.js";
 
 const HOUR_MS = 3_600_000;
@@ -92,6 +93,7 @@ export interface QuotaCenterOptions {
 export interface QuotaTickResult {
   checked_at: string;
   emergency_stop: boolean;
+  global_paused?: boolean;
   resumed_cooldowns: number;
   session_queue_resumed: number;
   team_deliveries_released: number;
@@ -836,7 +838,7 @@ export class QuotaCenterService {
     return { cooldown: this.cooldownView(updated, this.now()), released };
   }
 
-  /** 检查到期冷却并自动解除暂停、续跑排队任务。紧急停止按下时保持冻结。 */
+  /** 检查到期冷却并自动解除暂停、续跑排队任务。紧急停止或全局暂停按下时保持冻结。 */
   async tick(): Promise<QuotaTickResult> {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -844,6 +846,19 @@ export class QuotaCenterService {
       return {
         checked_at: nowIso,
         emergency_stop: true,
+        resumed_cooldowns: 0,
+        session_queue_resumed: 0,
+        team_deliveries_released: 0,
+        wakes_resumed: 0,
+        sessions_triggered: [],
+        details: [],
+      };
+    }
+    if (new GlobalPause(this.store).paused()) {
+      return {
+        checked_at: nowIso,
+        emergency_stop: false,
+        global_paused: true,
         resumed_cooldowns: 0,
         session_queue_resumed: 0,
         team_deliveries_released: 0,

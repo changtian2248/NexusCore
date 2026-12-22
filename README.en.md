@@ -11,13 +11,24 @@ which provider and credential an executor runs with, what it's allowed to do
 without asking, how many tokens a team may spend, what gets remembered across
 executors, and whether any of that has actually been verified.
 
-> **Status, plainly:** NexusCore is under heavy construction and isn't a
-> finished product yet. The runtime is real code with a large offline test
-> suite, and some real paths have run (below), but **no executor is currently
-> marked verified end to end**, the installers haven't been proven on clean
-> machines, and long chains on real executors are still being closed out.
-> The interface says "Unverified" where that's true, and this README won't
-> sound more finished than the interface does.
+> **Status, plainly (updated 2026-12-22; unreleased `0.1.0`):** NexusCore is
+> still under active integration and has not cut a public release yet (see the
+> [release notes draft](docs/RELEASE_NOTES_DRAFT.md); the first tag and version
+> await sign-off — do not call it v1.0). The merged workbench now includes
+> Plain / Ember / Abyss themes, quota center, dispatch rules, team identity
+> rotation & message verification, process sandbox canary, background resource
+> profiles, native tray & opt-in autostart (off by default), **reversible global
+> pause** (holds background workers and auto-drain without cancelling in-flight
+> turns, independent from emergency stop), a ≤680px read-only mobile layout,
+> onboarding wizard, and an Ed25519 release-signing chain (checked-in key
+> fingerprint `c3a37179642a7e88`). The CLI manual now covers **404 commands
+> (A 379 / B 11 / C 14)** across **394 `/api/v1` routes** (4 intentionally
+> uncovered). **No executor is marked fully verified end to end**, Windows
+> Authenticode signing is **blocked** without a commercial EV/OV certificate or
+> Azure Trusted Signing, and fresh installers for this unpushed HEAD have not
+> yet been rebuilt in CI (clean-machine desktop & Chinese-username matrices
+> remain unverified). The interface says "Unverified" where that's true, and
+> this README won't sound more finished than the interface does.
 
 ## What it does
 

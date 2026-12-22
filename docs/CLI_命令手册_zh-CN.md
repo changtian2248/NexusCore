@@ -3,7 +3,7 @@
 桌面 UI 只是壳。终端里敲的 `nexuscore` 和桌面调的是同一个服务端、
 同一份数据，预算闸、审批和记忆强制都只有一份实现，所以两边不会各说各话。
 
-这一份只写**在测试里真跑通过**的命令（376 条）。命令在、
+这一份只写**在测试里真跑通过**的命令（379 条）。命令在、
 证据还不在的那些在 [CLI_COVERAGE.md](CLI_COVERAGE.md) 里，并且写清了卡在哪。
 手册由 `scripts/cli-docs.mjs` 从命令表生成，所以它和 `nexuscore --help`
 永远是同一份说法。
@@ -5177,6 +5177,46 @@ nexuscore runtime quit [options]
 
 ```sh
 nexuscore runtime quit --yes --reason owner_cli
+```
+
+#### `nexuscore runtime pause-status`
+
+查看可恢复的全局暂停状态与覆盖范围（不取消在跑轮次）。
+
+```sh
+nexuscore runtime pause-status
+```
+
+```sh
+nexuscore runtime pause-status
+```
+
+#### `nexuscore runtime pause`
+
+开启可恢复的全局暂停（冻结后台调度与自动续跑，不取消在跑轮次）。
+
+```sh
+nexuscore runtime pause [options]
+```
+
+| 选项 | 取值 | 说明 |
+| --- | --- | --- |
+| `--reason <string>` |  | 暂停原因 |
+
+```sh
+nexuscore runtime pause --reason review
+```
+
+#### `nexuscore runtime resume`
+
+解除全局暂停并恢复后台调度与自动续跑（不解除紧急停止）。
+
+```sh
+nexuscore runtime resume
+```
+
+```sh
+nexuscore runtime resume
 ```
 
 

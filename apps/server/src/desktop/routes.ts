@@ -131,4 +131,20 @@ export function registerDesktopLifecycleRoutes(app: FastifyInstance, desktop: De
       : "tray_menu_quit";
     return desktop.requestQuit(reason);
   });
+
+  app.get("/api/v1/runtime/pause", async () => desktop.globalPauseState());
+
+  app.post("/api/v1/runtime/pause", async (request) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    if (body["reason"] !== undefined && body["reason"] !== null && typeof body["reason"] !== "string") {
+      throw new HttpError(
+        ERROR_CODES.VALIDATION_INVALID_REQUEST,
+        loc("reason 必须是字符串或 null", "reason must be a string or null"),
+      );
+    }
+    const reason = typeof body["reason"] === "string" ? body["reason"] : null;
+    return desktop.pauseAll(reason);
+  });
+
+  app.post("/api/v1/runtime/resume", async () => desktop.resumeAll());
 }

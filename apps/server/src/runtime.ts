@@ -38,6 +38,7 @@ import { loc } from "@nexuscore/contracts";
 import { localized } from "./locale.js";
 import { estimateTokens } from "./memory/content.js";
 import { EmergencyStop } from "./security/emergency-stop.js";
+import { GlobalPause } from "./desktop/global-pause.js";
 import { redactDeep, redactText } from "./tool-bridge/redact.js";
 import { captureBaseline, recordTurnArtifacts } from "./work/artifacts.js";
 import {
@@ -1102,6 +1103,7 @@ export class SessionRuntime {
    */
   async drainQueue(id: string, opts: { explicit?: boolean } = {}): Promise<{ sent: string | null; reason?: string }> {
     if (new EmergencyStop(this.store).engaged()) return { sent: null, reason: "emergency_stop" };
+    if (new GlobalPause(this.store).paused() && opts.explicit !== true) return { sent: null, reason: "global_paused" };
     if (this.live.has(id) || this.posting.has(id)) return { sent: null, reason: "busy" };
     // 队首说了算。以前这里 find(queued) 会跳过失败的队首去发后面
     // 的，和上面那句「顺序就是用户说话的顺序」正好反着，接缝测试抓的。

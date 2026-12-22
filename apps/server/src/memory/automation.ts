@@ -41,6 +41,7 @@ import type {
 } from "./store.js";
 import { loc } from "@nexuscore/contracts";
 import { EmergencyStop } from "../security/emergency-stop.js";
+import { GlobalPause } from "../desktop/global-pause.js";
 
 /** 自动化服务构造选项（CT4_SPEC §5.2）。 */
 export interface MemoryAutomationServiceOptions {
@@ -1631,6 +1632,8 @@ export class MemoryAutomationService {
     if (this.ticking) return;
     // C6：紧急停止关着就不派单/不唤醒/不领后台任务，状态机原地等。
     if (new EmergencyStop(this.store).engaged()) return;
+    // 可恢复全局暂停：不取消在跑轮次，暂停记忆自动化领取新任务。
+    if (new GlobalPause(this.store).paused()) return;
     this.ticking = true;
     try {
       this.sweepRawPayloads();

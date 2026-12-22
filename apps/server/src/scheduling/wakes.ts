@@ -22,6 +22,7 @@ import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { localized } from "../locale.js";
 import { EmergencyStop } from "../security/emergency-stop.js";
+import { GlobalPause } from "../desktop/global-pause.js";
 import { redactText } from "../tool-bridge/redact.js";
 
 export type WakeOwnerKind = "mission" | "session" | "system";
@@ -254,12 +255,14 @@ export class WakeService {
   }
 
   /** 一轮调度。返回真触发的条数。时钟可注入，虚拟时钟测试直接调它。 */
-  async tick(): Promise<{ fired: number; checked: number; emergency_stop?: boolean }> {
+  async tick(): Promise<{ fired: number; checked: number; emergency_stop?: boolean; global_paused?: boolean }> {
     // C6：闸关着整轮冻结，不推进任何计划。以前只有 app 的定时器查
     // 闸，POST /wakes/tick 绕得过去——一次性唤醒撞上 postMessage 的
     // 拒绝还会被标成 fired，解除后永远不会补。冻结才是对的语义：
     // 解除后按错过补一次的规矩走。
     if (new EmergencyStop(this.store).engaged()) return { fired: 0, checked: 0, emergency_stop: true };
+    // 可恢复全局暂停：同样冻结而不消费唤醒计划，恢复后再按错过/去重策略补齐。
+    if (new GlobalPause(this.store).paused()) return { fired: 0, checked: 0, global_paused: true };
     const ts = this.now(); const nowMs = Date.parse(ts);
     const due = this.store.db.prepare(
       "SELECT * FROM wake_schedules WHERE status='active' AND next_wake_at IS NOT NULL AND next_wake_at <= ? ORDER BY next_wake_at",

@@ -203,6 +203,13 @@ describe("阶段 8/9 新增 CLI 命令真跑", () => {
       await must(["runtime", "tray-attach", "--attached", "true", "--tray-available", "true", "--platform", "linux"]);
       await must(["runtime", "window-event", "--event", "close_requested"]);
       await must(["runtime", "tray-attach", "--attached", "false"]);
+      // 可恢复全局暂停 CLI（与紧急停止独立）
+      const ps0 = await must(["runtime", "pause-status"]);
+      assert.equal(ps0["paused"], false);
+      const pOn = await must(["runtime", "pause", "--reason", "stage89_cli_pause"]);
+      assert.equal(pOn["paused"], true);
+      const pOff = await must(["runtime", "resume"]);
+      assert.equal(pOff["paused"], false);
       // runtime quit 会真实关闭服务端，放在本用例最后一条；quit 触发的 close 与 finally 中 app.close() 幂等。
       await must(["runtime", "quit", "--yes", "--reason", "stage89_cli_test"]);
     } finally {

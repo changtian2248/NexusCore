@@ -1,13 +1,13 @@
 // Only UI state crosses the WebView boundary. No command or new IPC permission.
 use std::sync::{
     atomic::{AtomicU8, Ordering},
-    Arc,
+    Arc, Mutex,
 };
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    AppHandle, Manager, WebviewWindow, WindowEvent,
+    AppHandle, Manager, WebviewWindow, WindowEvent, Wry,
 };
 
 fn icon(state: u8) -> Image<'static> {
@@ -15,6 +15,7 @@ fn icon(state: u8) -> Image<'static> {
         1 => [35, 184, 132, 255],
         2 => [247, 153, 39, 255],
         3 => [84, 146, 244, 255],
+        5 => [139, 118, 224, 255],
         _ => [127, 139, 157, 255],
     };
     let mut pixels = Vec::new();
@@ -24,6 +25,7 @@ fn icon(state: u8) -> Image<'static> {
                 1 => x >= -5 && 2 * y.abs() <= 8 - x,
                 2 => x.abs() <= 2 && ((-9..=2).contains(&y) || (5..=9).contains(&y)),
                 3 => y.abs() <= 8 && (x.abs() <= y.abs() || y.abs() == 8),
+                5 => y.abs() <= 8 && ((-7..=-2).contains(&x) || (2..=7).contains(&x)),
                 _ => (25..=64).contains(&(x * x + y * y)),
             };
             pixels.extend(if x * x + y * y > 225 {
@@ -37,18 +39,14 @@ fn icon(state: u8) -> Image<'static> {
     }
     Image::new_owned(pixels, 32, 32)
 }
-pub fn mount(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
+pub fn mount(app: &AppHandle, window: &WebviewWindow, status: &Status) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "tray-open", "打开 NexusCore", true, None::<&str>)?;
-    // No reversible pause-all endpoint. Emergency stop cancels work.
-    let pause = MenuItem::with_id(
-        app,
-        "tray-pause",
-        "暂停全部（暂不可用）",
-        false,
-        None::<&str>,
-    )?;
+    let pause = MenuItem::with_id(app, "tray-pause", "暂停全部", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "tray-quit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &pause, &quit])?;
+    if let Ok(mut guard) = status.pause_item.lock() {
+        *guard = Some(pause.clone());
+    }
     TrayIconBuilder::with_id("status")
         .icon(icon(0))
         .tooltip("NexusCore")
@@ -60,6 +58,11 @@ pub fn mount(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
                     let _ = w.unminimize();
                     let _ = w.set_focus();
                     let _ = w.eval("window.ncWindowEvent?.('restored')");
+                }
+            }
+            "tray-pause" => {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.eval("window.ncToggleGlobalPause?.()");
                 }
             }
             "tray-quit" => app.exit(0),
@@ -90,7 +93,11 @@ pub fn mount(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 #[derive(Default, Clone)]
-pub struct Status(Arc<AtomicU8>);
+pub struct Status {
+    icon_state: Arc<AtomicU8>,
+    pause_state: Arc<AtomicU8>,
+    pause_item: Arc<Mutex<Option<MenuItem<Wry>>>>,
+}
 impl Status {
     pub fn refresh(&self, app: &AppHandle) {
         let Some(w) = app.get_webview_window("main") else {
@@ -99,17 +106,42 @@ impl Status {
         let Some(tray) = app.tray_by_id("status") else {
             return;
         };
-        let last = self.0.clone();
-        let _ = w.eval_with_callback("window.ncTrayStatus ?? 4", move |value| {
-            let Ok(n) = value.parse::<u8>() else { return };
-            let Some(label) = ["空闲", "在跑", "等审批", "冷却", "状态未知"].get(n as usize)
-            else {
-                return;
-            };
-            if last.swap(n, Ordering::Relaxed) != n {
-                let _ = tray.set_icon(Some(icon(n)));
-                let _ = tray.set_tooltip(Some(format!("NexusCore · {label}")));
-            }
-        });
+        let last_icon = self.icon_state.clone();
+        let last_pause = self.pause_state.clone();
+        let pause_item = self.pause_item.clone();
+        let _ = w.eval_with_callback(
+            "`${window.ncTrayStatus ?? 4}:${window.ncGlobalPaused ? 1 : 0}:${window.ncGlobalPauseReady ? 1 : 0}`",
+            move |value| {
+                let mut parts = value.trim_matches('"').split(':');
+                let Some(Ok(n)) = parts.next().map(str::parse::<u8>) else {
+                    return;
+                };
+                let paused = parts.next() == Some("1");
+                let ready = parts.next() == Some("1");
+                let Some(label) = ["空闲", "在跑", "等审批", "冷却", "状态未知", "已暂停"].get(n as usize)
+                else {
+                    return;
+                };
+                if last_icon.swap(n, Ordering::Relaxed) != n {
+                    let _ = tray.set_icon(Some(icon(n)));
+                    let _ = tray.set_tooltip(Some(format!("NexusCore · {label}")));
+                }
+                let next_pause = if !ready {
+                    0
+                } else if paused {
+                    2
+                } else {
+                    1
+                };
+                if last_pause.swap(next_pause, Ordering::Relaxed) != next_pause {
+                    if let Ok(guard) = pause_item.lock() {
+                        if let Some(item) = guard.as_ref() {
+                            let _ = item.set_enabled(ready);
+                            let _ = item.set_text(if paused { "恢复全部" } else { "暂停全部" });
+                        }
+                    }
+                }
+            },
+        );
     }
 }

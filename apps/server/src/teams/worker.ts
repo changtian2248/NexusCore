@@ -39,6 +39,7 @@ import { runAcceptanceGate } from "./acceptance.js";
 import { buildAndStoreHandoff, latestHandoff, renderHandoff } from "./handoff.js";
 import { describeScope } from "../isolation/scope.js";
 import { EmergencyStop } from "../security/emergency-stop.js";
+import { GlobalPause } from "../desktop/global-pause.js";
 import {
   deliveryView,
   memberView,
@@ -546,6 +547,8 @@ export class TeamWorker {
     if (this.ticking) return;
     // C6：紧急停止关着就不派单/不唤醒/不领后台任务，状态机原地等。
     if (new EmergencyStop(this.store).engaged()) return;
+    // 可恢复全局暂停：不取消在跑轮次，暂停新派单与唤醒。
+    if (new GlobalPause(this.store).paused()) return;
     this.ticking = true;
     try {
       for (const team of this.store.listTeams()) {

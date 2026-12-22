@@ -181,7 +181,7 @@ Depends: libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libgtk-3-0
 Description: NexusCore multi-harness AI coding workbench
  NexusCore bundles multiple AI coding harnesses into one local workbench:
  sessions, teams, missions, unified memory (NexusMemory), UI packs and backup.
- The desktop UI is a shell over the same server the `nexuscore` command uses,
+ The desktop UI is a shell over the same server the nexuscore command uses,
  so the CLI works in a terminal as soon as the package is installed.
  Runtime data is stored in ~/.nexuscore by default and is kept on uninstall.
  The Linux packages are built in CI and are NOT code-signed; SHA256SUMS
@@ -214,7 +214,7 @@ if command -v appimagetool >/dev/null 2>&1; then
   mkdir -p "$APPDIR/opt"
   cp -R "$APP_INSTALL" "$APPDIR/opt/nexuscore"
   cp "packaging/linux/nexuscore.desktop" "$APPDIR/nexuscore.desktop"
-  cp "$ICON_SRC" "$APPDIR/nexuscore.png"
+  cp "apps/desktop/src-tauri/icons/icon.png" "$APPDIR/nexuscore.png"
   ln -sf "nexuscore.png" "$APPDIR/.DirIcon"
   cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh

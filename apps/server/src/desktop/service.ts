@@ -10,6 +10,8 @@ import { loc } from "@nexuscore/contracts";
 import type { Store } from "../db.js";
 import { localized } from "../locale.js";
 import type { SecurityAudit } from "../security/audit.js";
+import { EmergencyStop } from "../security/emergency-stop.js";
+import { GlobalPause, type GlobalPauseState } from "./global-pause.js";
 import {
   AutostartManager,
   type AutostartApplyResult,
@@ -72,6 +74,7 @@ export class DesktopLifecycleService {
   private readonly getActiveCounts: () => DesktopActiveCounts;
   private readonly now: () => string;
   readonly autostart: AutostartManager;
+  readonly globalPause: GlobalPause;
 
   private trayHost: TrayHostState = {
     attached: false,
@@ -95,6 +98,44 @@ export class DesktopLifecycleService {
       deps.getActiveCounts ??
       (() => ({ active_missions: 0, active_wakes: 0, active_turns: 0, next_wake_at: null }));
     this.autostart = new AutostartManager(deps.autostart);
+    this.globalPause = new GlobalPause(deps.store, deps.audit, this.now);
+  }
+
+  globalPauseState(): GlobalPauseState & { in_flight_turns: number; emergency_stop_engaged: boolean } {
+    const counts = this.getActiveCounts();
+    return {
+      ...this.globalPause.state(),
+      in_flight_turns: counts.active_turns,
+      emergency_stop_engaged: new EmergencyStop(this.store).engaged(),
+    };
+  }
+
+  pauseAll(reason?: string | null): GlobalPauseState & {
+    in_flight_turns: number;
+    cancelled_turns: [];
+    emergency_stop_engaged: boolean;
+  } {
+    const state = this.globalPause.pause({ by: "owner", reason: reason ?? null });
+    const counts = this.getActiveCounts();
+    return {
+      ...state,
+      in_flight_turns: counts.active_turns,
+      cancelled_turns: [],
+      emergency_stop_engaged: new EmergencyStop(this.store).engaged(),
+    };
+  }
+
+  resumeAll(): GlobalPauseState & {
+    in_flight_turns: number;
+    emergency_stop_engaged: boolean;
+  } {
+    const state = this.globalPause.resume({ by: "owner" });
+    const counts = this.getActiveCounts();
+    return {
+      ...state,
+      in_flight_turns: counts.active_turns,
+      emergency_stop_engaged: new EmergencyStop(this.store).engaged(),
+    };
   }
 
   setQuitHandler(handler: () => void): void {
@@ -405,6 +446,8 @@ export class DesktopLifecycleService {
           : "disabled",
       autostart_detail: autostart,
       misfire_policy: "catchup_once_or_skip_with_dedupe",
+      global_paused: this.globalPause.paused(),
+      global_pause: this.globalPause.state(),
       ...counts,
       warning: this.warningText(prefs, effective, autostart),
     };
@@ -426,6 +469,8 @@ export class DesktopLifecycleService {
       autostart_platform: s["autostart_detail"],
       clean_shutdown: s["clean_shutdown"],
       misfire_policy: s["misfire_policy"],
+      global_paused: s["global_paused"],
+      global_pause: s["global_pause"],
       warning: s["warning"],
     };
   }
