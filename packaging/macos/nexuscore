@@ -4,14 +4,32 @@
 # Desktop and CLI share ~/.nexuscore and the bundled Node 24+ runtime inside the .app.
 # Set NEXUSCORE_APP_DIR to point at Contents/Resources when running from a non-/Applications path.
 set -eu
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-DEFAULT_RES="$(cd "$SCRIPT_DIR/.." && pwd)"
 if [ -n "${NEXUSCORE_APP_DIR:-}" ]; then
   RES_DIR="$NEXUSCORE_APP_DIR"
-elif [ -f "$DEFAULT_RES/app/runtime/dist/cli/main.js" ]; then
-  RES_DIR="$DEFAULT_RES"
 else
-  RES_DIR="/Applications/NexusCore.app/Contents/Resources"
+  # Follow symlinks (e.g. /usr/local/bin/nexuscore -> .../NexusCore.app/Contents/Resources/bin/nexuscore)
+  # using POSIX readlink without -f so it works on macOS 12.0+ as well as Linux/BSD /bin/sh.
+  SELF="$0"
+  HOPS=0
+  while [ -L "$SELF" ]; do
+    HOPS=$((HOPS + 1))
+    if [ "$HOPS" -gt 40 ]; then
+      echo "nexuscore: too many symlink levels resolving $0" >&2
+      exit 1
+    fi
+    TARGET="$(readlink -- "$SELF")"
+    case "$TARGET" in
+      /*) SELF="$TARGET" ;;
+      *) SELF="$(unset CDPATH; cd -- "$(dirname -- "$SELF")" && pwd -P)/$TARGET" ;;
+    esac
+  done
+  SCRIPT_DIR="$(unset CDPATH; cd -- "$(dirname -- "$SELF")" && pwd -P)"
+  DEFAULT_RES="$(unset CDPATH; cd -- "$SCRIPT_DIR/.." && pwd -P)"
+  if [ -f "$DEFAULT_RES/app/runtime/dist/cli/main.js" ]; then
+    RES_DIR="$DEFAULT_RES"
+  else
+    RES_DIR="/Applications/NexusCore.app/Contents/Resources"
+  fi
 fi
 export NEXUSCORE_DATA_DIR="${NEXUSCORE_DATA_DIR:-$HOME/.nexuscore}"
 export NEXUSCORE_NODE_EXE="${NEXUSCORE_NODE_EXE:-$RES_DIR/node/node}"
