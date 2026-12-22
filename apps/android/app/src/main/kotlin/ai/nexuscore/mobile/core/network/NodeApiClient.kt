@@ -17,7 +17,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
- * 节点配对与版本化 HTTP RPC 客户端（对接桌面端 /api/v1/node-rpc/*）。
+ * 节点配对与版本化 HTTP RPC 客户端（对接桌面端 /api/v1/node-rpc/ 下各接口）。
  */
 class NodeApiClient(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
