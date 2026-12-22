@@ -10,7 +10,7 @@
  * 真需要逻辑的命令（等一轮跑完、审批先取凭据、二进制导出）。业务规则
  * 一条都不在这里重写。
  */
-import { UI_PACK_THEME_IDS, type UiPackListResponse, type UiPackActiveResponse, type UiThemeName } from "@nexuscore/contracts";
+import type { UiPackListResponse, UiPackActiveResponse, UiThemeName } from "@nexuscore/contracts";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { SERVER_VERSION } from "../config.js";
@@ -26,7 +26,6 @@ import { WORK_COMMANDS } from "./commands-work.js";
 import { SCHEDULING_COMMANDS } from "./commands-scheduling.js";
 import { STAGE7_COMMANDS } from "./commands-stage7.js";
 import { RELIABILITY_COMMANDS } from "./commands-reliability.js";
-import { inspectDatabase, listDatabaseSnapshots, restoreDatabaseSnapshot } from "../db-guard.js";
 import { basename, join as joinPath } from "node:path";
 import { STRINGS, pick, resolveLocale, type Locale, type Localized } from "./i18n.js";
 import { render } from "./render.js";
@@ -546,6 +545,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
 
   // D10 离线库工具。服务端起不来时也要能用，所以不连 REST。
   "db-check": async (_parsed, context) => {
+    const { inspectDatabase } = await import("../db-guard.js");
     const dir = context.options.dataDir;
     const main = inspectDatabase(joinPath(dir, "nexuscore.db"), "schema_migrations");
     const memory = inspectDatabase(joinPath(dir, "memory", "memory.sqlite3"), "memory_migrations");
@@ -553,6 +553,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
     return { json: { ok, main, memory }, exitCode: ok ? 0 : EXIT.failure };
   },
   "db-snapshots": async (_parsed, context) => {
+    const { listDatabaseSnapshots } = await import("../db-guard.js");
     const dir = context.options.dataDir;
     return { json: { main: listDatabaseSnapshots(joinPath(dir, "nexuscore.db")), memory: listDatabaseSnapshots(joinPath(dir, "memory", "memory.sqlite3")) } };
   },
@@ -563,6 +564,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
         ? "服务端还在跑，不能在它脚下换库。先 nexuscore server stop。"
         : "The server is still running, and swapping its database underneath it isn't safe. Run nexuscore server stop first.");
     }
+    const { listDatabaseSnapshots, restoreDatabaseSnapshot } = await import("../db-guard.js");
     const dir = context.options.dataDir;
     const wanted = parsed.args["snapshot"] as string;
     const which = (parsed.values.get("database") as string | undefined) ?? (basename(wanted).startsWith("memory") ? "memory" : "main");
@@ -813,6 +815,7 @@ const HANDLERS: Record<string, (parsed: Parsed, context: Context, body: Record<s
   },
 
   theme: async (parsed, context) => {
+    const { UI_PACK_THEME_IDS } = await import("@nexuscore/contracts");
     const key = parsed.args["theme"];
     if (key !== undefined && !Object.hasOwn(UI_PACK_THEME_IDS, key)) {
       throw usageError(context.locale, { zh: "请选择内置主题", en: "Choose a built-in theme" }, "ember | plain | abyss");

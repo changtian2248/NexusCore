@@ -2150,6 +2150,18 @@ export class Store {
     this.db = opened.db;
     this.migrated = opened.migrated;
     this.preMigrationSnapshot = opened.snapshot;
+    // 幂等性能索引（不改 schema_migrations 版本号，兼容 v22 库与既有迁移断言）。
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS sessions_updated_idx ON sessions(updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS sessions_kind_updated_idx ON sessions(kind, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS sessions_mission_updated_idx ON sessions(mission_id, updated_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS sessions_project_updated_idx ON sessions(project_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS usage_receipts_created_desc_idx ON usage_receipts(created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS usage_receipts_status_created_idx ON usage_receipts(status, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS usage_receipts_session_created_idx ON usage_receipts(session_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS usage_receipts_mission_created_idx ON usage_receipts(mission_id, created_at DESC, id DESC);
+      CREATE INDEX IF NOT EXISTS usage_receipts_team_created_idx ON usage_receipts(team_id, created_at DESC, id DESC);
+    `);
   }
 
   private closed = false;
@@ -2251,6 +2263,16 @@ export class Store {
       .prepare("SELECT MAX(seq) AS seq FROM events WHERE session_id = ?")
       .get(sessionId) as { seq: number | null };
     return row.seq ?? 0;
+  }
+
+  /** 批量读取全部会话的最新事件序号，消除列表接口 N+1 查询。 */
+  lastSeqBySession(): Map<string, number> {
+    const rows = this.db
+      .prepare("SELECT session_id, MAX(seq) AS seq FROM events GROUP BY session_id")
+      .all() as { session_id: string; seq: number | null }[];
+    const map = new Map<string, number>();
+    for (const row of rows) map.set(row.session_id, row.seq ?? 0);
+    return map;
   }
 
   headSeq(): number {

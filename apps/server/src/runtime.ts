@@ -356,22 +356,28 @@ export class SessionRuntime {
   }
 
   listSessions(opts: { archived?: boolean; projectId?: string } = {}): SessionView[] {
-    return this.store.listSessions()
+    const rows = this.store.listSessions()
       .filter((row) => opts.archived === true ? Boolean(row.archived_at) : opts.archived === false || opts.archived === undefined ? !row.archived_at : true)
-      .filter((row) => opts.projectId === undefined || row.project_id === opts.projectId)
-      .map((row) => toView(row, this.store.lastSeqForSession(row.id)));
+      .filter((row) => opts.projectId === undefined || row.project_id === opts.projectId);
+    if (rows.length === 0) return [];
+    const seqs = this.store.lastSeqBySession();
+    return rows.map((row) => toView(row, seqs.get(row.id) ?? 0));
   }
 
   /** 含归档的普通会话（生命周期中心和搜索对账用）。 */
   listSessionsIncludingArchived(): SessionView[] {
-    return this.store.listSessions().map((row) => toView(row, this.store.lastSeqForSession(row.id)));
+    const rows = this.store.listSessions();
+    if (rows.length === 0) return [];
+    const seqs = this.store.lastSeqBySession();
+    return rows.map((row) => toView(row, seqs.get(row.id) ?? 0));
   }
 
   /** 全部会话（含使命内部会话）。 */
   listAllSessions(): SessionView[] {
-    return this.store
-      .listAllSessions()
-      .map((row) => toView(row, this.store.lastSeqForSession(row.id)));
+    const rows = this.store.listAllSessions();
+    if (rows.length === 0) return [];
+    const seqs = this.store.lastSeqBySession();
+    return rows.map((row) => toView(row, seqs.get(row.id) ?? 0));
   }
 
   /** C9 删除前检查：有活回合或正在启动回合就不能删。 */

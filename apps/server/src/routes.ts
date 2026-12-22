@@ -152,7 +152,7 @@ import type { DispatchService } from "./dispatch/service.js";
 import { setGlobalInteractiveReserve } from "./budget/gate.js";
 import { listReceipts } from "./budget/ledger.js";
 import type { BudgetService } from "./budget/service.js";
-import { ledgerSummary, receiptView } from "./budget/views.js";
+import { ledgerSummary, receiptViews } from "./budget/views.js";
 import type { IsolationService } from "./isolation/service.js";
 import { HttpError } from "./errors.js";
 import type { InstallCenter } from "./install/engine.js";
@@ -994,7 +994,7 @@ function registerBudgetRoutes(app: FastifyInstance, budget: BudgetService, store
         ...(query["session_id"] ? { sessionId: query["session_id"] } : {}),
         limit,
       });
-      return { receipts: rows.map((row) => receiptView(store, row)) };
+      return { receipts: receiptViews(store, rows) };
     });
     app.patch("/api/v1/budget/global-pool", async (request) => {
       const body = parseBody(patchGlobalBudgetBodySchema, request.body);
