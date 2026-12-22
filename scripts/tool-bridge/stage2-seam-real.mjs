@@ -28,8 +28,8 @@ const SECRET_FILE = join(homedir(), ".nexuscore-secrets/minimax.env");
 
 // 密钥只为两件事进本进程：脱敏扫描的针。注入走凭据库，不走这里。
 const KEY = readFileSync(SECRET_FILE, "utf8")
-  .split("\n").map((l) => l.match(/^\s*(?:export\s+)?MINIMAX_API_KEY\s*=\s*(.*)\s*$/))
-  .find(Boolean)?.[1].replace(/^["']|["']$/g, "");
+  .split(/\r?\n/).map((l) => l.match(/^\s*(?:export\s+)?MINIMAX_API_KEY\s*=\s*(.*)\s*$/))
+  .find(Boolean)?.[1]?.trim().replace(/^["']|["']$/g, "");
 if (!KEY) throw new Error("密钥文件里没有 MINIMAX_API_KEY");
 for (const k of Object.keys(process.env)) if (k.startsWith("ANTHROPIC_") || k.startsWith("MINIMAX_")) delete process.env[k];
 process.env.DISABLE_TELEMETRY = "1";
@@ -101,6 +101,7 @@ const app = await createApp(
   },
 );
 
+try {
 const steps = [];
 app.credentials.initialize("stage2-seam-throwaway-passphrase");
 const provider = app.providers.createProvider({
@@ -139,7 +140,8 @@ steps.push({
   scopes: binding?.scopes.map((s) => ({ scope_id: s.scope_id, kind: s.kind, reason: s.reason })),
   manual_grants: 0,
 });
-const projectScope = binding.scopes.find((s) => s.kind === "project")?.scope_id;
+const projectScope = binding?.scopes.find((s) => s.kind === "project")?.scope_id;
+if (!projectScope) throw new Error("会话未绑定 project 作用域");
 
 const PROMPT =
   "这是 NexusCore 第二阶段的缝合验证。请依次做，不要用 Bash 或文件工具：" +
@@ -214,7 +216,9 @@ console.log(`轮次 ${turnRow.status}，审计 ${audit.length}，条目 ${entrie
 console.log("收据:", receipt && { status: receipt.status, reserved: receipt.reserved_tokens, settled: receipt.settled_tokens, input: receipt.input_tokens, output: receipt.output_tokens, total: receipt.total_tokens, source: receipt.usage_source, instance: receipt.instance_id === instance.id, model: receipt.model_requested });
 console.log("助手:", text.slice(0, 500));
 if (turnRow.error_json) console.log("错误:", turnRow.error_json.slice(0, 600));
-await app.close();
-forwarder.close();
-rmSync(dir, { recursive: true, force: true });
 if (!ok) process.exitCode = 2;
+} finally {
+  await app.close().catch(() => {});
+  forwarder.close();
+  rmSync(dir, { recursive: true, force: true });
+}

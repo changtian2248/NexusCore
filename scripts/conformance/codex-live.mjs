@@ -294,7 +294,18 @@ try {
     security_audit_sample: secAudit,
   };
 
-  // 落盘前泄露扫描。
+  // 落盘前脱敏并泄露扫描。
+  const scrubDeep = (value) => {
+    if (typeof value === "string") return scrub(value);
+    if (Array.isArray(value)) return value.map(scrubDeep);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubDeep(v)]));
+    }
+    return value;
+  };
+  report.tool_bridge_audit = scrubDeep(toolAudit);
+  report.usage_receipts = scrubDeep(receipts);
+  report.security_audit_sample = scrubDeep(secAudit);
   const rawReport = JSON.stringify(report, null, 2);
   const rawFixture = readFileSync(FIXTURE_PATH, "utf8");
   const combined = rawReport + "\n" + rawFixture;
@@ -302,6 +313,7 @@ try {
   if (PROXY_PASS && combined.includes(PROXY_PASS)) leakHits.push("PROXY_PASS");
   if (/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/.test(combined)) leakHits.push("JWT_PATTERN");
   if (/sk-[A-Za-z0-9_-]{16,}/.test(combined)) leakHits.push("SK_KEY_PATTERN");
+  if (combined.includes("/home/hatch")) leakHits.push("HOME_PATH_PATTERN");
   report.key_scan_hits = leakHits;
 
   writeFileSync(OUT_FILE, JSON.stringify(report, null, 2) + "\n", "utf8");

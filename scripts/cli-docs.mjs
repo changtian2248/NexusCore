@@ -12,10 +12,10 @@
 // 用法：先构建服务端，再 node scripts/cli-docs.mjs
 import { readFileSync, writeFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const { COMMANDS } = await import(join(ROOT, "apps/server/dist/cli/main.js"));
+const { COMMANDS } = await import(pathToFileURL(join(ROOT, "apps/server/dist/cli/main.js")).href);
 
 /* ---------- 测试证据 ---------- */
 const test = [

@@ -11,7 +11,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { testDesktop } from "./_theme-browser.mjs";
 import { observeMedia } from "./_observe-media.mjs";
 
-const out = path.resolve(process.env.NEXUSCORE_THEME_EVIDENCE);
+const evidenceDir = process.env.NEXUSCORE_THEME_EVIDENCE;
+if (!evidenceDir) {
+  console.error("Missing NEXUSCORE_THEME_EVIDENCE");
+  process.exit(2);
+}
+const out = path.resolve(evidenceDir);
+fs.mkdirSync(out, { recursive: true });
 const base = fs.mkdtempSync(path.join(os.tmpdir(), "nxc-pulse-"));
 const socket = path.join(base,"audio");
 const sink = "nexus_test";
@@ -24,6 +30,8 @@ const service = spawn("pulseaudio", [
   "-L","module-native-protocol-unix socket="+socket+" auth-cookie-enabled=0 auth-anonymous=1",
   "-L","module-null-sink sink_name="+sink+" rate=48000 channels=2",
 ],{env:serverEnv,stdio:["ignore","ignore","inherit"]});
+let serviceError = null;
+service.on("error", (err) => { serviceError = err; });
 const result = {};
 let closeRecorder;
 async function close(child) {
@@ -70,7 +78,7 @@ async function capture(key) {
 
 try {
   for(let i=0;!fs.existsSync(socket);i++){
-    if(i>120 || service.exitCode!==null)throw new Error("PulseAudio failed");
+    if(serviceError || i>120 || service.exitCode!==null)throw new Error("PulseAudio failed" + (serviceError ? ": " + serviceError.message : ""));
     await delay(30);
   }
   process.env.PULSE_SERVER=serverEnv.PULSE_SERVER;

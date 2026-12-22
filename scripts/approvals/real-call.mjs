@@ -27,8 +27,8 @@ const SECRET_FILE = join(homedir(), ".nexuscore-secrets/minimax.env");
 
 // 密钥只为两件事进本进程：脱敏扫描的针。注入走凭据库，不走这里。
 const KEY = readFileSync(SECRET_FILE, "utf8")
-  .split("\n").map((l) => l.match(/^\s*(?:export\s+)?MINIMAX_API_KEY\s*=\s*(.*)\s*$/))
-  .find(Boolean)?.[1].replace(/^["']|["']$/g, "");
+  .split(/\r?\n/).map((l) => l.match(/^\s*(?:export\s+)?MINIMAX_API_KEY\s*=\s*(.*)\s*$/))
+  .find(Boolean)?.[1]?.trim().replace(/^["']|["']$/g, "");
 if (!KEY) throw new Error("密钥文件里没有 MINIMAX_API_KEY");
 for (const k of Object.keys(process.env)) if (k.startsWith("ANTHROPIC_") || k.startsWith("MINIMAX_")) delete process.env[k];
 process.env.DISABLE_TELEMETRY = "1";
@@ -47,12 +47,25 @@ async function localProxyForwarder() {
   const auth = Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString("base64");
   const server = net.createServer((client) => {
     let buf = Buffer.alloc(0);
-    client.once("data", (chunk) => {
+    let connected = false;
+    let upstreamSocket = null;
+    client.on("error", () => upstreamSocket?.destroy());
+    const onClientData = (chunk) => {
+      if (connected && upstreamSocket) { upstreamSocket.write(chunk); return; }
       buf = Buffer.concat([buf, chunk]);
       const head = buf.toString("latin1");
+      const headerEnd = head.indexOf("\r\n\r\n");
+      if (headerEnd === -1) {
+        if (buf.length > 16384) client.destroy();
+        return;
+      }
+      client.off("data", onClientData);
       const m = head.match(/^CONNECT ([^ ]+) HTTP\/1\.[01]\r\n/);
       if (!m) { client.destroy(); return; }
-      const upstreamSocket = net.connect(Number(u.port), u.hostname, () => {
+      const pending = [];
+      const bufferRest = (c) => pending.push(c);
+      client.on("data", bufferRest);
+      upstreamSocket = net.connect(Number(u.port) || (u.protocol === "https:" ? 443 : 80), u.hostname, () => {
         upstreamSocket.write(`CONNECT ${m[1]} HTTP/1.1\r\nHost: ${m[1]}\r\nProxy-Authorization: Basic ${auth}\r\n\r\n`);
       });
       let upBuf = Buffer.alloc(0);
@@ -61,19 +74,22 @@ async function localProxyForwarder() {
         const idx = upBuf.indexOf("\r\n\r\n");
         if (idx === -1) return;
         upstreamSocket.off("data", onData);
+        client.off("data", bufferRest);
         const status = upBuf.toString("latin1", 0, idx).split("\r\n")[0];
         if (!/ 200 /.test(status)) { client.destroy(); upstreamSocket.destroy(); return; }
+        connected = true;
         client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
         const rest = upBuf.subarray(idx + 4);
         if (rest.length) client.write(rest);
-        const clientRest = buf.subarray(head.indexOf("\r\n\r\n") + 4);
+        const clientRest = buf.subarray(headerEnd + 4);
         if (clientRest.length) upstreamSocket.write(clientRest);
+        for (const c of pending) upstreamSocket.write(c);
         client.pipe(upstreamSocket); upstreamSocket.pipe(client);
       };
       upstreamSocket.on("data", onData);
       upstreamSocket.on("error", () => client.destroy());
-      client.on("error", () => upstreamSocket.destroy());
-    });
+    };
+    client.on("data", onClientData);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return { url: `http://127.0.0.1:${server.address().port}`, close: () => server.close() };
@@ -100,6 +116,7 @@ const app = await createApp(
   },
 );
 
+try {
 const steps = [];
 app.credentials.initialize("a7-throwaway-passphrase");
 const provider = app.providers.createProvider({
@@ -162,10 +179,10 @@ async function runTurn(sessionId, prompt, decide) {
   const row = app.store.getTurn(turn.turn_id);
   const events = app.runtime.eventsPage(0, 1000, sessionId).events.filter((e) => e.turn_id === turn.turn_id);
   return {
-    turn_id: turn.turn_id, status: row.status, duration_ms: Date.now() - started,
+    turn_id: turn.turn_id, status: row?.status ?? "unknown", duration_ms: Date.now() - started,
     waiting_approval_observed: waitingObserved,
-    usage: row.usage_json ? JSON.parse(row.usage_json) : null,
-    error: row.error_json ? JSON.parse(row.error_json) : null,
+    usage: row?.usage_json ? JSON.parse(row.usage_json) : null,
+    error: row?.error_json ? JSON.parse(row.error_json) : null,
     approvals: seen.map((i) => ({ id: i.id, tool_name: i.tool_name, action_kind: i.action_kind, summary: i.summary, risk: i.risk })),
     event_types: events.map((e) => e.type),
     assistant_text: events.filter((e) => e.type === "item.text.delta").map((e) => e.data.delta ?? "").join("").slice(0, 800),
@@ -229,7 +246,9 @@ for (const s of steps.slice(1)) {
   console.log("  ", (s.assistant_text ?? "").replace(/\s+/g, " ").slice(0, 220));
 }
 console.log("verdict=", evidence.verdict, "output_tokens=", evidence.total_output_tokens);
-await app.close();
-forwarder.close();
-rmSync(dir, { recursive: true, force: true });
 if (!ok) process.exitCode = 2;
+} finally {
+  await app.close().catch(() => {});
+  forwarder.close();
+  rmSync(dir, { recursive: true, force: true });
+}
