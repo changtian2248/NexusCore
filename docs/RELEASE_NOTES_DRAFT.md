@@ -1,6 +1,6 @@
 # NexusCore 发布说明草稿（未发布 / Draft — 待青柠拍板版本号）
 
-> **状态**：草稿，尚未打 tag、尚未发布。仓库当前 `package.json` 版本为 `0.1.0`，**切勿在对外文案中称为 v1.0**。正式版本号、发布渠道与首发口径待青柠拍板后，再将定稿移入 `CHANGELOG.md` 并切 `v*` tag。
+> **状态**：草稿，尚未打 tag、尚未发布。仓库当前 `package.json` 版本为 `0.9.0`，**切勿在对外文案中称为 v1.0**。正式版本号、发布渠道与首发口径待青柠拍板后，再将定稿移入 `CHANGELOG.md` 并切 `v*` tag。
 
 - **草稿日期**：2026-12-22
 - **代码分支**：`nexuscore-backend-stage8`（本地收口，未推送）
@@ -54,7 +54,7 @@
 
 ## English Draft Summary
 
-**Status:** Unreleased draft. Repo version is `0.1.0`; **do not call it v1.0**. Version, tag, and public launch notes await sign-off.
+**Status:** Unreleased draft. Repo version is `0.9.0`; **do not call it v1.0**. Version, tag, and public launch notes await sign-off.
 
 - **Highlights:** Merged Plain / Ember / Abyss themes, quota center, dispatch rules, team identity rotation & message verification, process sandbox canary, background resource profiles, ≤680px read-only mobile view, onboarding wizard, native tray & opt-in autostart (off by default), **reversible global pause** (`GET/POST /api/v1/runtime/pause`, `POST /api/v1/runtime/resume`, CLI `runtime pause-status|pause|resume`, tray menu toggle & Settings card — holds background workers and auto-drain without cancelling in-flight turns, independent from emergency stop), Ed25519 release-signing chain (`c3a37179642a7e88`), and `build-linux.sh` fixes (`DEBIAN/control` backticks & undefined `$ICON_SRC`).
 - **CLI docs:** **404 commands (A 379 / B 11 / C 14)** across **394 `/api/v1` routes** (4 intentionally uncovered).
