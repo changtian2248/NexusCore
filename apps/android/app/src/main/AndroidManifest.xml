@@ -17,6 +17,11 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- Android 11+ 包可见性声明：仅用于探测 Shizuku 是否安装（绝不伪装系统包名） -->
+    <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+    </queries>
+
     <!-- 后台连接、悬浮窗保活与本地引擎前台服务（Android 14+ 声明 specialUse） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
