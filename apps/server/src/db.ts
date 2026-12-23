@@ -2108,6 +2108,179 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         ON dispatch_routing_rules(enabled, priority DESC, created_at ASC);
     `,
   },
+  {
+    // 阶段 1 / 阶段 4：多端节点通信协议与手机操控授权骨架。
+    // 长期设备配对信任（node_peers + identity_credentials.remote_device）
+    // 与单次任务手机操控授权（phone_control_sessions）严格分表存储。
+    version: 23,
+    sql: `
+      CREATE TABLE IF NOT EXISTS node_peers (
+        id TEXT PRIMARY KEY,
+        node_id TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        address TEXT,
+        port INTEGER,
+        tls INTEGER NOT NULL DEFAULT 0,
+        trust_status TEXT NOT NULL,
+        credential_id TEXT,
+        credential_fingerprint TEXT,
+        scopes_json TEXT NOT NULL DEFAULT '[]',
+        capabilities_json TEXT NOT NULL DEFAULT '{}',
+        connection_state TEXT NOT NULL DEFAULT 'disconnected',
+        reconnect_attempt INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        protocol_version INTEGER NOT NULL DEFAULT 1,
+        device_model TEXT,
+        os_version TEXT,
+        app_version TEXT,
+        paired_at TEXT,
+        connected_at TEXT,
+        last_seen_at TEXT,
+        revoked_at TEXT,
+        revoked_reason TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS node_peers_trust_idx
+        ON node_peers(trust_status, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS node_pair_invites (
+        id TEXT PRIMARY KEY,
+        node_id TEXT NOT NULL,
+        code_hash TEXT NOT NULL UNIQUE,
+        code_hint TEXT NOT NULL,
+        display_name_hint TEXT,
+        address TEXT NOT NULL,
+        port INTEGER NOT NULL,
+        tls INTEGER NOT NULL DEFAULT 0,
+        max_uses INTEGER NOT NULL DEFAULT 1,
+        uses_count INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS node_pair_invites_exp_idx
+        ON node_pair_invites(expires_at, revoked_at);
+
+      CREATE TABLE IF NOT EXISTS node_pair_requests (
+        id TEXT PRIMARY KEY,
+        invite_id TEXT NOT NULL REFERENCES node_pair_invites(id),
+        poll_token_hash TEXT NOT NULL,
+        peer_node_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        address TEXT,
+        port INTEGER,
+        tls INTEGER NOT NULL DEFAULT 0,
+        device_model TEXT,
+        os_version TEXT,
+        app_version TEXT,
+        capabilities_json TEXT NOT NULL DEFAULT '{}',
+        protocol_version INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL,
+        issued_peer_id TEXT,
+        decision_reason TEXT,
+        decided_by TEXT,
+        decided_at TEXT,
+        credential_delivered_at TEXT,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS node_pair_requests_status_idx
+        ON node_pair_requests(status, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS node_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL,
+        source_node_id TEXT NOT NULL,
+        target_node_id TEXT,
+        ts TEXT NOT NULL,
+        data_json TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS node_events_target_seq_idx
+        ON node_events(target_node_id, seq ASC);
+
+      CREATE TABLE IF NOT EXISTS phone_control_sessions (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        initiating_node_id TEXT NOT NULL,
+        peer_id TEXT NOT NULL REFERENCES node_peers(id),
+        target_node_id TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        status TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        auth_request_hash TEXT NOT NULL,
+        overlay_required INTEGER NOT NULL DEFAULT 1,
+        overlay_permission TEXT NOT NULL DEFAULT 'unknown',
+        overlay_visible INTEGER NOT NULL DEFAULT 0,
+        harness_permission_preset TEXT,
+        stop_source TEXT,
+        stop_reason TEXT,
+        failure_reason TEXT,
+        cancelled_action_count INTEGER NOT NULL DEFAULT 0,
+        requested_at TEXT NOT NULL,
+        authorized_at TEXT,
+        started_at TEXT,
+        ended_at TEXT,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS phone_control_sessions_peer_status_idx
+        ON phone_control_sessions(peer_id, status, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS phone_control_sessions_task_idx
+        ON phone_control_sessions(task_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS phone_control_actions (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES phone_control_sessions(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        target_package TEXT,
+        target_app_label TEXT,
+        target_component TEXT,
+        target_category TEXT,
+        params_json TEXT NOT NULL DEFAULT '{}',
+        requires_external_confirm INTEGER NOT NULL DEFAULT 0,
+        external_confirm_status TEXT NOT NULL DEFAULT 'not_required',
+        external_confirm_decided_by TEXT,
+        external_confirm_decided_at TEXT,
+        status TEXT NOT NULL,
+        reject_reason TEXT,
+        error_message TEXT,
+        result_json TEXT,
+        idempotency_key TEXT,
+        created_at TEXT NOT NULL,
+        dispatched_at TEXT,
+        ended_at TEXT,
+        UNIQUE (session_id, seq)
+      );
+      CREATE INDEX IF NOT EXISTS phone_control_actions_session_status_idx
+        ON phone_control_actions(session_id, status, seq ASC);
+      CREATE UNIQUE INDEX IF NOT EXISTS phone_control_actions_idem_idx
+        ON phone_control_actions(session_id, idempotency_key)
+        WHERE idempotency_key IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS phone_control_blocklist (
+        package_pattern TEXT PRIMARY KEY,
+        app_label TEXT,
+        reason TEXT,
+        added_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS phone_control_device_states (
+        peer_id TEXT PRIMARY KEY REFERENCES node_peers(id) ON DELETE CASCADE,
+        overlay_json TEXT,
+        bridge_json TEXT,
+        updated_at TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 export class Store {

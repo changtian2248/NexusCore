@@ -51,6 +51,11 @@ import type { SettingsService } from "./settings/service.js";
 import type { SecurityServices } from "./security/routes.js";
 import { registerDesktopLifecycleRoutes } from "./desktop/routes.js";
 import type { DesktopLifecycleService } from "./desktop/service.js";
+import { registerNodeRoutes } from "./nodes/routes.js";
+import type { NodeService } from "./nodes/service.js";
+import type { NodeWsHub } from "./nodes/ws-hub.js";
+import { registerPhoneControlRoutes } from "./phone-control/routes.js";
+import type { PhoneControlService } from "./phone-control/service.js";
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -107,6 +112,9 @@ export async function startServer(
     quotaCenter?: QuotaCenterService;
     work?: WorkService;
     desktop?: DesktopLifecycleService;
+    nodes?: NodeService;
+    nodeWsHub?: NodeWsHub;
+    phoneControl?: PhoneControlService;
   } = {},
 ): Promise<RunningServer> {
   const app = Fastify({ logger: options.log ?? false, forceCloseConnections: true });
@@ -178,6 +186,8 @@ export async function startServer(
   if (options.desktop) registerDesktopLifecycleRoutes(app, options.desktop);
   if (options.quotaCenter) registerQuotaCenterRoutes(app, options.quotaCenter);
   if (options.work) registerWorkRoutes(app, options.work, runtime);
+  if (options.nodes) registerNodeRoutes(app, options.nodes, options.nodeWsHub);
+  if (options.phoneControl) registerPhoneControlRoutes(app, options.phoneControl);
 
   // 本轮启动时间：runtime 信息端点与 runtime/server.json 共用同一个值。
   const startedAt = new Date().toISOString();
@@ -207,6 +217,15 @@ export async function startServer(
 
   app.server.on("upgrade", (request, socket, head) => {
     const url = new URL(request.url ?? "/", `http://${config.host}`);
+    if (url.pathname === "/node/ws") {
+      if (!options.nodeWsHub) {
+        socket.write("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n");
+        socket.destroy();
+        return;
+      }
+      options.nodeWsHub.handleUpgrade(request, socket, head, config.host);
+      return;
+    }
     if (url.pathname !== "/ws") {
       socket.destroy();
       return;
@@ -304,6 +323,15 @@ export async function startServer(
     }
   });
 
+  // 节点与手机操控协议事件同步推送到桌面 /ws，供 Astra 前端实时刷新（不进会话 events 表）。
+  const unsubNodeEvents = options.nodes?.subscribeEvents((event) => {
+    const kind = event.type.startsWith("phone_control.") ? "phone_control.event" : "node.event";
+    const payload = JSON.stringify({ type: kind, event } satisfies WsServerMessage);
+    for (const live of sockets) {
+      if (live.ws.readyState === live.ws.OPEN) live.ws.send(payload);
+    }
+  });
+
   const unsubscribe = runtime.subscribe((event) => {
     const payload = JSON.stringify({ type: "event", event } satisfies WsServerMessage);
     for (const live of sockets) {
@@ -322,6 +350,7 @@ export async function startServer(
     unsubBackup?.();
     unsubTeam?.();
     unsubMission?.();
+    unsubNodeEvents?.();
     wss.close();
     const code = (error as { code?: string }).code;
     if (code === "EADDRINUSE") {
@@ -347,6 +376,7 @@ export async function startServer(
       unsubBackup?.();
       unsubTeam?.();
       unsubMission?.();
+      unsubNodeEvents?.();
       for (const live of sockets) live.ws.close(1001);
       wss.close();
       await app.close();

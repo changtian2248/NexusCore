@@ -58,6 +58,11 @@ function makeRunner(dir: string, extraEnv: Record<string, string> = {}) {
   delete env["NEXUSCORE_PORT"];
   delete env["NEXUSCORE_AUTH_TOKEN"];
   delete env["NEXUSCORE_LANG"];
+  // macOS runner 可能预设 LC_ALL/LC_MESSAGES，在 POSIX locale 优先级里高于 LANG，
+  // 不清掉的话上面显式注入的 LANG=zh_CN.UTF-8 会被盖成英文。
+  delete env["LC_ALL"];
+  delete env["LC_MESSAGES"];
+  delete env["LANGUAGE"];
   const run = async (
     label: string,
     args: string[],

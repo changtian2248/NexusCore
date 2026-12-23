@@ -102,7 +102,7 @@ describe("A10 Linux 探测（BUG-A10-1 的回归）", () => {
     const dir = scratch();
     const prefix = join(dir.root, "npm-global");
     mkdirSync(join(prefix, "bin"), { recursive: true });
-    writeRealisticSlot(join(prefix, "lib"), "@openai/codex", "0.179.0");
+    writeRealisticSlot(join(prefix, "lib"), "@openai/codex", "0.179.0", "linux");
     // PATH 里只有空的 bin（全局 bin 没装 shim 的形态），包靠布局反推。
     const descriptor = await new CodexAdapter({
       homeDir: dir.home,
@@ -232,7 +232,7 @@ describe("A10 Windows 形态防回归", () => {
     assert.equal(agy.detection?.source, "default_location");
 
     const appData = join(dir.root, "Roaming");
-    writeRealisticSlot(join(appData, "npm"), "@openai/codex", "0.179.0");
+    writeRealisticSlot(join(appData, "npm"), "@openai/codex", "0.179.0", "win32");
     const codex = await new CodexAdapter({
       homeDir: dir.home,
       dataDir: dir.data,

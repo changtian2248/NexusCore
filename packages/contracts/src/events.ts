@@ -4,6 +4,7 @@ import { installJobSchema } from "./install.js";
 import { attachmentViewSchema, sessionViewSchema } from "./session.js";
 import type { TeamEvent } from "./team.js";
 import type { MissionEvent } from "./ct/mission-events.js";
+import type { NodeProtocolEvent } from "./nodes.js";
 import { approvalItemSchema } from "./approvals.js";
 import { eventDataSchemasV2Additions } from "./contract-v2.js";
 
@@ -213,4 +214,7 @@ export type WsServerMessage =
   // 团队事件实时广播。不写入会话 events 表，不影响 seq / ready。
   | { type: "team.event"; event: TeamEvent }
   // CT1 追加：使命事件实时广播。
-  | { type: "mission.event"; event: MissionEvent };
+  | { type: "mission.event"; event: MissionEvent }
+  // 多端节点协议与手机操控实时广播（不进会话 events 表，不影响 seq / ready）。
+  | { type: "node.event"; event: NodeProtocolEvent }
+  | { type: "phone_control.event"; event: NodeProtocolEvent };

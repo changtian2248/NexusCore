@@ -8,10 +8,10 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { readBuildInfo } from "../src/build-info.js";
@@ -136,5 +136,137 @@ describe("stage6 打包：忙着的服务端、构建信息、旧产物", () => 
       assert.deepEqual(JSON.parse(readFileSync(join(REPO, pkg), "utf8")).files, ["dist"], pkg);
     }
     assert.match(readFileSync(join(REPO, ".gitattributes"), "utf8"), /\*\.sh text eol=lf/);
+  });
+
+  it("macOS CLI shim 通过 install-cli.sh 软链调用时解析真实 .app 路径（兼容无 readlink -f）", () => {
+    const shimSrc = readFileSync(join(REPO, "packaging", "macos", "nexuscore"), "utf8");
+    assert.match(shimSrc, /^#!\/bin\/sh\n/);
+    assert.doesNotMatch(shimSrc, /\r/);
+    assert.doesNotMatch(shimSrc, /readlink\s+-f\b/, "macOS 12.0–12.2 的 BSD readlink 不支持 -f");
+    assert.match(shimSrc, /readlink\b/);
+    if (process.platform === "win32") return;
+
+    const root = tempDir("nxc-macos-shim-");
+    try {
+      const appDir = join(root, "mount dir", "NexusCore.app", "Contents", "Resources");
+      const binInApp = join(appDir, "bin");
+      const nodeDir = join(appDir, "node");
+      const cliDir = join(appDir, "app", "runtime", "dist", "cli");
+      mkdirSync(binInApp, { recursive: true });
+      mkdirSync(nodeDir, { recursive: true });
+      mkdirSync(cliDir, { recursive: true });
+
+      const shimDst = join(binInApp, "nexuscore");
+      const installDst = join(appDir, "install-cli.sh");
+      copyFileSync(join(REPO, "packaging", "macos", "nexuscore"), shimDst);
+      copyFileSync(join(REPO, "packaging", "macos", "install-cli.sh"), installDst);
+      chmodSync(shimDst, 0o755);
+      chmodSync(installDst, 0o755);
+
+      const cliEntry = join(cliDir, "main.js");
+      writeFileSync(cliEntry, "// stub cli entry\n");
+
+      const fakeNode = join(nodeDir, "node");
+      writeFileSync(
+        fakeNode,
+        [
+          "#!/bin/sh",
+          "printf 'RES_NODE=%s\\n' \"$0\"",
+          "printf 'SCRIPT=%s\\n' \"$1\"",
+          "printf 'NODE_EXE=%s\\n' \"${NEXUSCORE_NODE_EXE:-}\"",
+          "printf 'DATA_DIR=%s\\n' \"${NEXUSCORE_DATA_DIR:-}\"",
+          "shift",
+          "for arg in \"$@\"; do printf 'ARG=%s\\n' \"$arg\"; done",
+          "",
+        ].join("\n"),
+      );
+      chmodSync(fakeNode, 0o755);
+
+      const installBin = join(root, "bin dir");
+      const fakeHome = join(root, "clean home");
+      mkdirSync(fakeHome, { recursive: true });
+      const cleanEnv: NodeJS.ProcessEnv = {
+        PATH: process.env["PATH"] ?? "/usr/bin:/bin",
+        HOME: fakeHome,
+      };
+
+      const installRes = spawnSync("sh", [installDst], {
+        env: { ...cleanEnv, NEXUSCORE_CLI_INSTALL_DIR: installBin },
+        encoding: "utf8",
+      });
+      assert.equal(installRes.status, 0, installRes.stderr);
+
+      const expectedRes = realpathSync(appDir);
+      const expectedLines = [
+        `RES_NODE=${join(expectedRes, "node", "node")}`,
+        `SCRIPT=${join(expectedRes, "app", "runtime", "dist", "cli", "main.js")}`,
+        `NODE_EXE=${join(expectedRes, "node", "node")}`,
+        `DATA_DIR=${join(fakeHome, ".nexuscore")}`,
+        "ARG=session",
+        "ARG=clean install",
+      ].join("\n") + "\n";
+
+      // 1. 直接调用
+      const direct = spawnSync(shimDst, ["session", "clean install"], { env: cleanEnv, encoding: "utf8" });
+      assert.equal(direct.status, 0, direct.stderr);
+      assert.equal(direct.stdout, expectedLines);
+
+      // 2. install-cli.sh 创建的绝对软链（复现 CI Step 12）
+      const installed = join(installBin, "nexuscore");
+      const viaInstall = spawnSync(installed, ["session", "clean install"], { env: cleanEnv, encoding: "utf8" });
+      assert.equal(viaInstall.status, 0, viaInstall.stderr);
+      assert.equal(viaInstall.stdout, expectedLines);
+
+      // 3. 相对软链 + CDPATH 污染
+      const relDir = join(root, "rel bin");
+      mkdirSync(relDir, { recursive: true });
+      const relLink = join(relDir, "nexuscore");
+      symlinkSync(relative(relDir, shimDst), relLink);
+      const viaRel = spawnSync(relLink, ["session", "clean install"], {
+        env: { ...cleanEnv, CDPATH: root },
+        encoding: "utf8",
+      });
+      assert.equal(viaRel.status, 0, viaRel.stderr);
+      assert.equal(viaRel.stdout, expectedLines);
+
+      // 4. 多级软链
+      const chainLink = join(relDir, "nexuscore-chain");
+      symlinkSync(installed, chainLink);
+      const viaChain = spawnSync(chainLink, ["session", "clean install"], { env: cleanEnv, encoding: "utf8" });
+      assert.equal(viaChain.status, 0, viaChain.stderr);
+      assert.equal(viaChain.stdout, expectedLines);
+
+      // 5. NEXUSCORE_APP_DIR 显式覆盖
+      const overrideDir = join(root, "override res");
+      const overrideNodeDir = join(overrideDir, "node");
+      mkdirSync(overrideNodeDir, { recursive: true });
+      const overrideNode = join(overrideNodeDir, "node");
+      writeFileSync(overrideNode, "#!/bin/sh\nprintf 'OVERRIDE=%s\\n' \"$1\"\n");
+      chmodSync(overrideNode, 0o755);
+      const viaOverride = spawnSync(installed, ["version"], {
+        env: { ...cleanEnv, NEXUSCORE_APP_DIR: overrideDir },
+        encoding: "utf8",
+      });
+      assert.equal(viaOverride.status, 0, viaOverride.stderr);
+      assert.equal(viaOverride.stdout, `OVERRIDE=${join(overrideDir, "app", "runtime", "dist", "cli", "main.js")}\n`);
+
+      // 6. 软链跳数超限（防御性上限）必须报错退出，不得死循环
+      const fakeReadlinkBin = join(root, "fake-readlink-bin");
+      mkdirSync(fakeReadlinkBin, { recursive: true });
+      const fakeReadlink = join(fakeReadlinkBin, "readlink");
+      // 始终回指自身软链路径，绕过内核 ELOOP，真实触发脚本内的 HOPS > 40 保护。
+      writeFileSync(fakeReadlink, `#!/bin/sh\nprintf '%s\\n' "${installed}"\n`);
+      chmodSync(fakeReadlink, 0o755);
+      const loopExec = spawnSync(installed, ["version"], {
+        env: { ...cleanEnv, PATH: `${fakeReadlinkBin}:${cleanEnv["PATH"] ?? ""}` },
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      assert.equal(loopExec.status, 1);
+      assert.equal(loopExec.signal, null);
+      assert.match(loopExec.stderr, /too many symlink levels/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

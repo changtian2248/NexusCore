@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -83,7 +83,9 @@ describe("第七阶段线一（脚本假适配器，验服务端语义）", () =
   const noid = scripted("noid", { nativeId: false });
   let root: string;
   before(async () => {
-    root = mkdtempSync(join(tmpdir(), "nx7-"));
+    // macOS 上 tmpdir() 位于 /var/folders（软链到 /private/var/folders），服务端
+    // canonicalPath 会做 realpath，测试夹具根路径须同样 realpath 后再做等值比较。
+    root = realpathSync(mkdtempSync(join(tmpdir(), "nx7-")));
     app = await boot([echo, other, noid]);
   });
   after(async () => { await app.close(); });

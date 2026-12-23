@@ -523,3 +523,7 @@ export * from "./settings.js";
 
 // A10/A11 追加：Node engines 判断（打包门槛、安装预检、环境诊断共用一份）。
 export * from "./engines.js";
+
+// 多端节点通信协议（阶段 1）与手机操控授权骨架（阶段 4）。
+export * from "./nodes.js";
+export * from "./phone-control.js";

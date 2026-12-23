@@ -51,12 +51,24 @@ export type Actor =
       credentialId: string;
       fingerprint: string;
       scopes: string[];
+    }
+  // 阶段 1：已批准配对的远端节点设备凭据（nxd_）。只能调用 /api/v1/node-rpc/* 与 /node/ws，
+  // 绝不是「小一号的 owner」，更不代表手机操控任务授权。
+  | {
+      kind: "remote-device";
+      id: string; // node_peers.id
+      nodeId: string; // node_peers.node_id
+      credentialId: string;
+      fingerprint: string;
+      scopes: string[];
     };
 
 export const SESSION_CREDENTIAL_PREFIX = "nxs_";
 /** 会话凭据现在能做的全部事。扩权必须改这里并配负例，别在路由里偷偷放行。 */
 export const SESSION_CREDENTIAL_SCOPES = ["memory:tools"] as const;
 export const TEAM_IDENTITY_PRINCIPAL_KIND = "team_identity";
+export const REMOTE_DEVICE_CREDENTIAL_PREFIX = "nxd_";
+export const REMOTE_DEVICE_PRINCIPAL_KIND = "remote_device";
 
 export function teamIdentityPrincipalId(teamId: string, memberId: string): string {
   return `${teamId}:${memberId}`;
@@ -275,6 +287,45 @@ export class IdentityService {
   }
 
   /**
+   * 阶段 1：为已配对设备签发一枚新的 nxd_ 凭据，同设备旧凭据当场吊销。
+   * 明文只在返回值中出现一次；库里只存 sha256 哈希。
+   */
+  issueRemoteDeviceCredential(peerId: string, scopes: string[]): {
+    credentialId: string;
+    token: string;
+    fingerprint: string;
+    scopes: string[];
+  } {
+    const ts = this.now();
+    this.store.revokeIdentityCredentials(REMOTE_DEVICE_PRINCIPAL_KIND, peerId, ts);
+    const token = `${REMOTE_DEVICE_CREDENTIAL_PREFIX}${randomBytes(32).toString("hex")}`;
+    const tokenHash = hashCredential(token);
+    const credentialId = randomUUID();
+    const dedupedScopes = [...new Set(scopes)];
+    this.store.insertIdentityCredential({
+      id: credentialId,
+      principal_kind: REMOTE_DEVICE_PRINCIPAL_KIND,
+      principal_id: peerId,
+      token_hash: tokenHash,
+      scopes_json: JSON.stringify(dedupedScopes),
+      created_at: ts,
+      expires_at: null,
+      revoked_at: null,
+      last_used_at: null,
+    });
+    return {
+      credentialId,
+      token,
+      fingerprint: tokenHash.slice(0, 16),
+      scopes: dedupedScopes,
+    };
+  }
+
+  revokeRemoteDeviceCredentials(peerId: string): number {
+    return this.store.revokeIdentityCredentials(REMOTE_DEVICE_PRINCIPAL_KIND, peerId, this.now());
+  }
+
+  /**
    * 解析 Authorization 头。认不出来就返回 null，由调用方给 401——
    * 这里绝不把「没凭据」翻译成任何默认身份，那正是 C1 要堵的洞。
    */
@@ -286,6 +337,30 @@ export class IdentityService {
     // A8：轮次 capability 先判。桥没接进来时 nxt_ 一律认不出来，不猜。
     const turn = this.turnBridge?.authenticate(token) ?? null;
     if (turn !== null) return { kind: "tool", id: turn.session_id, credential: turn };
+    if (token.startsWith(REMOTE_DEVICE_CREDENTIAL_PREFIX)) {
+      const row = this.store.findIdentityCredentialByHash(hashCredential(token));
+      if (row === undefined || row.principal_kind !== REMOTE_DEVICE_PRINCIPAL_KIND) return null;
+      if (row.revoked_at !== null) return null;
+      if (row.expires_at !== null && Date.parse(row.expires_at) <= Date.parse(this.now())) return null;
+      // 实时复核 node_peers 信任态：撤销信任后哪怕缓存未更新也立即拒绝。
+      const peer = this.store.db
+        .prepare("SELECT id, node_id, trust_status, credential_id FROM node_peers WHERE id = ?")
+        .get(row.principal_id) as
+        | { id: string; node_id: string; trust_status: string; credential_id: string | null }
+        | undefined;
+      if (peer === undefined || peer.trust_status !== "approved" || peer.credential_id !== row.id) {
+        return null;
+      }
+      this.store.touchIdentityCredential(row.id, this.now());
+      return {
+        kind: "remote-device",
+        id: peer.id,
+        nodeId: peer.node_id,
+        credentialId: row.id,
+        fingerprint: row.token_hash.slice(0, 16),
+        scopes: parseCredentialScopes(row.scopes_json),
+      };
+    }
     if (token.startsWith(TEAM_IDENTITY_TOKEN_PREFIX)) {
       const row = this.store.findIdentityCredentialByHash(hashCredential(token));
       if (row === undefined || row.principal_kind !== TEAM_IDENTITY_PRINCIPAL_KIND) return null;
@@ -338,6 +413,21 @@ export function teamIdentityActorMayAccess(actor: Actor, method: string, pathnam
 }
 
 /**
+ * 阶段 1：远端设备凭据（nxd_）仅允许访问节点协议 RPC 入口（/api/v1/node-rpc/*），
+ * 绝不能访问任何主人面 API（会话管理、审批决定、备份、安全审计、手机操控管理接口等）。
+ */
+export function remoteDeviceActorMayAccess(actor: Actor, method: string, pathname: string): boolean {
+  if (actor.kind !== "remote-device") return false;
+  if (method === "POST" && (pathname === "/api/v1/node-rpc/hello" || pathname === "/api/v1/node-rpc/call")) {
+    return true;
+  }
+  if (method === "GET" && pathname === "/api/v1/node-rpc/events") {
+    return true;
+  }
+  return false;
+}
+
+/**
  * nxs_ 长效会话凭据在 HTTP 面能进的路径：没有。A8 之前它能调记忆工具，
  * 那是工具桥没建时的过渡；桥建好之后长效凭据就不该再出现在服务端
  * 进程之外，认出它只是为了回一句像样的 403，而不是放行。
@@ -361,6 +451,7 @@ export function actorLabel(actor: Actor): string {
   if (actor.kind === "owner") return "owner";
   if (actor.kind === "tool") return `tool:${actor.credential.session_id}:${actor.credential.turn_id}`;
   if (actor.kind === "team-identity") return `team-identity:${actor.teamId}:${actor.memberId}`;
+  if (actor.kind === "remote-device") return `remote-device:${actor.id}`;
   if (actor.kind === "ui-pack") return `ui-pack:${actor.id}`;
   return `session:${actor.id}`;
 }
