@@ -94,8 +94,9 @@ stateDiagram-v2
 - **金融/支付类硬禁**：内置银行、支付宝、云闪付、PayPal、加密钱包等包名清单 + 边界关键词 + 应用展示名 + 敏感支付组件（如微信 `.plugin.wallet` / `.plugin.remittance` / `.plugin.luckymoney`）规则。**即使用户显式表示允许也不能覆盖**。
 - **用户禁用名单**：支持精确包名与 `pkg.*` 通配，`effect` 仅允许 `deny`。
 - **对外发送二次确认**：`send_message` 与 `post_content` 绝不直接下发，必须逐条用户确认。
-- **悬浮窗停止语义**：授权批准前与动作提交前均强制校验 `overlay_permission === "granted" && overlay_visible === true`；运行中丢失权限或不可见立即进入 `interrupted` 并取消队列；悬浮窗“×”触发后立即置 `stopped`、原子取消全部未执行动作，并忽略迟到结果。
-- **审计必记字段**（`GET /api/v1/phone-control/audit`）：`session_id`、`task_id`、`initiating_node_id`、`peer_id`、`target_node_id`、`auth_outcome`、`requested_at`、`started_at`、`ended_at`、`failure_reason`、`stop_source`、`cancelled_action_count`。
+- **悬浮窗停止语义**：授权批准前与动作提交前均强制校验 `overlay_permission === "granted" && overlay_visible === true`；运行中丢失权限或不可见立即进入 `interrupted` 并取消队列；悬浮窗“×”触发后立即置 `stopped`、原子取消全部未执行动作，并忽略迟到结果（且记录 `phone_control.action.late_result_ignored` 审计）。
+- **强停优先级**：`emergency_stop (100) > overlay_stop_button (95) > overlay_permission_revoked (90) > peer_trust_revoked (85) > user_in_app_stop (80) > remote_stop (50) > peer_disconnected / bridge_disconnected (40) > system_error (30) > auth_timeout (20) > agent_completed (10)`。若会话已处于低优先级终止态，迟到的高优先级手机端强停会提升 `stop_source` 并写入 `phone_control.stop.priority_override` 审计，但**绝不复活会话为活跃态**。
+- **审计必记字段**（`GET /api/v1/phone-control/audit`，支持 `peer_id` / `task_id` / `session_id` / `stop_source` 过滤；完整安全审计事件轨迹：`GET /api/v1/phone-control/audit/:sessionId/events`）：`session_id`、`task_id`、`initiating_node_id`、`peer_id`、`target_node_id`、`auth_outcome`、`requested_at`、`started_at`、`ended_at`、`failure_reason`、`stop_source`、`cancelled_action_count`。
 
 ## 6. HTTP API 路由一览
 
@@ -103,7 +104,7 @@ stateDiagram-v2
 
 - 节点：`GET/PATCH /api/v1/nodes/self`、`GET/POST /api/v1/nodes/peers`、`GET/PATCH /api/v1/nodes/peers/:peerId`、`POST /api/v1/nodes/peers/:peerId/revoke`、`POST /api/v1/nodes/peers/:peerId/reconnect-state`、`POST /api/v1/nodes/peers/:peerId/rpc`
 - 配对：`GET/POST /api/v1/nodes/pair/invites`、`DELETE /api/v1/nodes/pair/invites/:inviteId`、`GET /api/v1/nodes/pair/requests`、`POST /api/v1/nodes/pair/requests/:requestId/approve`、`POST /api/v1/nodes/pair/requests/:requestId/reject`、`GET /api/v1/nodes/events`
-- 手机操控：`GET /api/v1/phone-control/policy`、`GET/POST /api/v1/phone-control/blocklist`、`DELETE /api/v1/phone-control/blocklist/:packagePattern`、`GET /api/v1/phone-control/check-app`、`GET /api/v1/phone-control/devices`、`POST /api/v1/phone-control/devices/:peerId/overlay`、`POST /api/v1/phone-control/devices/:peerId/bridge`、`GET/POST /api/v1/phone-control/sessions`、`GET /api/v1/phone-control/sessions/:sessionId`、`POST /api/v1/phone-control/sessions/:sessionId/auth`、`GET/POST /api/v1/phone-control/sessions/:sessionId/actions`、`POST /api/v1/phone-control/sessions/:sessionId/actions/:actionId/confirm-external`、`POST /api/v1/phone-control/sessions/:sessionId/stop`、`POST /api/v1/phone-control/sessions/:sessionId/complete`、`GET /api/v1/phone-control/audit`
+- 手机操控：`GET /api/v1/phone-control/policy`、`GET/POST /api/v1/phone-control/blocklist`、`DELETE /api/v1/phone-control/blocklist/:packagePattern`、`GET /api/v1/phone-control/check-app`、`GET /api/v1/phone-control/devices`、`POST /api/v1/phone-control/devices/:peerId/overlay`、`POST /api/v1/phone-control/devices/:peerId/bridge`、`GET/POST /api/v1/phone-control/sessions`、`GET /api/v1/phone-control/sessions/:sessionId`、`POST /api/v1/phone-control/sessions/:sessionId/auth`、`GET/POST /api/v1/phone-control/sessions/:sessionId/actions`、`POST /api/v1/phone-control/sessions/:sessionId/actions/:actionId/confirm-external`、`POST /api/v1/phone-control/sessions/:sessionId/stop`、`POST /api/v1/phone-control/sessions/:sessionId/complete`、`GET /api/v1/phone-control/audit`、`GET /api/v1/phone-control/audit/:sessionId/events`
 
 ### 远端设备协议面
 

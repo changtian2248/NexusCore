@@ -15,6 +15,7 @@ import {
   filesListParamsSchema,
   filesUploadInitParamsSchema,
   formatNodeEndpoint,
+  getPhoneControlStopPriority,
   isHardBannedFinancialApp,
   isValidNodeHost,
   isValidPhoneControlTransition,
@@ -23,6 +24,7 @@ import {
   nodeWsFrameSchema,
   parseNodeConnectUri,
   requiresExternalContentConfirm,
+  shouldOverridePhoneControlStopSource,
   terminalExecParamsSchema,
 } from "../src/index.js";
 
@@ -175,6 +177,18 @@ describe("phone control contract v1", () => {
     assert.equal(requiresExternalContentConfirm("post_content"), true);
     assert.equal(requiresExternalContentConfirm("tap"), false);
     assert.equal(requiresExternalContentConfirm("launch_app"), false);
+  });
+
+  it("orders stop sources so overlay stop button and emergency stop take priority", () => {
+    assert.ok(getPhoneControlStopPriority("emergency_stop") > getPhoneControlStopPriority("overlay_stop_button"));
+    assert.ok(getPhoneControlStopPriority("overlay_stop_button") > getPhoneControlStopPriority("overlay_permission_revoked"));
+    assert.ok(getPhoneControlStopPriority("overlay_permission_revoked") > getPhoneControlStopPriority("remote_stop"));
+    assert.ok(getPhoneControlStopPriority("user_in_app_stop") > getPhoneControlStopPriority("remote_stop"));
+    assert.ok(getPhoneControlStopPriority("remote_stop") > getPhoneControlStopPriority("agent_completed"));
+    assert.equal(shouldOverridePhoneControlStopSource("agent_completed", "overlay_stop_button"), true);
+    assert.equal(shouldOverridePhoneControlStopSource("remote_stop", "overlay_stop_button"), true);
+    assert.equal(shouldOverridePhoneControlStopSource("overlay_stop_button", "remote_stop"), false);
+    assert.equal(shouldOverridePhoneControlStopSource("overlay_stop_button", "agent_completed"), false);
   });
 
   it("maps all new node and phone-control error codes to HTTP statuses", () => {

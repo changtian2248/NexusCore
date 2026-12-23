@@ -87,7 +87,7 @@ export function registerPhoneControlRoutes(app: FastifyInstance, phoneControl: P
     "/api/v1/phone-control/devices/:peerId/bridge",
     async (request) => {
       const body = parseBody(reportBridgeStateBodySchema, request.body);
-      return { bridge: phoneControl.reportBridgeState(request.params.peerId, body) };
+      return { bridge: phoneControl.reportBridgeState(request.params.peerId, body, actorOf(request)) };
     },
   );
 
@@ -176,8 +176,24 @@ export function registerPhoneControlRoutes(app: FastifyInstance, phoneControl: P
       entries: phoneControl.listAudit({
         ...(query["peer_id"] ? { peerId: query["peer_id"] } : {}),
         ...(query["task_id"] ? { taskId: query["task_id"] } : {}),
+        ...(query["session_id"] ? { sessionId: query["session_id"] } : {}),
+        ...(query["stop_source"] ? { stopSource: query["stop_source"] } : {}),
         ...(limitRaw !== undefined && Number.isInteger(limitRaw) ? { limit: limitRaw } : {}),
       }),
     };
   });
+
+  app.get<{ Params: { sessionId: string } }>(
+    "/api/v1/phone-control/audit/:sessionId/events",
+    async (request) => {
+      const query = request.query as Record<string, string | undefined>;
+      const limitRaw = query["limit"] === undefined ? undefined : Number(query["limit"]);
+      return {
+        events: phoneControl.listSessionAuditEvents(
+          request.params.sessionId,
+          limitRaw !== undefined && Number.isInteger(limitRaw) ? limitRaw : 100,
+        ),
+      };
+    },
+  );
 }
