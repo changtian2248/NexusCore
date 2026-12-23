@@ -86,7 +86,7 @@ fun ApprovalsScreen(
 
     // TODO: 补齐 AppUiState 契约后，直接读取普通审批列表及待二次确认动作。
     approvals: List<ApprovalSummary>? = null,
-    pendingExternalAction: PhoneControlActionRequest? = null,
+    pendingExternalAction: PhoneControlActionRequest? = state.pendingExternalAction,
 
     // TODO: 对接 AppActions 中实际的任务批准、拒绝接口。
     // 批准时必须由核心校验 sessionId、authRequestHash 和 version。
@@ -97,15 +97,23 @@ fun ApprovalsScreen(
         ) -> Result<Unit>
     )? = null,
 
-    // TODO: 对接 AppActions 中实际的对外动作二次确认接口。
-    // 核心必须校验 sessionId、actionId、seq 及待确认动作内容的一致性。
+    // 对接 AppActions 对外动作二次确认接口。
+    // 核心必须校验 sessionId、actionId、待确认动作状态以及悬浮窗与金融硬禁规则。
     onExternalDecision: (
         AppActions.(
             session: PhoneControlSessionState,
             action: PhoneControlActionRequest,
             approved: Boolean,
         ) -> Result<Unit>
-    )? = null,
+    )? = { session, action, approved ->
+        onConfirmExternalAction(
+            sessionId = session.sessionId,
+            actionId = action.actionId,
+            approved = approved,
+            reason = if (approved) "用户在审批页确认对外动作" else "用户在审批页拒绝对外动作",
+        )
+        Result.success(Unit)
+    },
 
     // TODO: 对接 AppActions 中实际的手机操控强制停止接口。
     onStopControl: (
@@ -339,7 +347,7 @@ fun ApprovalsScreen(
                 if (
                     authorizationProblems.isNotEmpty() ||
                     !systemOverlayGranted ||
-                    !overlay.isAvailableFor(current.sessionId)
+                    overlay.permission != OverlayPermissionState.GRANTED
                 ) {
                     operationError = "安全条件未满足，本次授权未提交。"
                     return@decide
@@ -419,6 +427,10 @@ fun ApprovalsScreen(
             result.onFailure {
                 submitting = false
                 operationError = "二次确认未能提交，请核实动作是否仍然有效。"
+            }.onSuccess {
+                // onConfirmExternalAction 为同步 Unit 回调，若核心拒绝会写入 statusBanner；
+                // 此处及时复位 submitting 避免按钮永久锁定。
+                submitting = false
             }
         }
 
@@ -1746,8 +1758,14 @@ private fun overlayApprovalProblems(
         add("核心尚未确认悬浮窗权限。")
     }
 
+    if (session.status == PhoneControlSessionStatus.AWAITING_AUTH) {
+        // 首次任务级授权审批前真实悬浮窗尚未挂载；此处要求系统与核心均已确认权限，
+        // 点击批准后由核心调用 showForSession() 成功挂载悬浮窗才会进入 AUTHORIZED。
+        return@buildList
+    }
+
     if (!overlay.visible) {
-        add("停止悬浮窗尚未显示，不能批准手机操控。")
+        add("停止悬浮窗尚未显示，不能继续手机操控。")
     } else {
         if (!overlay.showingStopButton) {
             add("悬浮窗缺少可用的停止按钮。")
@@ -1757,10 +1775,6 @@ private fun overlayApprovalProblems(
             add("悬浮窗与当前授权会话不匹配。")
         }
     }
-
-    // TODO: 当前 ProtocolOverlayController 仅为协议占位。
-    // 接入真实 WindowManager 控制器后，由核心在授权前准备并核验停止悬浮窗。
-    // UI 不主动修改 visible、showingStopButton 或 activeSessionId。
 }
 
 private fun PhoneControlSessionStatus.approvalLabel(): String = when (this) {

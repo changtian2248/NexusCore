@@ -94,7 +94,7 @@ fun TerminalScreen(
 
     val connectionLabel = when {
         state.runtimeMode == RuntimeMode.UNSELECTED -> "未配置"
-        state.runtimeMode == RuntimeMode.LOCAL_PROOT -> "暂未开放"
+        state.runtimeMode == RuntimeMode.LOCAL_PROOT -> "本地骨架"
         selectedPeer == null -> "未连接"
         selectedPeer.trustStatus != NodePairStatus.APPROVED ->
             selectedPeer.trustStatus.terminalTrustLabel()
@@ -106,10 +106,10 @@ fun TerminalScreen(
         peer = selectedPeer,
     )
 
-    // 当前无真实终端会话，仅只读展示核心状态中的占位提示输出，不假装命令已执行。
     val terminalOutput = state.terminalOutputLines.joinToString("\n")
-    val terminalReady = false
-    val commandRunning = false
+    val isLocalMode = state.runtimeMode == RuntimeMode.LOCAL_PROOT
+    val terminalReady = isLocalMode || nodeConnected
+    val commandRunning = state.terminalRunning
 
     // 命令草稿只保存在当前页面内存中，不持久化，不记录日志。
     // 切换运行方式、目标节点或连接地址时立即隔离草稿。
@@ -128,17 +128,16 @@ fun TerminalScreen(
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
 
-    val canExecute = nodeConnected &&
-        terminalReady &&
+    val canExecute = terminalReady &&
         !commandRunning &&
         draft.text.isNotBlank()
 
     val executeCommand: () -> Unit = {
         if (canExecute) {
-            // TODO: 通过 AppActions 对接指定节点、指定终端会话的命令提交接口。
-            // 提交前由 core 校验节点信任关系、会话状态和实际执行权限。
-            // 不直接启动本机 Shell，不调用系统桥，不绕过安全审批。
-            // 仅在提交被确认接受后清空草稿。
+            val cmd = draft.text.trim()
+            focusManager.clearFocus()
+            actions.onExecuteTerminalCommand(cmd)
+            draft = TextFieldValue("")
         }
     }
 
@@ -277,25 +276,25 @@ fun TerminalScreen(
                 ) {
                     Text(
                         text = when {
-                            commandRunning -> "命令执行中"
-                            !terminalReady -> "终端尚未接入，草稿不会执行。"
-                            !nodeConnected -> "节点连接不可用。"
-                            else -> "请确认命令内容后再执行。"
+                            commandRunning -> "命令执行中… / Running"
+                            isLocalMode -> "走本地 PRoot 引擎（未安装/未验证会如实报错）/ Local PRoot"
+                            !nodeConnected -> "需先连接可信远程节点 / Connect a trusted node first"
+                            else -> "权限档位：${state.cliPermissionPreset.label}（远端需 terminal:exec scope）"
                         },
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
+                    TextButton(onClick = actions::onClearTerminalOutput) {
+                        Text("清屏 / Clear")
+                    }
+
                     if (commandRunning) {
                         OutlinedButton(
-                            onClick = {
-                                // TODO: AppActions 缺少终端命令中断接口。
-                                // 终端中断与手机操控会话强制停止是不同操作。
-                            },
-                            enabled = false,
+                            onClick = actions::onCancelTerminalCommand,
                         ) {
-                            Text("中断")
+                            Text("取消 / Cancel")
                         }
                     } else {
                         Button(
@@ -303,7 +302,7 @@ fun TerminalScreen(
                             enabled = canExecute,
                             modifier = Modifier.widthIn(min = 88.dp),
                         ) {
-                            Text("执行")
+                            Text("执行 / Run")
                         }
                     }
                 }
@@ -776,7 +775,7 @@ private fun terminalUnavailableReason(
         }
 
         RuntimeMode.LOCAL_PROOT -> {
-            "PRoot 本地运行尚未开放，当前无法启动本地终端。不会自动下载系统包或核心。"
+            "PRoot 本地运行骨架已挂载；若未安装组件或缺失 proot 二进制，执行时会诚实报错。 / Local PRoot skeleton attached."
         }
 
         RuntimeMode.REMOTE_DESKTOP,
@@ -828,7 +827,7 @@ private fun terminalUnavailableReason(
                 }
 
                 else -> {
-                    "节点已连接，但远程终端服务尚未接入。当前仅支持编辑命令草稿，不会在手机或远程节点上执行命令。"
+                    "节点已连接，可输入命令调用 terminal.exec RPC（默认配对无该权限，需节点主人显式授权）。"
                 }
             }
         }
