@@ -52,6 +52,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ai.nexuscore.mobile.core.models.LocalEngineStatus
+import ai.nexuscore.mobile.core.models.LocalRuntimeState
 import ai.nexuscore.mobile.core.models.NodeConnectionState
 import ai.nexuscore.mobile.core.models.NodePairStatus
 import ai.nexuscore.mobile.core.models.NodeRole
@@ -92,10 +94,13 @@ fun TerminalScreen(
         RuntimeMode.REMOTE_SERVER -> selectedPeer?.displayName ?: "未选择服务器"
     }
 
+    val localRuntime = state.localRuntimeState
+    val localEngineRunning = localRuntime.engineStatus == LocalEngineStatus.RUNNING
+
     val connectionLabel = when {
-        state.runtimeMode == RuntimeMode.UNSELECTED -> "未配置"
-        state.runtimeMode == RuntimeMode.LOCAL_PROOT -> "本地骨架"
-        selectedPeer == null -> "未连接"
+        state.runtimeMode == RuntimeMode.UNSELECTED -> "未配置 / Unset"
+        state.runtimeMode == RuntimeMode.LOCAL_PROOT -> localRuntime.engineStatus.terminalEngineLabel()
+        selectedPeer == null -> "未连接 / Disconnected"
         selectedPeer.trustStatus != NodePairStatus.APPROVED ->
             selectedPeer.trustStatus.terminalTrustLabel()
         else -> selectedPeer.connectionState.terminalConnectionLabel()
@@ -104,11 +109,13 @@ fun TerminalScreen(
     val unavailableReason = terminalUnavailableReason(
         mode = state.runtimeMode,
         peer = selectedPeer,
+        localRuntime = localRuntime,
     )
 
     val terminalOutput = state.terminalOutputLines.joinToString("\n")
     val isLocalMode = state.runtimeMode == RuntimeMode.LOCAL_PROOT
-    val terminalReady = isLocalMode || nodeConnected
+    val terminalReady = (isLocalMode && localEngineRunning) || nodeConnected
+    val statusDotActive = if (isLocalMode) localEngineRunning else nodeConnected
     val commandRunning = state.terminalRunning
 
     // 命令草稿只保存在当前页面内存中，不持久化，不记录日志。
@@ -172,10 +179,19 @@ fun TerminalScreen(
             TerminalHeader(
                 targetName = targetName,
                 connectionLabel = connectionLabel,
-                nodeConnected = nodeConnected,
+                nodeConnected = statusDotActive,
                 hasNodeDetails = selectedPeer != null,
                 onShowDetails = { showNodeDetails = true },
             )
+
+            if (isLocalMode) {
+                LocalEngineStatusStrip(
+                    runtime = localRuntime,
+                    onStart = actions::onStartLocalEngine,
+                    onStop = actions::onStopLocalEngine,
+                    onRefreshProbe = actions::onRefreshLocalProbe,
+                )
+            }
 
             TerminalOutputPanel(
                 output = terminalOutput,
@@ -277,7 +293,8 @@ fun TerminalScreen(
                     Text(
                         text = when {
                             commandRunning -> "命令执行中… / Running"
-                            isLocalMode -> "走本地 PRoot 引擎（未安装/未验证会如实报错）/ Local PRoot"
+                            isLocalMode && localEngineRunning -> "本地 PRoot 运行中（cwd: ${state.terminalCwd.ifEmpty { "/root" }}） / Local PRoot running"
+                            isLocalMode -> "本地引擎未运行（${localRuntime.engineStatus.terminalEngineLabel()}），请先在上方或设置页启动 / Engine stopped"
                             !nodeConnected -> "需先连接可信远程节点 / Connect a trusted node first"
                             else -> "权限档位：${state.cliPermissionPreset.label}（远端需 terminal:exec scope）"
                         },
@@ -768,14 +785,26 @@ private fun TextFieldValue.insertTerminalText(
 private fun terminalUnavailableReason(
     mode: RuntimeMode,
     peer: SavedNodePeer?,
+    localRuntime: LocalRuntimeState,
 ): String {
     return when (mode) {
         RuntimeMode.UNSELECTED -> {
-            "请先选择运行方式，再前往节点页完成连接。"
+            "请先选择运行方式，再前往节点页完成连接。 / Select a runtime mode first."
         }
 
         RuntimeMode.LOCAL_PROOT -> {
-            "PRoot 本地运行骨架已挂载；若未安装组件或缺失 proot 二进制，执行时会诚实报错。 / Local PRoot skeleton attached."
+            buildString {
+                append(localRuntime.engineMessage ?: localRuntime.engineStatus.terminalEngineLabel())
+                localRuntime.probeReport.blockingReasonZh?.let {
+                    if (!contains(it)) append("\n阻塞原因 / Blocker: $it")
+                }
+                append("\nrootfs: ${localRuntime.rootfs.installedVersion ?: "未安装"} · core: ${localRuntime.core.installedVersion ?: "未安装"}")
+                append(" · proot: ${if (localRuntime.probeReport.prootBinaryDetected) "已检测到" else "未检测到"}")
+                if (localRuntime.engineLogs.isNotEmpty()) {
+                    append("\n最近日志 / Recent logs:\n")
+                    append(localRuntime.engineLogs.takeLast(3).joinToString("\n"))
+                }
+            }
         }
 
         RuntimeMode.REMOTE_DESKTOP,
@@ -832,6 +861,73 @@ private fun terminalUnavailableReason(
             }
         }
     }
+}
+
+@Composable
+private fun LocalEngineStatusStrip(
+    runtime: LocalRuntimeState,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onRefreshProbe: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "引擎：${runtime.engineStatus.terminalEngineLabel()}" +
+                    (runtime.enginePid?.let { " · PID $it" } ?: "") +
+                    (runtime.engineLastExitCode?.let { " · exit $it" } ?: ""),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "rootfs ${runtime.rootfs.installedVersion ?: "未装"} / core ${runtime.core.installedVersion ?: "未装"} · " +
+                    "proot ${if (runtime.probeReport.prootBinaryDetected) "已检测" else "缺失"} · " +
+                    "解包 ${if (runtime.probeReport.rootfsExtracted) "是" else "否"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (runtime.engineStatus == LocalEngineStatus.RUNNING) {
+                    OutlinedButton(onClick = onStop, modifier = Modifier.weight(1f)) {
+                        Text("停止 / Stop")
+                    }
+                } else {
+                    Button(
+                        onClick = onStart,
+                        enabled = runtime.engineStatus != LocalEngineStatus.STARTING,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("启动 / Start")
+                    }
+                }
+                OutlinedButton(onClick = onRefreshProbe, modifier = Modifier.weight(1f)) {
+                    Text("重探 / Probe")
+                }
+            }
+        }
+    }
+}
+
+private fun LocalEngineStatus.terminalEngineLabel(): String = when (this) {
+    LocalEngineStatus.NOT_INSTALLED -> "未安装 / Not installed"
+    LocalEngineStatus.ENGINE_UNAVAILABLE -> "环境不可用 / Unavailable"
+    LocalEngineStatus.STOPPED -> "已停止 / Stopped"
+    LocalEngineStatus.STARTING -> "启动中 / Starting"
+    LocalEngineStatus.RUNNING -> "运行中 / Running"
+    LocalEngineStatus.STOPPING -> "停止中 / Stopping"
+    LocalEngineStatus.FAILED -> "启动失败 / Failed"
 }
 
 private fun NodeConnectionState.terminalConnectionLabel(): String {

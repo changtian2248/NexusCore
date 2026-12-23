@@ -52,7 +52,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -92,7 +94,7 @@ class AppContainer(
     val apiClient: NodeApiClient = NodeApiClient()
     val reconnectController: ReconnectController = ReconnectController()
     val overlayController: OverlayController = WindowManagerOverlayController(appContext)
-    val bridgeManager: SystemBridgeManager = SystemBridgeManager()
+    val bridgeManager: SystemBridgeManager = SystemBridgeManager.create(appContext)
     val phoneControlEngine: PhoneControlEngine = PhoneControlEngine(overlayController)
 
     private val initialMode = loadSavedRuntimeMode()
@@ -143,6 +145,9 @@ class AppContainer(
         phoneControlEngine.setRemoteStopNotifier { sessionId, source, reason ->
             wsClient.sendStop(sessionId, source.name.lowercase(), reason)
         }
+        bridgeManager.setOnStatusChangedListener { bridgeStatus ->
+            pushBridgeStateOverWs(bridgeStatus)
+        }
 
         scope.launch {
             overlayController.state.collect { overlay ->
@@ -172,6 +177,11 @@ class AppContainer(
         scope.launch {
             bridgeManager.status.collect { status ->
                 _uiState.update { it.copy(bridgeStatus = status) }
+            }
+        }
+        scope.launch {
+            bridgeManager.lastProbeReport.collect { report ->
+                _uiState.update { it.copy(bridgeProbeReport = report) }
             }
         }
         scope.launch {
@@ -209,6 +219,8 @@ class AppContainer(
                 if (connState == NodeConnectionState.CONNECTED) {
                     onRefreshNodeData()
                     onRefreshFiles(_uiState.value.filesCurrentPath)
+                    pushBridgeStateOverWs(bridgeManager.status.value)
+                    pushOverlayStateOverWs()
                 }
             }
         }
@@ -232,17 +244,22 @@ class AppContainer(
     override fun onRefreshSystemPermissions() {
         overlayController.refreshPermission()
         verifyExternalFolderPermission()
+        bridgeManager.probeNow()
+        pushOverlayStateOverWs()
     }
 
     override fun onSelectRuntimeMode(mode: RuntimeMode) {
         appPrefs.edit().putString(KEY_RUNTIME_MODE, mode.name).apply()
         if (mode != RuntimeMode.LOCAL_PROOT) {
             localRuntimeManager.cancelDownload()
+            localRuntimeManager.stopEngine()
+        } else {
+            localRuntimeManager.refreshProbe()
         }
         val notice = when (mode) {
             RuntimeMode.REMOTE_DESKTOP -> "已切换为连接电脑模式（绝不下载任何 PRoot 本地包） / Switched to Desktop mode"
             RuntimeMode.REMOTE_SERVER -> "已切换为连接服务器模式（绝不下载任何 PRoot 本地包） / Switched to Server mode"
-            RuntimeMode.LOCAL_PROOT -> "已切换为 PRoot 本地运行骨架（仅在此模式按需检查与下载；真机容器拉起未验证） / Switched to Local PRoot mode"
+            RuntimeMode.LOCAL_PROOT -> "已切换为 PRoot 本地运行模式（仅在此模式按需检查与下载；当前 APK 未预置 libproot.so） / Switched to Local PRoot mode"
             RuntimeMode.UNSELECTED -> null
         }
         _uiState.update { it.copy(runtimeMode = mode, statusBanner = notice) }
@@ -508,17 +525,31 @@ class AppContainer(
         val state = _uiState.value
 
         if (state.runtimeMode == RuntimeMode.LOCAL_PROOT) {
-            appendTerminalLines(listOf("$ $trimmed"))
-            val res = localRuntimeManager.execCommand(trimmed)
-            res.onSuccess { out ->
-                val lines = buildList {
-                    if (out.stdout.isNotBlank()) addAll(out.stdout.trimEnd('\n').lines())
-                    if (out.stderr.isNotBlank()) addAll(out.stderr.trimEnd('\n').lines().map { "[stderr] $it" })
-                    add("[exit ${out.exitCode}]")
+            terminalJob?.cancel()
+            appendTerminalLines(listOf("[local:${state.terminalCwd.ifEmpty { "/root" }}] $ $trimmed"))
+            _uiState.update { it.copy(terminalRunning = true) }
+            terminalJob = scope.launch {
+                try {
+                    val res = localRuntimeManager.execCommandAsync(trimmed)
+                    res.onSuccess { out ->
+                        val lines = buildList {
+                            if (out.stdout.isNotBlank()) addAll(out.stdout.trimEnd('\n').lines())
+                            if (out.stderr.isNotBlank()) addAll(out.stderr.trimEnd('\n').lines().map { "[stderr] $it" })
+                            if (out.timedOut) add("[超时已终止 / Timed out]")
+                            if (out.truncated) add("[输出已截断至 64KB / Output truncated]")
+                            add("[exit ${out.exitCode}]")
+                        }
+                        appendTerminalLines(lines)
+                        _uiState.update { it.copy(terminalCwd = out.cwd, terminalRunning = false) }
+                    }.onFailure { err ->
+                        appendTerminalLines(listOf("[本地引擎不可用 / Local engine unavailable] ${err.message}"))
+                        _uiState.update { it.copy(terminalRunning = false) }
+                    }
+                } catch (cancel: CancellationException) {
+                    appendTerminalLines(listOf("[已取消本地命令等待 / Cancelled]"))
+                    _uiState.update { it.copy(terminalRunning = false) }
+                    throw cancel
                 }
-                appendTerminalLines(lines)
-            }.onFailure { err ->
-                appendTerminalLines(listOf("[本地引擎不可用 / Local engine unavailable] ${err.message}"))
             }
             return
         }
@@ -779,6 +810,11 @@ class AppContainer(
         }
     }
 
+    override fun onSkipLocalComponentUpdate(kind: LocalComponentKind) {
+        localRuntimeManager.skipAvailableUpdate(kind)
+        _uiState.update { it.copy(statusBanner = "已跳过 ${kind.labelZh} 当前更新 / Skipped update") }
+    }
+
     override fun onCancelLocalDownload() {
         localRuntimeManager.cancelDownload()
     }
@@ -792,6 +828,10 @@ class AppContainer(
 
     override fun onStopLocalEngine() {
         localRuntimeManager.stopEngine()
+    }
+
+    override fun onRefreshLocalProbe() {
+        localRuntimeManager.refreshProbe()
     }
 
     override fun onAddBlocklistPackage(packagePattern: String) {
@@ -808,23 +848,61 @@ class AppContainer(
 
     override fun onApprovePhoneControl(authRequestHash: String, version: Int) {
         overlayController.refreshPermission()
+        val beforeSession = phoneControlEngine.activeSession.value
         phoneControlEngine.approveActiveSession(authRequestHash, version)
-            .onSuccess {
+            .onSuccess { approved ->
+                pushOverlayStateOverWs()
+                wsClient.sendRpcRequest(
+                    id = "auth-ok-${System.currentTimeMillis()}",
+                    method = "phone_control.auth_response",
+                    params = buildJsonObject {
+                        put("session_id", approved.sessionId)
+                        put("decision", "approve")
+                        put("auth_request_hash", authRequestHash)
+                        put("version", version)
+                        put("overlay_permission", overlayController.state.value.permission.name.lowercase())
+                        put("overlay_visible", overlayController.state.value.visible)
+                    },
+                )
                 _uiState.update { it.copy(statusBanner = "已批准当前任务操控，跨应用可拖动悬浮窗“×”已就绪") }
             }
             .onFailure { err ->
+                if (beforeSession != null) pushOverlayStateOverWs()
                 _uiState.update { it.copy(statusBanner = "无法批准操控：${err.message}") }
             }
     }
 
     override fun onDenyPhoneControl(reason: String) {
-        phoneControlEngine.denyActiveSession(reason)
+        val denied = phoneControlEngine.denyActiveSession(reason)
+        if (denied != null) {
+            wsClient.sendRpcRequest(
+                id = "auth-deny-${System.currentTimeMillis()}",
+                method = "phone_control.auth_response",
+                params = buildJsonObject {
+                    put("session_id", denied.sessionId)
+                    put("decision", "deny")
+                    put("auth_request_hash", denied.authRequestHash)
+                    put("version", (denied.version - 1).coerceAtLeast(1))
+                    put("reason", reason)
+                },
+            )
+        }
         _uiState.update { it.copy(statusBanner = "已拒绝手机操控请求") }
     }
 
     override fun onConfirmExternalAction(sessionId: String, actionId: String, approved: Boolean, reason: String) {
         phoneControlEngine.confirmExternalAction(sessionId, actionId, approved, reason)
             .onSuccess {
+                wsClient.sendRpcRequest(
+                    id = "ext-confirm-${System.currentTimeMillis()}",
+                    method = "phone_control.confirm_external",
+                    params = buildJsonObject {
+                        put("session_id", sessionId)
+                        put("action_id", actionId)
+                        put("decision", if (approved) "approve" else "deny")
+                        put("reason", reason)
+                    },
+                )
                 _uiState.update {
                     it.copy(
                         statusBanner = if (approved) "已确认本次对外动作" else "已拒绝本次对外动作",
@@ -838,6 +916,7 @@ class AppContainer(
 
     override fun onStopPhoneControl(source: PhoneControlStopSource) {
         phoneControlEngine.forceStop(source = source, reason = "用户强制停止手机操控")
+        pushOverlayStateOverWs()
         _uiState.update { it.copy(statusBanner = "已强制停止手机操控并取消全部待执行队列") }
     }
 
@@ -847,6 +926,13 @@ class AppContainer(
 
     override fun onRecoverBridge() {
         bridgeManager.requestAutoRecover()
+    }
+
+    override fun onProbeBridge() {
+        val report = bridgeManager.probeNow()
+        if (report != null) {
+            _uiState.update { it.copy(statusBanner = "${report.summaryZh} / ${report.summaryEn}") }
+        }
     }
 
     override fun onDismissStatusBanner() {
@@ -961,6 +1047,39 @@ class AppContainer(
                 sendRpcOk(reqId, buildJsonObject { put("stopped", true) })
             }
         }
+    }
+
+    private fun pushBridgeStateOverWs(status: ai.nexuscore.mobile.core.models.SystemBridgeStatus) {
+        if (activeConnectedPeer() == null) return
+        wsClient.sendRpcRequest(
+            id = "bridge-${System.currentTimeMillis()}",
+            method = "phone_control.bridge_state",
+            params = buildJsonObject {
+                put("mode", status.mode.name.lowercase())
+                put("state", status.state.name.lowercase())
+                put("capabilities", buildJsonArray { status.capabilities.forEach { add(JsonPrimitive(it.name.lowercase())) } })
+                put("unsupported_capabilities", buildJsonArray { status.unsupportedCapabilities.forEach { add(JsonPrimitive(it.name.lowercase())) } })
+                put("auto_recover_attempt", status.autoRecoverAttempt)
+                status.errorReason?.let { put("error_reason", it) }
+            },
+        )
+    }
+
+    private fun pushOverlayStateOverWs() {
+        if (activeConnectedPeer() == null) return
+        val ov = overlayController.state.value
+        wsClient.sendRpcRequest(
+            id = "overlay-${System.currentTimeMillis()}",
+            method = "phone_control.overlay_state",
+            params = buildJsonObject {
+                put("permission", ov.permission.name.lowercase())
+                put("visible", ov.visible)
+                put("draggable", ov.draggable)
+                put("showing_stop_button", ov.showingStopButton)
+                ov.activeSessionId?.let { put("active_session_id", it) }
+                ov.reason?.let { put("reason", it) }
+            },
+        )
     }
 
     private fun sendRpcOk(id: String, result: JsonObject) {

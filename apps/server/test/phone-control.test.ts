@@ -326,4 +326,100 @@ describe("phone control authorization skeleton v1", () => {
       temp.ws.close();
     }
   });
+
+  it("enforces stop-source priority override (overlay × beats remote_stop/agent_completed) and records full audit trail", async () => {
+    // 恢复手机端最新上报的悬浮窗状态（上一测试已将其置为 denied/false）
+    const ovRestore = await api(app, "POST", "/api/v1/node-rpc/call", {
+      token: deviceToken,
+      body: {
+        v: 1,
+        method: "phone_control.overlay_state",
+        params: { permission: "granted", visible: true, showing_stop_button: true },
+      },
+    });
+    assert.equal(ovRestore.status, 200);
+
+    const created = await api(app, "POST", "/api/v1/phone-control/sessions", {
+      body: { peer_id: peerId, task_id: "task-priority-1", purpose: "强停优先级与审计完整性验证" },
+    });
+    const s = (created.json as { session: { id: string; version: number; auth_request_hash: string } }).session;
+    await api(app, "POST", `/api/v1/phone-control/sessions/${s.id}/auth`, {
+      body: {
+        decision: "approve",
+        auth_request_hash: s.auth_request_hash,
+        version: s.version,
+        overlay_permission: "granted",
+        overlay_visible: true,
+      },
+    });
+
+    // 先触发低优先级 bridge_unavailable 拒绝，再提交普通动作，再提交对外发送，最后模拟 agent_completed
+    const shellBlocked = await api(app, "POST", `/api/v1/phone-control/sessions/${s.id}/actions`, {
+      body: { kind: "app_freeze", target_package: "com.example.tool" },
+    });
+    assert.equal(shellBlocked.status, 409);
+
+    const tapRes = await api(app, "POST", `/api/v1/phone-control/sessions/${s.id}/actions`, {
+      body: { kind: "tap", target_package: "com.android.settings", params: { x: 1, y: 2 } },
+    });
+    assert.equal(tapRes.status, 200);
+    const tapActionId = (tapRes.json as { action: { id: string } }).action.id;
+
+    // Agent 声明完成（低优先级 10）
+    const completed = await api(app, "POST", `/api/v1/phone-control/sessions/${s.id}/complete`, {
+      body: { summary: "Agent 自报完成" },
+    });
+    assert.equal(completed.status, 200);
+    assert.equal((completed.json as { session: { status: string; stop_source: string } }).session.status, "completed");
+
+    // 迟到的手机端悬浮窗“×”强停（高优先级 95）仍覆盖记录 stop_source 并转为 stopped（绝不复活为活跃态）
+    const ovStop = await api(app, "POST", "/api/v1/node-rpc/call", {
+      token: deviceToken,
+      body: {
+        v: 1,
+        method: "phone_control.stop",
+        params: { session_id: s.id, stop_source: "overlay_stop_button", reason: "用户点悬浮窗强停" },
+      },
+    });
+    assert.equal(ovStop.status, 200);
+    const overridden = (ovStop.json as { result: { session: { status: string; stop_source: string; stop_reason: string } } }).result.session;
+    assert.equal(overridden.status, "stopped");
+    assert.equal(overridden.stop_source, "overlay_stop_button");
+    assert.ok(overridden.stop_reason.includes("agent_completed"));
+
+    // 再次迟到更低优先级的 remote_stop 不能覆盖 overlay_stop_button
+    const lowerRetry = await api(app, "POST", `/api/v1/phone-control/sessions/${s.id}/stop`, {
+      body: { stop_source: "remote_stop", reason: "远端迟到停止" },
+    });
+    assert.equal(lowerRetry.status, 200);
+    assert.equal((lowerRetry.json as { session: { stop_source: string } }).session.stop_source, "overlay_stop_button");
+
+    // 迟到的动作结果不覆盖状态并留存审计
+    const lateRes = await api(app, "POST", "/api/v1/node-rpc/call", {
+      token: deviceToken,
+      body: {
+        v: 1,
+        method: "phone_control.action_result",
+        params: { session_id: s.id, action_id: tapActionId, status: "succeeded" },
+      },
+    });
+    assert.equal(lateRes.status, 200);
+    assert.equal((lateRes.json as { result: { action: { status: string } } }).result.action.status, "cancelled");
+
+    // 会话审计过滤与统一安全审计事件轨迹齐全
+    const filteredAudit = await api(app, "GET", `/api/v1/phone-control/audit?session_id=${s.id}&stop_source=overlay_stop_button`);
+    assert.equal(filteredAudit.status, 200);
+    assert.equal((filteredAudit.json as { entries: unknown[] }).entries.length, 1);
+
+    const eventsRes = await api(app, "GET", `/api/v1/phone-control/audit/${s.id}/events`);
+    assert.equal(eventsRes.status, 200);
+    const actions = (eventsRes.json as { events: { action: string }[] }).events.map((e) => e.action);
+    assert.ok(actions.includes("phone_control.auth.requested"));
+    assert.ok(actions.includes("phone_control.auth.decided"));
+    assert.ok(actions.includes("phone_control.action.capability_not_supported"));
+    assert.ok(actions.includes("phone_control.action.submitted"));
+    assert.ok(actions.includes("phone_control.completed"));
+    assert.ok(actions.includes("phone_control.stop.priority_override"));
+    assert.ok(actions.includes("phone_control.action.late_result_ignored"));
+  });
 });

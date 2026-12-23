@@ -94,6 +94,38 @@ export const PHONE_CONTROL_STOP_SOURCES = [
 ] as const;
 export type PhoneControlStopSource = (typeof PHONE_CONTROL_STOP_SOURCES)[number];
 
+/**
+ * 停止来源优先级（数值越大越优先）。
+ * 手机端悬浮窗“×”与全局紧急停止优先级高于远端停止或 Agent 正常完成；
+ * 即使会话已处于低优先级终止态（如 remote_stop / agent_completed），
+ * 迟到的高优先级强停仍会覆盖记录 stop_source 并写入审计，但绝不复活会话为活跃态。
+ */
+export const PHONE_CONTROL_STOP_SOURCE_PRIORITY: Record<PhoneControlStopSource, number> = {
+  emergency_stop: 100,
+  overlay_stop_button: 95,
+  overlay_permission_revoked: 90,
+  peer_trust_revoked: 85,
+  user_in_app_stop: 80,
+  remote_stop: 50,
+  peer_disconnected: 40,
+  bridge_disconnected: 40,
+  system_error: 30,
+  auth_timeout: 20,
+  agent_completed: 10,
+};
+
+export function getPhoneControlStopPriority(source: PhoneControlStopSource | null | undefined): number {
+  if (!source) return 0;
+  return PHONE_CONTROL_STOP_SOURCE_PRIORITY[source] ?? 0;
+}
+
+export function shouldOverridePhoneControlStopSource(
+  existing: PhoneControlStopSource | null | undefined,
+  incoming: PhoneControlStopSource,
+): boolean {
+  return getPhoneControlStopPriority(incoming) > getPhoneControlStopPriority(existing);
+}
+
 /** 手机操作动作类型。 */
 export const PHONE_CONTROL_ACTION_KINDS = [
   "tap",

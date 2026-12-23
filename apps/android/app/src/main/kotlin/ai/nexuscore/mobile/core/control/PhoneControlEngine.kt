@@ -335,7 +335,32 @@ class PhoneControlEngine(
     ): PhoneControlSessionState? {
         val current = _activeSession.value ?: return null
         if (sessionId != null && current.sessionId != sessionId) return current
-        if (current.status.isTerminal) return current
+        // 终止态优先级提升：不复活会话，仅允许更高优先级停止来源覆盖记录（如悬浮窗 × > remote_stop / agent_completed）。
+        if (current.status.isTerminal) {
+            if (stopPriority(source) > stopPriority(current.stopSource)) {
+                val upgraded = current.copy(
+                    status = when (source) {
+                        PhoneControlStopSource.OVERLAY_PERMISSION_REVOKED,
+                        PhoneControlStopSource.BRIDGE_DISCONNECTED,
+                        PhoneControlStopSource.PEER_DISCONNECTED,
+                        PhoneControlStopSource.SYSTEM_ERROR,
+                        -> PhoneControlSessionStatus.INTERRUPTED
+                        PhoneControlStopSource.AUTH_TIMEOUT -> PhoneControlSessionStatus.TIMED_OUT
+                        PhoneControlStopSource.AGENT_COMPLETED -> PhoneControlSessionStatus.COMPLETED
+                        else -> PhoneControlSessionStatus.STOPPED
+                    },
+                    version = current.version + 1,
+                    stopSource = source,
+                    stopReason = "$reason（覆盖原停止来源：${current.stopSource?.name?.lowercase() ?: "unknown"}）",
+                    failureReason = reason,
+                )
+                _activeSession.value = upgraded
+                appendAudit(upgraded, reason = "高优先级停止覆盖：${upgraded.stopReason}")
+                onRemoteStopNotify?.invoke(upgraded.sessionId, source, reason)
+                return upgraded
+            }
+            return current
+        }
 
         overlayController.hide()
         val cancelled = _queuedActions.value.map { act ->
@@ -392,5 +417,20 @@ class PhoneControlEngine(
                 recordedAtIso = clock(),
             ),
         ) + _auditHistory.value
+    }
+
+    private fun stopPriority(source: PhoneControlStopSource?): Int = when (source) {
+        PhoneControlStopSource.EMERGENCY_STOP -> 100
+        PhoneControlStopSource.OVERLAY_STOP_BUTTON -> 95
+        PhoneControlStopSource.OVERLAY_PERMISSION_REVOKED -> 90
+        PhoneControlStopSource.PEER_TRUST_REVOKED -> 85
+        PhoneControlStopSource.USER_IN_APP_STOP -> 80
+        PhoneControlStopSource.REMOTE_STOP -> 50
+        PhoneControlStopSource.PEER_DISCONNECTED -> 40
+        PhoneControlStopSource.BRIDGE_DISCONNECTED -> 40
+        PhoneControlStopSource.SYSTEM_ERROR -> 30
+        PhoneControlStopSource.AUTH_TIMEOUT -> 20
+        PhoneControlStopSource.AGENT_COMPLETED -> 10
+        null -> 0
     }
 }

@@ -34,6 +34,7 @@ import {
   reportOverlayStateBodySchema,
   reportPhoneControlActionResultBodySchema,
   requiresExternalContentConfirm,
+  shouldOverridePhoneControlStopSource,
   stopPhoneControlSessionBodySchema,
   submitPhoneControlActionBodySchema,
   systemBridgeStatusSchema,
@@ -352,6 +353,22 @@ export class PhoneControlService {
       .run(state.permission, state.visible ? 1 : 0, ts, peerId);
 
     this.nodes.appendEvent("phone_control.overlay.state_changed", { peer_id: peerId, overlay: state }, peer.node_id);
+    if (state.permission !== "granted" || !state.visible) {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action: "phone_control.overlay.state_changed",
+        objectKind: "node_peer",
+        objectId: peerId,
+        result: "info",
+        authorization: state.permission,
+        detail: {
+          permission: state.permission,
+          visible: state.visible,
+          showing_stop_button: state.showing_stop_button,
+          reason: state.reason,
+        },
+      });
+    }
 
     // 关键约束：运行中悬浮窗权限被撤销或不可见 → 立即中断操控会话并取消未执行动作。
     if (state.permission !== "granted" || !state.visible) {
@@ -374,7 +391,11 @@ export class PhoneControlService {
     return state;
   }
 
-  reportBridgeState(peerId: string, raw: ReportBridgeStateBody): SystemBridgeStatus {
+  reportBridgeState(
+    peerId: string,
+    raw: ReportBridgeStateBody,
+    actor: Actor = { kind: "owner", id: "owner" },
+  ): SystemBridgeStatus {
     const body = reportBridgeStateBodySchema.parse(raw);
     const peer = this.nodes.getPeer(peerId);
     const ts = this.now();
@@ -394,6 +415,23 @@ export class PhoneControlService {
          ON CONFLICT(peer_id) DO UPDATE SET bridge_json = excluded.bridge_json, updated_at = excluded.updated_at`,
       )
       .run(peerId, JSON.stringify(state), ts);
+    this.audit?.record({
+      actor: actorLabel(actor),
+      action: "phone_control.bridge.state_changed",
+      objectKind: "node_peer",
+      objectId: peerId,
+      result: state.state === "connected" ? "allowed" : "info",
+      authorization: state.mode,
+      detail: {
+        peer_id: peerId,
+        mode: state.mode,
+        state: state.state,
+        capabilities: state.capabilities,
+        unsupported_capabilities: state.unsupported_capabilities,
+        auto_recover_attempt: state.auto_recover_attempt,
+        error_reason: state.error_reason,
+      },
+    });
     this.nodes.appendEvent("phone_control.bridge.state_changed", { peer_id: peerId, bridge: state }, peer.node_id);
     return state;
   }
@@ -716,6 +754,15 @@ export class PhoneControlService {
 
     const session = this.getSession(sessionId);
     if (isPhoneControlTerminalStatus(session.status)) {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action: "phone_control.action.session_stopped",
+        objectKind: "phone_control_session",
+        objectId: sessionId,
+        result: "denied",
+        authorization: session.stop_source ?? session.status,
+        detail: { task_id: session.task_id, kind: body.kind, status: session.status },
+      });
       throw new HttpError(
         ERROR_CODES.PHONE_CONTROL_STOPPED,
         loc(`操控会话已结束（${session.status}），拒绝接收新动作`, `Phone control session is ${session.status} and rejects new actions`),
@@ -723,6 +770,15 @@ export class PhoneControlService {
       );
     }
     if (session.status !== "authorized" && session.status !== "executing") {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action: "phone_control.action.session_not_authorized",
+        objectKind: "phone_control_session",
+        objectId: sessionId,
+        result: "denied",
+        authorization: "requires_in_app_task_auth",
+        detail: { task_id: session.task_id, kind: body.kind, status: session.status },
+      });
       throw new HttpError(
         ERROR_CODES.PHONE_CONTROL_NOT_AUTHORIZED,
         loc(`操控会话当前状态为 ${session.status}，尚未获批或正在等待确认`, `Session is ${session.status} and not ready to execute actions`),
@@ -738,6 +794,18 @@ export class PhoneControlService {
     const overlayPermission = deviceState.overlay?.permission ?? session.overlay_permission;
     const overlayVisible = deviceState.overlay?.visible ?? session.overlay_visible;
     if (overlayPermission !== "granted" || !overlayVisible) {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action:
+          overlayPermission !== "granted"
+            ? "phone_control.action.overlay_permission_missing"
+            : "phone_control.action.overlay_unavailable",
+        objectKind: "phone_control_session",
+        objectId: sessionId,
+        result: "denied",
+        authorization: overlayPermission,
+        detail: { task_id: session.task_id, kind: body.kind, overlay_visible: overlayVisible },
+      });
       this.stopSession(
         sessionId,
         {
@@ -758,6 +826,15 @@ export class PhoneControlService {
       .get(sessionId) as { m: number };
     const nextSeq = Number(maxRow.m) + 1;
     if (body.seq !== undefined && body.seq !== nextSeq) {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action: "phone_control.action.sequence_conflict",
+        objectKind: "phone_control_session",
+        objectId: sessionId,
+        result: "denied",
+        authorization: "strict_sequence",
+        detail: { task_id: session.task_id, expected_seq: nextSeq, received_seq: body.seq },
+      });
       throw new HttpError(
         ERROR_CODES.PHONE_CONTROL_SEQUENCE_CONFLICT,
         loc(`动作序号必须严格递增（期望 ${nextSeq}，收到 ${body.seq}）`, `Expected seq ${nextSeq}, got ${body.seq}`),
@@ -869,6 +946,21 @@ export class PhoneControlService {
             ts,
           );
         const rejectedAction = this.getAction(actionId);
+        this.audit?.record({
+          actor: actorLabel(actor),
+          action: `phone_control.action.${rejectReason}`,
+          objectKind: "phone_control_action",
+          objectId: actionId,
+          result: "denied",
+          authorization: bridge?.mode ?? "none",
+          detail: {
+            session_id: sessionId,
+            task_id: session.task_id,
+            kind: body.kind,
+            required_capability: neededBridgeCap,
+            bridge_state: bridge?.state ?? "missing",
+          },
+        });
         this.nodes.appendEvent("phone_control.action.updated", { action: rejectedAction }, session.target_node_id);
         throw new HttpError(
           ERROR_CODES.PHONE_CONTROL_BRIDGE_UNAVAILABLE,
@@ -925,6 +1017,20 @@ export class PhoneControlService {
     const action = this.getAction(actionId);
     const updatedSession = this.getSession(sessionId);
     if (needsExternalConfirm) {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action: "phone_control.external_confirm.requested",
+        objectKind: "phone_control_action",
+        objectId: actionId,
+        result: "info",
+        authorization: "requires_external_send_confirm",
+        detail: {
+          session_id: sessionId,
+          task_id: session.task_id,
+          kind: body.kind,
+          target_package: body.target_package ?? null,
+        },
+      });
       this.nodes.appendEvent(
         "phone_control.external_confirm.requested",
         { session_id: sessionId, task_id: session.task_id, action },
@@ -933,6 +1039,22 @@ export class PhoneControlService {
       return { action, session: updatedSession, forwarded: false, deduplicated: false };
     }
 
+    this.audit?.record({
+      actor: actorLabel(actor),
+      action: "phone_control.action.submitted",
+      objectKind: "phone_control_action",
+      objectId: actionId,
+      result: "allowed",
+      authorization: "in_app_task_auth",
+      detail: {
+        session_id: sessionId,
+        task_id: session.task_id,
+        seq: nextSeq,
+        kind: body.kind,
+        status: actionStatus,
+        target_package: body.target_package ?? null,
+      },
+    });
     this.nodes.appendEvent("phone_control.action.updated", { action }, session.target_node_id);
     let forwarded = false;
     if (actionStatus === "dispatched" && this.wsHub?.isPeerOnline(session.peer_id)) {
@@ -1022,6 +1144,40 @@ export class PhoneControlService {
         category: action.target_category,
       });
       if (!access.allowed) {
+        this.store.transaction(() => {
+          this.store.db
+            .prepare(
+              `UPDATE phone_control_actions
+                  SET status = 'rejected', external_confirm_status = 'denied',
+                      external_confirm_decided_by = ?, external_confirm_decided_at = ?,
+                      reject_reason = ?, error_message = ?, ended_at = ?
+                WHERE id = ?`,
+            )
+            .run(actorLabel(actor), ts, access.reject_reason, access.reason ?? "目标应用禁止操作", ts, actionId);
+          const remaining = this.countPendingExternalConfirms(sessionId);
+          if (remaining === 0) {
+            this.store.db
+              .prepare("UPDATE phone_control_sessions SET status = 'executing', version = version + 1, updated_at = ? WHERE id = ?")
+              .run(ts, sessionId);
+          }
+        });
+        const blockedAction = this.getAction(actionId);
+        this.audit?.record({
+          actor: actorLabel(actor),
+          action: "phone_control.external_confirm.blocked",
+          objectKind: "phone_control_action",
+          objectId: actionId,
+          result: "denied",
+          authorization: access.matched_rule,
+          detail: {
+            session_id: sessionId,
+            task_id: session.task_id,
+            kind: action.kind,
+            reject_reason: access.reject_reason,
+            hard_banned: access.hard_banned,
+          },
+        });
+        this.nodes.appendEvent("phone_control.action.updated", { action: blockedAction }, session.target_node_id);
         throw new HttpError(
           access.hard_banned
             ? ERROR_CODES.PHONE_CONTROL_FINANCIAL_HARD_BANNED
@@ -1116,6 +1272,21 @@ export class PhoneControlService {
     }
     // 如果会话已经终止（例如用户按了悬浮窗“×”），迟到结果不复活会话，也不覆盖 cancelled。
     if (action.status === "cancelled" || isPhoneControlTerminalStatus(session.status)) {
+      this.audit?.record({
+        actor: actorLabel(actor),
+        action: "phone_control.action.late_result_ignored",
+        objectKind: "phone_control_action",
+        objectId: action.id,
+        result: "info",
+        authorization: session.stop_source ?? session.status,
+        detail: {
+          session_id: session.id,
+          task_id: session.task_id,
+          session_status: session.status,
+          action_status: action.status,
+          reported_status: body.status,
+        },
+      });
       return action;
     }
     const ts = this.now();
@@ -1155,6 +1326,7 @@ export class PhoneControlService {
     const body = stopPhoneControlSessionBodySchema.parse(raw);
     const ts = this.now();
     let changed = false;
+    let priorityOverriddenFrom: PhoneControlStopSource | null = null;
 
     const session = this.store.transaction(() => {
       const current = this.getSession(sessionId);
@@ -1162,6 +1334,38 @@ export class PhoneControlService {
         throw new HttpError(ERROR_CODES.AUTH_FORBIDDEN, loc("无权停止其他设备的操控会话", "Cannot stop another peer's session"));
       }
       if (isPhoneControlTerminalStatus(current.status)) {
+        // 强停优先级语义：绝不复活会话为活跃态；但若迟到的是更高优先级的手机端/紧急停止，
+        // 提升 stop_source 记录并补齐审计（例如 overlay_stop_button > remote_stop / agent_completed）。
+        if (shouldOverridePhoneControlStopSource(current.stop_source, body.stop_source)) {
+          const cancelled = this.store.db
+            .prepare(
+              `UPDATE phone_control_actions
+                  SET status = 'cancelled', error_message = COALESCE(error_message, ?), ended_at = ?
+                WHERE session_id = ? AND status IN ('queued', 'awaiting_external_confirm', 'dispatched')`,
+            )
+            .run(`操控已停止（来源：${body.stop_source}）`, ts, sessionId);
+          const extraCancelled = Number(cancelled.changes);
+          const nextStatus = interruptStatusFor(body.stop_source);
+          const combinedReason = [
+            body.reason ?? `高优先级停止来源：${body.stop_source}`,
+            current.stop_source ? `（覆盖原停止来源：${current.stop_source}）` : null,
+          ]
+            .filter(Boolean)
+            .join(" ");
+          this.store.db
+            .prepare(
+              `UPDATE phone_control_sessions
+                  SET status = ?, version = version + 1, stop_source = ?,
+                      stop_reason = ?, failure_reason = ?,
+                      cancelled_action_count = cancelled_action_count + ?,
+                      updated_at = ?
+                WHERE id = ?`,
+            )
+            .run(nextStatus, body.stop_source, combinedReason, combinedReason, extraCancelled, ts, sessionId);
+          priorityOverriddenFrom = current.stop_source;
+          changed = true;
+          return this.getSession(sessionId);
+        }
         return current;
       }
       const nextStatus = interruptStatusFor(body.stop_source);
@@ -1199,7 +1403,11 @@ export class PhoneControlService {
     if (changed) {
       this.audit?.record({
         actor: actorLabel(actor),
-        action: session.status === "completed" ? "phone_control.completed" : "phone_control.stopped",
+        action: priorityOverriddenFrom !== null
+          ? "phone_control.stop.priority_override"
+          : session.status === "completed"
+            ? "phone_control.completed"
+            : "phone_control.stopped",
         objectKind: "phone_control_session",
         objectId: sessionId,
         result: "executed",
@@ -1209,6 +1417,7 @@ export class PhoneControlService {
           peer_id: session.peer_id,
           status: session.status,
           stop_source: body.stop_source,
+          previous_stop_source: priorityOverriddenFrom,
           cancelled_action_count: session.cancelled_action_count,
           reason: body.reason ?? null,
         },
@@ -1277,8 +1486,15 @@ export class PhoneControlService {
     return rows.length;
   }
 
-  listAudit(query: { peerId?: string; taskId?: string; limit?: number } = {}): PhoneControlAuditEntry[] {
-    return this.listSessions(query).map((s) => ({
+  listAudit(query: { peerId?: string; taskId?: string; sessionId?: string; stopSource?: string; limit?: number } = {}): PhoneControlAuditEntry[] {
+    let sessions = this.listSessions(query);
+    if (query.sessionId) {
+      sessions = sessions.filter((s) => s.id === query.sessionId);
+    }
+    if (query.stopSource) {
+      sessions = sessions.filter((s) => s.stop_source === query.stopSource);
+    }
+    return sessions.map((s) => ({
       session_id: s.id,
       task_id: s.task_id,
       initiating_node_id: s.initiating_node_id,
@@ -1301,6 +1517,21 @@ export class PhoneControlService {
       stop_source: s.stop_source,
       cancelled_action_count: s.cancelled_action_count,
     }));
+  }
+
+  /** 返回指定会话及关联动作在统一安全审计表里的完整轨迹。 */
+  listSessionAuditEvents(sessionId: string, limit = 100) {
+    this.getSession(sessionId);
+    if (!this.audit) return [];
+    const sessionEvents = this.audit.list({ objectId: sessionId, limit });
+    const actions = this.listActions(sessionId);
+    const actionIds = new Set(actions.map((a) => a.id));
+    const actionEvents = actionIds.size > 0
+      ? this.audit.list({ limit: 500 }).filter((e) => e.object_id !== null && actionIds.has(e.object_id))
+      : [];
+    return [...sessionEvents, ...actionEvents]
+      .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id.localeCompare(b.id)))
+      .slice(-Math.min(Math.max(limit, 1), 500));
   }
 
   /* --------------------------------------------------- 远端节点 RPC 分发 */
@@ -1337,7 +1568,7 @@ export class PhoneControlService {
       }
       case "phone_control.bridge_state": {
         const body = this.parseRpc(reportBridgeStateBodySchema, params);
-        return { bridge: this.reportBridgeState(actor.id, body) };
+        return { bridge: this.reportBridgeState(actor.id, body, actor) };
       }
       case "phone_control.auth_response": {
         const sessionId = typeof params["session_id"] === "string" ? params["session_id"] : "";

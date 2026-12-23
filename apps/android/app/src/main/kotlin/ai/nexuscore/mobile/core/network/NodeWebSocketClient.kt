@@ -7,6 +7,7 @@ import ai.nexuscore.mobile.core.models.SavedNodePeer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -88,19 +89,24 @@ class NodeWebSocketClient(
     fun sendFrame(rawJson: String): Boolean = activeSocket?.send(rawJson) ?: false
 
     fun sendStop(sessionId: String, stopSource: String, reason: String): Boolean {
+        return sendRpcRequest(
+            id = "stop-${System.currentTimeMillis()}",
+            method = "phone_control.stop",
+            params = buildJsonObject {
+                put("session_id", sessionId)
+                put("stop_source", stopSource)
+                put("reason", reason)
+            },
+        )
+    }
+
+    fun sendRpcRequest(id: String, method: String, params: JsonObject): Boolean {
         val frame = buildJsonObject {
             put("v", NODE_PROTOCOL_VERSION)
             put("kind", "rpc.request")
-            put("id", "stop-${System.currentTimeMillis()}")
-            put("method", "phone_control.stop")
-            put(
-                "params",
-                buildJsonObject {
-                    put("session_id", sessionId)
-                    put("stop_source", stopSource)
-                    put("reason", reason)
-                },
-            )
+            put("id", id)
+            put("method", method)
+            put("params", params)
             put("ts", Instant.now().toString())
         }.toString()
         return sendFrame(frame)

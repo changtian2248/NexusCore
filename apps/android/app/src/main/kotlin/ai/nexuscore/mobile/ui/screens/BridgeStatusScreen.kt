@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import ai.nexuscore.mobile.core.bridge.SystemBridgeProbeReport
 import ai.nexuscore.mobile.core.models.SystemBridgeCapability
 import ai.nexuscore.mobile.core.models.SystemBridgeMode
 import ai.nexuscore.mobile.core.models.SystemBridgeState
@@ -110,6 +111,14 @@ fun BridgeStatusScreen(
                         actions.onRecoverBridge()
                     }
                 },
+                onProbe = actions::onProbeBridge,
+            )
+        }
+
+        item(key = "probe_report") {
+            BridgeProbeReportCard(
+                report = state.bridgeProbeReport,
+                onProbe = actions::onProbeBridge,
             )
         }
 
@@ -271,6 +280,7 @@ private fun BridgeConnectionCard(
     status: SystemBridgeStatus,
     canRecover: Boolean,
     onRecover: () -> Unit,
+    onProbe: () -> Unit,
 ) {
     val connected = status.isActuallyConnected()
     val recovering = status.state == SystemBridgeState.RECOVERING &&
@@ -423,8 +433,71 @@ private fun BridgeConnectionCard(
                     SystemBridgeState.CONNECTED -> Unit
                 }
             }
+
+            OutlinedButton(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onProbe,
+            ) {
+                Text("重新探测环境 / Re-probe Environment")
+            }
         }
     }
+}
+
+@Composable
+private fun BridgeProbeReportCard(
+    report: SystemBridgeProbeReport?,
+    onProbe: () -> Unit,
+) {
+    BridgeSection(title = "环境探测结果 / Environment Probe") {
+        if (report == null) {
+            Text(
+                text = "尚未执行环境探测，点击下方按钮读取公开系统状态。 / Probe not run yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onProbe) {
+                Text("立即探测 / Probe Now")
+            }
+            return@BridgeSection
+        }
+
+        val snap = report.snapshot
+        BridgeInfoRow(
+            label = "Android API",
+            value = "API ${snap.sdkInt}",
+        )
+        BridgeInfoRow(
+            label = "Shizuku 应用 / App",
+            value = if (snap.shizukuInstalled) "已装 (${snap.shizukuVersion ?: "未知"})" else "未安装 / Missing",
+        )
+        BridgeInfoRow(
+            label = "Shizuku SDK 绑定",
+            value = if (snap.shizukuSdkIntegrated) "已集成 / Integrated" else "未集成（不可用）/ Not bundled",
+        )
+        BridgeInfoRow(
+            label = "开发者选项 / Dev Options",
+            value = probeFlagLabel(snap.developerOptionsEnabled),
+        )
+        BridgeInfoRow(
+            label = "USB 调试 / USB ADB",
+            value = probeFlagLabel(snap.usbAdbEnabled),
+        )
+        BridgeInfoRow(
+            label = "无线调试 / Wireless ADB",
+            value = if (snap.sdkInt < Build.VERSION_CODES.R) "API < 30 不支持" else probeFlagLabel(snap.wirelessDebuggingEnabled),
+        )
+        BridgeNotice(text = "${report.summaryZh}\n${report.summaryEn}")
+        if (snap.probeErrors.isNotEmpty()) {
+            BridgeNotice(text = snap.probeErrors.joinToString("\n"), isWarning = true)
+        }
+    }
+}
+
+private fun probeFlagLabel(value: Boolean?): String = when (value) {
+    true -> "已开启 / On"
+    false -> "未开启 / Off"
+    null -> "不可读 / Unknown"
 }
 
 @Composable
