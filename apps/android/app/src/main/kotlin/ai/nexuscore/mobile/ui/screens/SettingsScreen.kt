@@ -511,10 +511,12 @@ fun SettingsScreen(
                 onSaveManifestUrl = actions::onSetLocalManifestUrl,
                 onCheckUpdates = actions::onCheckLocalRuntimeUpdates,
                 onDownloadComponent = actions::onDownloadLocalComponent,
+                onSkipUpdate = actions::onSkipLocalComponentUpdate,
                 onCancelDownload = actions::onCancelLocalDownload,
                 onSetAutoStart = actions::onSetLocalAutoStart,
                 onStartEngine = actions::onStartLocalEngine,
                 onStopEngine = actions::onStopLocalEngine,
+                onRefreshProbe = actions::onRefreshLocalProbe,
             )
         }
 
@@ -1296,17 +1298,19 @@ private fun LocalRuntimeSection(
     onSaveManifestUrl: (String) -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadComponent: (LocalComponentKind) -> Unit,
+    onSkipUpdate: (LocalComponentKind) -> Unit,
     onCancelDownload: () -> Unit,
     onSetAutoStart: (Boolean) -> Unit,
     onStartEngine: () -> Unit,
     onStopEngine: () -> Unit,
+    onRefreshProbe: () -> Unit,
 ) {
     val isLocalMode = runtimeMode == RuntimeMode.LOCAL_PROOT
     var manifestInput by rememberSaveable(runtimeState.manifestUrl) {
         mutableStateOf(runtimeState.manifestUrl)
     }
 
-    SettingsSection(title = "本地运行环境（PRoot 骨架）/ Local PRoot Runtime") {
+    SettingsSection(title = "本地运行环境（PRoot）/ Local PRoot Runtime") {
         SettingsValue(
             label = "当前模式 / Mode",
             value = runtimeModeLabel(runtimeMode),
@@ -1316,26 +1320,46 @@ private fun LocalRuntimeSection(
             label = "引擎状态 / Engine",
             value = when (runtimeState.engineStatus) {
                 LocalEngineStatus.NOT_INSTALLED -> "未安装 / Not installed"
-                LocalEngineStatus.ENGINE_UNAVAILABLE -> "缺失 proot / Binary missing"
+                LocalEngineStatus.ENGINE_UNAVAILABLE -> "缺失 proot 或未解包 / Unavailable"
                 LocalEngineStatus.STOPPED -> "已停止 / Stopped"
                 LocalEngineStatus.STARTING -> "启动中 / Starting"
                 LocalEngineStatus.RUNNING -> "运行中 / Running"
+                LocalEngineStatus.STOPPING -> "停止中 / Stopping"
                 LocalEngineStatus.FAILED -> "启动失败 / Failed"
             },
         )
 
         SettingsValue(
-            label = "proot 二进制",
-            value = if (runtimeState.prootBinaryDetected) "已检测到" else "未检测到（未验证）",
+            label = "proot 二进制 / Binary",
+            value = when {
+                runtimeState.probeReport.prootBinaryDetected && runtimeState.probeReport.prootElfValid && runtimeState.probeReport.prootExecutable ->
+                    "可用 ELF / Ready"
+                runtimeState.probeReport.prootBinaryDetected ->
+                    "异常（ELF=${runtimeState.probeReport.prootElfValid}, +x=${runtimeState.probeReport.prootExecutable}）"
+                else -> "未检测到（未验证）/ Missing"
+            },
         )
+
+        SettingsValue(
+            label = "ABI / 解包",
+            value = "${runtimeState.probeReport.supportedAbis.joinToString("/").ifEmpty { "unknown" }} · rootfs=${if (runtimeState.probeReport.rootfsExtracted) "已解包" else "未解包"}",
+        )
+
+        runtimeState.enginePid?.let { pid ->
+            SettingsValue(label = "进程 PID", value = pid.toString())
+        }
 
         runtimeState.engineMessage?.takeIf { it.isNotBlank() }?.let { msg ->
             SettingsDescription(text = msg)
         }
 
+        runtimeState.probeReport.wxExecRestrictionNoteZh.takeIf { it.isNotBlank() }?.let { note ->
+            SettingsDescription(text = note)
+        }
+
         SettingsNotice(
             text = runtimeState.unverifiedNotice,
-            warning = !runtimeState.prootBinaryDetected,
+            warning = !runtimeState.probeReport.readyToLaunch,
         )
 
         if (!isLocalMode) {
@@ -1358,7 +1382,7 @@ private fun LocalRuntimeSection(
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )
-                SettingsDescription(text = "默认开启；可随时关闭。")
+                SettingsDescription(text = "默认开启；可随时关闭。 / Enabled by default; configurable.")
             }
             Switch(
                 checked = runtimeState.autoStartOnLaunch,
@@ -1397,6 +1421,10 @@ private fun LocalRuntimeSection(
             }
         }
 
+        runtimeState.manifestWarning?.takeIf { it.isNotBlank() }?.let { warn ->
+            SettingsNotice(text = warn, warning = true)
+        }
+
         runtimeState.lastCheckError?.takeIf { it.isNotBlank() }?.let { err ->
             SettingsNotice(text = err, warning = true)
         }
@@ -1406,12 +1434,14 @@ private fun LocalRuntimeSection(
         LocalComponentCard(
             comp = runtimeState.rootfs,
             onDownload = { onDownloadComponent(LocalComponentKind.ROOTFS) },
+            onSkip = { onSkipUpdate(LocalComponentKind.ROOTFS) },
             onCancel = onCancelDownload,
         )
 
         LocalComponentCard(
             comp = runtimeState.core,
             onDownload = { onDownloadComponent(LocalComponentKind.CORE) },
+            onSkip = { onSkipUpdate(LocalComponentKind.CORE) },
             onCancel = onCancelDownload,
         )
 
@@ -1423,13 +1453,30 @@ private fun LocalRuntimeSection(
                 onClick = onStartEngine,
                 modifier = Modifier.weight(1f),
             ) {
-                Text("启动本地引擎 / Start")
+                Text("启动 / Start")
             }
             OutlinedButton(
                 onClick = onStopEngine,
                 modifier = Modifier.weight(1f),
             ) {
                 Text("停止 / Stop")
+            }
+            OutlinedButton(
+                onClick = onRefreshProbe,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("重探 / Probe")
+            }
+        }
+
+        if (runtimeState.engineLogs.isNotEmpty()) {
+            SelectionContainer {
+                Text(
+                    text = runtimeState.engineLogs.takeLast(6).joinToString("\n"),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -1439,10 +1486,12 @@ private fun LocalRuntimeSection(
 private fun LocalComponentCard(
     comp: LocalComponentRuntimeState,
     onDownload: () -> Unit,
+    onSkip: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val active = comp.downloadPhase == LocalDownloadPhase.DOWNLOADING ||
-        comp.downloadPhase == LocalDownloadPhase.VERIFYING
+        comp.downloadPhase == LocalDownloadPhase.VERIFYING ||
+        comp.downloadPhase == LocalDownloadPhase.EXTRACTING
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1452,19 +1501,34 @@ private fun LocalComponentCard(
             label = "${comp.kind.labelZh} / ${comp.kind.labelEn}",
             value = "已装：${comp.installedVersion ?: "未安装"}",
         )
+        comp.backupVersion?.takeIf { it.isNotBlank() }?.let { bak ->
+            SettingsDescription(text = "可回退备份版本 / Backup version: $bak")
+        }
         if (comp.availableVersion != null) {
             SettingsDescription(
                 text = "远端版本：${comp.availableVersion}" +
-                    if (comp.updateAvailable) "（有更新，等待你决定）" else "（已最新）",
+                    when {
+                        comp.updateAvailable -> "（有更新，等待你决定 / Update available）"
+                        comp.skippedVersion == comp.availableVersion -> "（已跳过 / Skipped）"
+                        else -> "（已最新 / Up to date）"
+                    },
             )
+        }
+        comp.availableReleaseNotes?.takeIf { it.isNotBlank() }?.let { notes ->
+            SettingsDescription(text = notes)
         }
         if (active) {
             LinearProgressIndicator(
                 progress = { comp.progressPercent / 100f },
                 modifier = Modifier.fillMaxWidth(),
             )
+            val stage = when (comp.downloadPhase) {
+                LocalDownloadPhase.VERIFYING -> "SHA-256 校验中… / Verifying"
+                LocalDownloadPhase.EXTRACTING -> "安全解包中… / Extracting"
+                else -> "下载中 / Downloading"
+            }
             SettingsDescription(
-                text = "${if (comp.downloadPhase == LocalDownloadPhase.VERIFYING) "SHA-256 校验中…" else "下载中"} ${comp.progressPercent}% (${comp.downloadedBytes}/${comp.totalBytes} B)",
+                text = "$stage ${comp.progressPercent}% (${comp.downloadedBytes}/${comp.totalBytes} B)",
             )
         }
         comp.lastError?.takeIf { it.isNotBlank() }?.let { err ->
@@ -1485,7 +1549,7 @@ private fun LocalComponentCard(
                 Button(
                     onClick = onDownload,
                     enabled = comp.availableVersion != null && (comp.updateAvailable || comp.installedVersion == null || comp.hasPartialResumeFile),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                 ) {
                     Text(
                         when {
@@ -1494,6 +1558,11 @@ private fun LocalComponentCard(
                             else -> "下载并校验安装 / Download"
                         },
                     )
+                }
+                if (comp.updateAvailable && comp.installedVersion != null) {
+                    OutlinedButton(onClick = onSkip) {
+                        Text("跳过 / Skip")
+                    }
                 }
             }
         }

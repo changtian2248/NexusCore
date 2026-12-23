@@ -168,4 +168,32 @@ class PhoneControlEngineTest {
         assertTrue(engine.confirmExternalAction("pcs-1", "ext-2", approved = true).isFailure)
         assertTrue(engine.auditHistory.value.isNotEmpty())
     }
+
+    @Test
+    fun enforcesStopPriorityOverrideWithoutResurrectingSession() {
+        val overlay = ProtocolOverlayController()
+        overlay.updatePermission(OverlayPermissionState.GRANTED)
+        val engine = PhoneControlEngine(overlay) { "2026-12-23T14:40:00Z" }
+        engine.onIncomingAuthRequest(sampleSession())
+        assertTrue(engine.approveActiveSession("hash-123", 1).isSuccess)
+
+        // 低优先级 AGENT_COMPLETED 先结束
+        engine.forceStop(source = PhoneControlStopSource.AGENT_COMPLETED, reason = "Agent 完成")
+        assertEquals(PhoneControlSessionStatus.COMPLETED, engine.activeSession.value?.status)
+        assertEquals(PhoneControlStopSource.AGENT_COMPLETED, engine.activeSession.value?.stopSource)
+
+        // 迟到的悬浮窗 × 强停（竞态：Agent 完成刚隐藏悬浮窗，手机端强停回调随后到达）仍提升 stopSource 并转为 STOPPED（仍为终止态，不复活）
+        engine.forceStop(
+            sessionId = "pcs-1",
+            source = PhoneControlStopSource.OVERLAY_STOP_BUTTON,
+            reason = "用户点击悬浮窗 × 强停",
+        )
+        assertEquals(PhoneControlSessionStatus.STOPPED, engine.activeSession.value?.status)
+        assertEquals(PhoneControlStopSource.OVERLAY_STOP_BUTTON, engine.activeSession.value?.stopSource)
+        assertTrue(engine.activeSession.value?.status?.isTerminal == true)
+
+        // 再来更低优先级的 REMOTE_STOP 不得覆盖 OVERLAY_STOP_BUTTON
+        engine.forceStop(source = PhoneControlStopSource.REMOTE_STOP, reason = "远端停止")
+        assertEquals(PhoneControlStopSource.OVERLAY_STOP_BUTTON, engine.activeSession.value?.stopSource)
+    }
 }

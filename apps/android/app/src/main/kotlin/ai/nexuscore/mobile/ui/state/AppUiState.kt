@@ -1,5 +1,6 @@
 package ai.nexuscore.mobile.ui.state
 
+import ai.nexuscore.mobile.core.bridge.SystemBridgeProbeReport
 import ai.nexuscore.mobile.core.models.ApprovalSummary
 import ai.nexuscore.mobile.core.models.CliPermissionPreset
 import ai.nexuscore.mobile.core.models.ExternalFolderMountState
@@ -64,6 +65,7 @@ data class AppUiState(
     val hardBanSamplePackages: List<String> = emptyList(),
     val controlAuditHistory: List<PhoneControlAuditRecord> = emptyList(),
     val bridgeStatus: SystemBridgeStatus = SystemBridgeStatus(),
+    val bridgeProbeReport: SystemBridgeProbeReport? = null,
 )
 
 /** 所有 UI 交互回调接口（由 AppContainer 实现）。 */
@@ -96,9 +98,11 @@ interface AppActions {
     fun onSetLocalManifestUrl(url: String) {}
     fun onCheckLocalRuntimeUpdates() {}
     fun onDownloadLocalComponent(kind: LocalComponentKind) {}
+    fun onSkipLocalComponentUpdate(kind: LocalComponentKind) {}
     fun onCancelLocalDownload() {}
     fun onStartLocalEngine() {}
     fun onStopLocalEngine() {}
+    fun onRefreshLocalProbe() {}
     fun onAddBlocklistPackage(packagePattern: String)
     fun onRemoveBlocklistPackage(packagePattern: String)
     fun onUpdateOverlayPermission(permission: OverlayPermissionState)
@@ -109,5 +113,6 @@ interface AppActions {
     fun onStopPhoneControl(source: PhoneControlStopSource = PhoneControlStopSource.USER_IN_APP_STOP)
     fun onSelectBridgeMode(mode: SystemBridgeMode)
     fun onRecoverBridge()
+    fun onProbeBridge() {}
     fun onDismissStatusBanner()
 }
