@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import {
   ERROR_CODES,
@@ -317,5 +318,156 @@ describe("node communication protocol v1", () => {
     const eventsB = (evB.json as { events: { target_node_id: string | null }[] }).events;
     assert.ok(eventsB.length >= 1);
     assert.ok(eventsB.every((e) => e.target_node_id === "phone-iso-b"));
+  });
+
+  it("supports workspace-confined file RPCs, chunked upload isolation, and opt-in terminal.exec", async () => {
+    const inv = await api(app, "POST", "/api/v1/nodes/pair/invites", {
+      body: { address: "192.168.1.10", max_uses: 3 },
+    });
+    const code = (inv.json as { pair_code: string }).pair_code;
+
+    const pair = async (nodeId: string, scopes?: string[]): Promise<string> => {
+      const r = await fetch(`${app.base}/api/v1/node-rpc/pair/request`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          pair_code: code,
+          node_id: nodeId,
+          display_name: nodeId,
+          role: "mobile",
+          supported_protocol_versions: [1],
+        }),
+      });
+      const rj = (await r.json()) as { request: { id: string }; poll_token: string };
+      await api(app, "POST", `/api/v1/nodes/pair/requests/${rj.request.id}/approve`, {
+        body: scopes ? { scopes } : {},
+      });
+      const st = await fetch(`${app.base}/api/v1/node-rpc/pair/status/${rj.request.id}`, {
+        headers: { [NODE_PAIR_POLL_TOKEN_HEADER]: rj.poll_token },
+      });
+      return ((await st.json()) as { device_token: string }).device_token;
+    };
+
+    const callRpc = async (token: string, method: string, params: Record<string, unknown>) =>
+      await api(app, "POST", "/api/v1/node-rpc/call", {
+        token,
+        body: { v: 1, id: `r_${Math.random().toString(36).slice(2, 8)}`, method, params },
+      });
+
+    const devA = await pair("phone-ws-a");
+    const devB = await pair("phone-ws-b");
+    const devTerm = await pair("phone-ws-term", ["node:rpc", "files:transfer", "terminal:exec"]);
+
+    // 能力声明反映 file_transfer=true
+    const info = await callRpc(devA, "node.capabilities", {});
+    assert.equal(info.status, 200);
+    assert.equal((info.json as { result: { capabilities: { file_transfer: boolean } } }).result.capabilities.file_transfer, true);
+
+    // 禁止越界访问
+    const traverse = await callRpc(devA, "files.list", { path: "../" });
+    assert.equal((traverse.json as { ok: boolean; error: { code: string } }).ok, false);
+    assert.equal((traverse.json as { error: { code: string } }).error.code, ERROR_CODES.AUTH_FORBIDDEN);
+
+    const secret = await callRpc(devA, "files.list", { path: ".nexuscore-secrets" });
+    assert.equal((secret.json as { ok: boolean }).ok, false);
+
+    // 创建目录
+    const mk = await callRpc(devA, "files.mkdir", { path: "docs" });
+    assert.equal((mk.json as { ok: boolean }).ok, true);
+
+    // 分块上传 + SHA-256 校验 + 跨设备隔离
+    const content = Buffer.from("hello nexuscore workspace upload\n", "utf8");
+    const sha = createHash("sha256").update(content).digest("hex");
+    const init = await callRpc(devA, "files.upload.init", {
+      file_name: "note.txt",
+      target_dir: "docs",
+      size_bytes: content.length,
+      sha256: sha,
+    });
+    assert.equal((init.json as { ok: boolean }).ok, true);
+    const uploadId = (init.json as { result: { upload_id: string } }).result.upload_id;
+
+    // 设备 B 不可操作设备 A 的上传
+    const hijacked = await callRpc(devB, "files.upload.cancel", { upload_id: uploadId });
+    assert.equal((hijacked.json as { ok: boolean }).ok, false);
+    assert.equal((hijacked.json as { error: { code: string } }).error.code, ERROR_CODES.AUTH_FORBIDDEN);
+
+    const part1 = content.subarray(0, 10);
+    const part2 = content.subarray(10);
+    const c1 = await callRpc(devA, "files.upload.chunk", {
+      upload_id: uploadId,
+      offset: 0,
+      data_base64: part1.toString("base64"),
+    });
+    assert.equal((c1.json as { ok: boolean }).ok, true);
+    const c2 = await callRpc(devA, "files.upload.chunk", {
+      upload_id: uploadId,
+      offset: 10,
+      data_base64: part2.toString("base64"),
+    });
+    assert.equal((c2.json as { ok: boolean }).ok, true);
+    const fin = await callRpc(devA, "files.upload.finish", { upload_id: uploadId });
+    assert.equal((fin.json as { ok: boolean }).ok, true);
+    assert.equal((fin.json as { result: { sha256: string } }).result.sha256, sha);
+
+    // 列表与预览读取
+    const list = await callRpc(devA, "files.list", { path: "docs" });
+    const entries = (list.json as { result: { entries: { name: string }[] } }).result.entries;
+    assert.equal(entries.some((e) => e.name === "note.txt"), true);
+    const preview = await callRpc(devA, "files.read", { path: "docs/note.txt" });
+    assert.equal((preview.json as { result: { previewable: boolean; content: string } }).result.previewable, true);
+    assert.equal((preview.json as { result: { content: string } }).result.content, content.toString("utf8"));
+
+    // 取消上传会清理临时任务
+    const initCancel = await callRpc(devA, "files.upload.init", {
+      file_name: "cancel.txt",
+      target_dir: "docs",
+      size_bytes: 5,
+    });
+    const cancelId = (initCancel.json as { result: { upload_id: string } }).result.upload_id;
+    const cancelled = await callRpc(devA, "files.upload.cancel", { upload_id: cancelId });
+    assert.equal((cancelled.json as { result: { cancelled: boolean } }).result.cancelled, true);
+
+    // SHA-256 不匹配拒绝落盘
+    const badInit = await callRpc(devA, "files.upload.init", {
+      file_name: "bad.txt",
+      target_dir: "docs",
+      size_bytes: 4,
+      sha256: "0".repeat(64),
+    });
+    const badId = (badInit.json as { result: { upload_id: string } }).result.upload_id;
+    await callRpc(devA, "files.upload.chunk", {
+      upload_id: badId,
+      offset: 0,
+      data_base64: Buffer.from("test").toString("base64"),
+    });
+    const badFin = await callRpc(devA, "files.upload.finish", { upload_id: badId });
+    assert.equal((badFin.json as { ok: boolean }).ok, false);
+
+    // 删除文件与目录
+    const delFile = await callRpc(devA, "files.delete", { path: "docs/note.txt" });
+    assert.equal((delFile.json as { ok: boolean }).ok, true);
+    const delDir = await callRpc(devA, "files.delete", { path: "docs" });
+    assert.equal((delDir.json as { ok: boolean }).ok, true);
+
+    // 默认配对设备无 terminal:exec scope，必须拒绝
+    const deniedTerm = await callRpc(devA, "terminal.exec", { command: "echo nope" });
+    assert.equal((deniedTerm.json as { ok: boolean }).ok, false);
+    assert.equal((deniedTerm.json as { error: { code: string } }).error.code, ERROR_CODES.AUTH_FORBIDDEN);
+
+    // 显式授权 terminal:exec 的设备可运行，且 read_only 拦截写命令
+    const roDenied = await callRpc(devTerm, "terminal.exec", {
+      command: "rm -rf foo",
+      permission_preset: "read_only",
+    });
+    assert.equal((roDenied.json as { ok: boolean }).ok, false);
+    assert.equal((roDenied.json as { error: { code: string } }).error.code, ERROR_CODES.AUTH_FORBIDDEN);
+
+    const termOk = await callRpc(devTerm, "terminal.exec", {
+      command: "echo nexus-term-ok",
+      permission_preset: "workspace",
+    });
+    assert.equal((termOk.json as { ok: boolean }).ok, true);
+    assert.match((termOk.json as { result: { stdout: string } }).result.stdout, /nexus-term-ok/);
   });
 });

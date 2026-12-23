@@ -69,6 +69,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import ai.nexuscore.mobile.core.models.ExternalFolderMountState
+import ai.nexuscore.mobile.core.models.RemoteFilePreview
 import ai.nexuscore.mobile.core.models.FileEntryPlaceholder
 import ai.nexuscore.mobile.core.models.NodeConnectionState
 import ai.nexuscore.mobile.core.models.NodePairStatus
@@ -87,19 +90,32 @@ import java.util.Locale
  *
  * 仅消费统一状态契约，不直接访问网络、设备凭据或远程文件系统。
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun FilesScreen(
     state: AppUiState,
     actions: AppActions,
 ) {
-    // TODO: 补齐 AppActions 的文件上传接口后，在此绑定 onUpload。
     FilesScreenContent(
         state = state,
         files = state.files,
         uploads = state.uploads,
         externalWorkspaceRevoked = state.externalWorkspaceRevoked,
-        onUpload = null,
+        externalFolderMount = state.externalFolderMount,
+        filePreview = state.filePreview,
+        filesLoading = state.filesLoading,
+        filesError = state.filesError,
+        onUpload = { peer, uri, fileName, sizeBytes ->
+            actions.onUploadFile(peer, uri.toString(), fileName, sizeBytes)
+        },
+        onRefresh = { path -> actions.onRefreshFiles(path) },
+        onPreview = { path -> actions.onPreviewFile(path) },
+        onDismissPreview = actions::onDismissFilePreview,
+        onCreateDir = { path -> actions.onCreateDirectory(path) },
+        onDelete = { path -> actions.onDeleteFile(path) },
+        onRetryUpload = actions::onRetryUpload,
+        onCancelUpload = actions::onCancelUpload,
+        onMountExternalFolder = actions::onMountExternalFolder,
+        onClearExternalFolder = actions::onClearExternalFolder,
     )
 }
 
@@ -116,7 +132,20 @@ fun FilesScreenContent(
     uploads: List<UploadTransferPlaceholder>?,
     modifier: Modifier = Modifier,
     externalWorkspaceRevoked: Boolean = state.externalWorkspaceRevoked,
-    onUpload: ((SavedNodePeer, Uri) -> Unit)? = null,
+    externalFolderMount: ExternalFolderMountState? = state.externalFolderMount,
+    filePreview: RemoteFilePreview? = state.filePreview,
+    filesLoading: Boolean = state.filesLoading,
+    filesError: String? = state.filesError,
+    onUpload: ((SavedNodePeer, Uri, String, Long) -> Unit)? = null,
+    onRefresh: ((String) -> Unit)? = null,
+    onPreview: ((String) -> Unit)? = null,
+    onDismissPreview: (() -> Unit)? = null,
+    onCreateDir: ((String) -> Unit)? = null,
+    onDelete: ((String) -> Unit)? = null,
+    onRetryUpload: ((String) -> Unit)? = null,
+    onCancelUpload: ((String) -> Unit)? = null,
+    onMountExternalFolder: ((String, String, Boolean) -> Unit)? = null,
+    onClearExternalFolder: (() -> Unit)? = null,
 ) {
     val selectedPeer = state.peers.firstOrNull {
         it.id == state.selectedNodeId
@@ -134,7 +163,20 @@ fun FilesScreenContent(
             files = files,
             uploads = uploads,
             externalWorkspaceRevoked = externalWorkspaceRevoked,
+            externalFolderMount = externalFolderMount,
+            filePreview = filePreview,
+            filesLoading = filesLoading,
+            filesError = filesError,
             onUpload = onUpload,
+            onRefresh = onRefresh,
+            onPreview = onPreview,
+            onDismissPreview = onDismissPreview,
+            onCreateDir = onCreateDir,
+            onDelete = onDelete,
+            onRetryUpload = onRetryUpload,
+            onCancelUpload = onCancelUpload,
+            onMountExternalFolder = onMountExternalFolder,
+            onClearExternalFolder = onClearExternalFolder,
             modifier = modifier,
         )
     }
@@ -147,7 +189,20 @@ private fun FilesWorkspace(
     files: List<FileEntryPlaceholder>?,
     uploads: List<UploadTransferPlaceholder>?,
     externalWorkspaceRevoked: Boolean,
-    onUpload: ((SavedNodePeer, Uri) -> Unit)?,
+    externalFolderMount: ExternalFolderMountState?,
+    filePreview: RemoteFilePreview?,
+    filesLoading: Boolean,
+    filesError: String?,
+    onUpload: ((SavedNodePeer, Uri, String, Long) -> Unit)?,
+    onRefresh: ((String) -> Unit)?,
+    onPreview: ((String) -> Unit)?,
+    onDismissPreview: (() -> Unit)?,
+    onCreateDir: ((String) -> Unit)?,
+    onDelete: ((String) -> Unit)?,
+    onRetryUpload: ((String) -> Unit)?,
+    onCancelUpload: ((String) -> Unit)?,
+    onMountExternalFolder: ((String, String, Boolean) -> Unit)?,
+    onClearExternalFolder: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -173,6 +228,33 @@ private fun FilesWorkspace(
     }
     var readingDocument by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
+    var showCreateDirDialog by remember { mutableStateOf(false) }
+    var newDirName by remember { mutableStateOf("") }
+
+    val folderTreePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        if (treeUri != null) {
+            val granted = runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                true
+            }.getOrElse {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+            val displayName = treeUri.lastPathSegment?.substringAfterLast(':')?.ifBlank { null }
+                ?: "外部目录"
+            onMountExternalFolder?.invoke(treeUri.toString(), displayName, granted)
+        }
+    }
 
     val fileListState = rememberLazyListState()
     val uploadListState = rememberLazyListState()
@@ -315,12 +397,15 @@ private fun FilesWorkspace(
                             }
 
                             if (document == null) {
-                                uploadError = "无法读取文件信息，请检查文件访问权限。"
+                                uploadError = "无法读取文件信息，请检查文件访问权限。 / Unable to read file metadata."
+                            } else if (document.sizeBytes < 0L) {
+                                uploadError = "无法确定所选文件大小，请先保存到本地存储后再上传。 / Cannot determine file size."
                             } else {
                                 pendingUpload = SelectedUpload(
                                     uri = uri,
-                                    name = document.first,
-                                    sizeLabel = document.second,
+                                    name = document.name,
+                                    sizeLabel = document.sizeLabel,
+                                    sizeBytes = document.sizeBytes,
                                     target = target,
                                 )
                             }
@@ -341,21 +426,17 @@ private fun FilesWorkspace(
         uploadListState.scrollToItem(0)
     }
 
+    LaunchedEffect(runtimeMode, peer?.id) {
+        currentDirectory = null
+        fileQuery = ""
+        fileFilter = 0
+        selectedFile = null
+    }
+
     LaunchedEffect(files) {
         val selected = selectedFile
         if (selected != null && files?.contains(selected) != true) {
             selectedFile = null
-        }
-
-        val directory = currentDirectory
-        if (
-            directory != null &&
-            files != null &&
-            files.none {
-                it.isDirectory && normalizeFilePath(it.path) == directory
-            }
-        ) {
-            currentDirectory = null
         }
     }
 
@@ -372,12 +453,14 @@ private fun FilesWorkspace(
             selectedFile == null &&
             pendingUpload == null,
     ) {
-        currentDirectory = findParentDirectory(
+        val parent = findParentDirectory(
             currentDirectory = currentDirectory,
             files = files.orEmpty(),
         )
+        currentDirectory = parent
         fileQuery = ""
         fileFilter = 0
+        onRefresh?.invoke(parent.orEmpty())
     }
 
     Column(
@@ -503,6 +586,98 @@ private fun FilesWorkspace(
                     )
                 }
 
+                item(key = "external_mount_card") {
+                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "外部目录动态挂载（SAF）/ External Folder",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (externalFolderMount != null) {
+                                Text(
+                                    text = "已选目录：${externalFolderMount.displayName}（权限：${if (externalFolderMount.permissionValid) "有效" else "已失效"}）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(
+                                    text = externalFolderMount.statusNote,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (externalFolderMount.permissionValid) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.error
+                                    },
+                                )
+                            } else {
+                                Text(
+                                    text = "可授权一个外部文件夹（SAF），不整目录复制。注意：真 Linux PRoot --bind 挂载在当前版本未实现/未验证。 / SAF grant recorded; PRoot --bind mount unverified.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { runCatching { folderTreePicker.launch(null) } },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(if (externalFolderMount == null) "授权目录 / Pick" else "重新授权 / Re-grant")
+                                }
+                                if (externalFolderMount != null && onClearExternalFolder != null) {
+                                    TextButton(onClick = onClearExternalFolder) {
+                                        Text("移除 / Clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (unavailableReason == null && (onRefresh != null || onCreateDir != null)) {
+                    item(key = "remote_actions_row") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (onRefresh != null) {
+                                OutlinedButton(
+                                    onClick = { onRefresh(currentDirectory.orEmpty()) },
+                                    enabled = !filesLoading,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text(if (filesLoading) "刷新中…" else "刷新列表 / Refresh")
+                                }
+                            }
+                            if (onCreateDir != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        newDirName = ""
+                                        showCreateDirDialog = true
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("新建目录 / Mkdir")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                filesError?.takeIf { it.isNotBlank() }?.let { err ->
+                    item(key = "files_rpc_error") {
+                        FileNoticeCard(
+                            title = "读取节点文件失败 / Failed to load files",
+                            message = err,
+                            isError = true,
+                        )
+                    }
+                }
+
                 uploadError?.let { message ->
                     item(key = "upload_error") {
                         FileNoticeCard(
@@ -584,12 +759,14 @@ private fun FilesWorkspace(
                                     ) {
                                         TextButton(
                                             onClick = {
-                                                currentDirectory = findParentDirectory(
+                                                val parent = findParentDirectory(
                                                     currentDirectory = directory,
                                                     files = files,
                                                 )
+                                                currentDirectory = parent
                                                 fileQuery = ""
                                                 fileFilter = 0
+                                                onRefresh?.invoke(parent.orEmpty())
                                             },
                                         ) {
                                             Text("上一级")
@@ -600,6 +777,7 @@ private fun FilesWorkspace(
                                                 currentDirectory = null
                                                 fileQuery = ""
                                                 fileFilter = 0
+                                                onRefresh?.invoke("")
                                             },
                                         ) {
                                             Text("全部文件")
@@ -649,6 +827,7 @@ private fun FilesWorkspace(
                                         currentDirectory = null
                                         fileQuery = ""
                                         fileFilter = 0
+                                        onRefresh?.invoke("")
                                     },
                                 )
                             }
@@ -686,6 +865,7 @@ private fun FilesWorkspace(
                                     onAction = {
                                         if (!filtering) {
                                             currentDirectory = null
+                                            onRefresh?.invoke("")
                                         }
                                         fileQuery = ""
                                         fileFilter = 0
@@ -706,9 +886,11 @@ private fun FilesWorkspace(
                                             !entry.externalMountRevoked &&
                                             entry.path.isNotBlank()
                                         ) {
-                                            currentDirectory = normalizeFilePath(entry.path)
+                                            val nextDir = normalizeFilePath(entry.path)
+                                            currentDirectory = nextDir
                                             fileQuery = ""
                                             fileFilter = 0
+                                            onRefresh?.invoke(nextDir)
                                         } else {
                                             selectedFile = entry
                                         }
@@ -725,7 +907,7 @@ private fun FilesWorkspace(
                         FileEmptyState(
                             title = when (runtimeMode) {
                                 RuntimeMode.UNSELECTED -> "请选择运行方式"
-                                RuntimeMode.LOCAL_PROOT -> "本地文件功能暂未开放"
+                                RuntimeMode.LOCAL_PROOT -> "本地 PRoot 工作区未挂载 / Unverified"
                                 else -> if (peer == null) {
                                     "尚未选择节点"
                                 } else {
@@ -734,7 +916,7 @@ private fun FilesWorkspace(
                             },
                             description = when (runtimeMode) {
                                 RuntimeMode.UNSELECTED -> "请先选择连接电脑或连接服务器模式。"
-                                RuntimeMode.LOCAL_PROOT -> "本地运行环境尚未开放，不会自动下载系统包。"
+                                RuntimeMode.LOCAL_PROOT -> "可使用上方卡片授权 SAF 外部文件夹；真 Linux PRoot --bind 挂载在当前版本未实现/未验证，远程文件列表需切换至远程节点模式。"
                                 else -> if (peer == null) {
                                     "请前往节点页完成配对并选择目标节点。"
                                 } else {
@@ -843,21 +1025,108 @@ private fun FilesWorkspace(
                             items = visibleUploads,
                             key = { it.id },
                         ) { transfer ->
-                            UploadTransferCard(transfer = transfer)
+                            UploadTransferCard(
+                                transfer = transfer,
+                                onRetry = if (transfer.canRetry && onRetryUpload != null) {
+                                    { onRetryUpload(transfer.id) }
+                                } else {
+                                    null
+                                },
+                                onCancel = if (transfer.canCancel && onCancelUpload != null) {
+                                    { onCancelUpload(transfer.id) }
+                                } else {
+                                    null
+                                },
+                            )
                         }
                     }
                 }
-
-                // TODO: AppActions 提供取消、重试接口后，再开放对应操作。
-                // 不通过本地修改进度或状态模拟传输成功。
             }
         }
+    }
+
+    if (showCreateDirDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDirDialog = false },
+            title = { Text("新建目录 / New Folder") },
+            text = {
+                OutlinedTextField(
+                    value = newDirName,
+                    onValueChange = { newDirName = it },
+                    singleLine = true,
+                    label = { Text("目录名 / Folder name") },
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = newDirName.isNotBlank() && onCreateDir != null,
+                    onClick = {
+                        val name = newDirName.trim().trim('/')
+                        val targetPath = if (currentDirectory.isNullOrBlank()) name else "${currentDirectory}/$name"
+                        showCreateDirDialog = false
+                        onCreateDir?.invoke(targetPath)
+                    },
+                ) {
+                    Text("创建 / Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDirDialog = false }) {
+                    Text("取消 / Cancel")
+                }
+            },
+        )
+    }
+
+    filePreview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = { onDismissPreview?.invoke() },
+            title = { Text(preview.path) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (preview.previewable && preview.content != null) {
+                        SelectionContainer {
+                            Text(
+                                text = preview.content,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "无法预览（原因：${preview.reason ?: "不支持"}，大小：${preview.sizeBytes} B） / Preview unavailable.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onDismissPreview?.invoke() }) {
+                    Text("关闭 / Close")
+                }
+            },
+        )
     }
 
     selectedFile?.let { entry ->
         FileDetailsDialog(
             entry = entry,
             onDismiss = { selectedFile = null },
+            onPreview = if (!entry.isDirectory && onPreview != null) {
+                {
+                    selectedFile = null
+                    onPreview(entry.path)
+                }
+            } else {
+                null
+            },
+            onDelete = if (onDelete != null && !entry.externalMountRevoked) {
+                {
+                    selectedFile = null
+                    onDelete(entry.path)
+                }
+            } else {
+                null
+            },
             onOpenDirectory = if (
                 entry.isDirectory &&
                 !entry.externalMountRevoked &&
@@ -868,6 +1137,7 @@ private fun FilesWorkspace(
                     fileQuery = ""
                     fileFilter = 0
                     selectedFile = null
+                    onRefresh?.invoke(normalizeFilePath(entry.path))
                 }
             } else {
                 null
@@ -950,7 +1220,7 @@ private fun FilesWorkspace(
                             pendingUpload = null
 
                             try {
-                                submit(target, document.uri)
+                                submit(target, document.uri, document.name, document.sizeBytes)
                                 selectedTab = 1
                                 uploadQuery = ""
                                 uploadFilter = 0
@@ -1211,6 +1481,8 @@ private fun FileDetailsDialog(
     entry: FileEntryPlaceholder,
     onDismiss: () -> Unit,
     onOpenDirectory: (() -> Unit)?,
+    onPreview: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
 
@@ -1273,8 +1545,23 @@ private fun FileDetailsDialog(
                     )
                 }
 
-                // TODO: AppActions 提供下载、预览接口后，再开放文件内容操作。
-                // 远程路径不能直接作为本机文件路径打开。
+                if (onPreview != null || onDelete != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onPreview != null) {
+                            OutlinedButton(onClick = onPreview, modifier = Modifier.weight(1f)) {
+                                Text("预览文本 / Preview")
+                            }
+                        }
+                        if (onDelete != null) {
+                            OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) {
+                                Text("删除 / Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -1412,6 +1699,8 @@ private fun UploadCount(
 @Composable
 private fun UploadTransferCard(
     transfer: UploadTransferPlaceholder,
+    onRetry: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null,
 ) {
     val category = transferCategory(transfer.status)
     val progress = transfer.progressPercent.coerceIn(0, 100)
@@ -1455,7 +1744,7 @@ private fun UploadTransferCard(
             )
 
             LinearProgressIndicator(
-                progress = progress / 100f,
+                progress = { progress / 100f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp),
@@ -1472,7 +1761,7 @@ private fun UploadTransferCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "上传进度",
+                    text = "上传进度 / Progress",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1484,12 +1773,30 @@ private fun UploadTransferCard(
                 )
             }
 
-            if (category == TransferCategory.FAILED) {
+            transfer.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
                 Text(
-                    text = "上传失败，请检查节点连接和文件访问权限。",
+                    text = err,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+
+            if (onRetry != null || onCancel != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (onCancel != null) {
+                        OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
+                            Text("取消 / Cancel")
+                        }
+                    }
+                    if (onRetry != null) {
+                        Button(onClick = onRetry, modifier = Modifier.weight(1f)) {
+                            Text("重试 / Retry")
+                        }
+                    }
+                }
             }
         }
     }
@@ -1630,7 +1937,14 @@ private data class SelectedUpload(
     val uri: Uri,
     val name: String,
     val sizeLabel: String,
+    val sizeBytes: Long,
     val target: SavedNodePeer,
+)
+
+private data class DocumentMetadata(
+    val name: String,
+    val sizeLabel: String,
+    val sizeBytes: Long,
 )
 
 private enum class TransferCategory {
@@ -1825,13 +2139,22 @@ private fun findParentDirectory(
     currentDirectory: String?,
     files: List<FileEntryPlaceholder>,
 ): String? {
-    val current = currentDirectory ?: return null
+    val current = currentDirectory?.let { normalizeFilePath(it) }?.takeIf { it.isNotBlank() && it != "/" }
+        ?: return null
 
-    return files.asSequence()
+    val fromList = files.asSequence()
         .filter { it.isDirectory && !it.externalMountRevoked }
         .map { normalizeFilePath(it.path) }
         .filter { it.isNotBlank() && isChildPath(current, it) }
         .maxByOrNull { it.length }
+    if (fromList != null) return fromList
+
+    val slash = current.lastIndexOf('/')
+    return when {
+        slash > 0 -> current.substring(0, slash)
+        slash == 0 -> "/"
+        else -> null
+    }
 }
 
 private fun copyFilePath(
@@ -1868,7 +2191,7 @@ private fun copyFilePath(
 private fun readSelectedDocument(
     context: Context,
     uri: Uri,
-): Pair<String, String>? {
+): DocumentMetadata? {
     if (uri.scheme != "content") return null
 
     return try {
@@ -1904,10 +2227,20 @@ private fun readSelectedDocument(
             } else {
                 null
             }
+            val resolvedSize = if (size != null && size >= 0L) {
+                size
+            } else {
+                runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { fd ->
+                        fd.length.takeIf { it >= 0L }
+                    }
+                }.getOrNull()
+            }
 
-            Pair(
-                name?.takeIf { it.isNotBlank() } ?: "未命名文件",
-                formatDocumentSize(size),
+            DocumentMetadata(
+                name = name?.takeIf { it.isNotBlank() } ?: "未命名文件",
+                sizeLabel = formatDocumentSize(resolvedSize),
+                sizeBytes = resolvedSize ?: -1L,
             )
         }
     } catch (_: Exception) {

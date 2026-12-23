@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  DEFAULT_PAIRED_DEVICE_SCOPES,
   DEFAULT_RECONNECT_POLICY,
   ERROR_CODES,
   ERROR_HTTP_STATUS,
@@ -11,6 +12,8 @@ import {
   buildNodeConnectUri,
   computeReconnectDelayMs,
   evaluatePhoneAppAccess,
+  filesListParamsSchema,
+  filesUploadInitParamsSchema,
   formatNodeEndpoint,
   isHardBannedFinancialApp,
   isValidNodeHost,
@@ -20,6 +23,7 @@ import {
   nodeWsFrameSchema,
   parseNodeConnectUri,
   requiresExternalContentConfirm,
+  terminalExecParamsSchema,
 } from "../src/index.js";
 
 describe("nodes contract v1", () => {
@@ -94,6 +98,15 @@ describe("nodes contract v1", () => {
       ts: "2026-12-22T14:00:00.000Z",
     });
     assert.equal(badVersion.success, false);
+  });
+
+  it("keeps terminal:exec opt-in and validates workspace file & terminal RPC schemas", () => {
+    assert.equal(DEFAULT_PAIRED_DEVICE_SCOPES.includes("terminal:exec"), false);
+    assert.equal(filesListParamsSchema.safeParse({}).success, true);
+    assert.equal(filesUploadInitParamsSchema.safeParse({ file_name: "note.txt", size_bytes: 12 }).success, true);
+    assert.equal(filesUploadInitParamsSchema.safeParse({ file_name: "huge.bin", size_bytes: 200 * 1024 * 1024 }).success, false);
+    assert.equal(terminalExecParamsSchema.safeParse({ command: "echo hi", permission_preset: "read_only" }).success, true);
+    assert.equal(terminalExecParamsSchema.safeParse({ command: "" }).success, false);
   });
 });
 

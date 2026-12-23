@@ -133,4 +133,39 @@ class PhoneControlEngineTest {
         assertEquals(PhoneControlSessionStatus.INTERRUPTED, engine.activeSession.value?.status)
         assertEquals(PhoneControlStopSource.OVERLAY_PERMISSION_REVOKED, engine.activeSession.value?.stopSource)
     }
+
+    @Test
+    fun confirmsOrRejectsExternalActionAndChecksOverlayOnConfirm() {
+        val overlay = ProtocolOverlayController()
+        overlay.updatePermission(OverlayPermissionState.GRANTED)
+        val engine = PhoneControlEngine(overlay) { "2026-12-23T10:30:00Z" }
+        engine.onIncomingAuthRequest(sampleSession())
+        assertTrue(engine.approveActiveSession("hash-123", 1).isSuccess)
+
+        val action = PhoneControlActionRequest(
+            actionId = "ext-1",
+            sessionId = "pcs-1",
+            seq = 1,
+            kind = PhoneControlActionKind.SEND_MESSAGE,
+            target = PhoneAppTarget("com.tencent.mm"),
+            summary = "向同事发送确认消息",
+        )
+        val enqueued = engine.evaluateAndEnqueue(action)
+        assertEquals(PhoneControlActionStatus.AWAITING_EXTERNAL_CONFIRM, enqueued.status)
+        assertEquals("ext-1", engine.pendingExternalAction.value?.actionId)
+
+        // 用户拒绝后恢复 EXECUTING，该动作标记为 REJECTED
+        val rejected = engine.confirmExternalAction("pcs-1", "ext-1", approved = false)
+        assertTrue(rejected.isSuccess)
+        assertEquals(PhoneControlActionStatus.REJECTED, rejected.getOrThrow().status)
+        assertEquals(PhoneControlSessionStatus.EXECUTING, engine.activeSession.value?.status)
+
+        // 再次发起对外发送，期间悬浮窗权限被撤销 -> 确认必须失败并进入 INTERRUPTED
+        val action2 = action.copy(actionId = "ext-2", seq = 2)
+        engine.evaluateAndEnqueue(action2)
+        overlay.updatePermission(OverlayPermissionState.DENIED)
+        assertEquals(PhoneControlSessionStatus.INTERRUPTED, engine.activeSession.value?.status)
+        assertTrue(engine.confirmExternalAction("pcs-1", "ext-2", approved = true).isFailure)
+        assertTrue(engine.auditHistory.value.isNotEmpty())
+    }
 }

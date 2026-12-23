@@ -61,6 +61,7 @@ export const NODE_SCOPES = [
   "phone_control:execute",
   "bridge:status",
   "files:transfer",
+  "terminal:exec",
 ] as const;
 export type NodeScope = (typeof NODE_SCOPES)[number];
 
@@ -420,7 +421,15 @@ export const NODE_RPC_METHODS = [
   "tasks.list",
   "approvals.list",
   "bridge.status",
+  "files.list",
+  "files.read",
+  "files.mkdir",
+  "files.delete",
   "files.upload.init",
+  "files.upload.chunk",
+  "files.upload.finish",
+  "files.upload.cancel",
+  "terminal.exec",
   "phone_control.request_auth",
   "phone_control.auth_response",
   "phone_control.submit_action",
@@ -589,6 +598,77 @@ export type NodeHttpRpcCall = z.infer<typeof nodeHttpRpcCallSchema>;
 
 /** 节点配对 poll 请求头名（仅用于首次配对结果轮询与一次性设备令牌领取）。 */
 export const NODE_PAIR_POLL_TOKEN_HEADER = "x-nexuscore-pair-poll-token" as const;
+
+/** 文件与终端 RPC 参数契约（阶段 2/3 远端工作台真实接口）。 */
+export const NODE_FILE_UPLOAD_CHUNK_BYTES = 256 * 1024;
+export const NODE_FILE_UPLOAD_MAX_BYTES = 100 * 1024 * 1024;
+
+export const filesListParamsSchema = z
+  .object({
+    path: z.string().max(1024).default(""),
+  })
+  .strict();
+
+export const filesReadParamsSchema = z
+  .object({
+    path: z.string().min(1).max(1024),
+    max_bytes: z.number().int().min(1).max(512 * 1024).default(256 * 1024),
+  })
+  .strict();
+
+export const filesMkdirParamsSchema = z
+  .object({
+    path: z.string().min(1).max(1024),
+  })
+  .strict();
+
+export const filesDeleteParamsSchema = z
+  .object({
+    path: z.string().min(1).max(1024),
+  })
+  .strict();
+
+export const filesUploadInitParamsSchema = z
+  .object({
+    file_name: z.string().min(1).max(255),
+    target_dir: z.string().max(1024).default(""),
+    size_bytes: z.number().int().min(0).max(NODE_FILE_UPLOAD_MAX_BYTES),
+    sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+  })
+  .strict();
+
+export const filesUploadChunkParamsSchema = z
+  .object({
+    upload_id: z.string().min(1).max(128),
+    offset: z.number().int().min(0),
+    data_base64: z.string().max(Math.ceil((NODE_FILE_UPLOAD_CHUNK_BYTES * 4 * 4) / 3) + 16),
+  })
+  .strict();
+
+export const filesUploadFinishParamsSchema = z
+  .object({
+    upload_id: z.string().min(1).max(128),
+    sha256: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+  })
+  .strict();
+
+export const filesUploadCancelParamsSchema = z
+  .object({
+    upload_id: z.string().min(1).max(128),
+  })
+  .strict();
+
+export const TERMINAL_PERMISSION_PRESETS = ["read_only", "workspace", "ask", "full_access"] as const;
+export type TerminalPermissionPreset = (typeof TERMINAL_PERMISSION_PRESETS)[number];
+
+export const terminalExecParamsSchema = z
+  .object({
+    command: z.string().min(1).max(4096),
+    cwd: z.string().max(1024).default(""),
+    timeout_ms: z.number().int().min(1000).max(60_000).default(15_000),
+    permission_preset: z.enum(TERMINAL_PERMISSION_PRESETS).default("workspace"),
+  })
+  .strict();
 
 /** 计算指数退避重连延迟（纯函数，两端可复用同口径）。 */
 export function computeReconnectDelayMs(

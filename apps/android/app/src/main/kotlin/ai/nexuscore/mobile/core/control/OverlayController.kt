@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 interface OverlayController {
     val state: StateFlow<OverlayState>
     fun updatePermission(permission: OverlayPermissionState)
+    fun refreshPermission() {}
     fun showForSession(sessionId: String): Boolean
     fun hide()
     fun updatePosition(x: Int, y: Int)

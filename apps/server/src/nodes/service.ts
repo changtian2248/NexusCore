@@ -51,6 +51,7 @@ import type { Store } from "../db.js";
 import { HttpError } from "../errors.js";
 import { actorLabel, type Actor, type IdentityService } from "../identity.js";
 import type { SecurityAudit } from "../security/audit.js";
+import { NodeWorkspaceRpc } from "./workspace-rpc.js";
 
 const LOCAL_NODE_KV_KEY = "node.local_identity";
 const TOKEN_HANDOFF_TTL_MS = 5 * 60 * 1000;
@@ -223,6 +224,7 @@ export interface NodeServiceDeps {
   defaultPort?: () => number;
   now?: () => string;
   role?: NodeRole;
+  workspaceRoot?: string;
 }
 
 export class NodeService {
@@ -233,6 +235,7 @@ export class NodeService {
   private readonly defaultHost: () => string;
   private readonly defaultPort: () => number;
   private readonly defaultRole: NodeRole;
+  private readonly workspace: NodeWorkspaceRpc | null;
 
   /** 一次性设备令牌内存暂存（永不落 SQLite；领取一次或 TTL 到期立即销毁）。 */
   private readonly pendingTokenHandoffs = new Map<string, { token: string; fingerprint: string; expiresAtMs: number }>();
@@ -249,6 +252,7 @@ export class NodeService {
     this.defaultHost = deps.defaultHost ?? (() => "127.0.0.1");
     this.defaultPort = deps.defaultPort ?? (() => 43110);
     this.defaultRole = deps.role ?? "desktop";
+    this.workspace = deps.workspaceRoot ? new NodeWorkspaceRpc(deps.workspaceRoot, this.now) : null;
   }
 
   attachPhoneControlRpc(handler: PhoneControlRpcHandler): void {
@@ -324,7 +328,7 @@ export class NodeService {
         system_bridge_shizuku: false,
         system_bridge_adb: false,
         proot_runtime: false,
-        file_transfer: false,
+        file_transfer: this.workspace !== null,
       },
       listen_addresses: port > 0 ? [formatNodeEndpoint(host, port, false)] : [],
       created_at: id.created_at,
@@ -1268,12 +1272,96 @@ export class NodeService {
           result = { items: rows };
           break;
         }
+        case "files.list":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.listFiles(req.params);
+          break;
+        case "files.read":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.readFilePreview(req.params);
+          break;
+        case "files.mkdir":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.createDirectory(req.params);
+          break;
+        case "files.delete":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.deletePath(req.params);
+          break;
         case "files.upload.init":
           requireScope("files:transfer");
-          throw new HttpError(
-            ERROR_CODES.HARNESS_NOT_SUPPORTED,
-            loc("远程文件上传将在阶段 3 联调开放", "Remote file upload will open in phase 3"),
-          );
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.uploadInit(actor.id, req.params);
+          break;
+        case "files.upload.chunk":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.uploadChunk(actor.id, req.params);
+          break;
+        case "files.upload.finish":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.uploadFinish(actor.id, req.params);
+          break;
+        case "files.upload.cancel":
+          requireScope("files:transfer");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用工作区文件服务", "Node workspace file service is not enabled"),
+            );
+          }
+          result = this.workspace.uploadCancel(actor.id, req.params);
+          break;
+        case "terminal.exec":
+          requireScope("terminal:exec");
+          if (this.workspace === null) {
+            throw new HttpError(
+              ERROR_CODES.HARNESS_NOT_SUPPORTED,
+              loc("当前节点未启用终端工作区服务", "Node terminal workspace service is not enabled"),
+            );
+          }
+          result = await this.workspace.execTerminal(req.params);
+          break;
         case "bridge.status":
         case "phone_control.auth_response":
         case "phone_control.action_result":

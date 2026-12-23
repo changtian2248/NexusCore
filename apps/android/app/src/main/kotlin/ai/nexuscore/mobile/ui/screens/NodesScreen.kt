@@ -48,6 +48,7 @@ import ai.nexuscore.mobile.core.models.NodePairStatus
 import ai.nexuscore.mobile.core.models.NodeRole
 import ai.nexuscore.mobile.core.models.RuntimeMode
 import ai.nexuscore.mobile.core.models.SavedNodePeer
+import ai.nexuscore.mobile.ui.components.QrScannerPanel
 import ai.nexuscore.mobile.ui.state.AppActions
 import ai.nexuscore.mobile.ui.state.AppUiState
 
@@ -72,6 +73,7 @@ fun NodesScreen(
 
     var qrInput by rememberSaveable { mutableStateOf("") }
     var qrError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showQrScanner by rememberSaveable { mutableStateOf(false) }
 
     var nodeName by rememberSaveable { mutableStateOf("") }
     var address by rememberSaveable { mutableStateOf("") }
@@ -237,15 +239,33 @@ fun NodesScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "扫码配对",
+                        text = "扫码配对 / QR Pairing",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "CameraX 相机扫码界面将在原生能力挂载后启用；当前支持直接粘贴或通过系统深链打开 nexuscore://pair?... 地址。",
+                        text = "支持 CameraX 离线二维码扫描（无摄像头或拒绝权限会明确提示），也可粘贴或深链打开 nexuscore://pair?... 地址。\nOffline CameraX QR scanning supported, with manual URI fallback.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (showQrScanner) {
+                        QrScannerPanel(
+                            onValidQrScanned = { raw ->
+                                showQrScanner = false
+                                qrError = null
+                                focusManager.clearFocus()
+                                actions.onQrUriScanned(raw)
+                            },
+                            onClose = { showQrScanner = false },
+                        )
+                    } else {
+                        Button(
+                            onClick = { showQrScanner = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("打开相机扫码 / Open Camera Scanner")
+                        }
+                    }
                     OutlinedTextField(
                         value = qrInput,
                         onValueChange = {
@@ -756,10 +776,10 @@ private fun StatusPill(
 }
 
 private fun runtimeModeSummary(mode: RuntimeMode): String = when (mode) {
-    RuntimeMode.UNSELECTED -> "未选择"
-    RuntimeMode.REMOTE_DESKTOP -> "连接电脑（不下载 PRoot）"
-    RuntimeMode.REMOTE_SERVER -> "连接服务器（不下载 PRoot）"
-    RuntimeMode.LOCAL_PROOT -> "手机本地运行（占位，暂未开放）"
+    RuntimeMode.UNSELECTED -> "未选择 / Unselected"
+    RuntimeMode.REMOTE_DESKTOP -> "连接电脑（不下载 PRoot）/ Desktop"
+    RuntimeMode.REMOTE_SERVER -> "连接服务器（不下载 PRoot）/ Server"
+    RuntimeMode.LOCAL_PROOT -> "手机本地运行（阶段 2 骨架）/ Local PRoot"
 }
 
 private fun nodeRoleLabel(role: NodeRole): String = when (role) {

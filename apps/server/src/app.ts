@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   memoryInjectionSchema,
@@ -929,6 +930,7 @@ async function createAppInner(
     audit: securityAudit,
     defaultHost: () => config.host,
     defaultPort: () => boundPort,
+    workspaceRoot: join(config.dataDir, "node-workspace"),
     ...(clockNow !== undefined ? { now: clockNow } : {}),
   });
   const nodeWsHub = new NodeWsHub(nodes, identity, clockNow);

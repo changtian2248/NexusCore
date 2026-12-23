@@ -89,15 +89,15 @@ fun OnboardingModeScreen(
         )
 
         ModeOptionCard(
-            title = "手机本地运行（PRoot）",
-            subtitle = "阶段 2 后置 · 当前仅占位",
-            description = "当前版本尚未开放本地系统包与核心下载、安装及启动流程。进入后仅展示设置与后台引导占位，不会自动下载任何组件。",
-            badgeText = "暂未开放",
+            title = "手机本地运行（PRoot）/ Local PRoot",
+            subtitle = "阶段 2 骨架 · 仅本地模式按需下载",
+            description = "进入后可配置清单 URL、检查更新并由你决定是否下载系统包与核心（支持断点续传、SHA-256 校验、失败保留旧版）。真机 PRoot 容器拉起尚未在设备验证，缺失 proot 二进制时会诚实报错。",
+            badgeText = "按需下载",
             isSelected = currentMode == RuntimeMode.LOCAL_PROOT,
             primaryActionLabel = if (currentMode == RuntimeMode.LOCAL_PROOT) {
-                "继续查看本地占位"
+                "继续使用本地运行骨架 / Continue Local PRoot"
             } else {
-                "仅进入占位预览"
+                "选择手机本地运行 / Choose Local PRoot"
             },
             usePrimaryButton = false,
             onClick = { onSelectMode(RuntimeMode.LOCAL_PROOT) },

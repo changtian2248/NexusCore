@@ -44,6 +44,9 @@ class PhoneControlEngine(
     private val _queuedActions = MutableStateFlow<List<PhoneControlActionRequest>>(emptyList())
     val queuedActions: StateFlow<List<PhoneControlActionRequest>> = _queuedActions.asStateFlow()
 
+    private val _pendingExternalAction = MutableStateFlow<PhoneControlActionRequest?>(null)
+    val pendingExternalAction: StateFlow<PhoneControlActionRequest?> = _pendingExternalAction.asStateFlow()
+
     private val _userBlocklist = MutableStateFlow<Set<String>>(emptySet())
     val userBlocklist: StateFlow<Set<String>> = _userBlocklist.asStateFlow()
 
@@ -108,6 +111,7 @@ class PhoneControlEngine(
         if (session.authRequestHash != authRequestHash || session.version != version) {
             return Result.failure(IllegalStateException("授权请求摘要或版本不匹配，已拒绝"))
         }
+        overlayController.refreshPermission()
         if (overlayController.state.value.permission != OverlayPermissionState.GRANTED) {
             return Result.failure(IllegalStateException("未获悬浮窗权限，禁止开启手机操控"))
         }
@@ -134,8 +138,82 @@ class PhoneControlEngine(
         )
         _activeSession.value = denied
         _queuedActions.value = emptyList()
+        _pendingExternalAction.value = null
         appendAudit(denied, reason = reason)
         return denied
+    }
+
+    /**
+     * 对外发送消息 / 发布内容的逐条二次确认。
+     * 即使已批准任务级授权，也必须独立通过此确认且再次核验悬浮窗与硬禁规则。
+     */
+    fun confirmExternalAction(
+        sessionId: String,
+        actionId: String,
+        approved: Boolean,
+        reason: String = if (approved) "用户确认对外动作" else "用户拒绝对外动作",
+    ): Result<PhoneControlActionRequest> {
+        val session = _activeSession.value
+            ?: return Result.failure(IllegalStateException("当前没有活跃操控会话"))
+        if (session.sessionId != sessionId || session.status != PhoneControlSessionStatus.AWAITING_EXTERNAL_CONFIRM) {
+            return Result.failure(IllegalStateException("会话状态不支持二次确认（${session.status}）"))
+        }
+        val targetAction = _queuedActions.value.firstOrNull {
+            it.actionId == actionId &&
+                it.sessionId == sessionId &&
+                it.status == PhoneControlActionStatus.AWAITING_EXTERNAL_CONFIRM
+        } ?: return Result.failure(IllegalStateException("未找到待二次确认的动作 $actionId"))
+
+        if (!approved) {
+            val rejected = targetAction.copy(status = PhoneControlActionStatus.REJECTED, externalConfirmed = false)
+            _queuedActions.value = _queuedActions.value.map { if (it.actionId == actionId) rejected else it }
+            _pendingExternalAction.value = null
+            val nextSession = session.copy(
+                status = PhoneControlSessionStatus.EXECUTING,
+                version = session.version + 1,
+            )
+            _activeSession.value = nextSession
+            appendAudit(nextSession, reason = "已拒绝对外动作 ${targetAction.kind}: $reason")
+            return Result.success(rejected)
+        }
+
+        // 再次强制检查悬浮窗权限/可见性与金融硬禁
+        overlayController.refreshPermission()
+        val overlay = overlayController.state.value
+        if (overlay.permission != OverlayPermissionState.GRANTED || !overlay.visible) {
+            forceStop(
+                sessionId = session.sessionId,
+                source = if (overlay.permission != OverlayPermissionState.GRANTED) {
+                    PhoneControlStopSource.OVERLAY_PERMISSION_REVOKED
+                } else {
+                    PhoneControlStopSource.SYSTEM_ERROR
+                },
+                reason = "二次确认时悬浮窗不可用，已立即终止操控",
+            )
+            return Result.failure(IllegalStateException("悬浮窗不可用，已终止操控"))
+        }
+        val access = FinancialHardBan.evaluate(targetAction.target, _userBlocklist.value)
+        if (!access.allowed) {
+            val rejected = targetAction.copy(status = PhoneControlActionStatus.REJECTED, externalConfirmed = false)
+            _queuedActions.value = _queuedActions.value.map { if (it.actionId == actionId) rejected else it }
+            _pendingExternalAction.value = null
+            _activeSession.value = session.copy(
+                status = PhoneControlSessionStatus.EXECUTING,
+                version = session.version + 1,
+            )
+            return Result.failure(IllegalStateException(access.message ?: "目标应用被禁止"))
+        }
+
+        val confirmed = targetAction.copy(status = PhoneControlActionStatus.QUEUED, externalConfirmed = true)
+        _queuedActions.value = _queuedActions.value.map { if (it.actionId == actionId) confirmed else it }
+        _pendingExternalAction.value = null
+        val nextSession = session.copy(
+            status = PhoneControlSessionStatus.EXECUTING,
+            version = session.version + 1,
+        )
+        _activeSession.value = nextSession
+        appendAudit(nextSession, reason = "已确认对外动作 ${targetAction.kind}: $reason")
+        return Result.success(confirmed)
     }
 
     /** 本地最终检查点：提交任何动作前必须经过此方法。 */
@@ -166,6 +244,7 @@ class PhoneControlEngine(
             )
         }
 
+        overlayController.refreshPermission()
         val overlay = overlayController.state.value
         if (overlay.permission != OverlayPermissionState.GRANTED || !overlay.visible) {
             forceStop(
@@ -226,6 +305,7 @@ class PhoneControlEngine(
         if (action.kind.requiresExternalConfirm && !action.externalConfirmed) {
             val pending = action.copy(status = PhoneControlActionStatus.AWAITING_EXTERNAL_CONFIRM)
             _queuedActions.value = _queuedActions.value + pending
+            _pendingExternalAction.value = pending
             _activeSession.value = session.copy(
                 status = PhoneControlSessionStatus.AWAITING_EXTERNAL_CONFIRM,
                 version = session.version + 1,
@@ -272,6 +352,7 @@ class PhoneControlEngine(
         }
         val cancelledCount = cancelled.count { it.status == PhoneControlActionStatus.CANCELLED }
         _queuedActions.value = cancelled
+        _pendingExternalAction.value = null
 
         val nextStatus = when (source) {
             PhoneControlStopSource.OVERLAY_PERMISSION_REVOKED,

@@ -66,7 +66,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import ai.nexuscore.mobile.core.models.CliPermissionPreset
-import ai.nexuscore.mobile.core.models.LocalRuntimePlaceholderInfo
+import ai.nexuscore.mobile.core.models.LocalComponentKind
+import ai.nexuscore.mobile.core.models.LocalComponentRuntimeState
+import ai.nexuscore.mobile.core.models.LocalDownloadPhase
+import ai.nexuscore.mobile.core.models.LocalEngineStatus
+import ai.nexuscore.mobile.core.models.LocalRuntimeState
 import ai.nexuscore.mobile.core.models.NotificationPreferences
 import ai.nexuscore.mobile.core.models.OverlayPermissionState
 import ai.nexuscore.mobile.core.models.OverlayState
@@ -74,7 +78,9 @@ import ai.nexuscore.mobile.core.models.RuntimeMode
 import ai.nexuscore.mobile.core.models.SystemBridgeMode
 import ai.nexuscore.mobile.core.models.SystemBridgeState
 import ai.nexuscore.mobile.core.models.SystemBridgeStatus
+import ai.nexuscore.mobile.core.platform.VendorKeepAliveHelper
 import ai.nexuscore.mobile.core.security.FinancialHardBan
+import androidx.compose.material3.LinearProgressIndicator
 import ai.nexuscore.mobile.ui.state.AppActions
 import ai.nexuscore.mobile.ui.state.AppUiState
 import java.util.Locale
@@ -128,7 +134,6 @@ fun SettingsScreen(
     val onDndChanged: (Boolean) -> Unit = actions::onToggleAppDnd
     val cliPermissionPreset: CliPermissionPreset = state.cliPermissionPreset
     val onCliPermissionChanged: (CliPermissionPreset) -> Unit = actions::onSetCliPermission
-    val localRuntimeInfo: LocalRuntimePlaceholderInfo = state.localRuntime
 
     val onAddBlocklistRule: (String) -> Unit = actions::onAddBlocklistPackage
     val onRemoveBlocklistRule: (String) -> Unit = actions::onRemoveBlocklistPackage
@@ -232,6 +237,30 @@ fun SettingsScreen(
                     label = "当前节点",
                     value = selectedPeer?.displayName ?: "未选择",
                 )
+
+                HorizontalDivider()
+
+                SettingsValue(
+                    label = "凭据存储 / Credentials",
+                    value = if (state.credentialMigration.backedByKeystore) {
+                        "Android Keystore (AES-GCM)"
+                    } else {
+                        "Keystore 不可用 / Unavailable"
+                    },
+                    highlight = state.credentialMigration.backedByKeystore,
+                )
+
+                if (state.credentialMigration.migratedCount > 0 || !state.credentialMigration.legacyCleared) {
+                    SettingsDescription(
+                        text = "旧明文迁移：成功 ${state.credentialMigration.migratedCount} 条，" +
+                            "失败 ${state.credentialMigration.failedCount} 条，" +
+                            "旧存储已清除：${if (state.credentialMigration.legacyCleared) "是" else "否"}",
+                    )
+                }
+
+                state.credentialMigration.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                    SettingsNotice(text = err, warning = true)
+                }
             }
         }
 
@@ -272,11 +301,15 @@ fun SettingsScreen(
                     )
 
                     SettingsRadioOption(
-                        title = "本地运行（PRoot）",
-                        description = "功能尚未开放，暂不支持安装或启动。",
+                        title = "本地运行（PRoot）/ Local PRoot",
+                        description = "阶段 2 骨架：仅此模式按需下载系统包与核心（真机容器未验证）。",
                         selected = state.runtimeMode == RuntimeMode.LOCAL_PROOT,
-                        enabled = false,
-                        onClick = {},
+                        enabled = !controlInProgress,
+                        onClick = {
+                            if (state.runtimeMode != RuntimeMode.LOCAL_PROOT) {
+                                pendingRuntimeMode = RuntimeMode.LOCAL_PROOT
+                            }
+                        },
                     )
                 }
 
@@ -473,7 +506,15 @@ fun SettingsScreen(
 
         item(key = "local_runtime") {
             LocalRuntimeSection(
-                info = localRuntimeInfo,
+                runtimeMode = state.runtimeMode,
+                runtimeState = state.localRuntimeState,
+                onSaveManifestUrl = actions::onSetLocalManifestUrl,
+                onCheckUpdates = actions::onCheckLocalRuntimeUpdates,
+                onDownloadComponent = actions::onDownloadLocalComponent,
+                onCancelDownload = actions::onCancelLocalDownload,
+                onSetAutoStart = actions::onSetLocalAutoStart,
+                onStartEngine = actions::onStartLocalEngine,
+                onStopEngine = actions::onStopLocalEngine,
             )
         }
 
@@ -818,16 +859,20 @@ private fun BackgroundSettingsSection(
     }
 
     val guide = remember {
-        buildBackgroundGuide()
+        VendorKeepAliveHelper.buildGuide()
+    }
+
+    var launchFeedback by rememberSaveable {
+        mutableStateOf<String?>(null)
     }
 
     var expanded by rememberSaveable {
         mutableStateOf(false)
     }
 
-    SettingsSection(title = "后台运行与省电策略") {
+    SettingsSection(title = "后台运行与省电策略 / Background & Power") {
         SettingsValue(
-            label = "设备品牌",
+            label = "设备品牌 / Brand",
             value = Build.BRAND
                 .orEmpty()
                 .ifBlank { Build.MANUFACTURER.orEmpty() }
@@ -835,17 +880,46 @@ private fun BackgroundSettingsSection(
         )
 
         SettingsValue(
-            label = "电池优化",
+            label = "厂商适配 / Vendor Guide",
+            value = guide.titleZh,
+        )
+
+        SettingsValue(
+            label = "电池优化 / Battery",
             value = when (ignoringBatteryOptimizations) {
-                true -> "已排除优化"
-                false -> "受系统优化管理"
-                null -> "无法读取"
+                true -> "已排除优化 / Unrestricted"
+                false -> "受系统优化管理 / Restricted"
+                null -> "无法读取 / Unknown"
             },
         )
 
         SettingsDescription(
-            text = "系统省电策略可能导致后台连接中断。如果经常收不到任务提醒或连接意外断开，可检查以下设置。",
+            text = "系统省电策略可能导致后台连接中断或本地引擎被回收；绝不伪造系统包名绕过管理。 / OEM power rules may kill background work; we never spoof system package names.",
         )
+
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                val outcome = VendorKeepAliveHelper.launchBestSettings(context, guide, preferVendorIntent = true)
+                launchFeedback = when {
+                    outcome.opened && outcome.usedVendorIntent ->
+                        "已尝试打开：${outcome.targetLabelZh} / Opened: ${outcome.targetLabelEn}"
+                    outcome.opened && outcome.usedFallback ->
+                        "厂商页面无法直达，已回退打开：${outcome.targetLabelZh}，请结合下方手动步骤设置。 / Vendor page unavailable; opened fallback settings. Follow manual steps below."
+                    else ->
+                        "未能自动打开系统设置，请按下方手动步骤操作。 / Could not open settings automatically; follow manual steps below."
+                }
+                if (outcome.manualStepsRequired) {
+                    expanded = true
+                }
+            },
+        ) {
+            Text("尝试打开厂商后台设置 / Open Vendor Settings")
+        }
+
+        launchFeedback?.let { msg ->
+            SettingsNotice(text = msg)
+        }
 
         OutlinedButton(
             modifier = Modifier.fillMaxWidth(),
@@ -853,23 +927,24 @@ private fun BackgroundSettingsSection(
                 expanded = !expanded
             },
         ) {
-            Text(if (expanded) "收起后台设置指引" else "查看本机后台设置指引")
+            Text(if (expanded) "收起手动指引 / Hide Manual Steps" else "查看手动步骤（中英）/ View Manual Steps")
         }
 
         if (expanded) {
             HorizontalDivider()
 
             Text(
-                text = guide.title,
+                text = "${guide.titleZh} · ${guide.titleEn}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
             )
 
             SettingsDescription(
-                text = "请在系统设置中找到“$appName”。不同系统版本的菜单名称可能略有差异。",
+                text = "请在系统设置中找到“$appName”（包名：${context.packageName}）。不同系统版本菜单名称可能略有差异。",
             )
 
-            guide.steps.forEachIndexed { index, step ->
+            guide.stepsZh.forEachIndexed { index, stepZh ->
+                val stepEn = guide.stepsEn.getOrNull(index).orEmpty()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -882,22 +957,33 @@ private fun BackgroundSettingsSection(
                         fontWeight = FontWeight.SemiBold,
                     )
 
-                    Text(
-                        text = step,
+                    Column(
                         modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stepZh,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (stepEn.isNotBlank()) {
+                            Text(
+                                text = stepEn,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 SettingsDescription(
-                    text = "Android 13 及以上版本还需要单独检查通知权限。",
+                    text = "Android 13 及以上版本还需要单独检查通知权限。 / Android 13+ also requires notification permission.",
                 )
             }
 
             SettingsNotice(
-                text = "允许后台运行可能增加耗电量，请根据实际需要调整。系统仍可能因内存或省电策略结束后台进程。",
+                text = "允许后台运行可能增加耗电量；系统仍可能因内存或省电策略结束后台进程。",
             )
         }
 
@@ -905,7 +991,7 @@ private fun BackgroundSettingsSection(
             modifier = Modifier.fillMaxWidth(),
             onClick = onOpenAppSettings,
         ) {
-            Text("打开应用详情")
+            Text("打开应用详情 / App Info")
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -913,7 +999,7 @@ private fun BackgroundSettingsSection(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onOpenBatterySettings,
             ) {
-                Text("打开电池优化设置")
+                Text("打开电池优化设置 / Battery Settings")
             }
         }
     }
@@ -1205,32 +1291,212 @@ private fun UserBlocklistSection(
 
 @Composable
 private fun LocalRuntimeSection(
-    info: LocalRuntimePlaceholderInfo?,
+    runtimeMode: RuntimeMode,
+    runtimeState: LocalRuntimeState,
+    onSaveManifestUrl: (String) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onDownloadComponent: (LocalComponentKind) -> Unit,
+    onCancelDownload: () -> Unit,
+    onSetAutoStart: (Boolean) -> Unit,
+    onStartEngine: () -> Unit,
+    onStopEngine: () -> Unit,
 ) {
-    SettingsSection(title = "本地运行环境") {
+    val isLocalMode = runtimeMode == RuntimeMode.LOCAL_PROOT
+    var manifestInput by rememberSaveable(runtimeState.manifestUrl) {
+        mutableStateOf(runtimeState.manifestUrl)
+    }
+
+    SettingsSection(title = "本地运行环境（PRoot 骨架）/ Local PRoot Runtime") {
         SettingsValue(
-            label = "PRoot",
-            value = "暂未开放",
+            label = "当前模式 / Mode",
+            value = runtimeModeLabel(runtimeMode),
         )
 
-        if (info != null) {
-            SettingsValue(
-                label = "系统包版本",
-                value = info.installedRootfsVersion ?: "未安装",
-            )
+        SettingsValue(
+            label = "引擎状态 / Engine",
+            value = when (runtimeState.engineStatus) {
+                LocalEngineStatus.NOT_INSTALLED -> "未安装 / Not installed"
+                LocalEngineStatus.ENGINE_UNAVAILABLE -> "缺失 proot / Binary missing"
+                LocalEngineStatus.STOPPED -> "已停止 / Stopped"
+                LocalEngineStatus.STARTING -> "启动中 / Starting"
+                LocalEngineStatus.RUNNING -> "运行中 / Running"
+                LocalEngineStatus.FAILED -> "启动失败 / Failed"
+            },
+        )
 
-            SettingsValue(
-                label = "核心版本",
-                value = info.installedCoreVersion ?: "未安装",
+        SettingsValue(
+            label = "proot 二进制",
+            value = if (runtimeState.prootBinaryDetected) "已检测到" else "未检测到（未验证）",
+        )
+
+        runtimeState.engineMessage?.takeIf { it.isNotBlank() }?.let { msg ->
+            SettingsDescription(text = msg)
+        }
+
+        SettingsNotice(
+            text = runtimeState.unverifiedNotice,
+            warning = !runtimeState.prootBinaryDetected,
+        )
+
+        if (!isLocalMode) {
+            SettingsNotice(
+                text = "当前为远程/未选模式：绝不检查更新或下载任何 PRoot 系统包与核心。 / Remote mode: PRoot downloads are strictly disabled.",
+            )
+            return@SettingsSection
+        }
+
+        HorizontalDivider()
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "随应用启动本地引擎 / Auto-start on launch",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                SettingsDescription(text = "默认开启；可随时关闭。")
+            }
+            Switch(
+                checked = runtimeState.autoStartOnLaunch,
+                onCheckedChange = onSetAutoStart,
             )
         }
 
-        SettingsDescription(
-            text = info?.deferredNotice
-                ?: "本地运行功能将在后续版本开放。当前不会自动安装、更新或启动 PRoot 运行环境。",
+        OutlinedTextField(
+            value = manifestInput,
+            onValueChange = { manifestInput = it },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("组件清单 URL / Manifest URL") },
+            placeholder = { Text("https://your-mirror.example/manifest.json") },
         )
 
-        // TODO: 本地运行能力正式开放并提供 AppActions 接口后，再接入安装及启动设置。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { onSaveManifestUrl(manifestInput) },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("保存地址 / Save")
+            }
+            Button(
+                onClick = {
+                    onSaveManifestUrl(manifestInput)
+                    onCheckUpdates()
+                },
+                enabled = !runtimeState.checkingUpdates,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (runtimeState.checkingUpdates) "检查中…" else "检查更新 / Check")
+            }
+        }
+
+        runtimeState.lastCheckError?.takeIf { it.isNotBlank() }?.let { err ->
+            SettingsNotice(text = err, warning = true)
+        }
+
+        HorizontalDivider()
+
+        LocalComponentCard(
+            comp = runtimeState.rootfs,
+            onDownload = { onDownloadComponent(LocalComponentKind.ROOTFS) },
+            onCancel = onCancelDownload,
+        )
+
+        LocalComponentCard(
+            comp = runtimeState.core,
+            onDownload = { onDownloadComponent(LocalComponentKind.CORE) },
+            onCancel = onCancelDownload,
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = onStartEngine,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("启动本地引擎 / Start")
+            }
+            OutlinedButton(
+                onClick = onStopEngine,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("停止 / Stop")
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalComponentCard(
+    comp: LocalComponentRuntimeState,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val active = comp.downloadPhase == LocalDownloadPhase.DOWNLOADING ||
+        comp.downloadPhase == LocalDownloadPhase.VERIFYING
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        SettingsValue(
+            label = "${comp.kind.labelZh} / ${comp.kind.labelEn}",
+            value = "已装：${comp.installedVersion ?: "未安装"}",
+        )
+        if (comp.availableVersion != null) {
+            SettingsDescription(
+                text = "远端版本：${comp.availableVersion}" +
+                    if (comp.updateAvailable) "（有更新，等待你决定）" else "（已最新）",
+            )
+        }
+        if (active) {
+            LinearProgressIndicator(
+                progress = { comp.progressPercent / 100f },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SettingsDescription(
+                text = "${if (comp.downloadPhase == LocalDownloadPhase.VERIFYING) "SHA-256 校验中…" else "下载中"} ${comp.progressPercent}% (${comp.downloadedBytes}/${comp.totalBytes} B)",
+            )
+        }
+        comp.lastError?.takeIf { it.isNotBlank() }?.let { err ->
+            SettingsNotice(text = err, warning = true)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (active) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("取消下载（保留断点）/ Cancel")
+                }
+            } else {
+                Button(
+                    onClick = onDownload,
+                    enabled = comp.availableVersion != null && (comp.updateAvailable || comp.installedVersion == null || comp.hasPartialResumeFile),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        when {
+                            comp.hasPartialResumeFile -> "恢复下载 / Resume"
+                            comp.installedVersion != null && comp.updateAvailable -> "更新组件 / Update"
+                            else -> "下载并校验安装 / Download"
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1534,135 +1800,6 @@ private fun launchSystemSettings(
     }.getOrDefault(false)
 }
 
-private data class BackgroundGuide(
-    val title: String,
-    val steps: List<String>,
-)
-
-private fun buildBackgroundGuide(): BackgroundGuide {
-    val manufacturer = Build.MANUFACTURER
-        .orEmpty()
-        .lowercase(Locale.ROOT)
-
-    val brand = Build.BRAND
-        .orEmpty()
-        .lowercase(Locale.ROOT)
-
-    val device = "$manufacturer $brand"
-
-    return when {
-        "xiaomi" in device ||
-            "redmi" in device ||
-            "poco" in device -> {
-            BackgroundGuide(
-                title = "小米 / Redmi / POCO",
-                steps = listOf(
-                    "进入系统设置中的应用管理，找到本应用。",
-                    "检查自启动或后台自启动权限，按需要允许。",
-                    "进入省电策略，检查是否限制后台活动；必要时选择无限制。",
-                    "检查通知管理，确保需要的通知类别已开启。",
-                ),
-            )
-        }
-
-        "honor" in device -> {
-            BackgroundGuide(
-                title = "荣耀 MagicOS",
-                steps = listOf(
-                    "进入系统设置，搜索“应用启动管理”。",
-                    "找到本应用，检查自动管理是否限制后台运行。",
-                    "如需长期保持连接，可改为手动管理并允许后台活动。",
-                    "检查电池设置及通知权限。",
-                ),
-            )
-        }
-
-        "huawei" in device -> {
-            BackgroundGuide(
-                title = "华为设备",
-                steps = listOf(
-                    "进入系统设置中的电池或应用启动管理。",
-                    "找到本应用，检查自动管理策略。",
-                    "根据需要允许自启动和后台活动。",
-                    "检查通知管理及应用耗电限制。",
-                ),
-            )
-        }
-
-        "oppo" in device ||
-            "realme" in device ||
-            "oneplus" in device -> {
-            BackgroundGuide(
-                title = "OPPO / 一加 / realme",
-                steps = listOf(
-                    "进入系统设置中的应用管理，找到本应用。",
-                    "检查自启动管理，根据实际需求允许自启动。",
-                    "进入耗电管理，检查是否允许应用后台活动。",
-                    "检查通知管理中的提醒权限。",
-                ),
-            )
-        }
-
-        "vivo" in device ||
-            "iqoo" in device -> {
-            BackgroundGuide(
-                title = "vivo / iQOO",
-                steps = listOf(
-                    "进入系统设置或系统提供的应用管理工具。",
-                    "检查本应用的自启动权限。",
-                    "进入电池设置，检查后台耗电管理与后台运行限制。",
-                    "确认通知权限和相关通知类别已开启。",
-                ),
-            )
-        }
-
-        "samsung" in device -> {
-            BackgroundGuide(
-                title = "三星 One UI",
-                steps = listOf(
-                    "进入设置中的电池与设备维护或电池管理。",
-                    "检查后台使用限制，确认本应用未被列入深度休眠应用。",
-                    "如需持续连接，可在应用详情的电池设置中调整后台限制。",
-                    "检查应用通知权限。",
-                ),
-            )
-        }
-
-        "meizu" in device -> {
-            BackgroundGuide(
-                title = "魅族 Flyme",
-                steps = listOf(
-                    "在系统应用管理中找到本应用。",
-                    "检查自启动权限和后台管理策略。",
-                    "检查省电模式是否限制应用运行。",
-                    "确认通知提醒权限已开启。",
-                ),
-            )
-        }
-
-        else -> {
-            BackgroundGuide(
-                title = "Android 后台设置",
-                steps = buildList {
-                    add("打开应用详情，进入电池或应用耗电设置。")
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        add("检查后台使用限制，必要时选择允许后台运行或无限制。")
-                    } else {
-                        add("检查后台活动权限及电池优化策略。")
-                    }
-
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                        add("如果启用了省电模式，请检查其对后台连接的影响。")
-                    }
-
-                    add("检查系统通知权限以及需要接收的通知类别。")
-                },
-            )
-        }
-    }
-}
-
 private fun deviceDisplayName(): String {
     val manufacturer = Build.MANUFACTURER.orEmpty().trim()
     val model = Build.MODEL.orEmpty().trim()
@@ -1680,10 +1817,10 @@ private fun runtimeModeLabel(
     mode: RuntimeMode,
 ): String {
     return when (mode) {
-        RuntimeMode.UNSELECTED -> "未选择"
-        RuntimeMode.REMOTE_DESKTOP -> "连接电脑"
-        RuntimeMode.REMOTE_SERVER -> "连接服务器"
-        RuntimeMode.LOCAL_PROOT -> "本地运行（暂未开放）"
+        RuntimeMode.UNSELECTED -> "未选择 / Unselected"
+        RuntimeMode.REMOTE_DESKTOP -> "连接电脑 / Desktop"
+        RuntimeMode.REMOTE_SERVER -> "连接服务器 / Server"
+        RuntimeMode.LOCAL_PROOT -> "本地运行（PRoot 骨架）/ Local PRoot"
     }
 }
 
