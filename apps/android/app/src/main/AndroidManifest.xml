@@ -11,8 +11,15 @@
     <!-- 阶段 4：手机操控期间持续可见的可拖动悬浮窗与强制停止按钮 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- 后台连接与未来本地引擎占位 -->
+    <!-- 阶段 1：CameraX 扫码添加节点（非必需硬件，无摄像头设备仍可安装并手动粘贴 URI） -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+
+    <!-- 后台连接、悬浮窗保活与本地引擎前台服务（Android 14+ 声明 specialUse） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- 正式独立包名，绝不伪装任何系统应用包名 -->
     <application
@@ -40,5 +47,15 @@
                     android:scheme="nexuscore" />
             </intent-filter>
         </activity>
+
+        <!-- 手机操控期间跨应用悬浮窗前台保活服务（附通知栏紧急停止按钮） -->
+        <service
+            android:name=".core.control.PhoneControlOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Persistent user-visible stop overlay while an explicitly authorized phone control session is active." />
+        </service>
     </application>
 </manifest>

@@ -34,6 +34,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val container = (application as NexusCoreApplication).container
+        container.onRefreshSystemPermissions()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val container = (application as NexusCoreApplication).container
